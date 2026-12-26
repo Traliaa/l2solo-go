@@ -211,3 +211,25 @@ WHERE c.object_id=$1 AND owner_name=$2 AND sqlc.arg(amount)::integer>0
 ON CONFLICT(character_id,item_id) WHERE item_id=57
 DO UPDATE SET quantity=interlude_items.quantity+excluded.quantity
 RETURNING *;
+
+-- name: StoreInterludeLoot :one
+INSERT INTO interlude_items(character_id,item_id,quantity)
+SELECT c.object_id,sqlc.arg(template_id)::integer,sqlc.arg(amount)::integer FROM interlude_characters c
+WHERE c.object_id=$1 AND c.owner_name=$2 AND sqlc.arg(amount)::integer>0
+RETURNING *;
+
+-- name: AddInterludeStack :one
+UPDATE interlude_items i SET quantity=i.quantity+sqlc.arg(amount)::integer
+FROM interlude_characters c WHERE c.object_id=i.character_id AND i.character_id=$1
+AND c.owner_name=$2 AND i.object_id=$3 AND i.item_id=$4 AND sqlc.arg(amount)::integer>0
+RETURNING i.*;
+
+-- name: ConsumeInterludePotion :execrows
+UPDATE interlude_items i SET quantity=quantity-1
+FROM interlude_characters c WHERE c.object_id=i.character_id AND i.character_id=$1
+AND c.owner_name=$2 AND i.object_id=$3 AND i.item_id=1060 AND i.quantity=$4 AND i.quantity>1;
+
+-- name: FinishInterludePotion :execrows
+DELETE FROM interlude_items i USING interlude_characters c
+WHERE c.object_id=i.character_id AND i.character_id=$1 AND c.owner_name=$2
+AND i.object_id=$3 AND i.item_id=1060 AND i.quantity=1;

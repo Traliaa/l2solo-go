@@ -15,6 +15,7 @@ import (
 )
 
 type npcData struct {
+	pages   map[int]string
 	ID      int32  `xml:"id,attr"`
 	Display int32  `xml:"displayId,attr"`
 	Level   int32  `xml:"level,attr"`
@@ -24,16 +25,8 @@ type npcData struct {
 		XP int64 `xml:"exp,attr"`
 		SP int32 `xml:"sp,attr"`
 	} `xml:"acquire"`
-	Group struct {
-		Chance float64 `xml:"chance,attr"`
-		Item   struct {
-			ID     int32   `xml:"id,attr"`
-			Min    int32   `xml:"min,attr"`
-			Max    int32   `xml:"max,attr"`
-			Chance float64 `xml:"chance,attr"`
-		} `xml:"item"`
-	} `xml:"dropLists>drop>group"`
-	AI struct {
+	Groups []dropGroup `xml:"dropLists>drop>group"`
+	AI     struct {
 		Aggressive bool `xml:"isAggressive,attr"`
 	} `xml:"ai"`
 	Stats struct {
@@ -201,6 +194,9 @@ func (p *gamePack) loadNPCs(root string) error {
 		return err
 	}
 	files = append(files, filepath.Join(dir, "spawns", "Others", "Gremlins.xml"))
+	for _, name := range []string{"TalkingIsland/TalkingIslandMonsters.xml", "ElvenTerritory/ElvenStarting.xml", "DarkElfTerritory/DarkElfStarting.xml", "OrcTerritory/OrcStarting.xml", "DwarvenTerritory/DwarvenStarting.xml", "Others/17_25.xml"} {
+		files = append(files, filepath.Join(dir, "spawns", name))
+	}
 	money, err := readItem(root, 57)
 	if err != nil {
 		return err
@@ -214,9 +210,10 @@ func (p *gamePack) loadNPCs(root string) error {
 	p.npcs = cells{}
 	for _, file := range files {
 		parent := filepath.Base(filepath.Dir(file))
-		if parent == "SevenSigns" || parent == "Others" && !strings.HasSuffix(file, "Gremlins.xml") {
+		if parent == "SevenSigns" || parent == "Others" && strings.HasSuffix(file, "NPCs.xml") {
 			continue
 		}
+		field := !strings.HasSuffix(file, "NPCs.xml") && !strings.HasSuffix(file, "Gremlins.xml")
 		var doc spawnList
 		if err := readDataXML(file, &doc); err != nil {
 			return err
@@ -245,11 +242,28 @@ func (p *gamePack) loadNPCs(root string) error {
 				if d == nil {
 					return fmt.Errorf("unknown npc %d", row.ID)
 				}
-				if d.ID == 18342 && !d.validStarter() {
-					return errors.New("unsupported gremlin reward or AI")
+				if field && (d.Type != "Monster" || d.Level > 4 || d.AI.Aggressive) {
+					continue
 				}
-				if d.ID == 18342 && (d.Level != 1 || d.Stats.Defence.Magic < 1 || d.Stats.Defence.Physical < 1 || d.Stats.HP.Value < 1 || p.mods == nil) {
-					return errors.New("invalid Gremlin parameters or missing stat bonuses")
+				if err := d.loadPages(dir); err != nil {
+					return err
+				}
+				if d.Type == "Monster" {
+					if !d.validStarter() || p.mods == nil {
+						return fmt.Errorf("unsupported monster %d", d.ID)
+					}
+					for _, g := range d.Groups {
+						for _, it := range g.Items {
+							if _, ok := p.defs[it.ID]; ok {
+								continue
+							}
+							def, err := readItem(root, it.ID)
+							if err != nil {
+								return fmt.Errorf("loot %d: %w", it.ID, err)
+							}
+							p.defs[it.ID] = def
+						}
+					}
 				}
 				if row.Count < 0 || row.Count > 10000 {
 					return fmt.Errorf("invalid spawn count %d", row.Count)

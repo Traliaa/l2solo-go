@@ -202,7 +202,7 @@ func (t template) skillList() packet {
 }
 
 // Resolve the first level of Wind Strike from SkillData tables.
-type windStrike struct{ power, initial, cost, reach, hit, reuse int32 }
+type windStrike struct{ magicLevel, power, initial, cost, reach, hit, reuse int32 }
 
 func loadWind(dir string) (*windStrike, error) {
 	var list struct {
@@ -212,13 +212,14 @@ func loadWind(dir string) (*windStrike, error) {
 				Name   string `xml:"name,attr"`
 				Values string `xml:",chardata"`
 			} `xml:"table"`
-			Power   string `xml:"power"`
-			Initial string `xml:"mpInitialConsume"`
-			Cost    string `xml:"mpConsume"`
-			Reach   string `xml:"castRange"`
-			Hit     string `xml:"hitTime"`
-			Reuse   string `xml:"reuseDelay"`
-			Effect  struct {
+			MagicLevel string `xml:"magicLevel"`
+			Power      string `xml:"power"`
+			Initial    string `xml:"mpInitialConsume"`
+			Cost       string `xml:"mpConsume"`
+			Reach      string `xml:"castRange"`
+			Hit        string `xml:"hitTime"`
+			Reuse      string `xml:"reuseDelay"`
+			Effect     struct {
 				Name string `xml:"name,attr"`
 			} `xml:"effects>effect"`
 		} `xml:"skill"`
@@ -231,7 +232,7 @@ func loadWind(dir string) (*windStrike, error) {
 			continue
 		}
 		w := new(windStrike)
-		for dst, key := range map[*int32]string{&w.power: d.Power, &w.initial: d.Initial, &w.cost: d.Cost, &w.reach: d.Reach, &w.hit: d.Hit, &w.reuse: d.Reuse} {
+		for dst, key := range map[*int32]string{&w.magicLevel: d.MagicLevel, &w.power: d.Power, &w.initial: d.Initial, &w.cost: d.Cost, &w.reach: d.Reach, &w.hit: d.Hit, &w.reuse: d.Reuse} {
 			for _, tbl := range d.Tables {
 				if tbl.Name == key && len(strings.Fields(tbl.Values)) > 0 {
 					key = strings.Fields(tbl.Values)[0]

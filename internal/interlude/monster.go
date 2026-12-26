@@ -84,7 +84,18 @@ func (s *play) land(n *npc, now time.Time, damage int32) error {
 	n.hp = 0
 	n.revive = now.Add(n.respawn)
 	n.mu.Unlock()
-	s.game.ground.drop(n, owner, now)
+	level := s.base().level
+	if owner == 0 {
+		owner = s.actor.id
+	} else {
+		for _, r := range shares {
+			if r.a.id == owner {
+				level = r.level
+				break
+			}
+		}
+	}
+	s.game.ground.drop(n, owner, now, level, s.game.defs)
 	return nil
 }
 func (n *npc) enemy() *participant {
@@ -104,7 +115,7 @@ func (n *npc) enemy() *participant {
 	return enemy
 }
 func (s *play) respond(n *npc, now time.Time) error {
-	if s.health <= 0 || n.data.ID != 18342 {
+	if s.health <= 0 || !n.monster() {
 		return nil
 	}
 	n.mu.Lock()
@@ -132,6 +143,8 @@ func (s *play) respond(n *npc, now time.Time) error {
 			s.auto = nil
 			s.pending = nil
 			s.cry = nil
+			s.boosts = nil
+			s.potion.next = time.Time{}
 			s.move.path = nil
 			s.move.remaining = nil
 			out = append(out, packet{6}.ints(s.selected.ObjectID, 1).zero(20))

@@ -16,6 +16,9 @@ import (
 )
 
 type itemDef struct {
+	potion             *potionEffect
+	stackable, bow     bool
+	herb               []herbEffect
 	robe               bool
 	hit                float64
 	slot, mask, weight int32
@@ -33,8 +36,12 @@ type kitItem struct {
 func readItem(root string, id int32) (itemDef, error) {
 	var items struct {
 		Items []struct {
-			ID   int32  `xml:"id,attr"`
-			Type string `xml:"type,attr"`
+			ID     int32  `xml:"id,attr"`
+			Type   string `xml:"type,attr"`
+			Skills []struct {
+				ID    int32 `xml:"id,attr"`
+				Level int32 `xml:"level,attr"`
+			} `xml:"skills>skill"`
 			Sets []struct {
 				Key   string `xml:"name,attr"`
 				Value string `xml:"val,attr"`
@@ -66,6 +73,23 @@ func readItem(root string, id int32) (itemDef, error) {
 		}
 		for _, attr := range i.Sets {
 			switch attr.Key {
+			case "is_stackable":
+				d.stackable = attr.Value == "true"
+			case "weapon_type":
+				d.bow = attr.Value == "BOW"
+			case "ex_immediate_effect":
+				if attr.Value == "true" {
+					if len(i.Skills) == 0 {
+						return d, errors.New("invalid herb skill")
+					}
+					for _, skill := range i.Skills {
+						h, err := loadHerb(root, skill.ID, skill.Level)
+						if err != nil {
+							return d, err
+						}
+						d.herb = append(d.herb, *h)
+					}
+				}
 			case "armor_type":
 				d.robe = attr.Value == "MAGIC"
 			case "weight":
@@ -80,6 +104,14 @@ func readItem(root string, id int32) (itemDef, error) {
 					d.slot, d.mask = 7, 128
 				case "lrhand":
 					d.slot, d.mask = 7, 16384
+				case "head":
+					d.slot, d.mask = 6, 64
+				case "feet":
+					d.slot, d.mask = 12, 4096
+				case "gloves":
+					d.slot, d.mask = 9, 512
+				case "lhand":
+					d.slot, d.mask = 8, 256
 				case "chest":
 					d.slot, d.mask = 10, 1024
 				case "legs":
@@ -106,6 +138,15 @@ func readItem(root string, id int32) (itemDef, error) {
 					return d, fmt.Errorf("invalid damage spread %d", id)
 				}
 				d.stats[s.Key] = int32(n)
+			}
+		}
+		if id == 1060 {
+			if len(i.Skills) != 1 || i.Skills[0].ID != 2031 || i.Skills[0].Level != 1 {
+				return d, errors.New("invalid potion skill")
+			}
+			d.potion = new(potionEffect)
+			if err := d.potion.load(root); err != nil {
+				return d, err
 			}
 		}
 		return d, nil
@@ -250,7 +291,10 @@ func (s *play) changeGear(ctx context.Context, b []byte) error {
 			break
 		}
 	}
-	if target == nil || target.def.slot < 0 {
+	if target != nil && target.def.potion != nil && b[0] == 0x14 {
+		return s.drink(ctx, target, time.Now())
+	}
+	if target == nil || target.def.slot < 0 || target.def.bow || target.def.slot == 8 {
 		return s.send(packet{0x25})
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -304,6 +348,12 @@ func (b bag) attributes(t template) (template, int32, int32) {
 			hit = i.def.hit
 			t.reach, t.spread = stats["pAtkRange"], stats["randomDamage"]
 			t.pAtk, t.mAtk, t.pSpeed, t.crit = stats["pAtk"], stats["mAtk"], stats["pAtkSpd"], stats["critRate"]
+		case 6:
+			t.pDef += stats["pDef"] - t.head
+		case 9:
+			t.pDef += stats["pDef"] - t.gloves
+		case 12:
+			t.pDef += stats["pDef"] - t.feet
 		case 10:
 			t.magicArmor = i.def.robe
 			t.pDef += stats["pDef"] - t.chest

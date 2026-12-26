@@ -1,0 +1,172 @@
+// CT0 Say2, ChatGeneral, CreatureSay, Npc.onAction and NpcHtmlMessage.
+package interlude
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf16"
+	"unicode/utf8"
+
+	"golang.org/x/time/rate"
+)
+
+type social struct {
+	inbox       chan packet
+	flood       *rate.Limiter
+	approaching int32
+	page        string
+}
+
+func (s *play) joinChat() {
+	s.social = social{inbox: make(chan packet, 64), flood: rate.NewLimiter(2, 4)}
+	g := s.game
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.chat == nil {
+		g.chat = make(map[*participant]chan packet)
+	}
+	g.chat[s.actor] = s.inbox
+}
+
+func readText(b []byte, limit int) (string, []byte) {
+	var units []uint16
+	for len(b) >= 2 && len(units) <= limit {
+		v := le.Uint16(b)
+		b = b[2:]
+		if v == 0 {
+			text := string(utf16.Decode(units))
+			if strings.IndexFunc(text, func(r rune) bool { return r == utf8.RuneError || unicode.IsControl(r) }) >= 0 {
+				return "", nil
+			}
+			return text, b
+		}
+		units = append(units, v)
+	}
+	return "", nil
+}
+
+func (s *play) say(b []byte) error {
+	text, tail := readText(b, 105)
+	if len(tail) != 4 || le.Uint32(tail) != 0 || strings.TrimSpace(text) == "" || s.actor == nil || !s.flood.Allow() {
+		return s.send(packet{37})
+	}
+	c := s.selected
+	msg := packet{0x4a}.ints(c.ObjectID, 0).text(c.Name).text(text)
+	s.game.broadcast(s.actor, position(c), msg)
+	return s.send(msg)
+}
+
+// Only the recipient's session writes to its encrypted stream.
+func (g *Game) broadcast(sender *participant, from point, msg packet) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for actor, in := range g.chat {
+		if actor == sender {
+			continue
+		}
+		if p := actor.here.Load(); p != nil && distance3(from, p.point) <= 1250 {
+			select {
+			case in <- msg:
+			default:
+			}
+		}
+	}
+}
+
+func (s *play) socialTick() error {
+	for range 16 {
+		select {
+		case msg := <-s.inbox:
+			if err := s.send(msg); err != nil {
+				return err
+			}
+		default:
+			return nil
+		}
+	}
+	return nil
+}
+
+func (d *npcData) loadPages(root string) error {
+	if d.pages != nil || d.Type == "Monster" {
+		return nil
+	}
+	d.pages = map[int]string{}
+	dir := map[string]string{"Merchant": "merchant", "Warehouse": "warehouse", "Trainer": "trainer", "VillageMaster": "villagemaster", "Teleporter": "teleporter", "Guard": "guard"}[d.Type]
+	if dir == "" {
+		dir = "default"
+	}
+	id := strconv.Itoa(int(d.ID))
+	files, err := filepath.Glob(filepath.Join(root, "html", dir, id+"*.htm"))
+	if err != nil {
+		return err
+	}
+	for _, f := range files {
+		name := strings.TrimSuffix(filepath.Base(f), ".htm")
+		page := 0
+		if name != id {
+			suffix, ok := strings.CutPrefix(name, id+"-")
+			if !ok {
+				continue
+			}
+			v, e := strconv.Atoi(suffix)
+			if e != nil || v <= 0 {
+				continue
+			}
+			page = v
+		}
+		raw, e := os.ReadFile(f)
+		if e != nil {
+			return e
+		}
+		if len(raw) <= 16384 && utf8.Valid(raw) {
+			d.pages[page] = string(raw)
+		}
+	}
+	return nil
+}
+
+func (s *play) talk(n *npc, page int) error {
+	s.page = ""
+	if n == nil || n.monster() || n.id != s.target || distance3(position(s.selected), n.location()) > 250 {
+		return s.send(packet{37})
+	}
+	html := strings.ReplaceAll(n.data.pages[page], "%objectId%", strconv.Itoa(int(n.id)))
+	msg := packet{15}.ints(n.id).text(html).ints(0)
+	if html == "" || len(msg) > 16384 {
+		return s.send(packet{37})
+	}
+	s.page = html
+	return s.send(msg, packet{37})
+}
+
+func (s *play) interact(n *npc, now time.Time) error {
+	if err := s.stopAttack(); err != nil {
+		return err
+	}
+	from, to := position(s.selected), n.location()
+	if distance3(from, to) > 250 && s.game.geo != nil {
+		s.move.remaining = s.game.geo.destinations(from, to)
+		if next := s.nextSegment(now); next != nil {
+			s.approaching = n.id
+			return s.send(next)
+		}
+	}
+	return s.talk(n, 0)
+}
+
+func (s *play) bypass(b []byte) error {
+	cmd, rest := readText(b, 128)
+	prefix := fmt.Sprintf("npc_%d_Chat ", s.target)
+	suffix, ok := strings.CutPrefix(cmd, prefix)
+	page, err := strconv.Atoi(suffix)
+	if !ok || len(rest) != 0 || err != nil || page < 0 || (!strings.Contains(s.page, `"bypass `+cmd+`"`) && !strings.Contains(s.page, `"bypass -h `+cmd+`"`)) {
+		return s.send(packet{37})
+	}
+	return s.talk(s.visible[s.target], page)
+}

@@ -25,6 +25,8 @@ type levelGain struct {
 	CPRegen float64 `xml:"cpRegen"`
 }
 type template struct {
+	head, gloves, feet               int32
+	boosts                           map[int32]herbEffect
 	unlocks                          []unlock
 	defence                          float64
 	curve                            *experienceData
@@ -124,6 +126,9 @@ func (doc templateXML) build(t template, limit int) (template, error) {
 			attr := key + name
 			switch name {
 			case "node":
+				if key != "creationPoints" {
+					continue
+				}
 				if c.X == nil || c.Y == nil || c.Z == nil {
 					return t, errors.New("incomplete creation point")
 				}
@@ -164,6 +169,7 @@ func (doc templateXML) build(t template, limit int) (template, error) {
 	t.swimRun, t.swimWalk = num("baseSwimRunSpd", t.run), num("baseSwimWalkSpd", t.walk)
 	t.pAtk, t.mAtk = num("basePAtk", 0), num("baseMAtk", 0)
 	t.pSpeed, t.mSpeed, t.crit = num("basePAtkSpd", 300), num("baseMAtkSpd", 333), num("baseCritRate", 4)
+	t.head, t.gloves, t.feet = num("basePDefhead", 0), num("basePDefgloves", 0), num("basePDeffeet", 0)
 	t.chest, t.legs = num("basePDefchest", 0), num("basePDeflegs", 0)
 	for _, part := range []string{"chest", "legs", "head", "feet", "gloves", "underwear", "cloak"} {
 		t.pDef += num("basePDef"+part, 0)

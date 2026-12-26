@@ -50,6 +50,9 @@ func status(n *npc, hp int32) packet { return packet{14}.ints(n.id, 2, 9, hp, 10
 func (s *play) mana() packet         { return packet{14}.ints(s.selected.ObjectID, 1, 11, s.mp) }
 func (s *play) tick(now time.Time) error {
 	if s.actor != nil {
+		if err := s.socialTick(); err != nil {
+			return err
+		}
 		if err := s.updateLife(now); err != nil {
 			return err
 		}
@@ -116,6 +119,14 @@ func (s *play) tick(now time.Time) error {
 		return err
 	}
 	if s.actor != nil {
+		if id := s.approaching; id != 0 && len(s.move.path) == 0 && len(s.move.remaining) == 0 {
+			s.approaching = 0
+			if s.health > 0 {
+				if err := s.talk(s.visible[id], 0); err != nil {
+					return err
+				}
+			}
+		}
 		if s.picking != 0 && len(s.move.path) == 0 && len(s.move.remaining) == 0 {
 			id := s.picking
 			s.picking = 0
@@ -182,8 +193,8 @@ func (s *play) strike(now time.Time, n *npc, t template, dual bool) error {
 	period := 500000 / max(1, t.pSpeed)
 	s.ready = now.Add(time.Duration(period) * time.Millisecond)
 	mod, proximity := s.game.bonus.condition(p, n, gameMinutes(s.game.reference, now) < 360)
-	chance := hitRate(t.accuracy, accuracy(n.data.Stats.Dex, 1, 0), mod)
-	def := math.Trunc(n.data.Stats.Defence.Physical) * 0.9
+	chance := hitRate(t.accuracy, accuracy(n.data.Stats.Dex, n.data.Level, 0), mod)
+	def := math.Trunc(n.data.Stats.Defence.Physical) * (float64(n.data.Level+89) / 100)
 	count := 1
 	if dual {
 		count = 2
@@ -219,10 +230,11 @@ func (s *play) cast(now time.Time, n *npc, t template, w *windStrike, armed bool
 	s.reuse = now.Add(time.Duration(reuse) * time.Millisecond)
 	s.ready = now.Add(time.Duration(hit) * time.Millisecond)
 	s.mp -= w.initial
-	def := math.Trunc(n.data.Stats.Defence.Magic) * factor(&t.mods.men, n.data.Stats.Men) * 0.9
+	def := math.Trunc(n.data.Stats.Defence.Magic) * factor(&t.mods.men, n.data.Stats.Men) * (float64(n.data.Level+89) / 100)
 	d := 91 * math.Sqrt(t.magic) * float64(w.power) / def
-	if rand.IntN(100) == 99 {
-		if rand.IntN(100) == 99 {
+	fail := int(math.Round(math.Pow(1.3, float64(n.data.Level-w.magicLevel))))
+	if rand.IntN(100) >= 100-fail {
+		if rand.IntN(100) >= 100-fail {
 			d = 1
 		} else {
 			d /= 2
@@ -243,6 +255,8 @@ func (s *play) cast(now time.Time, n *npc, t template, w *windStrike, armed bool
 func (s *play) action(b []byte, now time.Time) error {
 	c := s.selected
 	s.advance(now)
+	s.approaching = 0
+	s.page = ""
 	s.picking = 0
 	fail := func() error { return s.send(packet{0x25}) }
 	if b[0] == 0x37 {
@@ -322,12 +336,15 @@ func (s *play) action(b []byte, now time.Time) error {
 			return s.send(out...)
 		}
 	}
+	if b[0] == 4 && !n.monster() {
+		return s.interact(n, now)
+	}
 	return s.begin(now, n, t, weapon, w)
 }
 func (s *play) begin(now time.Time, n *npc, t template, weapon int32, w *windStrike) error {
 	c := s.selected
 	fail := func() error { return s.send(packet{0x25}) }
-	if n == nil || n.data.ID != 18342 || !n.monster() || n.health(now, 0) == 0 || now.Before(s.ready) || len(s.pending) > 0 || len(s.move.path) > 0 {
+	if n == nil || !n.monster() || n.health(now, 0) == 0 || now.Before(s.ready) || len(s.pending) > 0 || len(s.move.path) > 0 {
 		return fail()
 	}
 	reach := t.reach

@@ -251,4 +251,5 @@ func TestRewardPostgres(t *testing.T) {
 	if stacks != 1 {
 		t.Fatal(stacks)
 	}
+	checkLootDB(t, s, now)
 }

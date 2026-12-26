@@ -142,6 +142,7 @@ func (s *play) create(ctx context.Context, b []byte) error {
 	if n == 0 {
 		return fail(2)
 	}
+	slog.Info("CT0 character created", "class", a.ClassID, "x", a.PosX, "y", a.PosY, "z", a.PosZ)
 	if err = s.send(packet{0x19}.ints(1)); err != nil {
 		return err
 	}

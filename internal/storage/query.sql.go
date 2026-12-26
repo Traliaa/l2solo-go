@@ -11,6 +11,40 @@ import (
 	"time"
 )
 
+const addInterludeStack = `-- name: AddInterludeStack :one
+UPDATE interlude_items i SET quantity=i.quantity+$5::integer
+FROM interlude_characters c WHERE c.object_id=i.character_id AND i.character_id=$1
+AND c.owner_name=$2 AND i.object_id=$3 AND i.item_id=$4 AND $5::integer>0
+RETURNING i.object_id, i.character_id, i.item_id, i.quantity, i.equipped_slot
+`
+
+type AddInterludeStackParams struct {
+	CharacterID int32  `json:"character_id"`
+	OwnerName   string `json:"owner_name"`
+	ObjectID    int32  `json:"object_id"`
+	ItemID      int32  `json:"item_id"`
+	Amount      int32  `json:"amount"`
+}
+
+func (q *Queries) AddInterludeStack(ctx context.Context, arg AddInterludeStackParams) (InterludeItem, error) {
+	row := q.db.QueryRowContext(ctx, addInterludeStack,
+		arg.CharacterID,
+		arg.OwnerName,
+		arg.ObjectID,
+		arg.ItemID,
+		arg.Amount,
+	)
+	var i InterludeItem
+	err := row.Scan(
+		&i.ObjectID,
+		&i.CharacterID,
+		&i.ItemID,
+		&i.Quantity,
+		&i.EquippedSlot,
+	)
+	return i, err
+}
+
 const addServer = `-- name: AddServer :exec
 WITH added AS (
  INSERT INTO game_servers(id, name, address, port)
@@ -173,6 +207,32 @@ type ClearInterludeSlotParams struct {
 
 func (q *Queries) ClearInterludeSlot(ctx context.Context, arg ClearInterludeSlotParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, clearInterludeSlot, arg.OwnerName, arg.CharacterID, arg.EquippedSlot)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const consumeInterludePotion = `-- name: ConsumeInterludePotion :execrows
+UPDATE interlude_items i SET quantity=quantity-1
+FROM interlude_characters c WHERE c.object_id=i.character_id AND i.character_id=$1
+AND c.owner_name=$2 AND i.object_id=$3 AND i.item_id=1060 AND i.quantity=$4 AND i.quantity>1
+`
+
+type ConsumeInterludePotionParams struct {
+	CharacterID int32  `json:"character_id"`
+	OwnerName   string `json:"owner_name"`
+	ObjectID    int32  `json:"object_id"`
+	Quantity    int32  `json:"quantity"`
+}
+
+func (q *Queries) ConsumeInterludePotion(ctx context.Context, arg ConsumeInterludePotionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, consumeInterludePotion,
+		arg.CharacterID,
+		arg.OwnerName,
+		arg.ObjectID,
+		arg.Quantity,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -364,6 +424,26 @@ type EnterWorldParams struct {
 
 func (q *Queries) EnterWorld(ctx context.Context, arg EnterWorldParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, enterWorld, arg.Digest, arg.Chosen)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const finishInterludePotion = `-- name: FinishInterludePotion :execrows
+DELETE FROM interlude_items i USING interlude_characters c
+WHERE c.object_id=i.character_id AND i.character_id=$1 AND c.owner_name=$2
+AND i.object_id=$3 AND i.item_id=1060 AND i.quantity=1
+`
+
+type FinishInterludePotionParams struct {
+	CharacterID int32  `json:"character_id"`
+	OwnerName   string `json:"owner_name"`
+	ObjectID    int32  `json:"object_id"`
+}
+
+func (q *Queries) FinishInterludePotion(ctx context.Context, arg FinishInterludePotionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, finishInterludePotion, arg.CharacterID, arg.OwnerName, arg.ObjectID)
 	if err != nil {
 		return 0, err
 	}
@@ -960,6 +1040,38 @@ func (q *Queries) StepAvatar(ctx context.Context, arg StepAvatarParams) (StepAva
 		&i.Hp,
 		&i.Xp,
 		&i.Shards,
+	)
+	return i, err
+}
+
+const storeInterludeLoot = `-- name: StoreInterludeLoot :one
+INSERT INTO interlude_items(character_id,item_id,quantity)
+SELECT c.object_id,$3::integer,$4::integer FROM interlude_characters c
+WHERE c.object_id=$1 AND c.owner_name=$2 AND $4::integer>0
+RETURNING object_id, character_id, item_id, quantity, equipped_slot
+`
+
+type StoreInterludeLootParams struct {
+	ObjectID   int32  `json:"object_id"`
+	OwnerName  string `json:"owner_name"`
+	TemplateID int32  `json:"template_id"`
+	Amount     int32  `json:"amount"`
+}
+
+func (q *Queries) StoreInterludeLoot(ctx context.Context, arg StoreInterludeLootParams) (InterludeItem, error) {
+	row := q.db.QueryRowContext(ctx, storeInterludeLoot,
+		arg.ObjectID,
+		arg.OwnerName,
+		arg.TemplateID,
+		arg.Amount,
+	)
+	var i InterludeItem
+	err := row.Scan(
+		&i.ObjectID,
+		&i.CharacterID,
+		&i.ItemID,
+		&i.Quantity,
+		&i.EquippedSlot,
 	)
 	return i, err
 }

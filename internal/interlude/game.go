@@ -25,6 +25,7 @@ type pass struct {
 }
 
 type Game struct {
+	chat   map[*participant]chan packet
 	ground lootStore
 	db     *sql.DB
 	gamePack
@@ -277,6 +278,7 @@ func (g *Game) handle(ctx context.Context, c net.Conn, trace *connectionTrace) e
 }
 
 type play struct {
+	social
 	observed map[int32]point
 	ctx      context.Context
 	life
@@ -337,6 +339,10 @@ func (s *play) process(ctx context.Context, b []byte) error {
 			return s.send(packet{37})
 		}
 		switch b[0] {
+		case 0x38:
+			return s.say(b[1:])
+		case 0x21:
+			return s.bypass(b[1:])
 		case 4, 10, 0x37, 0x2f:
 			return s.action(b, time.Now())
 		case 0x46:
@@ -369,6 +375,7 @@ func (s *play) process(ctx context.Context, b []byte) error {
 			return s.send(s.changeSpeed(b, time.Now()))
 		case 1, 0x48:
 			if b[0] == 1 {
+				s.approaching = 0
 				s.picking = 0
 				if err := s.stopAttack(); err != nil {
 					return err

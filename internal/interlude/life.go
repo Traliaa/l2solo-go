@@ -10,6 +10,8 @@ import (
 const regenPeriod = 3 * time.Second
 
 type life struct {
+	potion                             potionEffect
+	boosts                             map[int32]herbEffect
 	picking                            int32
 	actor                              *participant
 	entered, regen, healReuse, cryTick time.Time
@@ -37,6 +39,7 @@ func (t template) atXP(xp int64) template {
 func (s *play) base() template { return s.game.classes[s.selected.ClassID].atXP(s.selected.Xp) }
 func (s *play) attributes() (template, int32, int32) {
 	t := s.base()
+	t.boosts = s.boosts
 	if s.cry != nil {
 		t.soul = s.cry.Bonus
 	}
@@ -50,11 +53,16 @@ func (s *play) enter() {
 	t := s.base()
 	s.life = life{actor: &participant{id: s.selected.ObjectID, owner: s.user}, entered: time.Now(), health: t.hp}
 	s.actor.here.Store(&presence{position(s.selected), t.level})
+	s.joinChat()
 	s.mp = int32(t.mp)
 }
 func (s *play) leave() {
 	if s.actor != nil {
 		s.actor.here.Store(nil)
+		s.game.mu.Lock()
+		delete(s.game.chat, s.actor)
+		s.game.mu.Unlock()
+		s.social = social{}
 	}
 	s.life = life{}
 }
@@ -72,6 +80,17 @@ func (s *play) updateLife(now time.Time) error {
 	}
 	oldLevel := s.base().level
 	changed := false
+	for id, h := range s.boosts {
+		if !now.Before(h.until) {
+			delete(s.boosts, id)
+			changed = true
+		}
+	}
+	if changed {
+		if err := s.send(s.effects(now)); err != nil {
+			return err
+		}
+	}
 	if v := s.actor.progress.Load(); v != nil && (v.Xp > s.selected.Xp || v.Sp > s.selected.Sp) {
 		s.selected.Xp, s.selected.Sp = v.Xp, v.Sp
 		changed = true
@@ -82,6 +101,7 @@ func (s *play) updateLife(now time.Time) error {
 		s.actor.here.Store(&pos)
 	}
 	oldHP, oldMP := int32(math.Round(s.health)), s.mp
+	s.healOverTime(now, t.hp)
 	if d := s.cry; d != nil {
 		for !now.Before(s.cryTick) {
 			charge := d.Drain * float64(float32(d.Period.Milliseconds())/1000)

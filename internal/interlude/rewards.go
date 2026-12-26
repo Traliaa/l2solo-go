@@ -14,11 +14,6 @@ import (
 	"l2solo/internal/storage"
 )
 
-func (d *npcData) validStarter() bool {
-	g := d.Group
-	a := d.Stats.Attack
-	return d.Reward.XP > 0 && d.Reward.SP >= 0 && !d.AI.Aggressive && g.Chance == 100 && g.Item.ID == 57 && g.Item.Chance == 100 && g.Item.Min > 0 && g.Item.Max >= g.Item.Min && a.Power > 0 && a.Speed > 0 && a.Spread >= 0 && a.Spread <= 100
-}
 func nearCell(a, b point) bool {
 	return absDelta(a.x, b.x) <= 1 && absDelta(a.y, b.y) <= 1 && absDelta(a.z, b.z) <= 1
 }
@@ -105,6 +100,8 @@ func (s *play) award(shares []share) error {
 }
 
 type pile struct {
+	item, stack int32
+	duration    time.Duration
 	point
 	id, owner, source, count int32
 	at                       time.Time
@@ -116,20 +113,28 @@ type lootStore struct {
 	items map[int32]*pile
 }
 
-func (g *lootStore) drop(n *npc, owner int32, now time.Time) {
+func (g *lootStore) drop(n *npc, owner int32, now time.Time, level int32, defs itemDefs) {
 	g.Lock()
 	defer g.Unlock()
 	if g.items == nil {
 		g.items = map[int32]*pile{}
 		g.next = 0x30000000
 	}
-	g.next++
-	item := n.data.Group.Item
-	p := n.location()
-	p.x += rand.Int32N(141) - 70
-	p.y += rand.Int32N(141) - 70
-	p.z += 20
-	g.items[g.next] = &pile{point: p, id: g.next, owner: owner, source: n.id, count: item.Min + rand.Int32N(item.Max-item.Min+1), at: now}
+	for _, item := range n.data.roll(level, rand.Float64) {
+		g.next++
+		p := n.location()
+		p.x += rand.Int32N(141) - 70
+		p.y += rand.Int32N(141) - 70
+		p.z += 20
+		v := &pile{point: p, id: g.next, owner: owner, source: n.id, item: item.ID, count: item.Min + rand.Int32N(item.Max-item.Min+1), at: now, duration: 600 * time.Second}
+		if defs[v.item].stackable {
+			v.stack = 1
+		}
+		if defs[v.item].herb != nil {
+			v.duration = 60 * time.Second
+		}
+		g.items[g.next] = v
+	}
 }
 func (s *play) syncLoot(now time.Time) error {
 	g := &s.game.ground
@@ -137,7 +142,7 @@ func (s *play) syncLoot(now time.Time) error {
 	var out []packet
 	g.Lock()
 	for id, v := range g.items {
-		if !v.claimed && now.Sub(v.at) >= 600*time.Second {
+		if !v.claimed && now.Sub(v.at) >= v.duration {
 			delete(g.items, id)
 			continue
 		}
@@ -148,9 +153,9 @@ func (s *play) syncLoot(now time.Time) error {
 		next[id] = v
 		if s.seen[id] == nil {
 			if s.visible[v.source] != nil && s.entered.Before(v.at) {
-				out = append(out, packet{12}.ints(v.source, id, 57, v.x, v.y, v.z, 1, v.count, 1))
+				out = append(out, packet{12}.ints(v.source, id, v.item, v.x, v.y, v.z, v.stack, v.count, 1))
 			} else {
-				out = append(out, packet{11}.ints(id, 57, v.x, v.y, v.z, 1, v.count, 0))
+				out = append(out, packet{11}.ints(id, v.item, v.x, v.y, v.z, v.stack, v.count, 0))
 			}
 		}
 	}
@@ -168,7 +173,7 @@ func (s *play) pick(id int32, now time.Time) error {
 	c := s.selected
 	g.Lock()
 	v := g.items[id]
-	if v == nil || v.claimed || now.Sub(v.at) >= 600*time.Second || v.owner != 0 && v.owner != c.ObjectID && now.Sub(v.at) < 15*time.Second || distance3(v.point, position(c)) > 36+s.game.classes[c.ClassID].radius[c.Sex] {
+	if v == nil || v.claimed || now.Sub(v.at) >= v.duration || v.owner != 0 && v.owner != c.ObjectID && now.Sub(v.at) < 15*time.Second || distance3(v.point, position(c)) > 36+s.game.classes[c.ClassID].radius[c.Sex] {
 		g.Unlock()
 		return s.send(packet{0x25})
 	}
@@ -176,7 +181,20 @@ func (s *play) pick(id int32, now time.Time) error {
 	g.Unlock()
 	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
 	defer cancel()
-	row, err := s.game.q.PickInterludeAdena(ctx, storage.PickInterludeAdenaParams{OwnerName: s.user, ObjectID: c.ObjectID, Amount: v.count})
+	def := s.game.defs[v.item]
+	b := s.bag()
+	i := slices.IndexFunc(b, func(i held) bool { return def.stackable && i.ItemID == v.item })
+	var row storage.InterludeItem
+	var err error
+	switch {
+	case def.herb != nil:
+	case v.item == 57:
+		row, err = s.game.q.PickInterludeAdena(ctx, storage.PickInterludeAdenaParams{OwnerName: s.user, ObjectID: c.ObjectID, Amount: v.count})
+	case i >= 0:
+		row, err = s.game.q.AddInterludeStack(ctx, storage.AddInterludeStackParams{OwnerName: s.user, CharacterID: c.ObjectID, ItemID: v.item, ObjectID: b[i].ObjectID, Amount: v.count})
+	default:
+		row, err = s.game.q.StoreInterludeLoot(ctx, storage.StoreInterludeLootParams{OwnerName: s.user, ObjectID: c.ObjectID, TemplateID: v.item, Amount: v.count})
+	}
 	g.Lock()
 	if err == nil {
 		delete(g.items, id)
@@ -188,10 +206,11 @@ func (s *play) pick(id int32, now time.Time) error {
 		return err
 	}
 	delete(s.seen, id)
-	b := s.bag()
-	i := slices.IndexFunc(b, func(i held) bool { return i.ItemID == 57 })
+	if def.herb != nil {
+		return s.applyHerb(v, def.herb, now)
+	}
 	if i < 0 {
-		b = append(b, held{row, s.game.defs[57]})
+		b = append(b, held{row, def})
 		s.bags[c.ObjectID] = b
 	} else {
 		b[i].InterludeItem = row

@@ -152,6 +152,23 @@ func (t *template) calculate(hit float64, baseSpeed int32) {
 	}
 	t.attack = float64(t.pAtk) * factor(&m.str, t.str) * levelMod
 	t.magic = float64(t.mAtk) * math.Pow(factor(&m.intel, t.intel), 2) * (levelMod * levelMod)
+	critical := 1.0
+	for _, h := range t.boosts {
+		switch h.stat {
+		case "pAtk":
+			t.attack *= h.amount
+		case "mAtk":
+			t.magic *= h.amount
+		case "pAtkSpd":
+			physical *= h.amount
+		case "mAtkSpd":
+			casting *= h.amount
+		case "critRate":
+			critical *= h.amount
+		case "runSpd":
+			t.run += int32(h.amount)
+		}
+	}
 	t.attack += t.soul
 	t.pAtk, t.mAtk = int32(t.attack), int32(t.magic)
 	t.pSpeed = int32(math.Round(float64(t.pSpeed) * dex * physical))
@@ -159,7 +176,7 @@ func (t *template) calculate(hit float64, baseSpeed int32) {
 		t.atkSpeedRatio = float64(float32(1.1 * float64(t.pSpeed) / float64(baseSpeed)))
 	}
 	t.mSpeed = int32(math.Round(float64(t.mSpeed) * casting * factor(&m.wit, t.wit)))
-	t.crit = int32(math.Round(float64(t.crit) * dex * 10))
+	t.crit = int32(math.Round(float64(t.crit) * dex * 10 * critical))
 	t.accuracy, t.evasion = accuracy(t.dex, level, hit), accuracy(t.dex, level, 0)
 	t.defence = float64(t.pDef) * levelMod
 	t.pDef = int32(t.defence)

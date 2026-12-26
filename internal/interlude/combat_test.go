@@ -45,7 +45,7 @@ func TestConditionAndConcurrentHits(t *testing.T) {
 }
 func checkStartingBattle(t *testing.T, p gamePack) {
 	t.Helper()
-	if len(p.kits) != 9 || p.report.Monsters != 80 || p.report.NPCs != 1636 {
+	if len(p.kits) != 9 || p.report.Monsters != 510 || p.report.NPCs != 2066 {
 		t.Fatal(p.report)
 	}
 	var n *npc
@@ -62,6 +62,7 @@ func checkStartingBattle(t *testing.T, p gamePack) {
 	}
 	now := time.Now()
 	checkResponse(t, p, n)
+	checkField(t, p)
 	for _, id := range []int32{0, 44, 10} {
 		var items []kitItem
 		if err := json.Unmarshal(p.kits[id], &items); err != nil {
@@ -111,7 +112,7 @@ func checkStartingBattle(t *testing.T, p gamePack) {
 			t.Fatal(id, len(s.pending))
 		}
 		last := s.pending[count-1]
-		if id == 10 && (last.spell == nil || last.spell.power != 12 || last.damage < 0) {
+		if id == 10 && (last.spell == nil || last.spell.magicLevel != 1 || last.spell.power != 12 || last.damage < 0) {
 			t.Fatal(last)
 		}
 		if err := s.tick(s.pending[0].at.Add(-1)); err != nil || n.health(now, 0) != n.maxHP {

@@ -145,6 +145,11 @@ func (s *play) speed() int {
 	if s.walking {
 		return int(math.Round(float64(t.walk) * t.mods.dexAt(t.dex)))
 	}
+	for _, h := range s.boosts {
+		if h.stat == "runSpd" {
+			t.run += int32(h.amount)
+		}
+	}
 	return int(math.Round(float64(t.run) * t.mods.dexAt(t.dex)))
 }
 
