@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -13,6 +12,7 @@ import (
 	"io"
 	"io/fs"
 	"l2solo"
+	players "l2solo/internal/login"
 	"l2solo/internal/storage"
 	"net/http"
 	"runtime"
@@ -28,6 +28,7 @@ type snapshot struct {
 	Revision  int64
 }
 type console struct {
+	accounts *players.Service
 	q        *storage.Queries
 	start    time.Time
 	enabled  bool
@@ -81,11 +82,17 @@ func (a *console) handler(login *auth) http.Handler {
 		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 		defer cancel()
 		w.Header().Set("Content-Type", "application/json")
-		if r.Method == "PUT" {
+		if r.Method == "POST" || r.Method == "PUT" {
 			if !admin || r.Header.Get("Origin") != login.origin {
 				w.WriteHeader(403)
 				return
 			}
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/directory") {
+			a.directory(ctx, w, r, user.subject)
+			return
+		}
+		if r.Method == "PUT" {
 			a.save(ctx, w, r, user.subject)
 			return
 		}
@@ -99,10 +106,14 @@ func (a *console) handler(login *auth) http.Handler {
 			w.WriteHeader(503)
 			return
 		}
-		if err := json.NewEncoder(w).Encode(map[string]any{"settings": cfg, "history": history, "simulation": a.status(), "enabled": a.enabled, "admin": admin, "uptime": int(time.Since(a.start).Seconds()), "goroutines": runtime.NumGoroutine(), "version": "0.3.0"}); err != nil {
+		if err := json.NewEncoder(w).Encode(map[string]any{"settings": cfg, "history": history, "simulation": a.status(), "enabled": a.enabled, "admin": admin, "uptime": int(time.Since(a.start).Seconds()), "goroutines": runtime.NumGoroutine(), "version": "0.4.0"}); err != nil {
 			return
 		}
 	}
+	mux.HandleFunc("GET /api/directory", private)
+	mux.HandleFunc("POST /api/directory/players", private)
+	mux.HandleFunc("PUT /api/directory/block", private)
+	mux.HandleFunc("POST /api/directory/servers", private)
 	mux.HandleFunc("GET /metrics", private)
 	mux.HandleFunc("GET /api/status", private)
 	mux.HandleFunc("PUT /api/settings", private)

@@ -19,6 +19,14 @@ type Change struct {
 	Actor     string    `json:"actor"`
 }
 
+type DirectoryEvent struct {
+	EventID   int64     `json:"event_id"`
+	Actor     string    `json:"actor"`
+	Action    string    `json:"action"`
+	Target    string    `json:"target"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
 type GameServer struct {
 	ID      int32       `json:"id"`
 	Name    string      `json:"name"`
@@ -33,13 +41,15 @@ type PlayerAccount struct {
 	Disabled     bool      `json:"disabled"`
 	WindowStart  time.Time `json:"window_start"`
 	Attempts     int32     `json:"attempts"`
+	Revision     int64     `json:"revision"`
 }
 
 type PlayerSession struct {
-	Username  string        `json:"username"`
-	Digest    []byte        `json:"digest"`
-	ExpiresAt time.Time     `json:"expires_at"`
-	ServerID  sql.NullInt32 `json:"server_id"`
+	Username        string        `json:"username"`
+	Digest          []byte        `json:"digest"`
+	ExpiresAt       time.Time     `json:"expires_at"`
+	ServerID        sql.NullInt32 `json:"server_id"`
+	AccountRevision int64         `json:"account_revision"`
 }
 
 type Setting struct {

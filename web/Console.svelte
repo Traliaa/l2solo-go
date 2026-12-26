@@ -1,4 +1,6 @@
 <script lang="ts">
+ import Directory from './Directory.svelte'
+ let directory=$state(false)
 type Config = { agents: number; paused: boolean; revision: number };
 type State = {
   admin: boolean;
@@ -90,6 +92,13 @@ type State = {
    </form>
   {:else if data && c}
    <small>V{data.version}　 /　 {data.admin?'ADMIN':'OBSERVER'}　 /　 POSTGRESQL</small>
+   <nav>
+    <button aria-pressed={!directory} onclick={()=>directory=false}>{t('Обзор','Overview')}</button>
+    <button aria-pressed={directory} onclick={()=>directory=true}>{t('Игроки и серверы','Players and servers')}</button>
+   </nav>
+   {#if directory}
+    <Directory admin={data.admin} {en}/>
+   {:else}
    <h1>{t('Состояние сервера','Server status')}</h1>
    <section>
     {#each [[t('Аптайм, с','Uptime, s'),data.uptime],['Goroutines',data.goroutines],[t('Агенты теста','Test agents'),data.simulation.Active],[t('Такт, мкс','Tick, µs'),data.simulation.TickUS]] as metric}
@@ -124,6 +133,7 @@ type State = {
     </article>
    </div>
    <small>{t('Доставки','Deliveries')} · {data.simulation.Delivered}</small>
+   {/if}
   {:else}
    <p>…</p>
   {/if}

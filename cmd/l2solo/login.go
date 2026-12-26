@@ -47,17 +47,12 @@ func readPassword(in io.Reader) ([]byte, error) {
 func runLogin(cmd *cobra.Command, args []string, db *sql.DB) error {
 	if cmd.Name() == "add-server" {
 		id, err := strconv.ParseInt(args[0], 10, 32)
-		name := strings.TrimSpace(args[1])
-		if err != nil || id < 1 || name == "" || len([]rune(name)) > 64 {
-			return errors.New("invalid server ID or name")
-		}
-		addr, err := netip.ParseAddrPort(args[2])
-		if err != nil || !addr.Addr().Is4() || (!addr.Addr().IsGlobalUnicast() && !addr.Addr().IsLoopback()) || addr.Port() == 0 {
-			return errors.New("expected unicast IPv4:port")
+		if err != nil {
+			return errServer
 		}
 		ctx, cancel := context.WithTimeout(cmd.Context(), 5*time.Second)
 		defer cancel()
-		return storage.New(db).AddServer(ctx, storage.AddServerParams{ID: int32(id), Name: name, Ip: addr.Addr().String(), Port: int32(addr.Port())})
+		return addServer(ctx, storage.New(db), int32(id), args[1], args[2], "cli")
 	}
 	password, err := readPassword(cmd.InOrStdin())
 	if err != nil {
@@ -78,4 +73,15 @@ func runLogin(cmd *cobra.Command, args []string, db *sql.DB) error {
 		return err
 	}
 	return json.NewEncoder(cmd.OutOrStdout()).Encode(session.Servers)
+}
+
+var errServer = errors.New("invalid server ID, name or address")
+
+func addServer(ctx context.Context, q *storage.Queries, id int32, name, endpoint, actor string) error {
+	name = strings.TrimSpace(name)
+	addr, err := netip.ParseAddrPort(endpoint)
+	if id < 1 || name == "" || strings.ContainsAny(name, "\x00\r\n") || len([]rune(name)) > 64 || err != nil || !addr.Addr().Is4() || (!addr.Addr().IsGlobalUnicast() && !addr.Addr().IsLoopback()) || addr.Port() == 0 {
+		return errServer
+	}
+	return q.AddServer(ctx, storage.AddServerParams{ID: id, Name: name, Ip: addr.Addr().String(), Port: int32(addr.Port()), Actor: actor})
 }

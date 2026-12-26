@@ -1,0 +1,88 @@
+package main
+
+import (
+	"database/sql"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"l2solo/internal/login"
+	"l2solo/internal/storage"
+)
+
+func testDirectory(t *testing.T, db *sql.DB) {
+	ctx := t.Context()
+	s, err := login.New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &console{accounts: s, q: storage.New(db)}
+	auth := testAuth()
+	for _, role := range []string{"owner", "observer"} {
+		auth.sessions[role] = ticket{subject: role, admin: role == "owner", expires: time.Now().Add(time.Hour)}
+	}
+	h := a.handler(auth)
+	call := func(role, path, body string, want int) string {
+		t.Helper()
+		method := "POST"
+		if body == "" {
+			method = "GET"
+		} else if path == "/block" {
+			method = "PUT"
+		}
+		r := httptest.NewRequest(method, "/api/directory"+path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		if role != "foreign" {
+			r.Header.Set("Origin", auth.origin)
+		} else {
+			role = "owner"
+		}
+		r.AddCookie(&http.Cookie{Name: sessionName, Value: role})
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s %s: got %d want %d", method, path, w.Code, want)
+		}
+		return w.Body.String()
+	}
+	const newUser = `{"username":"Tester","password":"testing-only"}`
+	call("unknown", "", "", 401)
+	call("observer", "/players", newUser, 403)
+	call("foreign", "/players", newUser, 403)
+	call("owner", "/players", newUser, 204)
+	call("owner", "/players", newUser, 409)
+	call("owner", "/players", `{"username":"abc","password":"bad"}`, 400)
+	const server = `{"id":11,"name":"Third","endpoint":"192.0.2.11:9090"}`
+	call("owner", "/servers", server, 204)
+	call("owner", "/servers", server, 409)
+	call("owner", "/servers", strings.Replace(server, "192.0.2.11", "0.0.0.0", 1), 400)
+	if _, e := db.ExecContext(ctx, "UPDATE game_servers SET online=true WHERE id=11"); e != nil {
+		t.Fatal(e)
+	}
+	session, err := s.Authenticate(ctx, "tester", []byte("testing-only"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ticketKey, err := s.Select(ctx, session.Key, 11)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const block = `{"username":"tester","revision":1,"disabled":true}`
+	call("owner", "/block", block, 204)
+	call("owner", "/block", block, 409)
+	call("owner", "/block", `{"username":"tester","revision":2,"disabled":false}`, 204)
+	if _, err := s.Redeem(ctx, ticketKey, 11); !errors.Is(err, login.ErrSession) {
+		t.Fatalf("ticket after unblock: %v", err)
+	}
+	got := call("observer", "", "", 200)
+	if !strings.Contains(got, "tester") || !strings.Contains(got, "Third") || strings.Contains(got, "password") || strings.Contains(got, "testing-only") {
+		t.Fatal("unexpected response")
+	}
+	var n int
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM directory_events WHERE actor='owner'").Scan(&n); err != nil || n != 4 {
+		t.Fatal(n, err)
+	}
+}

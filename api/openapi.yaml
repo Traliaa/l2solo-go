@@ -1,5 +1,5 @@
 openapi: 3.0.3
-info: {title: Solo Console, version: 0.3.0}
+info: {title: Solo Console, version: 0.4.0}
 components:
   securitySchemes:
     session: {type: apiKey, in: cookie, name: solo_session}
@@ -95,3 +95,115 @@ paths:
         '409': {description: Reload latest revision}
         '429': {description: Rate limited}
         '503': {description: Database unavailable}
+  /api/directory:
+    get:
+      summary: Player accounts, server directory and ten recent events
+      parameters:
+        - {name: after, in: query, schema: {type: string, maxLength: 32}}
+      responses:
+        '200':
+          description: Up to 50 accounts. Pass next as after until next is empty.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  next: {type: string}
+                  players:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        username: {type: string}
+                        revision: {type: integer, format: int64}
+                        disabled: {type: boolean}
+                  servers:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: {type: integer}
+                        name: {type: string}
+                        address: {type: string, format: ipv4}
+                        port: {type: integer}
+                        online: {type: boolean}
+                  events:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        action: {type: string, enum: [create, block, unblock, server]}
+                        target: {type: string}
+                        created_at: {type: string, format: date-time}
+        '400': {description: Invalid cursor}
+        '401': {description: Session required}
+        '429': {description: Rate limited}
+        '503': {description: Storage unavailable}
+  /api/directory/players:
+    post:
+      summary: Create a player account as administrator
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [username, password]
+              properties:
+                username: {type: string, pattern: '^[A-Za-z0-9_]{3,32}$'}
+                password: {type: string, writeOnly: true, description: 8–72 UTF-8 bytes}
+      responses:
+        '204': {description: Created}
+        '400': {description: Invalid player details}
+        '401': {description: Session required}
+        '403': {description: Administrator and matching Origin required}
+        '409': {description: Account already exists}
+        '429': {description: Rate limited}
+        '503': {description: Storage unavailable}
+  /api/directory/block:
+    put:
+      summary: Block or unblock a player as administrator
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [username, revision, disabled]
+              properties:
+                username: {type: string}
+                revision: {type: integer, format: int64, minimum: 1}
+                disabled: {type: boolean}
+      responses:
+        '204': {description: Changed and prior login credentials for this session revoked}
+        '400': {description: Invalid body}
+        '401': {description: Session required}
+        '403': {description: Administrator and matching Origin required}
+        '409': {description: Stale revision or no change}
+        '429': {description: Rate limited}
+        '503': {description: Storage unavailable}
+  /api/directory/servers:
+    post:
+      summary: Register an offline server as administrator
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [id, name, endpoint]
+              properties:
+                id: {type: integer, format: int32, minimum: 1}
+                name: {type: string, maxLength: 64}
+                endpoint: {type: string, example: '192.0.2.1:9000'}
+      responses:
+        '204': {description: Offline record added}
+        '400': {description: Invalid body}
+        '401': {description: Session required}
+        '403': {description: Administrator and matching Origin required}
+        '409': {description: Duplicate ID or name}
+        '429': {description: Rate limited}
+        '503': {description: Storage unavailable}

@@ -60,6 +60,10 @@ func (s *Service) acquire(ctx context.Context, user string, password []byte) err
 }
 
 func (s *Service) Register(ctx context.Context, user string, password []byte) error {
+	return s.RegisterBy(ctx, user, password, "cli")
+}
+
+func (s *Service) RegisterBy(ctx context.Context, user string, password []byte, actor string) error {
 	if err := s.acquire(ctx, user, password); err != nil {
 		return err
 	}
@@ -68,7 +72,7 @@ func (s *Service) Register(ctx context.Context, user string, password []byte) er
 	if err != nil {
 		return err
 	}
-	n, err := s.q.CreatePlayer(ctx, storage.CreatePlayerParams{Username: strings.ToLower(user), PasswordHash: string(hash)})
+	n, err := s.q.CreatePlayer(ctx, storage.CreatePlayerParams{Actor: actor, Username: strings.ToLower(user), PasswordHash: string(hash)})
 	if err != nil {
 		return err
 	}
@@ -96,7 +100,7 @@ func (s *Service) Authenticate(ctx context.Context, user string, password []byte
 	}
 	defer func() { <-s.workers }()
 	user = strings.ToLower(user)
-	hash, err := s.q.ReserveAttempt(ctx, user)
+	account, err := s.q.ReserveAttempt(ctx, user)
 	if errors.Is(err, sql.ErrNoRows) {
 		// Use the same amount of password work for absent and disabled accounts.
 		_ = bcrypt.CompareHashAndPassword(s.dummy, password)
@@ -105,7 +109,7 @@ func (s *Service) Authenticate(ctx context.Context, user string, password []byte
 	if err != nil {
 		return Session{}, err
 	}
-	if err = bcrypt.CompareHashAndPassword([]byte(hash), password); err != nil {
+	if err = bcrypt.CompareHashAndPassword([]byte(account.PasswordHash), password); err != nil {
 		return Session{}, ErrDenied
 	}
 	servers, err := s.q.ListServers(ctx)
@@ -113,7 +117,7 @@ func (s *Service) Authenticate(ctx context.Context, user string, password []byte
 		return Session{}, err
 	}
 	key := rand.Text()
-	n, err := s.q.IssueLogin(ctx, storage.IssueLoginParams{Username: user, PasswordHash: hash, Digest: digest(key)})
+	n, err := s.q.IssueLogin(ctx, storage.IssueLoginParams{Username: user, Revision: account.Revision, PasswordHash: account.PasswordHash, Digest: digest(key)})
 	if err != nil {
 		return Session{}, err
 	}

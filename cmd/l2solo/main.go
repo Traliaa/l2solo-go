@@ -18,6 +18,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.uber.org/fx"
 	"l2solo"
+	players "l2solo/internal/login"
 	"l2solo/internal/storage"
 )
 
@@ -86,7 +87,11 @@ func register(lc fx.Lifecycle, db *sql.DB, m mode, shutdown fx.Shutdowner) error
 	if addr == "" {
 		addr = "127.0.0.1:18088"
 	}
-	a := &console{q: storage.New(db), start: time.Now(), enabled: m == "all"}
+	accounts, err := players.New(db)
+	if err != nil {
+		return err
+	}
+	a := &console{accounts: accounts, q: storage.New(db), start: time.Now(), enabled: m == "all"}
 	server := http.Server{Handler: a.handler(login), ReadHeaderTimeout: 4 * time.Second, ReadTimeout: 8 * time.Second, WriteTimeout: 12 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16384}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})

@@ -32,6 +32,10 @@ GRANT SELECT, UPDATE ON settings TO soloapp;
 GRANT SELECT, INSERT ON changes TO soloapp;
 GRANT SELECT, INSERT ON player_accounts, game_servers TO sologin;
 GRANT UPDATE(attempts,window_start) ON player_accounts TO sologin;
+GRANT SELECT(username, disabled, revision), INSERT(username, password_hash), UPDATE(disabled, revision) ON player_accounts TO soloapp;
+GRANT SELECT, INSERT(id, name, address, port) ON game_servers TO soloapp;
+GRANT SELECT ON directory_events TO soloapp;
+GRANT INSERT ON directory_events TO soloapp, sologin;
 GRANT SELECT, INSERT, UPDATE, DELETE ON player_sessions TO sologin;
 SQL
 (
