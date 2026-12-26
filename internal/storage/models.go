@@ -17,6 +17,9 @@ type Avatar struct {
 	Slot      int16  `json:"slot"`
 	X         int32  `json:"x"`
 	Y         int32  `json:"y"`
+	Hp        int32  `json:"hp"`
+	Xp        int64  `json:"xp"`
+	Shards    int64  `json:"shards"`
 }
 
 type Change struct {
@@ -25,6 +28,15 @@ type Change struct {
 	Paused    bool      `json:"paused"`
 	ChangedAt time.Time `json:"changed_at"`
 	Actor     string    `json:"actor"`
+}
+
+type Creature struct {
+	Name        string    `json:"name"`
+	X           int32     `json:"x"`
+	Y           int32     `json:"y"`
+	Hp          int32     `json:"hp"`
+	Revision    int64     `json:"revision"`
+	AvailableAt time.Time `json:"available_at"`
 }
 
 type DirectoryEvent struct {

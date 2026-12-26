@@ -21,7 +21,11 @@ import (
 
 func runWorld(ctx context.Context, db *sql.DB) error {
 	probe, done := context.WithTimeout(ctx, 3*time.Second)
-	_, err := storage.New(db).Avatars(probe, "")
+	q := storage.New(db)
+	_, err := q.Avatars(probe, "")
+	if err == nil {
+		_, err = q.VisibleCreatures(probe, storage.VisibleCreaturesParams{})
+	}
 	done()
 	if err != nil {
 		return errors.New("world storage unavailable, check grants and run migrate")

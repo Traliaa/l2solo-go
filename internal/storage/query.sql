@@ -103,7 +103,7 @@ AND a.y BETWEEN sqlc.arg(cy)::integer-8 AND sqlc.arg(cy)::integer+8
 ORDER BY a.name LIMIT 100;
 
 -- name: Avatars :many
-SELECT name,x,y FROM avatars WHERE owner_name=$1 ORDER BY slot;
+SELECT name,x,y,hp,xp,shards FROM avatars WHERE owner_name=$1 ORDER BY slot;
 
 -- name: NewAvatar :execrows
 INSERT INTO avatars(owner_name,name,slot)
@@ -116,4 +116,37 @@ UPDATE avatars SET x=x+sqlc.arg(dx)::integer,y=y+sqlc.arg(dy)::integer
 WHERE owner_name=$1 AND name=$2
  AND x+sqlc.arg(dx)::integer BETWEEN -64 AND 64
  AND y+sqlc.arg(dy)::integer BETWEEN -64 AND 64
-RETURNING name,x,y;
+RETURNING name,x,y,hp,xp,shards;
+
+-- name: VisibleCreatures :many
+SELECT name,x,y,hp,revision FROM creatures
+WHERE available_at <= now()
+ AND x BETWEEN sqlc.arg(cx)::integer-8 AND sqlc.arg(cx)::integer+8
+ AND y BETWEEN sqlc.arg(cy)::integer-8 AND sqlc.arg(cy)::integer+8
+ORDER BY name;
+
+-- name: Strike :one
+UPDATE creatures c SET
+ hp=CASE WHEN c.hp=1 THEN 3 ELSE c.hp-1 END,
+ revision=c.revision+1,
+ available_at=CASE WHEN c.hp=1 THEN now()+interval '30 seconds' ELSE c.available_at END
+FROM avatars a
+WHERE a.name=sqlc.arg(hero) AND a.owner_name=sqlc.arg(player)
+ AND c.name=sqlc.arg(target) AND c.revision=sqlc.arg(expected)
+ AND c.available_at<=now() AND abs(a.x-c.x)+abs(a.y-c.y)<=1
+RETURNING (c.available_at>now())::boolean AS defeated;
+
+-- name: ResolveStrike :one
+UPDATE avatars SET
+ xp=xp+CASE WHEN sqlc.arg(won)::boolean THEN 5 ELSE 0 END,
+ shards=shards+CASE WHEN sqlc.arg(won)::boolean THEN 1 ELSE 0 END,
+ x=CASE WHEN hp=1 AND NOT sqlc.arg(won)::boolean THEN 0 ELSE x END,
+ y=CASE WHEN hp=1 AND NOT sqlc.arg(won)::boolean THEN 0 ELSE y END,
+ hp=CASE WHEN sqlc.arg(won)::boolean THEN hp WHEN hp=1 THEN 4 ELSE hp-1 END
+WHERE name=$1 AND owner_name=$2
+RETURNING name,x,y,hp,xp,shards;
+
+-- name: RestAtCamp :one
+UPDATE avatars SET hp=4
+WHERE name=$1 AND owner_name=$2 AND x=0 AND y=0
+RETURNING name,x,y,hp,xp,shards;

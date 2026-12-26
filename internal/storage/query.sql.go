@@ -39,13 +39,16 @@ func (q *Queries) AddServer(ctx context.Context, arg AddServerParams) error {
 }
 
 const avatars = `-- name: Avatars :many
-SELECT name,x,y FROM avatars WHERE owner_name=$1 ORDER BY slot
+SELECT name,x,y,hp,xp,shards FROM avatars WHERE owner_name=$1 ORDER BY slot
 `
 
 type AvatarsRow struct {
-	Name string `json:"name"`
-	X    int32  `json:"x"`
-	Y    int32  `json:"y"`
+	Name   string `json:"name"`
+	X      int32  `json:"x"`
+	Y      int32  `json:"y"`
+	Hp     int32  `json:"hp"`
+	Xp     int64  `json:"xp"`
+	Shards int64  `json:"shards"`
 }
 
 func (q *Queries) Avatars(ctx context.Context, ownerName string) ([]AvatarsRow, error) {
@@ -57,7 +60,14 @@ func (q *Queries) Avatars(ctx context.Context, ownerName string) ([]AvatarsRow, 
 	items := []AvatarsRow{}
 	for rows.Next() {
 		var i AvatarsRow
-		if err := rows.Scan(&i.Name, &i.X, &i.Y); err != nil {
+		if err := rows.Scan(
+			&i.Name,
+			&i.X,
+			&i.Y,
+			&i.Hp,
+			&i.Xp,
+			&i.Shards,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -474,6 +484,80 @@ func (q *Queries) ReserveAttempt(ctx context.Context, username string) (ReserveA
 	return i, err
 }
 
+const resolveStrike = `-- name: ResolveStrike :one
+UPDATE avatars SET
+ xp=xp+CASE WHEN $3::boolean THEN 5 ELSE 0 END,
+ shards=shards+CASE WHEN $3::boolean THEN 1 ELSE 0 END,
+ x=CASE WHEN hp=1 AND NOT $3::boolean THEN 0 ELSE x END,
+ y=CASE WHEN hp=1 AND NOT $3::boolean THEN 0 ELSE y END,
+ hp=CASE WHEN $3::boolean THEN hp WHEN hp=1 THEN 4 ELSE hp-1 END
+WHERE name=$1 AND owner_name=$2
+RETURNING name,x,y,hp,xp,shards
+`
+
+type ResolveStrikeParams struct {
+	Name      string `json:"name"`
+	OwnerName string `json:"owner_name"`
+	Won       bool   `json:"won"`
+}
+
+type ResolveStrikeRow struct {
+	Name   string `json:"name"`
+	X      int32  `json:"x"`
+	Y      int32  `json:"y"`
+	Hp     int32  `json:"hp"`
+	Xp     int64  `json:"xp"`
+	Shards int64  `json:"shards"`
+}
+
+func (q *Queries) ResolveStrike(ctx context.Context, arg ResolveStrikeParams) (ResolveStrikeRow, error) {
+	row := q.db.QueryRowContext(ctx, resolveStrike, arg.Name, arg.OwnerName, arg.Won)
+	var i ResolveStrikeRow
+	err := row.Scan(
+		&i.Name,
+		&i.X,
+		&i.Y,
+		&i.Hp,
+		&i.Xp,
+		&i.Shards,
+	)
+	return i, err
+}
+
+const restAtCamp = `-- name: RestAtCamp :one
+UPDATE avatars SET hp=4
+WHERE name=$1 AND owner_name=$2 AND x=0 AND y=0
+RETURNING name,x,y,hp,xp,shards
+`
+
+type RestAtCampParams struct {
+	Name      string `json:"name"`
+	OwnerName string `json:"owner_name"`
+}
+
+type RestAtCampRow struct {
+	Name   string `json:"name"`
+	X      int32  `json:"x"`
+	Y      int32  `json:"y"`
+	Hp     int32  `json:"hp"`
+	Xp     int64  `json:"xp"`
+	Shards int64  `json:"shards"`
+}
+
+func (q *Queries) RestAtCamp(ctx context.Context, arg RestAtCampParams) (RestAtCampRow, error) {
+	row := q.db.QueryRowContext(ctx, restAtCamp, arg.Name, arg.OwnerName)
+	var i RestAtCampRow
+	err := row.Scan(
+		&i.Name,
+		&i.X,
+		&i.Y,
+		&i.Hp,
+		&i.Xp,
+		&i.Shards,
+	)
+	return i, err
+}
+
 const save = `-- name: Save :one
 WITH updated AS (
  UPDATE settings SET agents=$1, paused=$2, revision=revision+1
@@ -529,7 +613,7 @@ UPDATE avatars SET x=x+$3::integer,y=y+$4::integer
 WHERE owner_name=$1 AND name=$2
  AND x+$3::integer BETWEEN -64 AND 64
  AND y+$4::integer BETWEEN -64 AND 64
-RETURNING name,x,y
+RETURNING name,x,y,hp,xp,shards
 `
 
 type StepAvatarParams struct {
@@ -540,9 +624,12 @@ type StepAvatarParams struct {
 }
 
 type StepAvatarRow struct {
-	Name string `json:"name"`
-	X    int32  `json:"x"`
-	Y    int32  `json:"y"`
+	Name   string `json:"name"`
+	X      int32  `json:"x"`
+	Y      int32  `json:"y"`
+	Hp     int32  `json:"hp"`
+	Xp     int64  `json:"xp"`
+	Shards int64  `json:"shards"`
 }
 
 func (q *Queries) StepAvatar(ctx context.Context, arg StepAvatarParams) (StepAvatarRow, error) {
@@ -553,6 +640,94 @@ func (q *Queries) StepAvatar(ctx context.Context, arg StepAvatarParams) (StepAva
 		arg.Dy,
 	)
 	var i StepAvatarRow
-	err := row.Scan(&i.Name, &i.X, &i.Y)
+	err := row.Scan(
+		&i.Name,
+		&i.X,
+		&i.Y,
+		&i.Hp,
+		&i.Xp,
+		&i.Shards,
+	)
 	return i, err
+}
+
+const strike = `-- name: Strike :one
+UPDATE creatures c SET
+ hp=CASE WHEN c.hp=1 THEN 3 ELSE c.hp-1 END,
+ revision=c.revision+1,
+ available_at=CASE WHEN c.hp=1 THEN now()+interval '30 seconds' ELSE c.available_at END
+FROM avatars a
+WHERE a.name=$1 AND a.owner_name=$2
+ AND c.name=$3 AND c.revision=$4
+ AND c.available_at<=now() AND abs(a.x-c.x)+abs(a.y-c.y)<=1
+RETURNING (c.available_at>now())::boolean AS defeated
+`
+
+type StrikeParams struct {
+	Hero     string `json:"hero"`
+	Player   string `json:"player"`
+	Target   string `json:"target"`
+	Expected int64  `json:"expected"`
+}
+
+func (q *Queries) Strike(ctx context.Context, arg StrikeParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, strike,
+		arg.Hero,
+		arg.Player,
+		arg.Target,
+		arg.Expected,
+	)
+	var defeated bool
+	err := row.Scan(&defeated)
+	return defeated, err
+}
+
+const visibleCreatures = `-- name: VisibleCreatures :many
+SELECT name,x,y,hp,revision FROM creatures
+WHERE available_at <= now()
+ AND x BETWEEN $1::integer-8 AND $1::integer+8
+ AND y BETWEEN $2::integer-8 AND $2::integer+8
+ORDER BY name
+`
+
+type VisibleCreaturesParams struct {
+	Cx int32 `json:"cx"`
+	Cy int32 `json:"cy"`
+}
+
+type VisibleCreaturesRow struct {
+	Name     string `json:"name"`
+	X        int32  `json:"x"`
+	Y        int32  `json:"y"`
+	Hp       int32  `json:"hp"`
+	Revision int64  `json:"revision"`
+}
+
+func (q *Queries) VisibleCreatures(ctx context.Context, arg VisibleCreaturesParams) ([]VisibleCreaturesRow, error) {
+	rows, err := q.db.QueryContext(ctx, visibleCreatures, arg.Cx, arg.Cy)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []VisibleCreaturesRow{}
+	for rows.Next() {
+		var i VisibleCreaturesRow
+		if err := rows.Scan(
+			&i.Name,
+			&i.X,
+			&i.Y,
+			&i.Hp,
+			&i.Revision,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

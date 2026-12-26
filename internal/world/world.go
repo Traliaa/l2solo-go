@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"l2solo/internal/storage"
@@ -14,10 +15,12 @@ import (
 var validName = regexp.MustCompile("^[a-z][a-z0-9_]{2,19}$")
 
 type Reply struct {
-	Error      string                `json:"error,omitempty"`
-	Characters *[]storage.AvatarsRow `json:"characters,omitempty"`
-	Self       *storage.AvatarsRow   `json:"self,omitempty"`
-	Nearby     []storage.NearbyRow   `json:"nearby,omitempty"`
+	Creatures  []storage.VisibleCreaturesRow `json:"creatures,omitempty"`
+	Defeated   string                        `json:"defeated,omitempty"`
+	Error      string                        `json:"error,omitempty"`
+	Characters *[]storage.AvatarsRow         `json:"characters,omitempty"`
+	Self       *storage.AvatarsRow           `json:"self,omitempty"`
+	Nearby     []storage.NearbyRow           `json:"nearby,omitempty"`
 }
 
 var steps = map[string][2]int32{"north": {0, 1}, "south": {0, -1}, "east": {1, 0}, "west": {-1, 0}}
@@ -93,6 +96,24 @@ func apply(ctx context.Context, q *storage.Queries, s storage.RenewWorldRow, dig
 			return Reply{}, err
 		}
 		return view(ctx, q, storage.AvatarsRow(v))
+	case "attack", "rest":
+		if s.CurrentName == "" {
+			return Reply{Error: "not_entered"}, nil
+		}
+		if op == "attack" {
+			return attack(ctx, q, s, arg)
+		}
+		if arg != "" {
+			return Reply{Error: "command"}, nil
+		}
+		v, err := q.RestAtCamp(ctx, storage.RestAtCampParams{Name: s.CurrentName, OwnerName: s.Username})
+		if errors.Is(err, sql.ErrNoRows) {
+			return Reply{Error: "not_at_camp"}, nil
+		}
+		if err != nil {
+			return Reply{}, err
+		}
+		return view(ctx, q, storage.AvatarsRow(v))
 	case "look":
 		if arg != "" || s.CurrentName == "" {
 			return Reply{Error: "not_entered"}, nil
@@ -114,5 +135,35 @@ func apply(ctx context.Context, q *storage.Queries, s storage.RenewWorldRow, dig
 
 func view(ctx context.Context, q *storage.Queries, v storage.AvatarsRow) (Reply, error) {
 	nearby, err := q.Nearby(ctx, storage.NearbyParams{Self: v.Name, Cx: v.X, Cy: v.Y})
-	return Reply{Self: &v, Nearby: nearby}, err
+	if err != nil {
+		return Reply{}, err
+	}
+	creatures, err := q.VisibleCreatures(ctx, storage.VisibleCreaturesParams{Cx: v.X, Cy: v.Y})
+	return Reply{Self: &v, Nearby: nearby, Creatures: creatures}, err
+}
+
+// The creature revision identifies the exact hit the player saw. Both the
+// strike and its consequences commit together inside Act.
+func attack(ctx context.Context, q *storage.Queries, s storage.RenewWorldRow, arg string) (Reply, error) {
+	name, version, _ := strings.Cut(arg, " ")
+	rev, err := strconv.ParseInt(version, 10, 64)
+	if err != nil || rev < 1 || !validName.MatchString(name) {
+		return Reply{Error: "invalid_attack"}, nil
+	}
+	won, err := q.Strike(ctx, storage.StrikeParams{Hero: s.CurrentName, Player: s.Username, Target: name, Expected: rev})
+	if errors.Is(err, sql.ErrNoRows) {
+		return Reply{Error: "target_unavailable"}, nil
+	}
+	if err != nil {
+		return Reply{}, err
+	}
+	v, err := q.ResolveStrike(ctx, storage.ResolveStrikeParams{Name: s.CurrentName, OwnerName: s.Username, Won: won})
+	if err != nil {
+		return Reply{}, err
+	}
+	r, err := view(ctx, q, storage.AvatarsRow(v))
+	if won {
+		r.Defeated = name
+	}
+	return r, err
 }
