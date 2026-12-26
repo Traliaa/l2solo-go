@@ -101,7 +101,7 @@ func register(lc fx.Lifecycle, db *sql.DB, m mode, shutdown fx.Shutdowner) error
 	if err != nil {
 		return err
 	}
-	a := &console{accounts: accounts, q: storage.New(db), start: time.Now(), enabled: m == "all"}
+	a := &console{releaseDir: os.Getenv("SOLO_RELEASE_DIR"), accounts: accounts, q: storage.New(db), start: time.Now(), enabled: m == "all"}
 	server := http.Server{Handler: a.handler(login), ReadHeaderTimeout: 4 * time.Second, ReadTimeout: 8 * time.Second, WriteTimeout: 12 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16384}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})

@@ -85,7 +85,17 @@
  function search(){
    void run('',undefined,undefined,{q:query,status})
  }
- onMount(()=>{void run('');return ()=>controller.abort()})
+ const archives=['Solo746-Windows.zip','Interlude-C6.zip','Interlude-Mac.zip']
+ let available=$state<string[]>([])
+ async function checkDownloads(){
+   for(const name of archives){
+     try {
+       const response=await fetch('/api/downloads/'+name,{method:'HEAD',signal:controller.signal})
+       if(response.ok && response.headers.get('content-type')==='application/zip') available.push(name)
+     } catch { if(controller.signal.aborted)return }
+   }
+ }
+ onMount(()=>{void run('');if(admin)void checkDownloads();return ()=>controller.abort()})
 </script>
 <div class="toolbar">
  <h1>{t('Игровые аккаунты','Player accounts')}</h1>
@@ -95,6 +105,22 @@
  <p role="alert">{error===409?t('Запись уже существует или изменилась. Проверьте список.','Duplicate or outdated record. Check the list.'):error===400?t('Проверьте поля формы.','Check the form fields.'):t('Не удалось выполнить запрос.','Request failed.')} · {error}</p>
 {/if}
 {#if data}
+ {#if admin && available.length}
+  <article class="toolbar download">
+   <div>
+    <strong>Interlude C6 · 746</strong>
+    {#if available.includes(archives[0])}
+     <p>{t('Распакуйте ZIP в папку игры рядом с maps и запустите Solo746.exe.','Extract the ZIP beside the maps folder and run Solo746.exe.')}</p>
+     <small>{t('Нужны клиент Interlude и 7 ГБ для копии. При установке загружается патч RUSaCis.','Requires Interlude and 7 GB for a copy. Setup downloads the RUSaCis patch.')}</small>
+    {/if}
+   </div>
+   {#each available as name}
+    <a class:win={name===archives[0]} href={'/api/downloads/'+name} download={name}>
+     {name===archives[0]?t('Скачать для Windows 10/11 · ZIP','Download for Windows 10/11 · ZIP'):name===archives[1]?t('Скачать клиент (ZIP)','Download client (ZIP)'):t('Лаунчер для Mac (Apple Silicon)','Mac launcher (Apple Silicon)')}
+    </a>
+   {/each}
+  </article>
+ {/if}
  <div class="columns">
   <article>
    <div class="toolbar">
@@ -203,6 +229,10 @@
  </article>
 {/if}
 <style>
+ .download a{color:inherit;text-underline-offset:4px}
+ .download p{margin:6px 0 2px;color:var(--text)}
+ .download .win{display:inline-block;background:var(--accent);color:#112323;padding:12px 16px;font-weight:650;border-radius:12px;text-decoration:none}
+ .download .win:hover{text-decoration:underline}
  .toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:20px}
  .toolbar h1,.toolbar h2{margin:0}
  form{padding:16px;margin:12px 0;background:var(--bg)}
