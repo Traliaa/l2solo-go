@@ -9,6 +9,46 @@ import (
 	"context"
 )
 
+const addServer = `-- name: AddServer :exec
+INSERT INTO game_servers(id, name, address, port)
+VALUES ($1,$2,$4::text::inet,$3)
+`
+
+type AddServerParams struct {
+	ID   int32  `json:"id"`
+	Name string `json:"name"`
+	Port int32  `json:"port"`
+	Ip   string `json:"ip"`
+}
+
+func (q *Queries) AddServer(ctx context.Context, arg AddServerParams) error {
+	_, err := q.db.ExecContext(ctx, addServer,
+		arg.ID,
+		arg.Name,
+		arg.Port,
+		arg.Ip,
+	)
+	return err
+}
+
+const createPlayer = `-- name: CreatePlayer :execrows
+INSERT INTO player_accounts(username, password_hash) VALUES ($1, $2)
+ON CONFLICT (username) DO NOTHING
+`
+
+type CreatePlayerParams struct {
+	Username     string `json:"username"`
+	PasswordHash string `json:"password_hash"`
+}
+
+func (q *Queries) CreatePlayer(ctx context.Context, arg CreatePlayerParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, createPlayer, arg.Username, arg.PasswordHash)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const current = `-- name: Current :one
 SELECT revision, agents, paused FROM settings WHERE id
 `
@@ -59,6 +99,105 @@ func (q *Queries) History(ctx context.Context) ([]Change, error) {
 	return items, nil
 }
 
+const issueLogin = `-- name: IssueLogin :execrows
+INSERT INTO player_sessions(username,digest,expires_at)
+SELECT username,$3::bytea,now()+interval '2 minutes'
+FROM player_accounts a WHERE a.username=$1 AND NOT a.disabled AND a.password_hash=$2
+ON CONFLICT (username) DO UPDATE SET
+    digest=excluded.digest,expires_at=excluded.expires_at,server_id=NULL
+`
+
+type IssueLoginParams struct {
+	Username     string `json:"username"`
+	PasswordHash string `json:"password_hash"`
+	Digest       []byte `json:"digest"`
+}
+
+func (q *Queries) IssueLogin(ctx context.Context, arg IssueLoginParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, issueLogin, arg.Username, arg.PasswordHash, arg.Digest)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const listServers = `-- name: ListServers :many
+SELECT id, name, host(address)::text AS address, port, online FROM game_servers ORDER BY id
+`
+
+type ListServersRow struct {
+	ID      int32  `json:"id"`
+	Name    string `json:"name"`
+	Address string `json:"address"`
+	Port    int32  `json:"port"`
+	Online  bool   `json:"online"`
+}
+
+func (q *Queries) ListServers(ctx context.Context) ([]ListServersRow, error) {
+	rows, err := q.db.QueryContext(ctx, listServers)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListServersRow{}
+	for rows.Next() {
+		var i ListServersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Address,
+			&i.Port,
+			&i.Online,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const redeem = `-- name: Redeem :one
+DELETE FROM player_sessions s WHERE s.digest=$1 AND s.server_id=$2::integer
+  AND s.expires_at>now()
+  AND EXISTS (SELECT 1 FROM game_servers g WHERE g.id=s.server_id AND g.online)
+  AND EXISTS (SELECT 1 FROM player_accounts a WHERE a.username=s.username AND NOT a.disabled)
+RETURNING s.username
+`
+
+type RedeemParams struct {
+	Digest []byte `json:"digest"`
+	Target int32  `json:"target"`
+}
+
+func (q *Queries) Redeem(ctx context.Context, arg RedeemParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, redeem, arg.Digest, arg.Target)
+	var username string
+	err := row.Scan(&username)
+	return username, err
+}
+
+const reserveAttempt = `-- name: ReserveAttempt :one
+UPDATE player_accounts SET
+    attempts = CASE WHEN window_start <= now() - interval '1 minute' THEN 1 ELSE attempts + 1 END,
+    window_start = CASE WHEN window_start <= now() - interval '1 minute' THEN now() ELSE window_start END
+WHERE username=$1 AND NOT disabled
+  AND (attempts < 5 OR window_start <= now() - interval '1 minute')
+RETURNING password_hash
+`
+
+func (q *Queries) ReserveAttempt(ctx context.Context, username string) (string, error) {
+	row := q.db.QueryRowContext(ctx, reserveAttempt, username)
+	var password_hash string
+	err := row.Scan(&password_hash)
+	return password_hash, err
+}
+
 const save = `-- name: Save :one
 WITH updated AS (
  UPDATE settings SET agents=$1, paused=$2, revision=revision+1
@@ -85,4 +224,26 @@ func (q *Queries) Save(ctx context.Context, arg SaveParams) (int64, error) {
 	var revision int64
 	err := row.Scan(&revision)
 	return revision, err
+}
+
+const selectServer = `-- name: SelectServer :execrows
+UPDATE player_sessions s SET server_id=$1::integer,
+    digest=$2::bytea, expires_at=now()+interval '30 seconds'
+WHERE s.digest=$3::bytea AND s.server_id IS NULL AND s.expires_at>now()
+  AND EXISTS (SELECT 1 FROM game_servers WHERE id=$1 AND online)
+  AND EXISTS (SELECT 1 FROM player_accounts a WHERE a.username=s.username AND NOT a.disabled)
+`
+
+type SelectServerParams struct {
+	Target    int32  `json:"target"`
+	NewDigest []byte `json:"new_digest"`
+	OldDigest []byte `json:"old_digest"`
+}
+
+func (q *Queries) SelectServer(ctx context.Context, arg SelectServerParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, selectServer, arg.Target, arg.NewDigest, arg.OldDigest)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }

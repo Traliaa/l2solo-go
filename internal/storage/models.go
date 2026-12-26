@@ -5,7 +5,10 @@
 package storage
 
 import (
+	"database/sql"
 	"time"
+
+	"github.com/sqlc-dev/pqtype"
 )
 
 type Change struct {
@@ -14,6 +17,29 @@ type Change struct {
 	Paused    bool      `json:"paused"`
 	ChangedAt time.Time `json:"changed_at"`
 	Actor     string    `json:"actor"`
+}
+
+type GameServer struct {
+	ID      int32       `json:"id"`
+	Name    string      `json:"name"`
+	Address pqtype.Inet `json:"address"`
+	Port    int32       `json:"port"`
+	Online  bool        `json:"online"`
+}
+
+type PlayerAccount struct {
+	Username     string    `json:"username"`
+	PasswordHash string    `json:"password_hash"`
+	Disabled     bool      `json:"disabled"`
+	WindowStart  time.Time `json:"window_start"`
+	Attempts     int32     `json:"attempts"`
+}
+
+type PlayerSession struct {
+	Username  string        `json:"username"`
+	Digest    []byte        `json:"digest"`
+	ExpiresAt time.Time     `json:"expires_at"`
+	ServerID  sql.NullInt32 `json:"server_id"`
 }
 
 type Setting struct {

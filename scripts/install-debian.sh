@@ -12,22 +12,27 @@ apt-get update -qq
 apt-get install -y --no-install-recommends postgresql curl ca-certificates
 systemctl enable --now postgresql
 useradd --system --no-create-home --shell /usr/sbin/nologin soloapp
+useradd --system --no-create-home --shell /usr/sbin/nologin sologin
 useradd --system --no-create-home --shell /usr/sbin/nologin solomigrate
 install -m 755 "$binary" /usr/local/bin/l2solo
 cd /
 runuser -u postgres -- psql -v ON_ERROR_STOP=1 <<'SQL'
 CREATE ROLE solomigrate LOGIN;
 CREATE ROLE soloapp LOGIN;
+CREATE ROLE sologin LOGIN;
 CREATE DATABASE solo OWNER solomigrate;
 REVOKE ALL ON DATABASE solo FROM PUBLIC;
-GRANT CONNECT ON DATABASE solo TO soloapp;
+GRANT CONNECT ON DATABASE solo TO soloapp, sologin;
 SQL
 dsn='host=/var/run/postgresql dbname=solo sslmode=disable'
 runuser -u solomigrate -- env DATABASE_URL="$dsn user=solomigrate" /usr/local/bin/l2solo migrate
 runuser -u solomigrate -- psql -d solo -v ON_ERROR_STOP=1 <<'SQL'
-GRANT USAGE ON SCHEMA public TO soloapp;
+GRANT USAGE ON SCHEMA public TO soloapp, sologin;
 GRANT SELECT, UPDATE ON settings TO soloapp;
 GRANT SELECT, INSERT ON changes TO soloapp;
+GRANT SELECT, INSERT ON player_accounts, game_servers TO sologin;
+GRANT UPDATE(attempts,window_start) ON player_accounts TO sologin;
+GRANT SELECT, INSERT, UPDATE, DELETE ON player_sessions TO sologin;
 SQL
 (
 umask 077

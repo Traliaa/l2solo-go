@@ -23,6 +23,7 @@ import (
 
 func main() {
 	root := &cobra.Command{Use: "l2solo", SilenceUsage: true, SilenceErrors: true}
+	root.AddCommand(loginCommands())
 	root.AddCommand(&cobra.Command{Use: "benchmark", Args: cobra.NoArgs, Run: benchmark})
 	for _, name := range []string{"admin", "all", "migrate"} {
 		root.AddCommand(&cobra.Command{Use: name, Args: cobra.NoArgs, RunE: execute})
@@ -32,7 +33,7 @@ func main() {
 		os.Exit(1)
 	}
 }
-func execute(cmd *cobra.Command, _ []string) error {
+func execute(cmd *cobra.Command, args []string) error {
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
 		return errors.New("DATABASE_URL required")
@@ -49,6 +50,9 @@ func execute(cmd *cobra.Command, _ []string) error {
 		}
 	}()
 	db.SetMaxOpenConns(8)
+	if cmd.Parent().Name() == "login" {
+		return runLogin(cmd, args, db)
+	}
 	if cmd.Name() == "migrate" {
 		goose.SetBaseFS(l2solo.Assets)
 		if err := goose.SetDialect("postgres"); err != nil {
