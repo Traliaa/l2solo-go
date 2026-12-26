@@ -11,6 +11,14 @@ import (
 	"github.com/sqlc-dev/pqtype"
 )
 
+type Avatar struct {
+	Name      string `json:"name"`
+	OwnerName string `json:"owner_name"`
+	Slot      int16  `json:"slot"`
+	X         int32  `json:"x"`
+	Y         int32  `json:"y"`
+}
+
 type Change struct {
 	Revision  int64     `json:"revision"`
 	Agents    int32     `json:"agents"`
@@ -45,11 +53,12 @@ type PlayerAccount struct {
 }
 
 type PlayerSession struct {
-	Username        string        `json:"username"`
-	Digest          []byte        `json:"digest"`
-	ExpiresAt       time.Time     `json:"expires_at"`
-	ServerID        sql.NullInt32 `json:"server_id"`
-	AccountRevision int64         `json:"account_revision"`
+	Username        string         `json:"username"`
+	Digest          []byte         `json:"digest"`
+	ExpiresAt       time.Time      `json:"expires_at"`
+	ServerID        sql.NullInt32  `json:"server_id"`
+	AccountRevision int64          `json:"account_revision"`
+	Avatar          sql.NullString `json:"avatar"`
 }
 
 type Setting struct {

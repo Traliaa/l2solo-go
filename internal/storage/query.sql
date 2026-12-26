@@ -42,7 +42,7 @@ INSERT INTO player_sessions(username,digest,expires_at,account_revision)
 SELECT username,sqlc.arg(digest)::bytea,now()+interval '2 minutes',a.revision
 FROM player_accounts a WHERE a.username=$1 AND NOT a.disabled AND a.password_hash=$2 AND a.revision=sqlc.arg(revision) FOR UPDATE
 ON CONFLICT (username) DO UPDATE SET
-    digest=excluded.digest,expires_at=excluded.expires_at,server_id=NULL,account_revision=excluded.account_revision;
+    digest=excluded.digest,expires_at=excluded.expires_at,server_id=NULL,avatar=NULL,account_revision=excluded.account_revision;
 
 -- name: SelectServer :execrows
 UPDATE player_sessions s SET server_id=sqlc.arg(target)::integer,
@@ -77,3 +77,43 @@ WITH changed AS (
 )
 INSERT INTO directory_events(actor,action,target)
 SELECT sqlc.arg(actor)::text, CASE WHEN disabled THEN 'block' ELSE 'unblock' END, username FROM changed;
+
+-- name: RenewWorld :one
+UPDATE player_sessions s SET expires_at=now()+interval '2 minutes'
+WHERE s.digest=$1 AND s.server_id IS NULL AND s.expires_at>now()
+ AND EXISTS (SELECT 1 FROM player_accounts a WHERE a.username=s.username
+             AND NOT a.disabled AND a.revision=s.account_revision)
+RETURNING username, coalesce(avatar,'')::text AS current_name;
+
+-- name: LeaveWorld :exec
+DELETE FROM player_sessions WHERE digest=$1 AND server_id IS NULL;
+
+-- name: EnterWorld :execrows
+UPDATE player_sessions s SET avatar=sqlc.arg(chosen)::text
+WHERE s.digest=$1 AND s.avatar IS NULL
+AND EXISTS (SELECT 1 FROM avatars a WHERE a.name=sqlc.arg(chosen) AND a.owner_name=s.username);
+
+-- name: Nearby :many
+SELECT a.name,a.x,a.y FROM avatars a
+JOIN player_sessions s ON s.avatar=a.name AND s.username=a.owner_name
+JOIN player_accounts p ON p.username=s.username AND NOT p.disabled AND p.revision=s.account_revision
+WHERE s.expires_at>now() AND s.server_id IS NULL AND a.name<>sqlc.arg(self)::text
+AND a.x BETWEEN sqlc.arg(cx)::integer-8 AND sqlc.arg(cx)::integer+8
+AND a.y BETWEEN sqlc.arg(cy)::integer-8 AND sqlc.arg(cy)::integer+8
+ORDER BY a.name LIMIT 100;
+
+-- name: Avatars :many
+SELECT name,x,y FROM avatars WHERE owner_name=$1 ORDER BY slot;
+
+-- name: NewAvatar :execrows
+INSERT INTO avatars(owner_name,name,slot)
+SELECT $1,$2,i FROM generate_series(1,4) AS slots(i)
+WHERE NOT EXISTS (SELECT 1 FROM avatars a WHERE a.owner_name=$1 AND a.slot=i)
+ORDER BY i LIMIT 1 ON CONFLICT DO NOTHING;
+
+-- name: StepAvatar :one
+UPDATE avatars SET x=x+sqlc.arg(dx)::integer,y=y+sqlc.arg(dy)::integer
+WHERE owner_name=$1 AND name=$2
+ AND x+sqlc.arg(dx)::integer BETWEEN -64 AND 64
+ AND y+sqlc.arg(dy)::integer BETWEEN -64 AND 64
+RETURNING name,x,y;

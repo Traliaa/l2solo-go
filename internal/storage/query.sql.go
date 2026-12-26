@@ -38,6 +38,39 @@ func (q *Queries) AddServer(ctx context.Context, arg AddServerParams) error {
 	return err
 }
 
+const avatars = `-- name: Avatars :many
+SELECT name,x,y FROM avatars WHERE owner_name=$1 ORDER BY slot
+`
+
+type AvatarsRow struct {
+	Name string `json:"name"`
+	X    int32  `json:"x"`
+	Y    int32  `json:"y"`
+}
+
+func (q *Queries) Avatars(ctx context.Context, ownerName string) ([]AvatarsRow, error) {
+	rows, err := q.db.QueryContext(ctx, avatars, ownerName)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AvatarsRow{}
+	for rows.Next() {
+		var i AvatarsRow
+		if err := rows.Scan(&i.Name, &i.X, &i.Y); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const changeBlock = `-- name: ChangeBlock :execrows
 WITH changed AS (
  UPDATE player_accounts SET disabled=$2, revision=revision+1
@@ -185,6 +218,25 @@ func (q *Queries) DirectoryPlayers(ctx context.Context, arg DirectoryPlayersPara
 	return items, nil
 }
 
+const enterWorld = `-- name: EnterWorld :execrows
+UPDATE player_sessions s SET avatar=$2::text
+WHERE s.digest=$1 AND s.avatar IS NULL
+AND EXISTS (SELECT 1 FROM avatars a WHERE a.name=$2 AND a.owner_name=s.username)
+`
+
+type EnterWorldParams struct {
+	Digest []byte `json:"digest"`
+	Chosen string `json:"chosen"`
+}
+
+func (q *Queries) EnterWorld(ctx context.Context, arg EnterWorldParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, enterWorld, arg.Digest, arg.Chosen)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const history = `-- name: History :many
 SELECT revision, agents, paused, changed_at, actor FROM changes ORDER BY revision DESC LIMIT 10
 `
@@ -223,7 +275,7 @@ INSERT INTO player_sessions(username,digest,expires_at,account_revision)
 SELECT username,$3::bytea,now()+interval '2 minutes',a.revision
 FROM player_accounts a WHERE a.username=$1 AND NOT a.disabled AND a.password_hash=$2 AND a.revision=$4 FOR UPDATE
 ON CONFLICT (username) DO UPDATE SET
-    digest=excluded.digest,expires_at=excluded.expires_at,server_id=NULL,account_revision=excluded.account_revision
+    digest=excluded.digest,expires_at=excluded.expires_at,server_id=NULL,avatar=NULL,account_revision=excluded.account_revision
 `
 
 type IssueLoginParams struct {
@@ -244,6 +296,15 @@ func (q *Queries) IssueLogin(ctx context.Context, arg IssueLoginParams) (int64, 
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const leaveWorld = `-- name: LeaveWorld :exec
+DELETE FROM player_sessions WHERE digest=$1 AND server_id IS NULL
+`
+
+func (q *Queries) LeaveWorld(ctx context.Context, digest []byte) error {
+	_, err := q.db.ExecContext(ctx, leaveWorld, digest)
+	return err
 }
 
 const listServers = `-- name: ListServers :many
@@ -287,6 +348,71 @@ func (q *Queries) ListServers(ctx context.Context) ([]ListServersRow, error) {
 	return items, nil
 }
 
+const nearby = `-- name: Nearby :many
+SELECT a.name,a.x,a.y FROM avatars a
+JOIN player_sessions s ON s.avatar=a.name AND s.username=a.owner_name
+JOIN player_accounts p ON p.username=s.username AND NOT p.disabled AND p.revision=s.account_revision
+WHERE s.expires_at>now() AND s.server_id IS NULL AND a.name<>$1::text
+AND a.x BETWEEN $2::integer-8 AND $2::integer+8
+AND a.y BETWEEN $3::integer-8 AND $3::integer+8
+ORDER BY a.name LIMIT 100
+`
+
+type NearbyParams struct {
+	Self string `json:"self"`
+	Cx   int32  `json:"cx"`
+	Cy   int32  `json:"cy"`
+}
+
+type NearbyRow struct {
+	Name string `json:"name"`
+	X    int32  `json:"x"`
+	Y    int32  `json:"y"`
+}
+
+func (q *Queries) Nearby(ctx context.Context, arg NearbyParams) ([]NearbyRow, error) {
+	rows, err := q.db.QueryContext(ctx, nearby, arg.Self, arg.Cx, arg.Cy)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []NearbyRow{}
+	for rows.Next() {
+		var i NearbyRow
+		if err := rows.Scan(&i.Name, &i.X, &i.Y); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const newAvatar = `-- name: NewAvatar :execrows
+INSERT INTO avatars(owner_name,name,slot)
+SELECT $1,$2,i FROM generate_series(1,4) AS slots(i)
+WHERE NOT EXISTS (SELECT 1 FROM avatars a WHERE a.owner_name=$1 AND a.slot=i)
+ORDER BY i LIMIT 1 ON CONFLICT DO NOTHING
+`
+
+type NewAvatarParams struct {
+	OwnerName string `json:"owner_name"`
+	Name      string `json:"name"`
+}
+
+func (q *Queries) NewAvatar(ctx context.Context, arg NewAvatarParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, newAvatar, arg.OwnerName, arg.Name)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const redeem = `-- name: Redeem :one
 DELETE FROM player_sessions s WHERE s.digest=$1 AND s.server_id=$2::integer
   AND s.expires_at>now()
@@ -305,6 +431,26 @@ func (q *Queries) Redeem(ctx context.Context, arg RedeemParams) (string, error) 
 	var username string
 	err := row.Scan(&username)
 	return username, err
+}
+
+const renewWorld = `-- name: RenewWorld :one
+UPDATE player_sessions s SET expires_at=now()+interval '2 minutes'
+WHERE s.digest=$1 AND s.server_id IS NULL AND s.expires_at>now()
+ AND EXISTS (SELECT 1 FROM player_accounts a WHERE a.username=s.username
+             AND NOT a.disabled AND a.revision=s.account_revision)
+RETURNING username, coalesce(avatar,'')::text AS current_name
+`
+
+type RenewWorldRow struct {
+	Username    string `json:"username"`
+	CurrentName string `json:"current_name"`
+}
+
+func (q *Queries) RenewWorld(ctx context.Context, digest []byte) (RenewWorldRow, error) {
+	row := q.db.QueryRowContext(ctx, renewWorld, digest)
+	var i RenewWorldRow
+	err := row.Scan(&i.Username, &i.CurrentName)
+	return i, err
 }
 
 const reserveAttempt = `-- name: ReserveAttempt :one
@@ -376,4 +522,37 @@ func (q *Queries) SelectServer(ctx context.Context, arg SelectServerParams) (int
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const stepAvatar = `-- name: StepAvatar :one
+UPDATE avatars SET x=x+$3::integer,y=y+$4::integer
+WHERE owner_name=$1 AND name=$2
+ AND x+$3::integer BETWEEN -64 AND 64
+ AND y+$4::integer BETWEEN -64 AND 64
+RETURNING name,x,y
+`
+
+type StepAvatarParams struct {
+	OwnerName string `json:"owner_name"`
+	Name      string `json:"name"`
+	Dx        int32  `json:"dx"`
+	Dy        int32  `json:"dy"`
+}
+
+type StepAvatarRow struct {
+	Name string `json:"name"`
+	X    int32  `json:"x"`
+	Y    int32  `json:"y"`
+}
+
+func (q *Queries) StepAvatar(ctx context.Context, arg StepAvatarParams) (StepAvatarRow, error) {
+	row := q.db.QueryRowContext(ctx, stepAvatar,
+		arg.OwnerName,
+		arg.Name,
+		arg.Dx,
+		arg.Dy,
+	)
+	var i StepAvatarRow
+	err := row.Scan(&i.Name, &i.X, &i.Y)
+	return i, err
 }

@@ -91,6 +91,7 @@ func TestPostgres(t *testing.T) {
 	}
 	t.Run("player login", func(t *testing.T) { testPlayerLogin(t, db) })
 	t.Run("directory", func(t *testing.T) { testDirectory(t, db) })
+	t.Run("world", func(t *testing.T) { testWorld(t, db) })
 	a := &console{q: storage.New(db), enabled: true}
 	initial, err := a.q.Current(t.Context())
 	if err != nil || !initial.Paused {
@@ -122,10 +123,7 @@ func TestPostgres(t *testing.T) {
 	}
 	cancel()
 	<-done
-	if err := goose.Down(db, "migrations"); err != nil {
-		t.Fatal(err)
-	}
-	if err := goose.Down(db, "migrations"); err != nil {
+	if err := goose.DownTo(db, "migrations", 1); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := a.q.Current(t.Context()); err != nil {

@@ -24,7 +24,7 @@ import (
 
 func main() {
 	root := &cobra.Command{Use: "l2solo", SilenceUsage: true, SilenceErrors: true}
-	root.AddCommand(loginCommands())
+	root.AddCommand(loginCommands(), &cobra.Command{Use: "game", Short: "Run the local sandbox world", Args: cobra.NoArgs, RunE: execute})
 	root.AddCommand(&cobra.Command{Use: "benchmark", Args: cobra.NoArgs, Run: benchmark})
 	for _, name := range []string{"admin", "all", "migrate"} {
 		root.AddCommand(&cobra.Command{Use: name, Args: cobra.NoArgs, RunE: execute})
@@ -63,6 +63,9 @@ func execute(cmd *cobra.Command, args []string) error {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	if cmd.Name() == "game" {
+		return runWorld(ctx, db)
+	}
 	app := fx.New(fx.NopLogger, fx.Supply(db, mode(cmd.Name())), fx.Invoke(register))
 	if err := app.Start(ctx); err != nil {
 		return err

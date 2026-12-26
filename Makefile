@@ -16,3 +16,7 @@ linux:
 .PHONY: start
 start:
 	@sh scripts/start.sh
+
+.PHONY: game
+game: build
+	@sh scripts/game.sh

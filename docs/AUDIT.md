@@ -17,3 +17,8 @@
 |WorldObserver|127.0.0.1:8088 HTTP|Панель и API|
 
 Из наблюдаемых путей WorldObserver — /observer/api/snapshot, /observer/api/world/status, /observer/api/world/bootstrap, /observer/api/characters/search, /observer/api/clans/wars, /observer/api/sieges, /observer/api/market. Они относятся к наблюдению за C4. В нашей панели собственный контракт api/openapi.yaml. На LXC используется локальный HTTP 8088. Вход и игровой транспорт отсутствуют. Не открывать 2106 и 7777 под фиктивные слушатели.
+
+## Сравнение серверных проектов
+По [README L2Solo](https://github.com/pmbstyle/L2Solo) исходный проект ориентирован на C4. Для собственного мира взяли за ориентир разделение проверки аккаунта и обработки игровых действий. В Go проверка пароля остаётся в internal/login, сетевой цикл в cmd/l2solo/game.go, правила мира в internal/world. Пока они вызываются в одном процессе.
+
+[Living Worlds](https://github.com/Teravibes/L2-Living-Worlds/tree/485ebb43d461f51b68bc9f929073df6ea6988442) описывает одиночный режим на L2J Mobius CT 0 Interlude. В дереве есть [LoginServer.java](https://github.com/Teravibes/L2-Living-Worlds/blob/485ebb43d461f51b68bc9f929073df6ea6988442/L2J_Mobius_CT_0_Interlude%20github/java/org/l2jmobius/loginserver/LoginServer.java) и [GameServer.java](https://github.com/Teravibes/L2-Living-Worlds/blob/485ebb43d461f51b68bc9f929073df6ea6988442/L2J_Mobius_CT_0_Interlude%20github/java/org/l2jmobius/gameserver/GameServer.java). В [LICENSE](https://github.com/Teravibes/L2-Living-Worlds/blob/main/LICENSE) опубликован текст GPLv3. Проверены описание и наличие файлов. Проект не собирался, подключение клиента и нагрузка не проверялись. Код и данные этих проектов в локальный мир не включены.
