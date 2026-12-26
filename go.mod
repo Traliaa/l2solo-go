@@ -3,6 +3,7 @@ module l2solo
 go 1.26.10
 
 require (
+	filippo.io/bigmod v0.1.0
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/go-jose/go-jose/v4 v4.1.8
 	github.com/jackc/pgx/v5 v5.9.2

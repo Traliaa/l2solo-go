@@ -150,3 +150,11 @@ RETURNING name,x,y,hp,xp,shards;
 UPDATE avatars SET hp=4
 WHERE name=$1 AND owner_name=$2 AND x=0 AND y=0
 RETURNING name,x,y,hp,xp,shards;
+
+-- name: DirectoryAccess :one
+SELECT EXISTS (SELECT 1 FROM player_accounts
+ WHERE username=$1 AND revision=$2 AND NOT disabled) AS allowed;
+
+-- name: InterludeServers :many
+SELECT id,host(address)::text AS address,port FROM game_servers
+WHERE id BETWEEN 1 AND 255 ORDER BY id;

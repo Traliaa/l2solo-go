@@ -152,6 +152,23 @@ func (q *Queries) Current(ctx context.Context) (CurrentRow, error) {
 	return i, err
 }
 
+const directoryAccess = `-- name: DirectoryAccess :one
+SELECT EXISTS (SELECT 1 FROM player_accounts
+ WHERE username=$1 AND revision=$2 AND NOT disabled) AS allowed
+`
+
+type DirectoryAccessParams struct {
+	Username string `json:"username"`
+	Revision int64  `json:"revision"`
+}
+
+func (q *Queries) DirectoryAccess(ctx context.Context, arg DirectoryAccessParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, directoryAccess, arg.Username, arg.Revision)
+	var allowed bool
+	err := row.Scan(&allowed)
+	return allowed, err
+}
+
 const directoryEvents = `-- name: DirectoryEvents :many
 SELECT action,target,created_at FROM directory_events ORDER BY event_id DESC LIMIT 10
 `
@@ -267,6 +284,40 @@ func (q *Queries) History(ctx context.Context) ([]Change, error) {
 			&i.ChangedAt,
 			&i.Actor,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const interludeServers = `-- name: InterludeServers :many
+SELECT id,host(address)::text AS address,port FROM game_servers
+WHERE id BETWEEN 1 AND 255 ORDER BY id
+`
+
+type InterludeServersRow struct {
+	ID      int32  `json:"id"`
+	Address string `json:"address"`
+	Port    int32  `json:"port"`
+}
+
+func (q *Queries) InterludeServers(ctx context.Context) ([]InterludeServersRow, error) {
+	rows, err := q.db.QueryContext(ctx, interludeServers)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []InterludeServersRow{}
+	for rows.Next() {
+		var i InterludeServersRow
+		if err := rows.Scan(&i.ID, &i.Address, &i.Port); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

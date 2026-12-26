@@ -95,22 +95,10 @@ type Session struct {
 // Authenticate replaces the previous session only after a successful password
 // check. No transaction or database connection is held while bcrypt runs.
 func (s *Service) Authenticate(ctx context.Context, user string, password []byte) (Session, error) {
-	if err := s.acquire(ctx, user, password); err != nil {
-		return Session{}, err
-	}
-	defer func() { <-s.workers }()
+	account, err := s.verify(ctx, user, password)
 	user = strings.ToLower(user)
-	account, err := s.q.ReserveAttempt(ctx, user)
-	if errors.Is(err, sql.ErrNoRows) {
-		// Use the same amount of password work for absent and disabled accounts.
-		_ = bcrypt.CompareHashAndPassword(s.dummy, password)
-		return Session{}, ErrDenied
-	}
 	if err != nil {
 		return Session{}, err
-	}
-	if err = bcrypt.CompareHashAndPassword([]byte(account.PasswordHash), password); err != nil {
-		return Session{}, ErrDenied
 	}
 	servers, err := s.q.ListServers(ctx)
 	if err != nil {
@@ -152,4 +140,51 @@ func (s *Service) Redeem(ctx context.Context, ticket string, id int32) (string, 
 		return "", ErrSession
 	}
 	return name, err
+}
+
+func (s *Service) verify(ctx context.Context, user string, password []byte) (storage.ReserveAttemptRow, error) {
+	if err := s.acquire(ctx, user, password); err != nil {
+		return storage.ReserveAttemptRow{}, err
+	}
+	defer func() { <-s.workers }()
+
+	account, err := s.q.ReserveAttempt(ctx, strings.ToLower(user))
+	if errors.Is(err, sql.ErrNoRows) {
+		// Use the same amount of password work for absent and disabled accounts.
+		_ = bcrypt.CompareHashAndPassword(s.dummy, password)
+		return storage.ReserveAttemptRow{}, ErrDenied
+	}
+	if err != nil {
+		return storage.ReserveAttemptRow{}, err
+	}
+	if err = bcrypt.CompareHashAndPassword([]byte(account.PasswordHash), password); err != nil {
+		return storage.ReserveAttemptRow{}, ErrDenied
+	}
+	return account, nil
+}
+
+// Directory is connection-scoped and never grants entry to a game server.
+type Directory struct {
+	q        *storage.Queries
+	identity storage.DirectoryAccessParams
+}
+
+func (s *Service) OpenDirectory(ctx context.Context, user string, password []byte) (*Directory, error) {
+	account, err := s.verify(ctx, user, password)
+	user = strings.ToLower(user)
+	if err != nil {
+		return nil, err
+	}
+	return &Directory{q: s.q, identity: storage.DirectoryAccessParams{Username: user, Revision: account.Revision}}, nil
+}
+
+func (d *Directory) Servers(ctx context.Context) ([]storage.InterludeServersRow, error) {
+	allowed, err := d.q.DirectoryAccess(ctx, d.identity)
+	if err != nil {
+		return nil, err
+	}
+	if !allowed {
+		return nil, ErrDenied
+	}
+	return d.q.InterludeServers(ctx)
 }
