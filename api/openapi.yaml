@@ -1,0 +1,76 @@
+openapi: 3.0.3
+info: {title: Solo Console, version: 0.2.0}
+components:
+  securitySchemes:
+    bearer: {type: http, scheme: bearer}
+  schemas:
+    Settings:
+      type: object
+      additionalProperties: false
+      required: [revision, agents, paused]
+      properties:
+        revision: {type: integer, format: int64, minimum: 1}
+        agents: {type: integer, minimum: 0, maximum: 3000}
+        paused: {type: boolean}
+security:
+  - bearer: []
+paths:
+  /healthz:
+    get:
+      security: []
+      responses:
+        '204': {description: Alive}
+  /readyz:
+    get:
+      security: []
+      responses:
+        '204': {description: Settings available}
+        '503': {description: Database unavailable}
+  /metrics:
+    get:
+      responses:
+        '200': {description: Prometheus exposition}
+        '401': {description: Invalid token}
+        '429': {description: Rate limited}
+  /api/status:
+    get:
+      responses:
+        '200':
+          description: Configuration and latest local snapshot
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  settings: {$ref: '#/components/schemas/Settings'}
+                  history: {type: array, items: {type: object}}
+                  enabled: {type: boolean}
+                  admin: {type: boolean}
+                  uptime: {type: integer}
+                  version: {type: string}
+                  goroutines: {type: integer}
+                  simulation:
+                    type: object
+                    properties:
+                      Active: {type: integer}
+                      Delivered: {type: integer}
+                      TickUS: {type: integer}
+                      Revision: {type: integer}
+        '401': {description: Invalid token}
+        '429': {description: Rate limited}
+        '503': {description: Database unavailable}
+  /api/settings:
+    put:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Settings'}
+      responses:
+        '204': {description: Saved}
+        '400': {description: Invalid JSON or settings}
+        '401': {description: Invalid token}
+        '403': {description: Requires administrator}
+        '409': {description: Reload latest revision}
+        '429': {description: Rate limited}
+        '503': {description: Database unavailable}

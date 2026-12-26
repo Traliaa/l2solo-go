@@ -1,0 +1,126 @@
+<script lang="ts">
+type Config = { agents: number; paused: boolean; revision: number };
+type State = {
+  admin: boolean;
+  enabled: boolean;
+  settings: Config;
+  simulation: {
+    Active: number;
+    TickUS: number;
+    Delivered: number;
+    Revision: number;
+  };
+  history: (Config & { changed_at: string })[];
+  uptime: number;
+  goroutines: number;
+  version: string;
+};
+ let en = $state(false), light = $state(false)
+ const t=(ru:string,eng:string)=>en?eng:ru
+ let token=$state(''), data=$state<State>(), draft=$state<Config>()
+ let error=$state(0), saving=$state(false), generation=$state(0)
+ let c=$derived(draft??data?.settings)
+ function logout(){
+   token=''; data=undefined; draft=undefined; error=0
+ }
+ $effect(()=>{
+   const headers={Authorization:'Bearer '+token}
+   if(!token)return
+   void generation
+   const abort=new AbortController()
+   let timer:number
+   async function poll(){
+     try{
+       const r=await fetch('/api/status',{headers,signal:abort.signal})
+       if(abort.signal.aborted)return
+       if(r.status===401){logout();error=401;return}
+       if(!r.ok)error=r.status
+       else {
+         const result=await r.json()
+         if(abort.signal.aborted)return
+         data=result
+         if(!draft)error=0
+       }
+     }catch{if(!abort.signal.aborted)error=503}
+     if(!abort.signal.aborted)timer=window.setTimeout(poll,2000)
+   }
+   void poll()
+   return ()=>{abort.abort();clearTimeout(timer)}
+ })
+ async function save(){
+   if(!draft||saving)return
+   saving=true
+   try{
+     const r=await fetch('/api/settings',{method:'PUT',headers:{
+       Authorization:'Bearer '+token,'Content-Type':'application/json'
+     },body:JSON.stringify(draft)})
+     if(r.ok){draft=undefined;error=0}
+     else error=r.status
+   }catch{error=503}
+   finally{saving=false;generation++}
+ }
+</script>
+
+<main class:light>
+ <div class="wrap">
+  <header>
+   <strong>◈　SOLO <small> / CONSOLE</small></strong>
+   <button onclick={()=>en=!en}>{en?'RU':'EN'}</button>
+   <button aria-label={t('Тема','Theme')} onclick={()=>light=!light}>◐</button>
+   {#if token}<button disabled={saving} onclick={logout}>{t('Выйти','Sign out')}</button>{/if}
+  </header>
+  {#if error}
+   <p role="alert">{error===409?t('Настройки изменились. Сбросьте правки.','Settings changed. Reset edits.'):error===401?t('Неверный токен','Invalid token'):t('Ошибка подключения или записи','Connection or write error')} · {error}</p>
+  {/if}
+  {#if !token}
+   <form onsubmit={e=>{
+    e.preventDefault()
+    error=0
+    token=String(new FormData(e.currentTarget).get('key')).trim()
+   }}>
+    <small>01 / ACCESS</small>
+    <h1>{t('Управление сервером','Server console')}</h1>
+    <label>{t('Токен доступа','Access token')}<input type="password" required name="key" autocomplete="off"/></label>
+    <button class="primary">{t('Войти →','Sign in →')}</button>
+   </form>
+  {:else if data && c}
+   <small>V{data.version}　 /　 {data.admin?'ADMIN':'OBSERVER'}　 /　 POSTGRESQL</small>
+   <h1>{t('Состояние сервера','Server status')}</h1>
+   <section>
+    {#each [[t('Аптайм, с','Uptime, s'),data.uptime],['Goroutines',data.goroutines],[t('Агенты теста','Test agents'),data.simulation.Active],[t('Такт, мкс','Tick, µs'),data.simulation.TickUS]] as metric}
+     <article>{metric[0]}<b>{metric[1]}</b></article>
+    {/each}
+   </section>
+   <div class="columns">
+    <article>
+     <small>#{data.settings.revision} / {t('Применено','Applied')} #{data.simulation.Revision}</small>
+     <h2>{t('Тестовая нагрузка','Synthetic load')}</h2>
+     {#if !data.enabled}<p>{t('В режиме admin тест отключён.','Test disabled in admin mode.')}</p>{/if}
+     <fieldset disabled={!data.admin||saving}>
+      <label>{t('Количество агентов','Agent count')} · 0–3000
+       <input type="number" min="0" max="3000" value={Number.isNaN(c.agents)?'':c.agents}
+        oninput={e=>draft={...c!,agents:e.currentTarget.valueAsNumber}}/>
+      </label>
+      <label><input type="checkbox" checked={c.paused} onchange={e=>draft={...c!,paused:e.currentTarget.checked}}/> {t('Пауза','Pause')}</label>
+      <footer>
+       <button class="primary" disabled={!draft||!Number.isInteger(c.agents)||c.agents<0||c.agents>3000} onclick={save}>{t('Применить','Apply')}</button>
+       <button onclick={()=>{draft=undefined;error=0}}>{t('Сбросить','Reset')}</button>
+      </footer>
+     </fieldset>
+    </article>
+    <article>
+     <small>ADMIN / 10</small>
+     <h2>{t('История изменений','Recent changes')}</h2>
+     {#each data.history as h (h.revision)}
+      <div class="row"><span>#{h.revision} · {new Date(h.changed_at).toLocaleTimeString()}</span><strong>{h.agents}　{h.paused?'Ⅱ':'▶'}</strong></div>
+     {:else}
+      {t('Изменений пока нет','No changes yet')}
+     {/each}
+    </article>
+   </div>
+   <small>{t('Доставки','Deliveries')} · {data.simulation.Delivered}</small>
+  {:else}
+   <p>…</p>
+  {/if}
+ </div>
+</main>

@@ -1,0 +1,42 @@
+name: solo-lab
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: solo
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?required}
+    volumes:
+      - data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "solo"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  migrate:
+    build: .
+    command: migrate
+    environment:
+      DATABASE_URL: postgres://postgres:${DB_PASSWORD:?required}@db/solo?sslmode=disable
+    depends_on:
+      db:
+        condition: service_healthy
+  console:
+    build: .
+    environment:
+      DATABASE_URL: postgres://postgres:${DB_PASSWORD:?required}@db/solo?sslmode=disable
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?required}
+      OBSERVER_TOKEN: ${OBSERVER_TOKEN:-}
+      LISTEN: 0.0.0.0:8080
+    ports:
+      - "127.0.0.1:${PORT:-8080}:8080"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/readyz"]
+      interval: 10s
+      timeout: 4s
+      retries: 3
+    restart: unless-stopped
+volumes:
+  data:

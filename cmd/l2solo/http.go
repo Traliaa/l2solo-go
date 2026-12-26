@@ -1,0 +1,138 @@
+package main
+
+import (
+	"context"
+	"crypto/subtle"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"golang.org/x/time/rate"
+	"io"
+	"io/fs"
+	"l2solo"
+	"l2solo/internal/storage"
+	"net/http"
+	"runtime"
+	"sync/atomic"
+	"time"
+)
+
+type snapshot struct {
+	Active    int
+	Delivered uint64
+	TickUS    int64
+	Revision  int64
+}
+type console struct {
+	q        *storage.Queries
+	start    time.Time
+	enabled  bool
+	settings atomic.Pointer[storage.CurrentRow]
+	live     atomic.Pointer[snapshot]
+}
+
+func (a *console) status() snapshot {
+	if s := a.live.Load(); s != nil {
+		return *s
+	}
+	return snapshot{}
+}
+func (a *console) handler(key, observer string) http.Handler {
+	mux := http.NewServeMux()
+	files, err := fs.Sub(l2solo.Assets, "web/dist")
+	if err != nil {
+		panic(err)
+	}
+	mux.Handle("GET /", http.FileServerFS(files))
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if _, err := a.q.Current(ctx); err != nil {
+			w.WriteHeader(503)
+			return
+		}
+		w.WriteHeader(204)
+	})
+	reg := prometheus.NewRegistry()
+	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}), prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "simulation_active_agents", Help: "Active couriers"}, func() float64 { return float64(a.status().Active) }))
+	metrics := promhttp.HandlerFor(reg, promhttp.HandlerOpts{})
+	limit := rate.NewLimiter(20, 40)
+	private := func(w http.ResponseWriter, r *http.Request) {
+		if !limit.Allow() {
+			w.WriteHeader(429)
+			return
+		}
+		token := r.Header.Get("Authorization")
+		match := func(k string) bool {
+			return k != "" && subtle.ConstantTimeCompare([]byte(token), []byte("Bearer "+k)) == 1
+		}
+		admin := match(key)
+		if !admin && !match(observer) {
+			w.WriteHeader(401)
+			return
+		}
+		if r.URL.Path == "/metrics" {
+			metrics.ServeHTTP(w, r)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		defer cancel()
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == "PUT" {
+			if !admin {
+				w.WriteHeader(403)
+				return
+			}
+			a.save(ctx, w, r)
+			return
+		}
+		cfg, err := a.q.Current(ctx)
+		if err != nil {
+			w.WriteHeader(503)
+			return
+		}
+		history, err := a.q.History(ctx)
+		if err != nil {
+			w.WriteHeader(503)
+			return
+		}
+		if err := json.NewEncoder(w).Encode(map[string]any{"settings": cfg, "history": history, "simulation": a.status(), "enabled": a.enabled, "admin": admin, "uptime": int(time.Since(a.start).Seconds()), "goroutines": runtime.NumGoroutine(), "version": "0.2.0"}); err != nil {
+			return
+		}
+	}
+	mux.HandleFunc("GET /metrics", private)
+	mux.HandleFunc("GET /api/status", private)
+	mux.HandleFunc("PUT /api/settings", private)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "no-store")
+		mux.ServeHTTP(w, r)
+	})
+}
+func (a *console) save(ctx context.Context, w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Revision int64
+		Agents   *int32
+		Paused   *bool
+	}
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+	d.DisallowUnknownFields()
+	if r.Header.Get("Content-Type") != "application/json" || d.Decode(&body) != nil || d.Decode(new(any)) != io.EOF || body.Revision < 1 || body.Agents == nil || *body.Agents < 0 || *body.Agents > 3000 || body.Paused == nil {
+		w.WriteHeader(400)
+		return
+	}
+	_, err := a.q.Save(ctx, storage.SaveParams{Revision: body.Revision, Agents: *body.Agents, Paused: *body.Paused})
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		w.WriteHeader(409)
+	case err != nil:
+		w.WriteHeader(503)
+	default:
+		w.WriteHeader(204)
+	}
+}

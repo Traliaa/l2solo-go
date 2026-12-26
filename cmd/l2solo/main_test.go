@@ -1,0 +1,120 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"github.com/pressly/goose/v3"
+	"l2solo"
+	"l2solo/internal/storage"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestSimulation(t *testing.T) {
+	var s simulation
+	for range 60 {
+		s.step(1)
+	}
+	if s.Delivered != 1 {
+		t.Fatal(s.Delivered)
+	}
+	for range 200 {
+		s.step(0)
+	}
+	if s.Active != 0 || s.Delivered != 1 {
+		t.Fatal("disabled couriers ran")
+	}
+	for range 300 {
+		s.step(3000)
+	}
+	if s.Delivered < 3001 {
+		t.Fatal(s.Delivered)
+	}
+}
+func request(a *console, key, body string) int {
+	r := httptest.NewRequest("PUT", "/api/settings", strings.NewReader(body))
+	r.Header.Set("Authorization", "Bearer "+key)
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	a.handler("admin", "observer").ServeHTTP(w, r)
+	return w.Code
+}
+
+const valid = `{"revision":1,"agents":1700,"paused":false}`
+
+func TestAccess(t *testing.T) {
+	a := new(console)
+	if request(a, "observer", valid) != 403 || request(a, "", valid) != 401 {
+		t.Fatal("access")
+	}
+	for _, bad := range []string{"{}", valid + valid, strings.Repeat(" ", 1025) + valid, strings.Replace(valid, "1700", "3001", 1), strings.Replace(valid, "1700", "-1", 1), strings.Replace(valid, "paused", "invalid", 1)} {
+		if request(a, "admin", bad) != 400 {
+			t.Fatal(bad)
+		}
+	}
+}
+func TestPostgres(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("use an empty disposable database")
+	}
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	var count int
+	if err := db.QueryRow("SELECT count(*) FROM pg_tables WHERE schemaname=current_schema()").Scan(&count); err != nil || count != 0 {
+		t.Fatal("requires empty schema", err)
+	}
+	goose.SetBaseFS(l2solo.Assets)
+	if err := goose.SetDialect("postgres"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := goose.Up(db, "migrations"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := &console{q: storage.New(db), enabled: true}
+	initial, err := a.q.Current(t.Context())
+	if err != nil || !initial.Paused {
+		t.Fatal(initial, err)
+	}
+	a.settings.Store(&initial)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); a.run(ctx) }()
+	defer func() { cancel(); <-done }()
+	results := make(chan int, 2)
+	for range 2 {
+		go func() { results <- request(a, "admin", valid) }()
+	}
+	x, y := <-results, <-results
+	if min(x, y) != 204 || max(x, y) != 409 {
+		t.Fatal(x, y)
+	}
+	rows, err := a.q.History(ctx)
+	if err != nil || len(rows) != 1 || rows[0].Agents != 1700 {
+		t.Fatal(rows, err)
+	}
+	deadline := time.Now().Add(4 * time.Second)
+	for a.status().Active != 1700 {
+		if time.Now().After(deadline) {
+			t.Fatal(a.status())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	if err := goose.Down(db, "migrations"); err != nil {
+		t.Fatal(err)
+	}
+}
