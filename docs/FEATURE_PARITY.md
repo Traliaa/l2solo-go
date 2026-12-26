@@ -15,4 +15,4 @@
 |Хранилище|SQLite|PostgreSQL для настроек и аудита|
 |Управление|WorldObserver и команды|Панель Svelte RU/EN, две роли, нагрузка, пауза, последние 10 изменений|
 |Мониторинг|Perf|Prometheus, readiness, uptime, goroutines|
-|Установка|Node.js, launcher|Бинарник Go, Compose подготовлен|
+|Установка|Node.js, launcher|Бинарник Go в LXC проверен, Compose подготовлен|
