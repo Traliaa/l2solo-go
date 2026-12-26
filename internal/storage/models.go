@@ -55,6 +55,18 @@ type GameServer struct {
 	Online  bool        `json:"online"`
 }
 
+type InterludeCharacter struct {
+	ObjectID  int32  `json:"object_id"`
+	OwnerName string `json:"owner_name"`
+	Slot      int32  `json:"slot"`
+	Name      string `json:"name"`
+	ClassID   int32  `json:"class_id"`
+	Sex       int32  `json:"sex"`
+	Hair      int32  `json:"hair"`
+	Color     int32  `json:"color"`
+	Face      int32  `json:"face"`
+}
+
 type PlayerAccount struct {
 	Username     string    `json:"username"`
 	PasswordHash string    `json:"password_hash"`

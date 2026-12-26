@@ -112,6 +112,39 @@ func (q *Queries) ChangeBlock(ctx context.Context, arg ChangeBlockParams) (int64
 	return result.RowsAffected()
 }
 
+const createInterludeCharacter = `-- name: CreateInterludeCharacter :execrows
+INSERT INTO interlude_characters (owner_name,slot,name,class_id,sex,hair,color,face)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING
+`
+
+type CreateInterludeCharacterParams struct {
+	OwnerName string `json:"owner_name"`
+	Slot      int32  `json:"slot"`
+	Name      string `json:"name"`
+	ClassID   int32  `json:"class_id"`
+	Sex       int32  `json:"sex"`
+	Hair      int32  `json:"hair"`
+	Color     int32  `json:"color"`
+	Face      int32  `json:"face"`
+}
+
+func (q *Queries) CreateInterludeCharacter(ctx context.Context, arg CreateInterludeCharacterParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, createInterludeCharacter,
+		arg.OwnerName,
+		arg.Slot,
+		arg.Name,
+		arg.ClassID,
+		arg.Sex,
+		arg.Hair,
+		arg.Color,
+		arg.Face,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const createPlayer = `-- name: CreatePlayer :execrows
 WITH added AS (
  INSERT INTO player_accounts(username, password_hash) VALUES ($1, $2)
@@ -283,6 +316,43 @@ func (q *Queries) History(ctx context.Context) ([]Change, error) {
 			&i.Paused,
 			&i.ChangedAt,
 			&i.Actor,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const interludeCharacters = `-- name: InterludeCharacters :many
+SELECT object_id, owner_name, slot, name, class_id, sex, hair, color, face FROM interlude_characters WHERE owner_name=$1 ORDER BY slot
+`
+
+func (q *Queries) InterludeCharacters(ctx context.Context, ownerName string) ([]InterludeCharacter, error) {
+	rows, err := q.db.QueryContext(ctx, interludeCharacters, ownerName)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []InterludeCharacter{}
+	for rows.Next() {
+		var i InterludeCharacter
+		if err := rows.Scan(
+			&i.ObjectID,
+			&i.OwnerName,
+			&i.Slot,
+			&i.Name,
+			&i.ClassID,
+			&i.Sex,
+			&i.Hair,
+			&i.Color,
+			&i.Face,
 		); err != nil {
 			return nil, err
 		}

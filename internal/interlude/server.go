@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"strings"
 	"sync"
 	"time"
 
@@ -19,17 +20,20 @@ type listener struct {
 	key      *serverKey
 	initial  blockCipher
 	accounts *login.Service
+	game     *Game
 }
 
 // Serve owns ln and drains all active connections at shutdown.
 func Serve(parent context.Context, ln net.Listener, accounts *login.Service) error {
-	ctx, cancel := context.WithCancel(parent)
-	var wg sync.WaitGroup
-	defer wg.Wait()
-	defer cancel()
+	return Run(parent, ln, accounts, nil)
+}
+
+// Run serves both endpoints in one process so play tickets never leave memory.
+func Run(parent context.Context, ln net.Listener, accounts *login.Service, game *Game) error {
 	defer func() { _ = ln.Close() }()
-	stop := context.AfterFunc(ctx, func() { _ = ln.Close() })
-	defer stop()
+	if game != nil {
+		defer func() { _ = game.ln.Close() }()
+	}
 	key, err := generateKey()
 	if err != nil {
 		return err
@@ -38,10 +42,31 @@ func Serve(parent context.Context, ln net.Listener, accounts *login.Service) err
 	if err != nil {
 		return err
 	}
-	srv := listener{key, initial, accounts}
+	srv := listener{key, initial, accounts, game}
+	if game == nil {
+		return accept(parent, ln, srv.handle)
+	}
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	done := make(chan error, 2)
+	go func() { done <- accept(ctx, game.ln, game.handle) }()
+	go func() { done <- accept(ctx, ln, srv.handle) }()
+	first := <-done
+	cancel()
+	return errors.Join(first, <-done)
+}
+
+func accept(parent context.Context, ln net.Listener, handle func(context.Context, net.Conn) error) error {
+	ctx, cancel := context.WithCancel(parent)
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	defer cancel()
+	defer func() { _ = ln.Close() }()
+	stop := context.AfterFunc(ctx, func() { _ = ln.Close() })
+	defer stop()
 	limit := rate.NewLimiter(20, 40)
 	slots := make(chan struct{}, 100)
-	slog.Info("Interlude login ready", "address", ln.Addr())
+	slog.Info("Interlude endpoint ready", "address", ln.Addr())
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
@@ -60,7 +85,7 @@ func Serve(parent context.Context, ln net.Listener, accounts *login.Service) err
 				defer func() { <-slots; _ = conn.Close() }()
 				closeOnStop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 				defer closeOnStop()
-				err := srv.handle(ctx, conn)
+				err := handle(ctx, conn)
 				if err != nil && !errors.Is(err, io.EOF) && ctx.Err() == nil {
 					slog.Debug("Interlude connection ended", "protocol_error", errors.Is(err, errPacket))
 				}
@@ -143,10 +168,10 @@ func (s *listener) handle(ctx context.Context, c net.Conn) error {
 		if len(p) < 9 || subtle.ConstantTimeCompare(ok[1:9], p[1:9]) != 1 {
 			return fail(0x15)
 		}
-		if p[0] == 2 {
+		if p[0] == 2 && s.game == nil {
 			return send(c, cipher, []byte{6, 0x10}, false)
 		}
-		if p[0] != 5 {
+		if p[0] != 5 && p[0] != 2 {
 			return fail(0x15)
 		}
 		query, done := context.WithTimeout(ctx, 3*time.Second)
@@ -159,7 +184,14 @@ func (s *listener) handle(ctx context.Context, c net.Conn) error {
 			slog.Warn("Interlude directory unavailable")
 			return fail(1)
 		}
-		list, err := serverList(rows)
+		if p[0] == 2 {
+			if len(p) < 10 || !s.game.available(rows, p[9]) {
+				return send(c, cipher, []byte{6, 0x10}, false)
+			}
+			play := s.game.issue(strings.ToLower(user), directory, ok[1:9])
+			return send(c, cipher, play, false)
+		}
+		list, err := encodeList(rows, s.game)
 		if err != nil {
 			return fail(1)
 		}

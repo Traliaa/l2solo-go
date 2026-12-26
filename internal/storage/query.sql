@@ -158,3 +158,10 @@ SELECT EXISTS (SELECT 1 FROM player_accounts
 -- name: InterludeServers :many
 SELECT id,host(address)::text AS address,port FROM game_servers
 WHERE id BETWEEN 1 AND 255 ORDER BY id;
+
+-- name: InterludeCharacters :many
+SELECT * FROM interlude_characters WHERE owner_name=$1 ORDER BY slot;
+
+-- name: CreateInterludeCharacter :execrows
+INSERT INTO interlude_characters (owner_name,slot,name,class_id,sex,hair,color,face)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING;

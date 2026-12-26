@@ -33,6 +33,16 @@ func runInterlude(ctx context.Context, db *sql.DB) error {
 	if len(servers) == 0 {
 		slog.Warn("empty Interlude directory, add a server with ID 1-255")
 	}
+	var game *interlude.Game
+	state := "OFFLINE"
+	if bind := os.Getenv("GAME_LISTEN"); bind != "" {
+		game, err = interlude.ListenGame(ctx, bind, storage.New(db), servers)
+		if err != nil {
+			return err
+		}
+		defer game.Close()
+		state = "ONLINE · character preview"
+	}
 	ln, err := net.Listen("tcp4", addr)
 	if err != nil {
 		return err
@@ -53,7 +63,7 @@ func runInterlude(ctx context.Context, db *sql.DB) error {
 				http.Error(w, "Login unavailable", http.StatusServiceUnavailable)
 				return
 			}
-			_, _ = w.Write([]byte("Solo · Interlude\nLogin Server · TCP 2106\nGame Server · OFFLINE\n"))
+			_, _ = w.Write([]byte("Solo · Interlude\nLogin Server · TCP 2106\nGame Server · " + state + "\n"))
 		})
 		server := http.Server{Handler: mux, ReadTimeout: 4 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 8192}
 		done := make(chan struct{})
@@ -66,5 +76,5 @@ func runInterlude(ctx context.Context, db *sql.DB) error {
 		}()
 		defer func() { _ = server.Close(); <-done }()
 	}
-	return interlude.Serve(ctx, ln, service)
+	return interlude.Run(ctx, ln, service, game)
 }

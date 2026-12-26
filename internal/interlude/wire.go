@@ -1,4 +1,4 @@
-// Package interlude implements the CT0 login channel through ServerList.
+// Package interlude implements CT0 login and game channels.
 // Adapted from the supplied L2J Mobius sources. See NOTICE.
 package interlude
 
@@ -168,6 +168,10 @@ func (k *serverKey) credentials(b []byte) (string, []byte, error) {
 }
 
 func serverList(rows []storage.InterludeServersRow) ([]byte, error) {
+	return encodeList(rows, nil)
+}
+
+func encodeList(rows []storage.InterludeServersRow, g *Game) ([]byte, error) {
 	if len(rows) > 255 {
 		return nil, errPacket
 	}
@@ -183,8 +187,14 @@ func serverList(rows []storage.InterludeServersRow) ([]byte, error) {
 		b = append(b, byte(row.ID))
 		b = append(b, ip.AsSlice()...)
 		b = le.AppendUint32(b, uint32(row.Port))
-		// No CT0 Game Server is registered yet. Never advertise the sandbox as online.
-		b = append(b, make([]byte, 12)...)
+
+		status := make([]byte, 12)
+		if g != nil && g.matches(row) {
+			le.PutUint16(status[4:], 100)
+			status[6] = 1
+			b[2] = byte(row.ID)
+		}
+		b = append(b, status...)
 	}
 	return append(b, 0, 0, 0), nil
 }
