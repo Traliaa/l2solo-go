@@ -74,20 +74,16 @@ func execute(cmd *cobra.Command, _ []string) error {
 type mode string
 
 func register(lc fx.Lifecycle, db *sql.DB, m mode, shutdown fx.Shutdowner) error {
-	key := os.Getenv("ADMIN_TOKEN")
-	if len(key) < 24 || key == os.Getenv("OBSERVER_TOKEN") {
-		return errors.New("set distinct ADMIN_TOKEN (24+ characters)")
-	}
-	observer := os.Getenv("OBSERVER_TOKEN")
-	if observer != "" && len(observer) < 24 {
-		return errors.New("short OBSERVER_TOKEN")
+	login, err := newAuth()
+	if err != nil {
+		return err
 	}
 	addr := os.Getenv("LISTEN")
 	if addr == "" {
-		addr = "127.0.0.1:8080"
+		addr = "127.0.0.1:18088"
 	}
 	a := &console{q: storage.New(db), start: time.Now(), enabled: m == "all"}
-	server := http.Server{Handler: a.handler(key, observer), ReadHeaderTimeout: 4 * time.Second, ReadTimeout: 8 * time.Second, WriteTimeout: 12 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16384}
+	server := http.Server{Handler: a.handler(login), ReadHeaderTimeout: 4 * time.Second, ReadTimeout: 8 * time.Second, WriteTimeout: 12 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16384}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	lc.Append(fx.Hook{OnStart: func(start context.Context) error {

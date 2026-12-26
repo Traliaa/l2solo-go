@@ -6,6 +6,7 @@ import (
 	"github.com/pressly/goose/v3"
 	"l2solo"
 	"l2solo/internal/storage"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -36,10 +37,15 @@ func TestSimulation(t *testing.T) {
 }
 func request(a *console, key, body string) int {
 	r := httptest.NewRequest("PUT", "/api/settings", strings.NewReader(body))
-	r.Header.Set("Authorization", "Bearer "+key)
+	r.Header.Set("Origin", "http://example.com")
+	login := testAuth()
+	if key != "" {
+		login.sessions["session"] = ticket{subject: "owner", admin: key == "admin", expires: time.Now().Add(time.Minute)}
+		r.AddCookie(&http.Cookie{Name: sessionName, Value: "session"})
+	}
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
-	a.handler("admin", "observer").ServeHTTP(w, r)
+	a.handler(login).ServeHTTP(w, r)
 	return w.Code
 }
 
@@ -102,7 +108,7 @@ func TestPostgres(t *testing.T) {
 		t.Fatal(x, y)
 	}
 	rows, err := a.q.History(ctx)
-	if err != nil || len(rows) != 1 || rows[0].Agents != 1700 {
+	if err != nil || len(rows) != 1 || rows[0].Agents != 1700 || rows[0].Actor != "owner" {
 		t.Fatal(rows, err)
 	}
 	deadline := time.Now().Add(4 * time.Second)

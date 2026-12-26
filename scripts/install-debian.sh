@@ -5,9 +5,11 @@ test "$(id -u)" = 0
 binary=${1:?path to linux binary}
 test -s "$binary"
 test ! -e /etc/solo.env
+: "${OIDC_ISSUER:?required}" "${OIDC_ADMIN_SUBJECTS:?required}"
+[[ $OIDC_ISSUER =~ ^https://[a-zA-Z0-9./:_-]+$ && $OIDC_ADMIN_SUBJECTS =~ ^[a-zA-Z0-9,-]+$ ]]
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y --no-install-recommends postgresql curl openssl
+apt-get install -y --no-install-recommends postgresql curl ca-certificates
 systemctl enable --now postgresql
 useradd --system --no-create-home --shell /usr/sbin/nologin soloapp
 useradd --system --no-create-home --shell /usr/sbin/nologin solomigrate
@@ -30,7 +32,7 @@ SQL
 (
 umask 077
 set -C
-printf 'DATABASE_URL="%s user=soloapp"\nLISTEN=127.0.0.1:8088\nADMIN_TOKEN=%s\nOBSERVER_TOKEN=%s\n' "$dsn" "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" > /etc/solo.env
+printf 'DATABASE_URL="%s user=soloapp"\nLISTEN=127.0.0.1:8088\nOIDC_ISSUER=%s\nOIDC_ADMIN_SUBJECTS=%s\n' "$dsn" "$OIDC_ISSUER" "$OIDC_ADMIN_SUBJECTS" > /etc/solo.env
 )
 cat >/etc/systemd/system/l2solo.service <<'UNIT'
 [Unit]

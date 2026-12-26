@@ -64,18 +64,24 @@ WITH updated AS (
  UPDATE settings SET agents=$1, paused=$2, revision=revision+1
  WHERE id AND settings.revision=$3 RETURNING revision, agents, paused
 )
-INSERT INTO changes(revision,agents,paused)
-SELECT revision,agents,paused FROM updated RETURNING revision
+INSERT INTO changes(revision,agents,paused,actor)
+SELECT revision,agents,paused,$4::text FROM updated RETURNING revision
 `
 
 type SaveParams struct {
-	Agents   int32 `json:"agents"`
-	Paused   bool  `json:"paused"`
-	Revision int64 `json:"revision"`
+	Agents   int32  `json:"agents"`
+	Paused   bool   `json:"paused"`
+	Revision int64  `json:"revision"`
+	Actor    string `json:"actor"`
 }
 
 func (q *Queries) Save(ctx context.Context, arg SaveParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, save, arg.Agents, arg.Paused, arg.Revision)
+	row := q.db.QueryRowContext(ctx, save,
+		arg.Agents,
+		arg.Paused,
+		arg.Revision,
+		arg.Actor,
+	)
 	var revision int64
 	err := row.Scan(&revision)
 	return revision, err

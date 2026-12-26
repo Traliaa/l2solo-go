@@ -17,23 +17,30 @@ type State = {
 };
  let en = $state(false), light = $state(false)
  const t=(ru:string,eng:string)=>en?eng:ru
- let token=$state(''), data=$state<State>(), draft=$state<Config>()
+ const reason=new URLSearchParams(location.search).get('login')
+ let signedOut=$state(false)
+ let data=$state<State>(), draft=$state<Config>()
  let error=$state(0), saving=$state(false), generation=$state(0)
  let c=$derived(draft??data?.settings)
- function logout(){
-   token=''; data=undefined; draft=undefined; error=0
+ async function logout(){
+   saving=true
+   try{
+    const r=await fetch('/api/logout',{method:'POST'})
+    if(!r.ok){error=r.status;return}
+    location.replace('/')
+   }catch{error=503}
+   finally{saving=false}
  }
  $effect(()=>{
-   const headers={Authorization:'Bearer '+token}
-   if(!token)return
+   if(signedOut)return
    void generation
    const abort=new AbortController()
    let timer:number
    async function poll(){
      try{
-       const r=await fetch('/api/status',{headers,signal:abort.signal})
+       const r=await fetch('/api/status',{signal:abort.signal})
        if(abort.signal.aborted)return
-       if(r.status===401){logout();error=401;return}
+       if(r.status===401){signedOut=true;data=undefined;draft=undefined;error=0;return}
        if(!r.ok)error=r.status
        else {
          const result=await r.json()
@@ -52,7 +59,7 @@ type State = {
    saving=true
    try{
      const r=await fetch('/api/settings',{method:'PUT',headers:{
-       Authorization:'Bearer '+token,'Content-Type':'application/json'
+       'Content-Type':'application/json'
      },body:JSON.stringify(draft)})
      if(r.ok){draft=undefined;error=0}
      else error=r.status
@@ -67,21 +74,19 @@ type State = {
    <strong>◈　SOLO <small> / CONSOLE</small></strong>
    <button onclick={()=>en=!en}>{en?'RU':'EN'}</button>
    <button aria-label={t('Тема','Theme')} onclick={()=>light=!light}>◐</button>
-   {#if token}<button disabled={saving} onclick={logout}>{t('Выйти','Sign out')}</button>{/if}
+   {#if data}<button disabled={saving} onclick={logout}>{t('Выйти','Sign out')}</button>{/if}
   </header>
   {#if error}
-   <p role="alert">{error===409?t('Настройки изменились. Сбросьте правки.','Settings changed. Reset edits.'):error===401?t('Неверный токен','Invalid token'):t('Ошибка подключения или записи','Connection or write error')} · {error}</p>
+   <p role="alert">{error===409?t('Настройки изменились. Сбросьте правки.','Settings changed. Reset edits.'):t('Ошибка подключения или записи','Connection or write error')} · {error}</p>
   {/if}
-  {#if !token}
-   <form onsubmit={e=>{
-    e.preventDefault()
-    error=0
-    token=String(new FormData(e.currentTarget).get('key')).trim()
-   }}>
-    <small>01 / ACCESS</small>
+  {#if signedOut}
+   <form action="/auth/login" method="GET">
+    <small>SOLO / SSO</small>
     <h1>{t('Управление сервером','Server console')}</h1>
-    <label>{t('Токен доступа','Access token')}<input type="password" required name="key" autocomplete="off"/></label>
-    <button class="primary">{t('Войти →','Sign in →')}</button>
+    {#if reason}
+     <p role="alert">{reason==='denied'?t('У этой учётной записи нет доступа.','This account has no access.'):reason==='offline'?t('Keycloak временно недоступен.','Keycloak is temporarily unavailable.'):t('Не удалось завершить вход. Повторите попытку.','Sign-in failed. Please try again.')}</p>
+    {/if}
+    <button class="primary">{t('Войти через Keycloak →','Sign in with Keycloak →')}</button>
    </form>
   {:else if data && c}
    <small>V{data.version}　 /　 {data.admin?'ADMIN':'OBSERVER'}　 /　 POSTGRESQL</small>

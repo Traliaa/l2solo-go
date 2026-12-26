@@ -1,8 +1,8 @@
 openapi: 3.0.3
-info: {title: Solo Console, version: 0.2.0}
+info: {title: Solo Console, version: 0.3.0}
 components:
   securitySchemes:
-    bearer: {type: http, scheme: bearer}
+    session: {type: apiKey, in: cookie, name: solo_session}
   schemas:
     Settings:
       type: object
@@ -13,8 +13,28 @@ components:
         agents: {type: integer, minimum: 0, maximum: 3000}
         paused: {type: boolean}
 security:
-  - bearer: []
+  - session: []
 paths:
+  /auth/login:
+    get:
+      security: []
+      responses:
+        '303': {description: Redirect to Keycloak or error page}
+        '429': {description: Rate limited}
+  /auth/callback:
+    get:
+      security: []
+      parameters:
+        - {name: code, in: query, schema: {type: string}}
+        - {name: state, in: query, required: true, schema: {type: string}}
+      responses:
+        '303': {description: Return to dashboard or login page}
+  /api/logout:
+    post:
+      description: End local session. Requires same-origin POST.
+      responses:
+        '204': {description: Signed out}
+        '403': {description: Invalid origin}
   /healthz:
     get:
       security: []
@@ -30,7 +50,7 @@ paths:
     get:
       responses:
         '200': {description: Prometheus exposition}
-        '401': {description: Invalid token}
+        '401': {description: No valid session}
         '429': {description: Rate limited}
   /api/status:
     get:
@@ -56,11 +76,12 @@ paths:
                       Delivered: {type: integer}
                       TickUS: {type: integer}
                       Revision: {type: integer}
-        '401': {description: Invalid token}
+        '401': {description: No valid session}
         '429': {description: Rate limited}
         '503': {description: Database unavailable}
   /api/settings:
     put:
+      description: Requires same-origin PUT.
       requestBody:
         required: true
         content:
@@ -69,7 +90,7 @@ paths:
       responses:
         '204': {description: Saved}
         '400': {description: Invalid JSON or settings}
-        '401': {description: Invalid token}
+        '401': {description: No valid session}
         '403': {description: Requires administrator}
         '409': {description: Reload latest revision}
         '429': {description: Rate limited}

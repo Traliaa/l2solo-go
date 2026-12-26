@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"crypto/subtle"
+
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -16,6 +16,7 @@ import (
 	"l2solo/internal/storage"
 	"net/http"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"time"
 )
@@ -40,8 +41,9 @@ func (a *console) status() snapshot {
 	}
 	return snapshot{}
 }
-func (a *console) handler(key, observer string) http.Handler {
+func (a *console) handler(login *auth) http.Handler {
 	mux := http.NewServeMux()
+	login.routes(mux)
 	files, err := fs.Sub(l2solo.Assets, "web/dist")
 	if err != nil {
 		panic(err)
@@ -66,15 +68,12 @@ func (a *console) handler(key, observer string) http.Handler {
 			w.WriteHeader(429)
 			return
 		}
-		token := r.Header.Get("Authorization")
-		match := func(k string) bool {
-			return k != "" && subtle.ConstantTimeCompare([]byte(token), []byte("Bearer "+k)) == 1
-		}
-		admin := match(key)
-		if !admin && !match(observer) {
+		user, ok := login.lookup(r, sessionName, false)
+		if !ok {
 			w.WriteHeader(401)
 			return
 		}
+		admin := user.admin
 		if r.URL.Path == "/metrics" {
 			metrics.ServeHTTP(w, r)
 			return
@@ -83,11 +82,11 @@ func (a *console) handler(key, observer string) http.Handler {
 		defer cancel()
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method == "PUT" {
-			if !admin {
+			if !admin || r.Header.Get("Origin") != login.origin {
 				w.WriteHeader(403)
 				return
 			}
-			a.save(ctx, w, r)
+			a.save(ctx, w, r, user.subject)
 			return
 		}
 		cfg, err := a.q.Current(ctx)
@@ -100,7 +99,7 @@ func (a *console) handler(key, observer string) http.Handler {
 			w.WriteHeader(503)
 			return
 		}
-		if err := json.NewEncoder(w).Encode(map[string]any{"settings": cfg, "history": history, "simulation": a.status(), "enabled": a.enabled, "admin": admin, "uptime": int(time.Since(a.start).Seconds()), "goroutines": runtime.NumGoroutine(), "version": "0.2.0"}); err != nil {
+		if err := json.NewEncoder(w).Encode(map[string]any{"settings": cfg, "history": history, "simulation": a.status(), "enabled": a.enabled, "admin": admin, "uptime": int(time.Since(a.start).Seconds()), "goroutines": runtime.NumGoroutine(), "version": "0.3.0"}); err != nil {
 			return
 		}
 	}
@@ -111,10 +110,15 @@ func (a *console) handler(key, observer string) http.Handler {
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		if r.URL.Path != "/healthz" && r.URL.Path != "/readyz" && !strings.HasSuffix(login.origin, "://"+r.Host) {
+			w.WriteHeader(403)
+			return
+		}
 		mux.ServeHTTP(w, r)
 	})
 }
-func (a *console) save(ctx context.Context, w http.ResponseWriter, r *http.Request) {
+func (a *console) save(ctx context.Context, w http.ResponseWriter, r *http.Request, subject string) {
 	var body struct {
 		Revision int64
 		Agents   *int32
@@ -126,7 +130,7 @@ func (a *console) save(ctx context.Context, w http.ResponseWriter, r *http.Reque
 		w.WriteHeader(400)
 		return
 	}
-	_, err := a.q.Save(ctx, storage.SaveParams{Revision: body.Revision, Agents: *body.Agents, Paused: *body.Paused})
+	_, err := a.q.Save(ctx, storage.SaveParams{Revision: body.Revision, Actor: subject, Agents: *body.Agents, Paused: *body.Paused})
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		w.WriteHeader(409)
