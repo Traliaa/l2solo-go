@@ -36,7 +36,7 @@ func runInterlude(ctx context.Context, db *sql.DB) error {
 	var game *interlude.Game
 	state := "OFFLINE"
 	if bind := os.Getenv("GAME_LISTEN"); bind != "" {
-		game, err = interlude.ListenGame(ctx, bind, storage.New(db), servers)
+		game, err = interlude.ListenGame(ctx, bind, db, servers, os.Getenv("GEODATA_DIR"), os.Getenv("CT0_DATAPACK"))
 		if err != nil {
 			return err
 		}

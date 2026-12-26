@@ -163,5 +163,38 @@ WHERE id BETWEEN 1 AND 255 ORDER BY id;
 SELECT * FROM interlude_characters WHERE owner_name=$1 ORDER BY slot;
 
 -- name: CreateInterludeCharacter :execrows
-INSERT INTO interlude_characters (owner_name,slot,name,class_id,sex,hair,color,face)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING;
+INSERT INTO interlude_characters (owner_name,slot,name,class_id,sex,hair,color,face,pos_x,pos_y,pos_z)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT DO NOTHING;
+
+-- name: SaveInterludePosition :execrows
+UPDATE interlude_characters SET pos_x=$1,pos_y=$2,pos_z=$3,heading=$4
+WHERE object_id=$5 AND owner_name=$6;
+
+-- name: BotSettings :one
+SELECT revision, settings, credential FROM bot_profile WHERE singleton;
+
+-- name: UpdateBotSettings :one
+UPDATE bot_profile SET revision=revision+1,settings=$1,credential=$2,actor=$3,changed_at=now()
+WHERE singleton AND revision=$4 RETURNING revision;
+
+-- name: InitInterludeBag :exec
+WITH claimed AS (
+ INSERT INTO interlude_bags(character_id)
+ SELECT ch.object_id FROM interlude_characters ch WHERE ch.owner_name=$1 AND ch.object_id=$2
+ ON CONFLICT DO NOTHING RETURNING character_id
+)
+INSERT INTO interlude_items(character_id,item_id,quantity,equipped_slot)
+SELECT c.character_id,i.item_id,i.quantity,i.equipped_slot FROM claimed c
+CROSS JOIN jsonb_to_recordset(sqlc.arg(kit)::jsonb) i(item_id int,quantity int,equipped_slot int);
+
+-- name: ListInterludeItems :many
+SELECT i.* FROM interlude_items i JOIN interlude_characters c ON c.object_id=i.character_id
+WHERE c.owner_name=$1 ORDER BY i.object_id;
+
+-- name: ClearInterludeSlot :execrows
+UPDATE interlude_items i SET equipped_slot=-1
+FROM interlude_characters c WHERE c.object_id=i.character_id AND c.owner_name=$1 AND i.character_id=$2 AND i.equipped_slot=$3;
+
+-- name: WearInterludeItem :execrows
+UPDATE interlude_items i SET equipped_slot=$1
+FROM interlude_characters c WHERE c.object_id=i.character_id AND c.owner_name=$2 AND i.character_id=$3 AND i.object_id=$4 AND i.equipped_slot=-1;

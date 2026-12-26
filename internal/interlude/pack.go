@@ -1,0 +1,153 @@
+package interlude
+
+// Adapted from CT0 GeoEngineConfig, ExperienceData and PlayerConfig. See NOTICE.
+import (
+	"encoding/json"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+)
+
+const maximumPlayerLevel = 80 // PlayerConfig default, exclusive
+
+type experienceData struct {
+	Max, PetMax int
+	ToLevel     []int64
+}
+
+func loadExperience(root string) (*experienceData, error) {
+	file := filepath.Join(root, "data", "stats", "players", "experience.xml")
+	b, err := os.ReadFile(file)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var table struct {
+		Max  int `xml:"maxLevel,attr"`
+		Pet  int `xml:"maxPetLevel,attr"`
+		Rows []struct {
+			Level *int   `xml:"level,attr"`
+			XP    *int64 `xml:"tolevel,attr"`
+		} `xml:"experience"`
+	}
+	if err := xml.Unmarshal(b, &table); err != nil {
+		return nil, fmt.Errorf("%s: %w", file, err)
+	}
+	if table.Max < 1 || table.Max > 126 || table.Pet < 1 || table.Pet > 126 {
+		return nil, fmt.Errorf("%s: invalid level limits", file)
+	}
+	limit := min(table.Max+1, maximumPlayerLevel)
+	x := &experienceData{Max: limit, PetMax: min(table.Pet+1, limit+1), ToLevel: make([]int64, limit+1)}
+	seen := make([]bool, limit+1)
+	for _, r := range table.Rows {
+		if r.Level == nil {
+			return nil, fmt.Errorf("%s: missing experience level", file)
+		}
+		level := *r.Level
+		if level > limit {
+			continue
+		}
+		if level < 0 || r.XP == nil || *r.XP < 0 || seen[level] {
+			return nil, fmt.Errorf("%s: invalid experience row %d", file, level)
+		}
+		x.ToLevel[level] = *r.XP
+		seen[level] = true
+	}
+	for n := 1; n < limit; n++ {
+		if !seen[n] || x.ToLevel[n] < x.ToLevel[n-1] {
+			return nil, fmt.Errorf("%s: missing or decreasing threshold at level %d", file, n)
+		}
+	}
+	return x, nil
+}
+
+type PackReport struct {
+	NPCs, Monsters           int
+	Classes, Spawns, Regions int
+	GainRows                 int
+	PlayerCap, PetCap        int
+}
+type gamePack struct {
+	bonus      hitBonus
+	mods       *statMods
+	npcs       cells
+	defs       itemDefs
+	kits       map[int32]json.RawMessage
+	classes    roster
+	geo        *region
+	experience *experienceData
+	report     PackReport
+}
+
+// CheckPack uses the same loader as ListenGame, without opening a socket or database.
+// Unlike preview mode, readiness requires terrain.
+func CheckPack(root, dir string) (PackReport, error) {
+	p, err := loadGamePack(root, dir)
+	if err != nil {
+		return PackReport{}, err
+	}
+	if p.geo == nil {
+		return p.report, errors.New("no geodata: set GEODATA_DIR or provide geodata under CT0_DATAPACK")
+	}
+	return p.report, nil
+}
+func loadGamePack(root, dir string) (gamePack, error) {
+	var p gamePack
+	x, err := loadExperience(root)
+	if err != nil {
+		return p, err
+	}
+	p.experience = x
+	limit := maximumPlayerLevel
+	if x != nil {
+		limit = x.Max
+		p.report.PlayerCap = x.Max - 1
+		p.report.PetCap = x.PetMax - 1
+	}
+	p.classes, err = loadRoster(root, limit)
+	if err != nil {
+		return p, err
+	}
+	if err := p.applyBonuses(root); err != nil {
+		return p, err
+	}
+	if err := p.classes.loadSkills(root); err != nil {
+		return p, err
+	}
+	if err := p.loadEquipment(root); err != nil {
+		return p, err
+	}
+	p.report.Classes = len(p.classes)
+	for _, t := range p.classes {
+		p.report.Spawns += len(t.points)
+		p.report.GainRows += len(t.gains)
+	}
+	if dir == "" {
+		for _, candidate := range []string{filepath.Join(root, "geodata"), filepath.Join(root, "data", "geodata")} {
+			if _, e := os.Stat(candidate); e == nil {
+				dir = candidate
+				break
+			} else if !errors.Is(e, os.ErrNotExist) {
+				return p, e
+			}
+		}
+	}
+	p.geo, err = loadRegion(dir)
+	if err != nil {
+		return p, err
+	}
+	if p.geo != nil {
+		p.report.Regions = len(p.geo.tiles)
+		if err = p.classes.validateSpawns(p.geo); err != nil {
+			return p, err
+		}
+	}
+	if err = p.loadNPCs(root); err != nil {
+		return p, err
+	}
+	return p, nil
+}

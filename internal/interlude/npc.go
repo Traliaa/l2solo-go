@@ -1,0 +1,301 @@
+// Adapted from CT0 World, Spawn, ZoneNPoly, NpcSpawnTerritory and AbstractNpcInfo.
+package interlude
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"math/rand/v2"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+type npcData struct {
+	ID      int32  `xml:"id,attr"`
+	Display int32  `xml:"displayId,attr"`
+	Level   int32  `xml:"level,attr"`
+	Type    string `xml:"type,attr"`
+	Title   string `xml:"title,attr"`
+	Stats   struct {
+		Dex int32 `xml:"dex,attr"`
+		Con int32 `xml:"con,attr"`
+		Men int32 `xml:"men,attr"`
+		HP  struct {
+			Value float64 `xml:"hp,attr"`
+		} `xml:"vitals"`
+		Attack struct {
+			Speed int32 `xml:"attackSpeed,attr"`
+		} `xml:"attack"`
+		Defence struct {
+			Physical float64 `xml:"physical,attr"`
+			Magic    float64 `xml:"magical,attr"`
+		} `xml:"defence"`
+		Run struct {
+			Speed int32 `xml:"ground,attr"`
+		} `xml:"speed>run"`
+		Walk struct {
+			Speed int32 `xml:"ground,attr"`
+		} `xml:"speed>walk"`
+	} `xml:"stats"`
+	Radius struct {
+		Value float64 `xml:"normal,attr"`
+	} `xml:"collision>radius"`
+	Height struct {
+		Value float64 `xml:"normal,attr"`
+	} `xml:"collision>height"`
+}
+type npc struct {
+	point
+	data               *npcData
+	id, heading, maxHP int32
+	respawn            time.Duration
+	mu                 sync.Mutex
+	hp                 int32
+	revive             time.Time
+}
+type xy struct {
+	X int32 `xml:"x,attr"`
+	Y int32 `xml:"y,attr"`
+}
+type territory struct {
+	Min   int32 `xml:"minZ,attr"`
+	Max   int32 `xml:"maxZ,attr"`
+	Nodes []xy  `xml:"node"`
+}
+
+func (z territory) contains(x, y int32) bool {
+	inside := false
+	j := len(z.Nodes) - 1
+	for i, a := range z.Nodes {
+		b := z.Nodes[j]
+		if (a.Y > y) != (b.Y > y) && float64(x-a.X) < float64(b.X-a.X)*float64(y-a.Y)/float64(b.Y-a.Y) {
+			inside = !inside
+		}
+		j = i
+	}
+	return inside
+}
+func (z territory) roll(g *region) (point, bool) {
+	if len(z.Nodes) < 3 || z.Max < z.Min {
+		return point{}, false
+	}
+	lo, hi := z.Nodes[0], z.Nodes[0]
+	for _, a := range z.Nodes {
+		if a.X < -131072 || a.X >= 229376 || a.Y < -262144 || a.Y >= 262144 {
+			return point{}, false
+		}
+		lo.X = min(lo.X, a.X)
+		lo.Y = min(lo.Y, a.Y)
+		hi.X = max(hi.X, a.X)
+		hi.Y = max(hi.Y, a.Y)
+	}
+	for i := 0; i <= 100; i++ {
+		var p point
+		for j := 0; j <= 1000; j++ {
+			p = point{lo.X + rand.Int32N(hi.X-lo.X+1), lo.Y + rand.Int32N(hi.Y-lo.Y+1), (z.Min + z.Max) / 2}
+			if z.contains(p.x, p.y) {
+				break
+			}
+			if j == 1000 {
+				return point{}, false
+			}
+		}
+		h, ok := g.nearest(p)
+		if !ok {
+			return point{}, false
+		}
+		if h.z <= z.Max || i == 100 {
+			p.z = min(h.z, z.Max)
+			return p, true
+		}
+	}
+	return point{}, false
+}
+
+type cells map[point][]*npc
+
+func cellID(p point) point { return point{p.x >> 11, p.y >> 11, (p.z + 16000) / 2000} }
+func (c cells) near(key point, visit func(*npc)) {
+	for x := key.x - 1; x <= key.x+1; x++ {
+		for y := key.y - 1; y <= key.y+1; y++ {
+			for z := key.z - 1; z <= key.z+1; z++ {
+				for _, n := range c[point{x, y, z}] {
+					visit(n)
+				}
+			}
+		}
+	}
+}
+func (c cells) crowded(p point) bool {
+	close := false
+	c.near(cellID(p), func(n *npc) {
+		dx, dy := int64(p.x-n.x), int64(p.y-n.y)
+		if n.monster() && dx*dx+dy*dy < 150*150 {
+			close = true
+		}
+	})
+	return close
+}
+
+type spawnList struct {
+	Enabled bool `xml:"enabled,attr"`
+	Groups  []struct {
+		Zone territory `xml:"territory"`
+		NPCs []struct {
+			ID      int32  `xml:"id,attr"`
+			X       *int32 `xml:"x,attr"`
+			Y       *int32 `xml:"y,attr"`
+			Z       *int32 `xml:"z,attr"`
+			Heading int32  `xml:"heading,attr"`
+			Count   int    `xml:"count,attr"`
+			Period  string `xml:"periodOfDay,attr"`
+			Delay   int32  `xml:"respawnDelay,attr"`
+		} `xml:"npc"`
+	} `xml:"spawn"`
+}
+
+func (p *gamePack) loadNPCs(root string) error {
+	dir := filepath.Join(root, "data")
+	if _, err := os.Stat(filepath.Join(dir, "spawns")); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if p.geo == nil {
+		return nil
+	}
+	if err := readDataXML(filepath.Join(dir, "stats", "hitConditionBonus.xml"), &p.bonus); err != nil {
+		return err
+	}
+	files, err := filepath.Glob(filepath.Join(dir, "spawns", "*", "*NPCs.xml"))
+	if err != nil {
+		return err
+	}
+	files = append(files, filepath.Join(dir, "spawns", "Others", "Gremlins.xml"))
+	data := map[int32]*npcData{}
+	p.npcs = cells{}
+	for _, file := range files {
+		parent := filepath.Base(filepath.Dir(file))
+		if parent == "SevenSigns" || parent == "Others" && !strings.HasSuffix(file, "Gremlins.xml") {
+			continue
+		}
+		var doc spawnList
+		if err := readDataXML(file, &doc); err != nil {
+			return err
+		}
+		if !doc.Enabled {
+			continue
+		}
+		for _, group := range doc.Groups {
+			for _, row := range group.NPCs {
+				if row.Period != "" {
+					continue
+				}
+				if data[row.ID] == nil {
+					var batch struct {
+						Rows []*npcData `xml:"npc"`
+					}
+					lo := row.ID / 100 * 100
+					if err := readDataXML(filepath.Join(dir, "stats", "npcs", fmt.Sprintf("%05d-%05d.xml", lo, lo+99)), &batch); err != nil {
+						return err
+					}
+					for _, d := range batch.Rows {
+						data[d.ID] = d
+					}
+				}
+				d := data[row.ID]
+				if d == nil {
+					return fmt.Errorf("unknown npc %d", row.ID)
+				}
+				if d.ID == 18342 && (d.Level != 1 || d.Stats.Defence.Magic < 1 || d.Stats.Defence.Physical < 1 || d.Stats.HP.Value < 1 || p.mods == nil) {
+					return errors.New("invalid Gremlin parameters or missing stat bonuses")
+				}
+				if row.Count < 0 || row.Count > 10000 {
+					return fmt.Errorf("invalid spawn count %d", row.Count)
+				}
+				for range max(row.Count, 1) {
+					n := &npc{id: 0x20000000 + int32(p.report.NPCs), data: d, heading: row.Heading, respawn: time.Duration(row.Delay) * time.Second}
+					if row.X != nil && row.Y != nil && row.Z != nil {
+						n.point = point{*row.X, *row.Y, *row.Z}
+						if _, ok := p.geo.nearest(n.point); !ok {
+							continue
+						}
+					} else if len(group.Zone.Nodes) > 0 {
+						var ok bool
+						for range 10 {
+							n.point, ok = group.Zone.roll(p.geo)
+							if !ok || !p.npcs.crowded(n.point) {
+								break
+							}
+						}
+						if !ok {
+							continue
+						}
+						n.heading = rand.Int32N(61794)
+					} else {
+						continue
+					}
+					n.maxHP = int32(float64(float32(d.Stats.HP.Value)) * p.mods.conAt(d.Stats.Con))
+					n.hp = n.maxHP
+					if n.monster() {
+						p.report.Monsters++
+					}
+					key := cellID(n.point)
+					p.npcs[key] = append(p.npcs[key], n)
+					p.report.NPCs++
+				}
+			}
+		}
+	}
+	return nil
+}
+func (n *npc) monster() bool { return n.data.Type == "Monster" }
+func (n *npc) info(m *statMods) packet {
+	d := n.data
+	id := d.Display
+	if id == 0 {
+		id = d.ID
+	}
+	var attackable int32
+	if n.monster() {
+		attackable = 1
+	}
+	speed := max(d.Stats.Attack.Speed, 1)
+	dex := m.dexAt(d.Stats.Dex)
+	atk := int32(math.Round(float64(speed) * dex))
+	p := packet{0x16}.ints(n.id, id+1000000, attackable, n.x, n.y, n.z, n.heading, 0, 333, atk, d.Stats.Run.Speed, d.Stats.Walk.Speed, 0, 0, 0, 0, 0, 0)
+	p = p.doubles(dex, float64(float32(1.1*float64(atk)/float64(speed))), d.Radius.Value, d.Height.Value).zero(12).bytes(1, 0, 0, 0, 0).text("").text(d.Title)
+	return p.zero(34).doubles(d.Radius.Value, d.Height.Value).zero(8)
+}
+func (s *play) syncNPCs() error {
+	if !s.inside || len(s.game.npcs) == 0 {
+		return nil
+	}
+	k := cellID(position(s.selected))
+	if s.visible != nil && s.cell == k {
+		return nil
+	}
+	next := map[int32]*npc{}
+	var msgs []packet
+	s.game.npcs.near(k, func(n *npc) {
+		next[n.id] = n
+		if s.visible[n.id] == nil {
+			msgs = append(msgs, n.info(s.game.mods))
+		}
+	})
+	for id := range s.visible {
+		if next[id] == nil {
+			delete(s.hp, id)
+			msgs = append(msgs, packet{0x12}.ints(id, 0))
+			if s.target == id {
+				s.target = 0
+				s.pending = nil
+			}
+		}
+	}
+	s.cell, s.visible = k, next
+	return s.send(msgs...)
+}

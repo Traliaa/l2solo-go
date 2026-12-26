@@ -20,3 +20,10 @@ start:
 .PHONY: game
 game: build
 	@sh scripts/game.sh
+
+CT0_DATAPACK ?= ../ct0-data-full-0.1.27
+.PHONY: ct0-check interlude
+ct0-check:
+	CT0_DATAPACK="$(CT0_DATAPACK)" go run ./cmd/ct0check
+interlude: build
+	CT0_DATAPACK="$(CT0_DATAPACK)" GAME_LISTEN="$${GAME_LISTEN:-127.0.0.1:7777}" bin/l2solo login-server

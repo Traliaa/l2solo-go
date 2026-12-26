@@ -13,6 +13,33 @@
  let cursor=$state(''),creating=$state(''),selected=$state<Player>()
  let query=$state(''),status=$state('')
  let applied=$state({q:'',status:''})
+ let created=$state('')
+ let invalid=$state('')
+ function openForm(kind:string){
+   error=0
+   invalid=''
+   created=''
+   creating=kind
+   selected=undefined
+ }
+ function createPlayer(e:SubmitEvent & {currentTarget:HTMLFormElement}){
+   e.preventDefault()
+   if(busy)return
+   const fields=new FormData(e.currentTarget)
+   const username=String(fields.get('username')??'')
+   const password=String(fields.get('password')??'')
+   error=0
+   if(!/^[A-Za-z0-9_]{3,14}$/.test(username)){
+     invalid='username'
+     return
+   }
+   if(!/^[!-~]{8,16}$/.test(password)){
+     invalid='password'
+     return
+   }
+   invalid=''
+   void run('','players',{username,password},{q:'',status:''},username)
+ }
  const controller=new AbortController()
  const eventLabel=(key:string)=>({
    create:t('Создан аккаунт','Account created'), block:t('Заблокирован','Blocked'),
@@ -27,8 +54,9 @@
    applied=filter
    selected=undefined
  }
- async function run(after:string,path?:string,body?:object,filter=applied){
+ async function run(after:string,path?:string,body?:object,filter=applied,player=''){
    if(busy)return
+   created=''
    busy=true
    error=0
    try{
@@ -41,6 +69,11 @@
          error=r.status
          if(r.status===409&&path==='block'){selected=undefined;await load(after)}
          return
+       }
+       if(path==='players'){
+         created=player.toLowerCase()
+         query=''
+         status=''
        }
        creating=''
        selected=undefined
@@ -58,7 +91,7 @@
  <h1>{t('Игровые аккаунты','Player accounts')}</h1>
  <button disabled={busy} onclick={()=>run(cursor)}>{t('Обновить','Refresh')}</button>
 </div>
-{#if error}
+{#if error && creating!=='player'}
  <p role="alert">{error===409?t('Запись уже существует или изменилась. Проверьте список.','Duplicate or outdated record. Check the list.'):error===400?t('Проверьте поля формы.','Check the form fields.'):t('Не удалось выполнить запрос.','Request failed.')} · {error}</p>
 {/if}
 {#if data}
@@ -66,8 +99,11 @@
   <article>
    <div class="toolbar">
     <h2>{t('Игроки','Players')}</h2>
-    {#if admin}<button class="primary" disabled={busy} onclick={()=>{creating='player';selected=undefined}}>{t('+ Аккаунт','+ Account')}</button>{/if}
+    {#if admin}<button class="primary" disabled={busy} onclick={()=>{openForm('player')}}>{t('+ Аккаунт','+ Account')}</button>{/if}
    </div>
+   {#if created}
+    <p role="status"><strong>{t('Аккаунт создан','Account created')} · {created}</strong></p>
+   {/if}
    <form role="search" onsubmit={e=>{
      e.preventDefault()
      search()
@@ -94,16 +130,28 @@
     <p>{t('Нажмите «Найти», чтобы обновить список.','Press Search to update results.')}</p>
    {/if}
    {#if creating==='player'}
-    <form onsubmit={e=>{
-      e.preventDefault()
-      const fields=new FormData(e.currentTarget)
-      const password=String(fields.get('password'))
-      e.currentTarget.reset()
-      void run('','players',{username:fields.get('username'),password})
-    }}>
-     <label>{t('Логин · 3–32 символа A–Z, a–z, 0–9, _','Login · 3–32 characters A–Z, a–z, 0–9, _')}<input name="username" required pattern={'[A-Za-z0-9_]{3,32}'} autocomplete="off"/></label>
-     <label>{t('Игровой пароль · 8–72 байта','Player password · 8–72 bytes')}<input type="password" name="password" required autocomplete="new-password" maxlength="72"/></label>
-     <footer><button disabled={busy} class="primary">{t('Создать','Create')}</button><button type="button" disabled={busy} onclick={()=>creating=''}>{t('Отмена','Cancel')}</button></footer>
+    <form novalidate onsubmit={createPlayer}>
+     <label>{t('Логин · 3–14 символов A–Z, a–z, 0–9, _','Login · 3–14 characters A–Z, a–z, 0–9, _')}
+      <input name="username" required disabled={busy} aria-invalid={invalid==='username'} autocomplete="off" autocapitalize="none" spellcheck="false"/>
+     </label>
+     <label>{t('Игровой пароль · 8–16 символов','Game password · 8–16 characters')}
+      <input type="password" name="password" required disabled={busy} aria-invalid={invalid==='password'} autocomplete="new-password"/>
+     </label>
+     <small>{t('Латинские буквы, цифры и знаки ASCII без пробелов. Используйте отдельный пароль для игры.','Use printable ASCII without spaces. Choose a separate game password.')}</small>
+     {#if invalid==='username'}
+      <p role="alert">{t('Введите от 3 до 14 латинских букв, цифр или знаков подчёркивания.','Use 3–14 letters A–Z, digits or underscores.')}</p>
+     {:else if invalid==='password'}
+      <p role="alert">{t('Проверьте пароль. Нужно от 8 до 16 символов без пробелов и кириллицы.','Use 8–16 printable ASCII characters without spaces.')}</p>
+     {:else if error}
+      <p role="alert">
+       {error===409?t('Этот логин уже занят.','Login already taken.'):
+        error===401||error===403?t('Войдите снова с правами администратора.','Sign in again as an administrator.'):
+        error===429?t('Слишком много запросов. Повторите позже.','Too many requests. Try again later.'):
+        error===400?t('Сервер отклонил логин или пароль.','Server rejected the login or password.'):
+        t('Не удалось подтвердить создание. Проверьте список аккаунтов.','Could not confirm creation. Check the account list.')} · {error}
+      </p>
+     {/if}
+     <footer><button disabled={busy} class="primary">{busy?t('Отправка…','Sending…'):t('Создать','Create')}</button><button type="button" disabled={busy} onclick={()=>openForm('')}>{t('Отмена','Cancel')}</button></footer>
     </form>
    {/if}
    {#each data.players as p (p.username)}
@@ -127,7 +175,7 @@
   <article>
    <div class="toolbar">
     <h2>{t('Серверы','Servers')}</h2>
-    {#if admin}<button class="primary" disabled={busy} onclick={()=>{creating='server';selected=undefined}}>{t('+ Сервер','+ Server')}</button>{/if}
+    {#if admin}<button class="primary" disabled={busy} onclick={()=>{openForm('server')}}>{t('+ Сервер','+ Server')}</button>{/if}
    </div>
    {#if creating==='server'}
     <form onsubmit={e=>{

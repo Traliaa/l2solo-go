@@ -48,33 +48,33 @@ func TestOneUsePlayTicket(t *testing.T) {
 	}
 }
 func TestCT0Templates(t *testing.T) {
-	if len(templates()) != 725 {
+	if len(fixtureRoster().templates()) != 725 {
 		t.Fatal("template count or field width")
 	}
 	for _, v := range starters {
 		b := packet{}.text("Tester").ints(v.race, 1, v.class).zero(24).ints(6, 3, 2)
-		a, ok := parseCharacter(b)
-		if !ok || a.ClassID != v.class || a.Hair != 6 || a.Face != 2 || a.Color != 3 {
+		a, reason := parseCharacter(b)
+		if reason != characterOK || a.ClassID != v.class || a.Hair != 6 || a.Face != 2 || a.Color != 3 {
 			t.Fatal(a)
 		}
 		c := character{Name: a.Name, ClassID: v.class, OwnerName: "alice", ObjectID: 123}
-		if len(userInfo(c)) != 560 || len(selected(c, 5)) != 313 || len(selection([]character{c}, 5)) != 328 {
-			t.Fatal(len(userInfo(c)), len(selected(c, 5)), len(selection([]character{c}, 5)))
+		if len(fixtureRoster().userInfo(c, nil)) != 560 || len(fixtureRoster().selected(c, 5, 720)) != 313 || len(fixtureRoster().selection([]character{c}, 5, nil)) != 328 {
+			t.Fatal(len(fixtureRoster().userInfo(c, nil)), len(fixtureRoster().selected(c, 5, 720)), len(fixtureRoster().selection([]character{c}, 5, nil)))
 		}
 		for i := range b {
-			if _, ok := parseCharacter(b[:i]); ok {
+			if _, reason := parseCharacter(b[:i]); reason == characterOK {
 				t.Fatal("truncated", i)
 			}
 		}
 	}
 	for _, b := range []packet{
 		packet{}.text("bad!").zero(48),
-		packet{}.text("Tester").ints(0, 0, 53).zero(36),
+		packet{}.text("Tester").ints(0, 0, -1).zero(36),
 		packet{}.text("Tester").ints(0, 0, 1).zero(36),
 		packet{}.text("Tester").zero(36).ints(5, 0, 0),
 		packet{}.text("Tester").zero(44).ints(-1),
 	} {
-		if _, ok := parseCharacter(b); ok {
+		if _, reason := parseCharacter(b); reason == characterOK {
 			t.Fatal("invalid character")
 		}
 	}
@@ -102,4 +102,22 @@ func TestGameProtocolOrder(t *testing.T) {
 func FuzzCharacter(f *testing.F) {
 	f.Add([]byte(packet{}.text("Tester").zero(48)))
 	f.Fuzz(func(t *testing.T, b []byte) { _, _ = parseCharacter(b) })
+}
+
+func TestCreationRules(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		reason int32
+	}{
+		{"", 3}, {"1", characterOK}, {"9Эльф", characterOK}, {"短", characterOK}, {"A_", 4}, {"Hero!", 4}, {"𐐀", 4}, {"0123456789abcdef", characterOK}, {"0123456789abcdefg", 3},
+	} {
+		body := packet{}.text(tc.name).ints(99, 2, 53).zero(24).ints(6, 3, 2)
+		c, reason := parseCharacter(body)
+		if reason != tc.reason {
+			t.Fatalf("%q: %d", tc.name, reason)
+		}
+		if reason == characterOK && (c.Name != tc.name || c.Sex != 1 || c.ClassID != 53) {
+			t.Fatal(c)
+		}
+	}
 }

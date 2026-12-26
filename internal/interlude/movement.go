@@ -1,0 +1,250 @@
+package interlude
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"math"
+	"os"
+	"time"
+
+	"l2solo/internal/storage"
+)
+
+type motion struct {
+	remaining []point
+	path      []point
+	start     time.Time
+	dirty     bool
+	fraction  float64
+}
+
+func position(c *character) point { return point{c.PosX, c.PosY, c.PosZ} }
+
+func (s *play) advance(now time.Time) {
+	if len(s.move.path) == 0 {
+		return
+	}
+	if !now.After(s.move.start) {
+		return
+	}
+	speed := s.speed()
+	distance := s.move.fraction + now.Sub(s.move.start).Seconds()*float64(speed)
+	i := int(distance)
+	s.move.start = now
+	s.move.fraction = distance - float64(i)
+	if i <= 0 {
+		return
+	}
+	last := len(s.move.path) - 1
+	p := s.move.path[min(i, last)]
+	s.selected.PosX, s.selected.PosY, s.selected.PosZ = p.x, p.y, p.z
+	if i >= last {
+		s.move.path = nil
+	} else {
+		s.move.path = s.move.path[i:]
+	}
+}
+
+func readPoint(b []byte) point {
+	return point{int32(le.Uint32(b)), int32(le.Uint32(b[4:])), int32(le.Uint32(b[8:]))}
+}
+
+func (s *play) movement(b []byte, now time.Time) []packet {
+	s.advance(now)
+	c := s.selected
+	from := position(c)
+	reject := func() []packet {
+		s.move.path = nil
+		s.move.remaining = nil
+		return []packet{{0x25}, location(*c)}
+	}
+	switch b[0] {
+	case 0x48: // ValidatePosition: never import client coordinates or heading.
+		if len(b) != 21 {
+			return reject()
+		}
+		reported := readPoint(b[1:])
+		if absDelta(reported.x, from.x) > 96 || absDelta(reported.y, from.y) > 96 || absDelta(reported.z, from.z) > 64 || le.Uint32(b[17:]) != 0 {
+			s.move.path = nil
+			s.move.remaining = nil
+			return []packet{location(*c)}
+		}
+		return nil
+	case 0x01:
+		if len(b) != 29 || le.Uint32(b[25:]) > 1 {
+			return reject()
+		}
+		target, origin := readPoint(b[1:]), readPoint(b[13:])
+		if target == origin {
+			s.move.path = nil
+			s.move.remaining = nil
+			return []packet{packet{0x47}.ints(c.ObjectID, from.x, from.y, from.z, c.Heading), {0x25}}
+		}
+		destinations := s.game.geo.destinations(from, target)
+		if len(destinations) == 0 {
+			return reject()
+		}
+		s.move.remaining = destinations
+		if next := s.nextSegment(now); next != nil {
+			return []packet{next}
+		}
+		return reject()
+	}
+	return nil
+}
+
+// Flush before releasing the account lock, including on socket close.
+func (s *play) savePosition(ctx context.Context) error {
+	if !s.move.dirty {
+		return nil
+	}
+	s.advance(time.Now())
+	s.move.path = nil
+	s.move.remaining = nil
+	c := s.selected
+	q, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	n, err := s.game.q.SaveInterludePosition(q, storage.SaveInterludePositionParams{
+		OwnerName: s.user, ObjectID: c.ObjectID, PosX: c.PosX, PosY: c.PosY, PosZ: c.PosZ, Heading: c.Heading,
+	})
+	if err == nil && n != 1 {
+		err = errors.New("character no longer owned")
+	}
+	if err != nil {
+		slog.Warn("CT0 position save failed", "object_id", c.ObjectID)
+		return err
+	}
+	s.move = motion{}
+	return nil
+}
+
+// ChangeMoveType2 and RequestActionUse action 1 share the same response.
+// Settle the elapsed portion at the old speed before changing modes.
+func (s *play) changeSpeed(b []byte, now time.Time) packet {
+	walking := s.walking
+	switch {
+	case len(b) == 5 && b[0] == 0x1c && le.Uint32(b[1:]) <= 1:
+		walking = le.Uint32(b[1:]) == 0
+	case len(b) == 10 && b[0] == 0x45 && le.Uint32(b[1:]) == 1:
+		walking = !walking
+	default:
+		return packet{0x25}
+	}
+	s.advance(now)
+	s.walking = walking
+	var mode int32 = 1
+	if walking {
+		mode = 0
+	}
+	return packet{0x2e}.ints(s.selected.ObjectID, mode, 0)
+}
+
+func (s *play) speed() int {
+	t := s.game.classes[s.selected.ClassID]
+	if s.walking {
+		return int(math.Round(float64(t.walk) * t.mods.dexAt(t.dex)))
+	}
+	return int(math.Round(float64(t.run) * t.mods.dexAt(t.dex)))
+}
+
+func (s *play) nextSegment(now time.Time) packet {
+	from := position(s.selected)
+	for len(s.move.remaining) > 0 {
+		dest := s.move.remaining[0]
+		s.move.remaining = s.move.remaining[1:]
+		path := s.game.geo.segment(from, dest)
+		if len(path) == 0 {
+			continue
+		}
+		angle := math.Atan2(float64(dest.y-from.y), float64(dest.x-from.x))
+		s.selected.Heading = int32(math.Round(angle*32768/math.Pi)) & 65535
+		s.move = motion{path: path, remaining: s.move.remaining, start: now, dirty: true}
+		return packet{1}.ints(s.selected.ObjectID, dest.x, dest.y, dest.z, from.x, from.y, from.z)
+	}
+	return nil
+}
+
+// Keep one owner of both packet ciphers. A waypoint deadline may expire
+// between any two bytes; io.ReadFull must retain the partial frame.
+type routeReader struct {
+	s    *play
+	idle time.Time
+}
+
+func (r routeReader) Read(buf []byte) (int, error) {
+	s := r.s
+	if !s.inside || len(s.game.npcs) == 0 {
+		return r.readUntil(buf)
+	}
+	for {
+		now := time.Now()
+		if !now.Before(r.idle) {
+			return 0, os.ErrDeadlineExceeded
+		}
+		s.advance(now)
+		if err := s.syncNPCs(); err != nil {
+			return 0, err
+		}
+		if err := s.tick(now); err != nil {
+			return 0, err
+		}
+		end := now.Add(100 * time.Millisecond)
+		if len(s.pending) > 0 && s.pending[0].at.Before(end) {
+			end = s.pending[0].at
+		}
+		if s.auto != nil && s.ready.After(now) && s.ready.Before(end) {
+			end = s.ready
+		}
+		if end.After(r.idle) {
+			end = r.idle
+		}
+		n, err := (routeReader{s, end}).readUntil(buf)
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			return n, err
+		}
+		if n > 0 {
+			return n, nil
+		}
+	}
+}
+func (r routeReader) readUntil(buf []byte) (int, error) {
+	s := r.s
+	for len(s.move.remaining) > 0 {
+		now := time.Now()
+		if !now.Before(r.idle) {
+			return 0, os.ErrDeadlineExceeded
+		}
+		s.advance(now)
+		if len(s.move.path) == 0 {
+			next := s.nextSegment(now)
+			if next == nil {
+				break
+			}
+			if err := s.send(next); err != nil {
+				return 0, err
+			}
+			continue
+		}
+		remaining := float64(len(s.move.path)-1) - s.move.fraction
+		end := now.Add(time.Duration(math.Ceil(remaining * float64(time.Second) / float64(s.speed()))))
+		if !end.Before(r.idle) {
+			break
+		}
+		if err := s.SetReadDeadline(end); err != nil {
+			return 0, err
+		}
+		n, err := s.Read(buf)
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			if n > 0 {
+				return n, nil
+			}
+			continue
+		}
+		return n, err
+	}
+	if err := s.SetReadDeadline(r.idle); err != nil {
+		return 0, err
+	}
+	return s.Read(buf)
+}

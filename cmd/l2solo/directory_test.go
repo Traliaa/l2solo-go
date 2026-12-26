@@ -56,6 +56,14 @@ func testDirectory(t *testing.T, db *sql.DB) {
 	call("owner", "/players", newUser, 204)
 	call("owner", "/players", newUser, 409)
 	call("owner", "/players", `{"username":"abc","password":"bad"}`, 400)
+	for _, bad := range []string{
+		`{"username":"abcdefghijklmno","password":"testing-only"}`,
+		`{"username":"abc","password":"12345678901234567"}`,
+		`{"username":"abc","password":"1234 678"}`,
+		`{"username":"abc","password":"пароль123"}`,
+	} {
+		call("owner", "/players", bad, 400)
+	}
 	const server = `{"id":11,"name":"Third","endpoint":"192.0.2.11:9090"}`
 	call("owner", "/servers", server, 204)
 	call("owner", "/servers", server, 409)

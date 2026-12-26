@@ -89,6 +89,7 @@ func TestPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	t.Run("bot profile", func(t *testing.T) { testBots(t, db) })
 	t.Run("player login", func(t *testing.T) { testPlayerLogin(t, db) })
 	t.Run("directory", func(t *testing.T) { testDirectory(t, db) })
 	t.Run("interlude", func(t *testing.T) { testInterlude(t, db) })

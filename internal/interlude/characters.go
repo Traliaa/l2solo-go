@@ -4,8 +4,10 @@ import (
 	"context"
 	"log/slog"
 	"math"
-	"regexp"
+	"math/rand/v2"
 	"time"
+	"unicode"
+	"unicode/utf16"
 
 	"l2solo/internal/storage"
 )
@@ -25,8 +27,8 @@ func (p packet) bytes(v ...byte) packet { return append(p, v...) }
 func (p packet) zero(n int) packet { return append(p, make([]byte, n)...) }
 
 func (p packet) text(s string) packet {
-	for i := 0; i < len(s); i++ {
-		p = append(p, s[i], 0)
+	for _, v := range utf16.Encode([]rune(s)) {
+		p = le.AppendUint16(p, v)
 	}
 	return append(p, 0, 0)
 }
@@ -38,15 +40,10 @@ func (p packet) doubles(v ...float64) packet {
 	return p
 }
 
-type template struct{ race, class, str, dex, con, intel, wit, men int32 }
-
-// Level-one preview defaults. The source archive omits data/stats/players/templates.
+// NewCharacter lists the nine starting classes in this exact order.
 var starters = []template{
-	{0, 0, 40, 30, 43, 21, 11, 25}, {0, 10, 22, 21, 27, 41, 20, 39},
-	{1, 18, 36, 35, 36, 23, 14, 26}, {1, 25, 21, 24, 25, 37, 23, 40},
-	{2, 31, 41, 34, 32, 25, 12, 26}, {2, 38, 23, 23, 24, 44, 19, 37},
-	{3, 44, 40, 26, 47, 18, 12, 27}, {3, 49, 27, 24, 31, 31, 15, 42},
-	{4, 53, 39, 29, 45, 20, 10, 27},
+	{race: 0, class: 0}, {race: 0, class: 10}, {race: 1, class: 18}, {race: 1, class: 25},
+	{race: 2, class: 31}, {race: 2, class: 38}, {race: 3, class: 44}, {race: 3, class: 49}, {race: 4, class: 53},
 }
 
 func starter(class int32) (template, bool) {
@@ -58,9 +55,10 @@ func starter(class int32) (template, bool) {
 	return template{}, false
 }
 
-func templates() packet {
+func (r roster) templates() packet {
 	p := packet{0x17}.ints(int32(len(starters)))
-	for _, t := range starters {
+	for _, base := range starters {
+		t := r[base.class]
 		p = p.ints(t.race, t.class)
 		for _, n := range []int32{t.str, t.dex, t.con, t.intel, t.wit, t.men} {
 			p = p.ints(70, n, 10)
@@ -69,30 +67,69 @@ func templates() packet {
 	return p
 }
 
-var validCharacter = regexp.MustCompile("^[A-Za-z][A-Za-z0-9]{2,15}$")
+// CharacterCreate and StringUtil.isAlphaNumeric validate Java char values
+// (UTF-16 code units). A surrogate is not itself a letter or digit.
+const characterOK int32 = -1
 
-func parseCharacter(b []byte) (storage.CreateInterludeCharacterParams, bool) {
-	name, data := readName(b)
+func parseCharacter(b []byte) (storage.CreateInterludeCharacterParams, int32) {
 	var a storage.CreateInterludeCharacterParams
-	if !validCharacter.MatchString(name) || len(data) < 48 {
-		return a, false
+	var name [16]rune
+	n := 0
+	for {
+		if len(b) < 2 {
+			return a, 0
+		}
+		v := rune(le.Uint16(b))
+		b = b[2:]
+		if v == 0 {
+			break
+		}
+		if n == len(name) {
+			return a, 3
+		}
+		name[n] = v
+		n++
 	}
-	field := func(i int) int32 { return int32(le.Uint32(data[4*i:])) }
-	a.Name, a.Sex, a.ClassID = name, field(1), field(2)
-	a.Hair, a.Color, a.Face = field(9), field(10), field(11)
-	t, ok := starter(a.ClassID)
-	return a, ok && t.race == field(0) && a.Sex >= 0 && a.Sex <= 1 && a.Hair >= 0 && a.Hair <= 4+2*a.Sex && a.Color >= 0 && a.Color <= 3 && a.Face >= 0 && a.Face <= 2
+	if n == 0 {
+		return a, 3
+	}
+	for _, v := range name[:n] {
+		if !unicode.IsLetter(v) && !unicode.IsDigit(v) {
+			return a, 4
+		}
+	}
+	if len(b) < 48 {
+		return a, 0
+	}
+	field := func(i int) int32 { return int32(le.Uint32(b[4*i:])) }
+	// The server determines race from the selected class, not the client.
+	a.Name = string(name[:n])
+	if field(1) != 0 {
+		a.Sex = 1
+	}
+	a.ClassID = field(2)
+	a.Hair, a.Color, a.Face = int32(int8(field(9))), int32(int8(field(10))), int32(int8(field(11)))
+	if _, ok := starter(a.ClassID); !ok || a.Hair < 0 || a.Hair > 4+2*a.Sex || a.Color < 0 || a.Color > 3 || a.Face < 0 || a.Face > 2 {
+		return a, 0
+	}
+	return a, characterOK
 }
 
 func (s *play) create(ctx context.Context, b []byte) error {
 	fail := func(n int32) error { return s.send(packet{0x1a}.ints(n)) }
-	a, ok := parseCharacter(b)
-	if !ok {
-		return fail(4)
+	a, reason := parseCharacter(b)
+	if reason != characterOK {
+		return fail(reason)
 	}
 	if len(s.chars) >= 7 {
 		return fail(1)
 	}
+	points := s.game.classes[a.ClassID].points
+	if len(points) == 0 {
+		return fail(0)
+	}
+	spawn := points[rand.IntN(len(points))]
+	a.PosX, a.PosY, a.PosZ = spawn.x, spawn.y, spawn.z
 	a.OwnerName = s.user
 	a.Slot = int32(len(s.chars))
 	q, stop := context.WithTimeout(ctx, 3*time.Second)
@@ -111,54 +148,48 @@ func (s *play) create(ctx context.Context, b []byte) error {
 	return s.list(ctx)
 }
 
-// Talking Island village. A client cannot supply coordinates or stats.
-const (
-	spawnX = -84141
-	spawnY = 244623
-	spawnZ = -3729
-	hp     = 100
-	mp     = 60
-)
-
 type character = storage.InterludeCharacter
 
-func selection(chars []character, id int32) packet {
+func (r roster) selection(chars []character, id int32, bags map[int32]bag) packet {
 	p := packet{0x13}.ints(int32(len(chars)))
 	for i, c := range chars {
-		t, _ := starter(c.ClassID)
+		t := r[c.ClassID]
 		var active int32
 		if i == len(chars)-1 {
 			active = 1
 		}
 		p = p.text(c.Name).ints(c.ObjectID).text(c.OwnerName).ints(id, 0, 0, c.Sex, t.race, c.ClassID, 1, 0, 0, 0)
-		p = p.doubles(hp, mp).ints(0, 0, 0, 1, 0).zero(9*4 + 34*4)
-		p = p.ints(c.Hair, c.Color, c.Face).doubles(hp, mp).ints(0, c.ClassID, active).bytes(0).ints(0)
+		p = p.doubles(t.hp, t.mp).ints(0, 0, 0, 1, 0).zero(9 * 4)
+		p = bags[c.ObjectID].doll(p)
+		p = p.ints(c.Hair, c.Color, c.Face).doubles(t.hp, t.mp).ints(0, c.ClassID, active).bytes(0).ints(0)
 	}
 	return p
 }
 
-func selected(c character, id int32) packet {
-	t, _ := starter(c.ClassID)
-	p := packet{0x15}.text(c.Name).ints(c.ObjectID).text("").ints(id, 0, 0, c.Sex, t.race, c.ClassID, 1, spawnX, spawnY, spawnZ)
-	p = p.doubles(hp, mp).ints(0, 0, 0, 1, 0, 0, t.intel, t.str, t.con, t.men, t.dex, t.wit)
-	return p.zero(32*4).ints(720, 0, c.ClassID).zero(12 * 4)
+func (r roster) selected(c character, id, minutes int32) packet {
+	t := r[c.ClassID]
+	p := packet{0x15}.text(c.Name).ints(c.ObjectID).text("").ints(id, 0, 0, c.Sex, t.race, c.ClassID, 1, c.PosX, c.PosY, c.PosZ)
+	p = p.doubles(t.hp, t.mp).ints(0, 0, 0, 1, 0, 0, t.intel, t.str, t.con, t.men, t.dex, t.wit)
+	return p.zero(32*4).ints(minutes, 0, c.ClassID).zero(12 * 4)
 }
 
-func userInfo(c character) packet {
-	t, _ := starter(c.ClassID)
-	p := packet{4}.ints(spawnX, spawnY, spawnZ, 0, c.ObjectID).text(c.Name)
-	p = p.ints(t.race, c.Sex, c.ClassID, 1, 0, 0, t.str, t.dex, t.con, t.intel, t.wit, t.men, hp, hp, mp, mp, 0, 0, 69000, 20)
+func (r roster) userInfo(c character, b bag, currentMP ...int32) packet {
+	mp := int32(r[c.ClassID].mp)
+	if len(currentMP) > 0 {
+		mp = currentMP[0]
+	}
+	t, load, weapon := b.attributes(r[c.ClassID])
+	p := packet{4}.ints(c.PosX, c.PosY, c.PosZ, 0, c.ObjectID).text(c.Name)
+	p = p.ints(t.race, c.Sex, c.ClassID, 1, 0, 0, t.str, t.dex, t.con, t.intel, t.wit, t.men, int32(t.hp), int32(math.Round(t.hp)), int32(t.mp), mp, 0, load, t.maxLoad, weapon)
 	// 17 object IDs, 17 display IDs, then 17 augmentation slots.
-	p = p.zero(51*4).ints(4, 330, 10, 30, 30, 40, 3, 300, 330, 10, 0, 0)
-	p = p.ints(115, 70, 50, 30, 0, 0, 0, 0).doubles(1, 1, 9, 23)
+	p = b.doll(p).zero(17*4).ints(t.pAtk, t.pSpeed, t.pDef, t.evasion, t.accuracy, t.crit, t.mAtk, t.mSpeed, t.pSpeed, t.mDef, 0, 0)
+	p = p.ints(t.run, t.walk, t.swimRun, t.swimWalk, 0, 0, 0, 0).doubles(t.mods.dexAt(t.dex), t.atkSpeedRatio, t.radius[c.Sex], t.height[c.Sex])
 	p = p.ints(c.Hair, c.Color, c.Face, 0).text("").zero(5*4 + 3)
 	p = p.ints(0, 0).zero(2+1+4+1).ints(0, 0, 0).bytes(80, 0)
-	p = p.ints(c.ClassID, 0, 50, 50).zero(2+4+3).ints(0, 0, 0, 0xffffff)
+	p = p.ints(c.ClassID, 0, int32(t.cp), 0).zero(2+4+3).ints(0, 0, 0, 0xffffff)
 	return p.bytes(1).ints(0, 0, 0xffff77, 0)
 }
 
-func items() packet { return packet{0x1b, 0, 0, 0, 0} }
-
-func skills() packet { return packet{0x58}.ints(0) }
-
-func location(c character) packet { return packet{0x61}.ints(c.ObjectID, spawnX, spawnY, spawnZ, 0) }
+func location(c character) packet {
+	return packet{0x61}.ints(c.ObjectID, c.PosX, c.PosY, c.PosZ, c.Heading)
+}

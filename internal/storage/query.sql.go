@@ -7,6 +7,7 @@ package storage
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 )
 
@@ -81,6 +82,23 @@ func (q *Queries) Avatars(ctx context.Context, ownerName string) ([]AvatarsRow, 
 	return items, nil
 }
 
+const botSettings = `-- name: BotSettings :one
+SELECT revision, settings, credential FROM bot_profile WHERE singleton
+`
+
+type BotSettingsRow struct {
+	Revision   int64           `json:"revision"`
+	Settings   json.RawMessage `json:"settings"`
+	Credential []byte          `json:"credential"`
+}
+
+func (q *Queries) BotSettings(ctx context.Context) (BotSettingsRow, error) {
+	row := q.db.QueryRowContext(ctx, botSettings)
+	var i BotSettingsRow
+	err := row.Scan(&i.Revision, &i.Settings, &i.Credential)
+	return i, err
+}
+
 const changeBlock = `-- name: ChangeBlock :execrows
 WITH changed AS (
  UPDATE player_accounts SET disabled=$2, revision=revision+1
@@ -112,9 +130,28 @@ func (q *Queries) ChangeBlock(ctx context.Context, arg ChangeBlockParams) (int64
 	return result.RowsAffected()
 }
 
+const clearInterludeSlot = `-- name: ClearInterludeSlot :execrows
+UPDATE interlude_items i SET equipped_slot=-1
+FROM interlude_characters c WHERE c.object_id=i.character_id AND c.owner_name=$1 AND i.character_id=$2 AND i.equipped_slot=$3
+`
+
+type ClearInterludeSlotParams struct {
+	OwnerName    string `json:"owner_name"`
+	CharacterID  int32  `json:"character_id"`
+	EquippedSlot int32  `json:"equipped_slot"`
+}
+
+func (q *Queries) ClearInterludeSlot(ctx context.Context, arg ClearInterludeSlotParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, clearInterludeSlot, arg.OwnerName, arg.CharacterID, arg.EquippedSlot)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const createInterludeCharacter = `-- name: CreateInterludeCharacter :execrows
-INSERT INTO interlude_characters (owner_name,slot,name,class_id,sex,hair,color,face)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING
+INSERT INTO interlude_characters (owner_name,slot,name,class_id,sex,hair,color,face,pos_x,pos_y,pos_z)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT DO NOTHING
 `
 
 type CreateInterludeCharacterParams struct {
@@ -126,6 +163,9 @@ type CreateInterludeCharacterParams struct {
 	Hair      int32  `json:"hair"`
 	Color     int32  `json:"color"`
 	Face      int32  `json:"face"`
+	PosX      int32  `json:"pos_x"`
+	PosY      int32  `json:"pos_y"`
+	PosZ      int32  `json:"pos_z"`
 }
 
 func (q *Queries) CreateInterludeCharacter(ctx context.Context, arg CreateInterludeCharacterParams) (int64, error) {
@@ -138,6 +178,9 @@ func (q *Queries) CreateInterludeCharacter(ctx context.Context, arg CreateInterl
 		arg.Hair,
 		arg.Color,
 		arg.Face,
+		arg.PosX,
+		arg.PosY,
+		arg.PosZ,
 	)
 	if err != nil {
 		return 0, err
@@ -330,8 +373,30 @@ func (q *Queries) History(ctx context.Context) ([]Change, error) {
 	return items, nil
 }
 
+const initInterludeBag = `-- name: InitInterludeBag :exec
+WITH claimed AS (
+ INSERT INTO interlude_bags(character_id)
+ SELECT ch.object_id FROM interlude_characters ch WHERE ch.owner_name=$1 AND ch.object_id=$2
+ ON CONFLICT DO NOTHING RETURNING character_id
+)
+INSERT INTO interlude_items(character_id,item_id,quantity,equipped_slot)
+SELECT c.character_id,i.item_id,i.quantity,i.equipped_slot FROM claimed c
+CROSS JOIN jsonb_to_recordset($3::jsonb) i(item_id int,quantity int,equipped_slot int)
+`
+
+type InitInterludeBagParams struct {
+	OwnerName string          `json:"owner_name"`
+	ObjectID  int32           `json:"object_id"`
+	Kit       json.RawMessage `json:"kit"`
+}
+
+func (q *Queries) InitInterludeBag(ctx context.Context, arg InitInterludeBagParams) error {
+	_, err := q.db.ExecContext(ctx, initInterludeBag, arg.OwnerName, arg.ObjectID, arg.Kit)
+	return err
+}
+
 const interludeCharacters = `-- name: InterludeCharacters :many
-SELECT object_id, owner_name, slot, name, class_id, sex, hair, color, face FROM interlude_characters WHERE owner_name=$1 ORDER BY slot
+SELECT object_id, owner_name, slot, name, class_id, sex, hair, color, face, pos_x, pos_y, pos_z, heading FROM interlude_characters WHERE owner_name=$1 ORDER BY slot
 `
 
 func (q *Queries) InterludeCharacters(ctx context.Context, ownerName string) ([]InterludeCharacter, error) {
@@ -353,6 +418,10 @@ func (q *Queries) InterludeCharacters(ctx context.Context, ownerName string) ([]
 			&i.Hair,
 			&i.Color,
 			&i.Face,
+			&i.PosX,
+			&i.PosY,
+			&i.PosZ,
+			&i.Heading,
 		); err != nil {
 			return nil, err
 		}
@@ -436,6 +505,40 @@ DELETE FROM player_sessions WHERE digest=$1 AND server_id IS NULL
 func (q *Queries) LeaveWorld(ctx context.Context, digest []byte) error {
 	_, err := q.db.ExecContext(ctx, leaveWorld, digest)
 	return err
+}
+
+const listInterludeItems = `-- name: ListInterludeItems :many
+SELECT i.object_id, i.character_id, i.item_id, i.quantity, i.equipped_slot FROM interlude_items i JOIN interlude_characters c ON c.object_id=i.character_id
+WHERE c.owner_name=$1 ORDER BY i.object_id
+`
+
+func (q *Queries) ListInterludeItems(ctx context.Context, ownerName string) ([]InterludeItem, error) {
+	rows, err := q.db.QueryContext(ctx, listInterludeItems, ownerName)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []InterludeItem{}
+	for rows.Next() {
+		var i InterludeItem
+		if err := rows.Scan(
+			&i.ObjectID,
+			&i.CharacterID,
+			&i.ItemID,
+			&i.Quantity,
+			&i.EquippedSlot,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listServers = `-- name: ListServers :many
@@ -707,6 +810,35 @@ func (q *Queries) Save(ctx context.Context, arg SaveParams) (int64, error) {
 	return revision, err
 }
 
+const saveInterludePosition = `-- name: SaveInterludePosition :execrows
+UPDATE interlude_characters SET pos_x=$1,pos_y=$2,pos_z=$3,heading=$4
+WHERE object_id=$5 AND owner_name=$6
+`
+
+type SaveInterludePositionParams struct {
+	PosX      int32  `json:"pos_x"`
+	PosY      int32  `json:"pos_y"`
+	PosZ      int32  `json:"pos_z"`
+	Heading   int32  `json:"heading"`
+	ObjectID  int32  `json:"object_id"`
+	OwnerName string `json:"owner_name"`
+}
+
+func (q *Queries) SaveInterludePosition(ctx context.Context, arg SaveInterludePositionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, saveInterludePosition,
+		arg.PosX,
+		arg.PosY,
+		arg.PosZ,
+		arg.Heading,
+		arg.ObjectID,
+		arg.OwnerName,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const selectServer = `-- name: SelectServer :execrows
 UPDATE player_sessions s SET server_id=$1::integer,
     digest=$2::bytea, expires_at=now()+interval '30 seconds'
@@ -803,6 +935,30 @@ func (q *Queries) Strike(ctx context.Context, arg StrikeParams) (bool, error) {
 	return defeated, err
 }
 
+const updateBotSettings = `-- name: UpdateBotSettings :one
+UPDATE bot_profile SET revision=revision+1,settings=$1,credential=$2,actor=$3,changed_at=now()
+WHERE singleton AND revision=$4 RETURNING revision
+`
+
+type UpdateBotSettingsParams struct {
+	Settings   json.RawMessage `json:"settings"`
+	Credential []byte          `json:"credential"`
+	Actor      string          `json:"actor"`
+	Revision   int64           `json:"revision"`
+}
+
+func (q *Queries) UpdateBotSettings(ctx context.Context, arg UpdateBotSettingsParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, updateBotSettings,
+		arg.Settings,
+		arg.Credential,
+		arg.Actor,
+		arg.Revision,
+	)
+	var revision int64
+	err := row.Scan(&revision)
+	return revision, err
+}
+
 const visibleCreatures = `-- name: VisibleCreatures :many
 SELECT name,x,y,hp,revision FROM creatures
 WHERE available_at <= now()
@@ -851,4 +1007,29 @@ func (q *Queries) VisibleCreatures(ctx context.Context, arg VisibleCreaturesPara
 		return nil, err
 	}
 	return items, nil
+}
+
+const wearInterludeItem = `-- name: WearInterludeItem :execrows
+UPDATE interlude_items i SET equipped_slot=$1
+FROM interlude_characters c WHERE c.object_id=i.character_id AND c.owner_name=$2 AND i.character_id=$3 AND i.object_id=$4 AND i.equipped_slot=-1
+`
+
+type WearInterludeItemParams struct {
+	EquippedSlot int32  `json:"equipped_slot"`
+	OwnerName    string `json:"owner_name"`
+	CharacterID  int32  `json:"character_id"`
+	ObjectID     int32  `json:"object_id"`
+}
+
+func (q *Queries) WearInterludeItem(ctx context.Context, arg WearInterludeItemParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, wearInterludeItem,
+		arg.EquippedSlot,
+		arg.OwnerName,
+		arg.CharacterID,
+		arg.ObjectID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }

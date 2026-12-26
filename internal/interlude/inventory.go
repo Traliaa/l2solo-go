@@ -1,0 +1,312 @@
+// Adapted from CT0 InitialEquipmentData, Inventory, AbstractItemPacket and ItemList.
+package interlude
+
+import (
+	"context"
+	"encoding/json"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"time"
+
+	"l2solo/internal/storage"
+)
+
+type itemDef struct {
+	hit                float64
+	slot, mask, weight int32
+	kind, category     uint16
+	stats              map[string]int32
+}
+type itemDefs map[int32]itemDef
+type kitItem struct {
+	ID       int32 `json:"item_id" xml:"id,attr"`
+	Count    int32 `json:"quantity" xml:"count,attr"`
+	Equipped bool  `json:"-" xml:"equipped,attr"`
+	Slot     int32 `json:"equipped_slot"`
+}
+
+func readItem(root string, id int32) (itemDef, error) {
+	var items struct {
+		Items []struct {
+			ID   int32  `xml:"id,attr"`
+			Type string `xml:"type,attr"`
+			Sets []struct {
+				Key   string `xml:"name,attr"`
+				Value string `xml:"val,attr"`
+			} `xml:"set"`
+			Stats []struct {
+				Key   string `xml:"type,attr"`
+				Value string `xml:",chardata"`
+			} `xml:"stats>stat"`
+		} `xml:"item"`
+	}
+	lo := id / 100 * 100
+	file := filepath.Join(root, "data", "stats", "items", fmt.Sprintf("%05d-%05d.xml", lo, lo+99))
+	if err := readDataXML(file, &items); err != nil {
+		return itemDef{}, err
+	}
+	for _, i := range items.Items {
+		if i.ID != id {
+			continue
+		}
+		d := itemDef{slot: -1, stats: map[string]int32{}}
+		switch i.Type {
+		case "Armor":
+			d.kind, d.category = 1, 1
+		case "EtcItem":
+			d.kind, d.category = 4, 5
+		case "Weapon":
+		default:
+			return d, fmt.Errorf("unknown item type %s", i.Type)
+		}
+		for _, attr := range i.Sets {
+			switch attr.Key {
+			case "weight":
+				n, e := strconv.ParseInt(attr.Value, 10, 32)
+				if e != nil || n < 0 {
+					return d, fmt.Errorf("bad weight for %d", id)
+				}
+				d.weight = int32(n)
+			case "bodypart":
+				switch attr.Value {
+				case "rhand":
+					d.slot, d.mask = 7, 128
+				case "lrhand":
+					d.slot, d.mask = 7, 16384
+				case "chest":
+					d.slot, d.mask = 10, 1024
+				case "legs":
+					d.slot, d.mask = 11, 2048
+				default:
+					return d, fmt.Errorf("unsupported initial slot %s", attr.Value)
+				}
+			}
+		}
+		for _, s := range i.Stats {
+			switch s.Key {
+			case "accCombat":
+				n, e := strconv.ParseFloat(s.Value, 64)
+				if e != nil {
+					return d, e
+				}
+				d.hit = n
+			case "pAtk", "mAtk", "pDef", "pAtkSpd", "pAtkRange", "critRate", "randomDamage":
+				n, e := strconv.ParseInt(s.Value, 10, 32)
+				if e != nil {
+					return d, e
+				}
+				if s.Key == "randomDamage" && (n < 0 || n > 100) {
+					return d, fmt.Errorf("invalid damage spread %d", id)
+				}
+				d.stats[s.Key] = int32(n)
+			}
+		}
+		return d, nil
+	}
+	return itemDef{}, fmt.Errorf("unknown initial item %d", id)
+}
+func (p *gamePack) loadEquipment(root string) error {
+	path := filepath.Join(root, "data", "stats", "players", "initialEquipment.xml")
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var list struct {
+		Groups []struct {
+			Class *int32    `xml:"classId,attr"`
+			Items []kitItem `xml:"item"`
+		} `xml:"equipment"`
+	}
+	if err = xml.Unmarshal(data, &list); err != nil {
+		return err
+	}
+	p.defs = itemDefs{}
+	p.kits = map[int32]json.RawMessage{}
+	for _, group := range list.Groups {
+		if group.Class == nil {
+			return errors.New("missing initial class")
+		}
+		class := *group.Class
+		if _, ok := p.classes[class]; !ok {
+			continue
+		}
+		if p.kits[class] != nil || len(group.Items) == 0 {
+			return fmt.Errorf("invalid equipment group %d", class)
+		}
+		used := map[int32]bool{}
+		for n := range group.Items {
+			item := &group.Items[n]
+			if item.Count <= 0 || item.ID <= 0 {
+				return errors.New("invalid initial item")
+			}
+			d, ok := p.defs[item.ID]
+			if !ok {
+				d, err = readItem(root, item.ID)
+				if err != nil {
+					return err
+				}
+				p.defs[item.ID] = d
+			}
+			item.Slot = -1
+			if item.Equipped && d.slot >= 0 {
+				if used[d.slot] || item.Count != 1 {
+					return fmt.Errorf("invalid slot %d", d.slot)
+				}
+				used[d.slot] = true
+				item.Slot = d.slot
+			}
+		}
+		p.kits[class], err = json.Marshal(group.Items)
+		if err != nil {
+			return err
+		}
+	}
+	if len(p.kits) != len(p.classes) {
+		return errors.New("missing initial equipment group")
+	}
+	return nil
+}
+
+type held struct {
+	storage.InterludeItem
+	def itemDef
+}
+type bag []held
+
+func (s *play) loadBags(ctx context.Context) error {
+	if s.game.kits == nil {
+		return nil
+	}
+	for _, c := range s.chars {
+		if err := s.game.q.InitInterludeBag(ctx, storage.InitInterludeBagParams{OwnerName: s.user, ObjectID: c.ObjectID, Kit: s.game.kits[c.ClassID]}); err != nil {
+			return err
+		}
+	}
+	rows, err := s.game.q.ListInterludeItems(ctx, s.user)
+	if err != nil {
+		return err
+	}
+	s.bags = map[int32]bag{}
+	for _, i := range rows {
+		d, ok := s.game.defs[i.ItemID]
+		if !ok || i.EquippedSlot >= 0 && i.EquippedSlot != d.slot {
+			return errors.New("unknown or invalid stored equipment")
+		}
+		s.bags[i.CharacterID] = append(s.bags[i.CharacterID], held{i, d})
+	}
+	return nil
+}
+func (s *play) bag() bag               { return s.bags[s.selected.ObjectID] }
+func (p packet) short(v uint16) packet { return le.AppendUint16(p, v) }
+func (b bag) list(show uint16) packet {
+	p := packet{0x1b}.short(show).short(uint16(len(b)))
+	for _, i := range b {
+		var equipped uint16
+		if i.EquippedSlot >= 0 {
+			equipped = 1
+		}
+		p = p.short(i.def.kind).ints(i.ObjectID, i.ItemID, i.Quantity).short(i.def.category).short(0).short(equipped).ints(i.def.mask).short(0).short(0).ints(0, -1)
+	}
+	return p
+}
+func (b bag) doll(p packet) packet {
+	var ids, types [17]int32
+	for _, i := range b {
+		if i.EquippedSlot >= 0 {
+			ids[i.EquippedSlot], types[i.EquippedSlot] = i.ObjectID, i.ItemID
+		}
+	}
+	ids[14], types[14] = ids[7], types[7]
+	return p.ints(ids[:]...).ints(types[:]...)
+}
+func (s *play) changeGear(ctx context.Context, b []byte) error {
+	bag := s.bag()
+	if len(b) == 0 {
+		return errPacket
+	}
+	if len(s.pending) > 0 {
+		return s.send(packet{0x25})
+	}
+	valid := len(b) == 5 && b[0] == 0x11 || len(b) == 9 && b[0] == 0x14
+	if !valid {
+		return errPacket
+	}
+	id := int32(le.Uint32(b[1:]))
+	var target *held
+	for i := range bag {
+		v := &bag[i]
+		if b[0] == 0x14 && id == v.ObjectID || b[0] == 0x11 && id >= 0 && id == v.EquippedSlot {
+			target = v
+			break
+		}
+	}
+	if target == nil || target.def.slot < 0 {
+		return s.send(packet{0x25})
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	tx, err := s.game.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := s.game.q.WithTx(tx)
+	slot := target.def.slot
+	n, err := q.ClearInterludeSlot(ctx, storage.ClearInterludeSlotParams{OwnerName: s.user, CharacterID: s.selected.ObjectID, EquippedSlot: slot})
+	if err != nil {
+		return err
+	}
+	wear := target.EquippedSlot < 0
+	if wear {
+		n, err = q.WearInterludeItem(ctx, storage.WearInterludeItemParams{OwnerName: s.user, CharacterID: s.selected.ObjectID, ObjectID: target.ObjectID, EquippedSlot: slot})
+		if err != nil {
+			return err
+		}
+	}
+	if n != 1 {
+		return errors.New("inventory changed")
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	for i := range bag {
+		if bag[i].EquippedSlot == slot {
+			bag[i].EquippedSlot = -1
+		}
+	}
+	if wear {
+		target.EquippedSlot = slot
+	}
+	return s.send(bag.list(0), s.game.classes.userInfo(*s.selected, bag, s.mp))
+}
+
+func (b bag) attributes(t template) (template, int32, int32) {
+	var hit float64
+	baseSpeed := t.pSpeed
+	var load int32
+	weapon := int32(20)
+	for _, i := range b {
+		load += i.def.weight * i.Quantity
+		stats := i.def.stats
+		switch i.EquippedSlot {
+		case 7:
+			weapon = 40
+			hit = i.def.hit
+			t.reach, t.spread = stats["pAtkRange"], stats["randomDamage"]
+			t.pAtk, t.mAtk, t.pSpeed, t.crit = stats["pAtk"], stats["mAtk"], stats["pAtkSpd"], stats["critRate"]
+		case 10:
+			t.pDef += stats["pDef"] - t.chest
+		case 11:
+			t.pDef += stats["pDef"] - t.legs
+		}
+	}
+	t.calculate(hit, baseSpeed)
+	return t, load, weapon
+}

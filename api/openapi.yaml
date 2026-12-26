@@ -3,6 +3,21 @@ info: {title: Solo Console, version: 0.4.1}
 components:
   securitySchemes:
     session: {type: apiKey, in: cookie, name: solo_session}
+  requestBodies:
+    BotProfile:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [revision, values]
+            additionalProperties: false
+            properties:
+              revision: {type: integer, format: int64}
+              values: {type: object, additionalProperties: {type: string}}
+              key: {type: string, writeOnly: true}
+              clear: {type: boolean}
+              party: {type: boolean}
   schemas:
     Settings:
       type: object
@@ -209,3 +224,40 @@ paths:
         '409': {description: Duplicate ID or name}
         '429': {description: Rate limited}
         '503': {description: Storage unavailable}
+  /api/bots:
+    get:
+      summary: Read the administrator profile and catalog without secrets
+      responses:
+        '200': {description: Revision, values, fields, hasKey, vault and endpoints}
+        '403': {description: Administrator required}
+    put:
+      summary: Replace the server profile at an expected revision
+      requestBody:
+        $ref: '#/components/requestBodies/BotProfile'
+      responses:
+        '200': {description: New revision and hasKey}
+        '400': {description: Invalid field}
+        '403': {description: Administrator and matching Origin required}
+        '409': {description: Stale revision}
+  /api/bots/test:
+    post:
+      summary: Send a fixed JSON probe with the draft settings
+      requestBody:
+        $ref: '#/components/requestBodies/BotProfile'
+      responses:
+        '200': {description: Milliseconds and total tokens}
+        '400': {description: Invalid field}
+        '403': {description: Administrator and matching Origin required}
+        '409': {description: Stale revision}
+        '429': {description: Limit reached or circuit open}
+        '502': {description: No valid provider response}
+  /api/bots/local.ini:
+    get:
+      summary: Export saved L2Solo configuration without credentials
+      responses:
+        '200':
+          description: Configuration attachment
+          content:
+            text/plain:
+              schema: {type: string}
+        '403': {description: Administrator required}

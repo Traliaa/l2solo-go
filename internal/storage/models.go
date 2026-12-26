@@ -6,6 +6,7 @@ package storage
 
 import (
 	"database/sql"
+	"encoding/json"
 	"time"
 
 	"github.com/sqlc-dev/pqtype"
@@ -20,6 +21,15 @@ type Avatar struct {
 	Hp        int32  `json:"hp"`
 	Xp        int64  `json:"xp"`
 	Shards    int64  `json:"shards"`
+}
+
+type BotProfile struct {
+	Singleton  bool            `json:"singleton"`
+	Revision   int64           `json:"revision"`
+	Settings   json.RawMessage `json:"settings"`
+	Credential []byte          `json:"credential"`
+	Actor      string          `json:"actor"`
+	ChangedAt  time.Time       `json:"changed_at"`
 }
 
 type Change struct {
@@ -55,6 +65,10 @@ type GameServer struct {
 	Online  bool        `json:"online"`
 }
 
+type InterludeBag struct {
+	CharacterID int32 `json:"character_id"`
+}
+
 type InterludeCharacter struct {
 	ObjectID  int32  `json:"object_id"`
 	OwnerName string `json:"owner_name"`
@@ -65,6 +79,18 @@ type InterludeCharacter struct {
 	Hair      int32  `json:"hair"`
 	Color     int32  `json:"color"`
 	Face      int32  `json:"face"`
+	PosX      int32  `json:"pos_x"`
+	PosY      int32  `json:"pos_y"`
+	PosZ      int32  `json:"pos_z"`
+	Heading   int32  `json:"heading"`
+}
+
+type InterludeItem struct {
+	ObjectID     int32 `json:"object_id"`
+	CharacterID  int32 `json:"character_id"`
+	ItemID       int32 `json:"item_id"`
+	Quantity     int32 `json:"quantity"`
+	EquippedSlot int32 `json:"equipped_slot"`
 }
 
 type PlayerAccount struct {

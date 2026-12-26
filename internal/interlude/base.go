@@ -1,0 +1,145 @@
+package interlude
+
+// CT0 BaseStat, FuncMax{Hp,Mp,Cp}Mul, Creature.getMaxLoad and
+// GameTimeTaskManager from the supplied Living Worlds source. See NOTICE.
+import (
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+type bonusRow struct {
+	Index *int32  `xml:"value,attr"`
+	Bonus float64 `xml:"bonus,attr"`
+}
+
+func bonuses(rows []bonusRow) ([100]float64, error) {
+	var table [100]float64
+	for _, row := range rows {
+		if row.Index == nil || *row.Index < 0 || *row.Index >= 100 || !finitePositive(row.Bonus) || table[*row.Index] != 0 {
+			return table, errors.New("invalid or duplicate stat bonus")
+		}
+		table[*row.Index] = row.Bonus
+	}
+	return table, nil
+}
+
+// Level-one characters, before equipment or passive skill modifiers.
+func (p *gamePack) applyBonuses(root string) error {
+	r := p.classes
+	path := filepath.Join(root, "data", "stats", "statBonus.xml")
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var list struct {
+		STR     []bonusRow `xml:"STR>stat"`
+		DEX     []bonusRow `xml:"DEX>stat"`
+		INT     []bonusRow `xml:"INT>stat"`
+		WIT     []bonusRow `xml:"WIT>stat"`
+		XMLName xml.Name   `xml:"list"`
+		CON     []bonusRow `xml:"CON>stat"`
+		MEN     []bonusRow `xml:"MEN>stat"`
+	}
+	if err := xml.Unmarshal(b, &list); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	con, err := bonuses(list.CON)
+	if err != nil {
+		return fmt.Errorf("%s CON: %w", path, err)
+	}
+	men, err := bonuses(list.MEN)
+	if err != nil {
+		return fmt.Errorf("%s MEN: %w", path, err)
+	}
+	m := &statMods{con: con, men: men}
+	for dst, rows := range map[*[100]float64][]bonusRow{&m.str: list.STR, &m.dex: list.DEX, &m.intel: list.INT, &m.wit: list.WIT} {
+		*dst, err = bonuses(rows)
+		if err != nil {
+			return err
+		}
+	}
+	p.mods = m
+	for _, base := range starters {
+		t := r[base.class]
+		t.mods = m
+		if t.con < 0 || t.con >= 100 || t.men < 0 || t.men >= 100 || con[t.con] == 0 || men[t.men] == 0 {
+			return fmt.Errorf("%s: missing CON or MEN bonus for class %d", path, t.class)
+		}
+		t.hp = math.Trunc(t.hp * con[t.con])
+		t.mp = math.Trunc(t.mp * men[t.men])
+		t.cp = math.Trunc(t.cp * con[t.con])
+		load := math.Floor(69000 * con[t.con])
+		if !finitePositive(t.hp) || !finitePositive(t.mp) || t.cp > math.MaxInt32 || !finitePositive(load) {
+			return fmt.Errorf("%s: invalid attributes for class %d", path, t.class)
+		}
+		t.maxLoad = int32(load)
+		r[t.class] = t
+	}
+	return nil
+}
+
+func midnight(now time.Time) time.Time {
+	y, m, d := now.Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, now.Location())
+}
+func gameMinutes(reference, now time.Time) int32 {
+	const msPerTick = 100
+	const ticksPerDay = 24 * 60 * 60 * 10 / 6
+	ticks := (now.UnixMilli() - reference.UnixMilli()) / msPerTick
+	return int32(ticks % ticksPerDay / msPerTick)
+}
+
+type statMods struct{ con, men, str, dex, intel, wit [100]float64 }
+
+func factor(tbl *[100]float64, i int32) float64 {
+	if i < 0 || i >= 100 || tbl[i] == 0 {
+		return 1
+	}
+	return tbl[i]
+}
+func (m *statMods) conAt(i int32) float64 {
+	if m == nil {
+		return 1
+	}
+	return factor(&m.con, i)
+}
+func (m *statMods) dexAt(i int32) float64 {
+	if m == nil {
+		return 1
+	}
+	return factor(&m.dex, i)
+}
+func accuracy(dex, level int32, hit float64) int32 {
+	return int32(math.Round(math.Sqrt(float64(dex))*6 + float64(level) + hit))
+}
+
+// BaseStat and the default Func*Mod functions at character level one.
+func (t *template) calculate(hit float64, baseSpeed int32) {
+	t.atkSpeedRatio = 1
+	m := t.mods
+	if m == nil {
+		return
+	}
+	const levelMod = 0.90
+	dex := m.dexAt(t.dex)
+	t.attack = float64(t.pAtk) * factor(&m.str, t.str) * levelMod
+	t.magic = float64(t.mAtk) * math.Pow(factor(&m.intel, t.intel), 2) * (levelMod * levelMod)
+	t.pAtk, t.mAtk = int32(t.attack), int32(t.magic)
+	t.pSpeed = int32(math.Round(float64(t.pSpeed) * dex))
+	if baseSpeed > 0 {
+		t.atkSpeedRatio = float64(float32(1.1 * float64(t.pSpeed) / float64(baseSpeed)))
+	}
+	t.mSpeed = int32(math.Round(float64(t.mSpeed) * factor(&m.wit, t.wit)))
+	t.crit = int32(math.Round(float64(t.crit) * dex * 10))
+	t.accuracy, t.evasion = accuracy(t.dex, 1, hit), accuracy(t.dex, 1, 0)
+	t.pDef = int32(float64(t.pDef) * levelMod)
+	t.mDef = int32(float64(t.mDef) * factor(&m.men, t.men) * levelMod)
+}

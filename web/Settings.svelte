@@ -1,0 +1,234 @@
+<script lang="ts">
+ import {onMount} from 'svelte'
+ let {en,edited=$bindable(false)}:{en:boolean,edited:boolean}=$props()
+ type Values=Record<string,string>
+ type Field={tab:string,id:string,type:string,label?:string,group:string,description?:string,options?:string[],featured:boolean,value:string}
+ type Profile={revision:number,values:Values,hasKey:boolean,vault:boolean,endpoints:string[],fields:Field[]}
+ const t=(ru:string,eng:string)=>en?eng:ru
+ const names:Values={Quick:'Быстрая настройка',General:'Рейты и игровой процесс',Enchant:'Заточка',BotPopulation:'Население ботов',ClanSimulation:'Симуляция кланов',ClanWars:'Войны кланов',Sieges:'Осады замков',SeasonalEvents:'Сезонные события',AI:'ИИ и модели',GameServer:'Игровой сервер',AuthServer:'Сервер входа',WorldObserver:'Обзор мира',Database:'База данных'}
+ const labels:Values={completionLimitParam:'Параметр лимита токенов',enabled:'Включено',maxLevel:'Максимальный уровень',progressionPreset:'Пресет прогрессии',expRate:'Множитель опыта',spRate:'Множитель SP',adenaRate:'Множитель адены',dropChanceRate:'Шанс выпадения',spoilRate:'Спойл',maxPlayingPopulation:'Максимум активных ботов',starterBotsPerRace:'Стартовых ботов на расу',pvpAggression:'Агрессия в PvP',speechLanguage:'Язык общения',knowledgeErrorsEnabled:'Ошибки в знаниях',apiUrl:'Адрес провайдера',model:'Модель диалогов',partyRouterModel:'Модель группы',temperature:'Температура',reasoningEffort:'Глубина рассуждений',strictSchema:'Строгая схема ответа',maxConcurrentRequests:'Одновременных запросов',requestsPerMinute:'Запросов в минуту',maxTokens:'Лимит токенов',timeoutMs:'Тайм-аут, мс',intervalDays:'Интервал осад, ч',registrationLeadMinutes:'До конца регистрации, ч',durationMinutes:'Длительность осады, мин',hostname:'Адрес',port:'Порт',path:'Путь SQLite',autoCreate:'Автоматическая регистрация',activationRadius:'Радиус активации'}
+ const groups:Values={
+  "Progression": "Прогрессия",
+  "Experience & skills": "Опыт и навыки",
+  "Economy & drops": "Экономика и добыча",
+  "Character rules & display": "Правила персонажей",
+  "Weapons": "Оружие",
+  "Armour": "Броня",
+  "Jewellery": "Украшения",
+  "Safe enchant levels": "Безопасная заточка",
+  "Population & seeding": "Создание ботов",
+  "Behavior & travel": "Поведение",
+  "Social scenes": "Социальные сцены",
+  "Logging": "Журнал",
+  "Advanced": "Дополнительно",
+  "Clans & recruitment": "Набор в кланы",
+  "Treasury & contributions": "Казна и взносы",
+  "Warehouse & market": "Склад и рынок",
+  "Strategy & goals": "Стратегия и цели",
+  "Equipment planning": "Экипировка",
+  "Processing budgets": "Лимиты обработки",
+  "Diplomacy": "Дипломатия",
+  "Parties & campaigns": "Группы и походы",
+  "Loss response": "Реакция на потери",
+  "Participation": "Участие",
+  "Schedule": "Расписание",
+  "Christmas": "Рождество",
+  "Provider connection": "Подключение",
+  "Models": "Модели",
+  "Clan AI features": "ИИ кланов",
+  "Model responses": "Ответы модели",
+  "Request limits": "Лимиты запросов",
+  "Network": "Сеть",
+  "Player storage": "Хранилище",
+  "Accounts": "Аккаунты",
+  "Connection": "Подключение",
+  "World data": "Данные мира"
+}
+ Object.assign(labels,{
+  "epicDropChanceRate": "Шанс эпической добычи",
+  "newbieRewardPolicy": "Награды новичков",
+  "pkDeathDropChance": "Шанс потери предметов при смерти PK",
+  "showMonsterLevel": "Показывать уровень монстров",
+  "weaponChance": "Обычный свиток, %",
+  "blessedWeaponChance": "Благословенный свиток, %",
+  "maxWeapon": "Предел заточки",
+  "armorChance": "Обычный свиток, %",
+  "blessedArmorChance": "Благословенный свиток, %",
+  "maxArmor": "Предел заточки",
+  "accessoryChance": "Обычный свиток, %",
+  "blessedAccessoryChance": "Благословенный свиток, %",
+  "maxAccessory": "Предел заточки",
+  "safeMax": "Безопасный уровень",
+  "safeMaxFull": "Цельная броня",
+  "generatedColdBatchSize": "Размер пакета создания",
+  "generatedColdSeedDelayMs": "Задержка создания, мс",
+  "ambientScenesEnabled": "Фоновые сцены",
+  "ambientSceneCooldownMs": "Перерыв между сценами, мс",
+  "ambientPairCooldownMs": "Перерыв для пары, мс",
+  "ambientSceneTtlMs": "Время жизни сцены, мс",
+  "devLogPlayerChat": "Журнал чата игроков",
+  "backgroundResolverEnabled": "Фоновая симуляция",
+  "backgroundPartyEnabled": "Фоновые группы",
+  "opportunisticRaidsEnabled": "Случайные рейды",
+  "maxActivationsPerScan": "Активаций за проход",
+  "maxBotClans": "Лимит кланов ботов",
+  "founderMinLevel": "Минимальный уровень основателя",
+  "founderTopShare": "Доля кандидатов в основатели",
+  "founderQuorum": "Кворум",
+  "founderMinPartyHistory": "Совместная история группы",
+  "existingClanSuitabilityThreshold": "Порог совместимости клана",
+  "levelOneAdenaBase": "Стоимость 1-го уровня в аденах",
+  "levelTwoAdenaBase": "Стоимость 2-го уровня в аденах",
+  "adenaRateExponent": "Степень рейта адены",
+  "personalAdenaReserveMultiplier": "Множитель личного резерва",
+  "contributionMaxFraction": "Максимальная доля взноса",
+  "warehouseDepositBatchSize": "Размер пакета для склада",
+  "bloodMarkMaxPrice": "Предельная цена Blood Mark",
+  "strategicManagementEnabled": "Стратегическое управление",
+  "catastrophicFailureThreshold": "Порог неудач",
+  "strategyMinHoldMs": "Минимальное время стратегии, мс",
+  "strategyStallMs": "Порог застоя стратегии, мс",
+  "goalReviewMs": "Пересмотр целей, мс",
+  "equipmentReviewMs": "Проверка снаряжения, мс",
+  "equipmentPartyStallMs": "Ожидание группы, мс",
+  "equipmentHardStallMs": "Предел ожидания, мс",
+  "equipmentMaxExpectedKills": "Максимум ожидаемых убийств",
+  "resolveIntervalMs": "Интервал обработки, мс",
+  "resolveBatchSize": "Размер пакета",
+  "resolveBudgetMs": "Время обработки, мс",
+  "actionPlayerBudgetMs": "Время действий при игроках, мс",
+  "founderResolveBudgetMs": "Подбор основателей, мс",
+  "founderPlayerBudgetMs": "Подбор при игроках, мс",
+  "hostilityThreshold": "Порог враждебности",
+  "minHarmEpisodes": "Минимум конфликтов",
+  "quietWithdrawMs": "Выход из войны при затишье, мс",
+  "redeclareCooldownMs": "Повторное объявление, мс",
+  "minMembers": "Минимум участников",
+  "maxMembers": "Максимум участников",
+  "maxActiveOperations": "Лимит операций",
+  "operationMs": "Длительность операции, мс",
+  "operationCooldownMs": "Перерыв между операциями, мс",
+  "lossWindowMs": "Период учёта потерь, мс",
+  "counterattackCooldownMs": "Перерыв между контратаками, мс",
+  "botSieges": "Автономные осады ботов",
+  "christmasDecorations": "Рождественский декор",
+  "christmasEvent": "Рождественское событие",
+  "llmGoalManagementEnabled": "Выбор целей через ИИ",
+  "llmTitleManagementEnabled": "Титулы через ИИ",
+  "localCrestGenerationEnabled": "Локальная генерация гербов",
+  "providerOrder": "Приоритет провайдеров",
+  "providerSort": "Сортировка провайдеров",
+  "allowFallbacks": "Резервные провайдеры",
+  "requireParameters": "Требовать все параметры",
+  "advertisedHostname": "Публичный адрес",
+  "playerWarehouseSlots": "Ячейки склада"
+})
+ const words=(s:string)=>s.replace(/([a-z])([A-Z])/g,'$1 $2').replace(/^./,x=>x.toUpperCase())
+ const title=(f:Field)=>{const k=f.id.split('.')[1];return (!en&&labels[k])||f.label||words(k)}
+ const category=(id:string)=>en?(id==='Quick'?'Quick setup':words(id)):names[id]
+ let p=$state<Profile>(),v=$state<Values>({}),tab=$state('Quick'),search=$state(''),key=$state(''),clear=$state(false),busy=$state(false),error=$state(''),notice=$state(''),bad=$state('')
+ let changed=$derived(p?Object.keys(v).filter(k=>p!.values[k]!==v[k]).length+Number(!!key||clear):0)
+ $effect(()=>{edited=changed>0})
+ let rows=$derived((p?.fields??[]).filter(f=>search.trim()?[f.id,f.id===endpoint?"API key ключ":"",title(f),category(f.tab),f.description,f.group,groups[f.group]].join(' ').toLowerCase().includes(search.trim().toLowerCase()):tab==='Quick'?f.featured:tab===f.tab))
+ const endpoint='AI.apiUrl'
+ const controller=new AbortController()
+ onMount(()=>{void load();return ()=>controller.abort()})
+ function reset(){v={...p?.values};key='';clear=false;error='';notice='';bad=''}
+ async function load(){
+ busy=true
+ try{const r=await fetch('/api/bots',{signal:controller.signal});if(!r.ok)throw Error();p=await r.json();reset()}
+ catch{error=t('Не удалось загрузить профиль. Проверьте миграцию 010.','Cannot load profile. Check migration 010.')}
+ finally{busy=false}
+ }
+ function set(k:string,s:string){v[k]=s;error='';notice='';bad='';if(k===endpoint){key='';clear=false}}
+ function local(){set(endpoint,'http://127.0.0.1:11435/v1/chat/completions');set('AI.model','lineage2');set('AI.partyRouterModel','lineage2');set('AI.reasoningEffort','off');set('AI.completionLimitParam','max_tokens');set('AI.maxConcurrentRequests','1')}
+ async function apply(test=false,party=false){
+ if(!p||busy)return
+ busy=true;notice='';error='';bad=''
+ try{
+ const r=await fetch(test?'/api/bots/test':'/api/bots',{method:test?'POST':'PUT',headers:{'Content-Type':'application/json'},signal:controller.signal,body:JSON.stringify({revision:p.revision,values:v,key,clear,party})})
+ if(r.status===400){bad=(await r.json()).field;tab=p.fields.find(f=>f.id===bad)?.tab??'AI';search='';error=t('Проверьте значение','Check value')+' · '+bad;return}
+ if(!r.ok){error=({409:t('Профиль изменён другим администратором. Перезагрузите его.','Profile changed. Reload it.'),429:t('Лимит запросов. Повторите позже.','Rate limit. Retry later.'),502:t('Модель не подтвердила JSON. Проверьте адрес, ключ, модель и тайм-аут.','No valid JSON response. Check model, endpoint, key and timeout.')} as Record<number,string>)[r.status]??t('Ошибка запроса','Request failed')+' · '+r.status;return}
+ const a=await r.json()
+ if(test){notice=t('Ответ получен','Response received')+' · '+(party?v['AI.partyRouterModel']||v['AI.model']:v['AI.model'])+' · '+a.ms+' ms · '+a.tokens+' tokens'}
+ else{p={...p,revision:a.revision,hasKey:a.hasKey,values:{...v}};reset();notice=t('Профиль сохранён','Saved')+' · #'+a.revision}
+ }catch{error=t('Ошибка соединения','Connection failed')}finally{busy=false}
+ }
+</script>
+<svelte:window onbeforeunload={e=>{if(changed){e.preventDefault();e.returnValue=true}}}/>
+<div class="bar">
+ <h1>{t('Настройки сервера','Server settings')}</h1>
+ <button disabled={busy} onclick={()=>{if(!changed||confirm(t('Сбросить правки?','Discard edits?')))void load()}}>{t('Обновить','Reload')}</button>
+ <button class="primary" disabled={!changed||busy} onclick={()=>apply()}>{busy?'…':t('Сохранить','Save')}{changed?' · '+changed:''}</button>
+</div>
+{#if error}<p role="alert">{error}</p>{/if}
+{#if notice}<p role="status">{notice}</p>{/if}
+{#if p}
+<div class="layout">
+ <aside>
+  <input type="search" placeholder={t('Найти настройку…','Find a setting…')} bind:value={search}/>
+  {#each Object.keys(names) as id}
+   <button class:active={!search&&tab===id} onclick={()=>{search='';tab=id}}>{category(id)}</button>
+  {/each}
+  {#if !changed}<a href="/api/bots/local.ini" download>↓ local.ini · #{p.revision}</a>{/if}
+ </aside>
+ <fieldset disabled={busy}>
+ <p class="hint">{t('Шлюз ботов читает сохранённые настройки ИИ при каждом запросе. Игровые параметры экспортируются в local.ini для L2Solo. Они пока не управляют миром CT0. Экспорт без ключа.','The bot gateway reads saved AI settings per request. Game settings apply to L2Solo via local.ini export only. CT0 world settings are pending. Export excludes secrets.')}</p>
+ {#if rows.some(f=>f.id===endpoint)}
+ <article class="checks">
+ <button onclick={local}>Ollama · 501</button>
+ <button onclick={()=>apply(true)}>{t('Проверить диалог','Test dialogue')}</button>
+ <button onclick={()=>apply(true,true)}>{t('Проверить группу','Test party')}</button>
+ <div>{t('Проверка отправит тестовый запрос по текущему адресу. Провайдер может списать средства.','Testing sends a sample request to this endpoint. Provider charges may apply.')}</div>
+ </article>
+ {/if}
+ <article>
+ {#each rows as f,i (f.id)}
+ {#if !i||rows[i-1].tab!==f.tab||rows[i-1].group!==f.group}<h3>{category(f.tab)}　/　{en?f.group:groups[f.group]}</h3>{/if}
+ <label class:bad={bad===f.id} class:dirty={v[f.id]!==p.values[f.id]}>
+ <span>{title(f)}<em>{f.description||f.id}</em></span>
+ {#if f.type==='boolean'}
+ <input type="checkbox" checked={v[f.id]==='true'} onchange={e=>set(f.id,String(e.currentTarget.checked))}/>
+ {:else if f.options||f.id===endpoint}
+ <select value={v[f.id]} onchange={e=>set(f.id,e.currentTarget.value)}>{#if f.id===endpoint&&!p.endpoints.includes(v[endpoint])}<option disabled value={v[endpoint]}>{t('Выберите разрешённый адрес','Select an allowed URL')}</option>{/if}{#each f.options??p.endpoints as opt}<option value={opt}>{opt||'—'}</option>{/each}</select>
+ {:else}
+ <input value={v[f.id]} oninput={e=>set(f.id,e.currentTarget.value)} maxlength="512"/>
+ {/if}
+ </label>
+ {#if f.id===endpoint}
+ {#if v[endpoint].startsWith('https:')}
+ <label class:bad={bad==='AI.apiKey'}><span>API key<em>{p.vault?t('Оставьте пустым, чтобы сохранить текущий ключ.','Leave blank to keep the current key.'):'SOLO_AI_MASTER_KEY '+t('не настроен','not configured')}</em></span><input type="password" autocomplete="new-password" disabled={!p.vault||clear} bind:value={key} placeholder={p.hasKey&&p.values[endpoint]===v[endpoint]?'••••••••':''}/></label>
+ {/if}
+ {#if p.hasKey}
+ {#if v[endpoint]!==p.values[endpoint]}<p role="alert">{t('Смена адреса удалит прежний ключ при сохранении.','Changing endpoint clears the saved key on save.')}</p>
+ {:else}<label>{t('Удалить сохранённый ключ','Delete stored key')}<input type="checkbox" bind:checked={clear} disabled={!!key}/></label>{/if}
+ {/if}
+ {/if}
+ {:else}<p>{t('Нет совпадений','No matches')}</p>{/each}
+ </article>
+ </fieldset>
+</div>
+{/if}
+<style>
+.bar,.checks{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.bar{margin-bottom:20px;position:sticky;top:0;background:var(--bg);z-index:2;padding:10px 0}
+h1{font-size:28px;margin:0 auto 0 0}
+.layout{display:grid;grid-template-columns:212px minmax(0,1fr);gap:24px}
+aside{display:flex;flex-direction:column;gap:3px;position:sticky;top:82px;align-self:start;max-height:calc(100vh - 100px);overflow:auto}
+aside button{text-align:left;background:transparent;border:none;font-size:14px;font-weight:450;padding:10px}
+aside input{margin-bottom:12px}
+aside button.active,aside button:hover,h3,.hint{background:color-mix(in srgb,var(--accent) 12%,var(--card))}
+.active{box-shadow:inset 3px 0 var(--accent)}
+a{color:inherit;margin:16px 10px}
+fieldset,input,select{min-width:0}
+article{padding:0;overflow:hidden}
+.hint,.checks,[role=status]{padding:16px;margin:0 0 16px;border-radius:12px;line-height:1.55;font-size:14px}
+.checks div,em{display:block;color:var(--muted);font:13px/1.5 system-ui;margin-top:6px;overflow-wrap:anywhere}
+h3{margin:0;padding:14px 18px;font-size:13px}
+label{display:grid;grid-template-columns:minmax(0,1fr) 34%;align-items:center;gap:20px;border-top:1px solid var(--edge);padding:18px}
+select{font:inherit;background:var(--bg);color:inherit;border:1px solid var(--edge);padding:12px;border-radius:10px;width:100%}
+input[type=checkbox]{justify-self:end;width:22px;height:22px;accent-color:var(--accent)}
+.dirty{box-shadow:inset 3px 0 var(--accent)}
+.bad{box-shadow:inset 3px 0 tomato}
+@media(max-width:760px){.layout{grid-template-columns:1fr;gap:14px}aside{position:static;flex-flow:row wrap;max-height:none}aside input{width:100%}label{grid-template-columns:1fr;gap:8px}.bar{position:static}input[type=checkbox]{justify-self:start}}
+</style>

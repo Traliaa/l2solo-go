@@ -1,6 +1,10 @@
 <script lang="ts">
  import Directory from './Directory.svelte'
- let directory=$state(false)
+ import Settings from './Settings.svelte'
+ let page=$state('home')
+ let edited=$state(false)
+ function leave(){return !edited||confirm(t('Отменить несохранённые изменения?','Discard unsaved changes?'))}
+ function openPage(next:string){if(next!==page&&leave()){edited=false;page=next}}
 type Config = { agents: number; paused: boolean; revision: number };
 type State = {
   admin: boolean;
@@ -25,6 +29,7 @@ type State = {
  let error=$state(0), saving=$state(false), generation=$state(0)
  let c=$derived(draft??data?.settings)
  async function logout(){
+   if(!leave())return
    saving=true
    try{
     const r=await fetch('/api/logout',{method:'POST'})
@@ -42,7 +47,7 @@ type State = {
      try{
        const r=await fetch('/api/status',{signal:abort.signal})
        if(abort.signal.aborted)return
-       if(r.status===401){signedOut=true;data=undefined;draft=undefined;error=0;return}
+       if(r.status===401){edited=false;page="home";signedOut=true;data=undefined;draft=undefined;error=0;return}
        if(!r.ok)error=r.status
        else {
          const result=await r.json()
@@ -93,10 +98,13 @@ type State = {
   {:else if data && c}
    <small>V{data.version}　 /　 {data.admin?'ADMIN':'OBSERVER'}　 /　 POSTGRESQL</small>
    <nav>
-    <button aria-pressed={!directory} onclick={()=>directory=false}>{t('Обзор','Overview')}</button>
-    <button aria-pressed={directory} onclick={()=>directory=true}>{t('Игроки и серверы','Players and servers')}</button>
+    <button aria-pressed={page==='home'} onclick={()=>openPage('home')}>{t('Обзор','Overview')}</button>
+    <button aria-pressed={page==='players'} onclick={()=>openPage('players')}>{t('Игроки и серверы','Players and servers')}</button>
+    {#if data.admin}<button aria-pressed={page==='settings'} onclick={()=>openPage('settings')}>{t('Настройки сервера','Server settings')}</button>{/if}
    </nav>
-   {#if directory}
+   {#if page==='settings' && data.admin}
+    <Settings {en} bind:edited/>
+   {:else if page==='players'}
     <Directory admin={data.admin} {en}/>
    {:else}
    <h1>{t('Состояние сервера','Server status')}</h1>

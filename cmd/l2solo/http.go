@@ -12,6 +12,7 @@ import (
 	"io"
 	"io/fs"
 	"l2solo"
+	"l2solo/internal/botconfig"
 	players "l2solo/internal/login"
 	"l2solo/internal/storage"
 	"net/http"
@@ -28,6 +29,7 @@ type snapshot struct {
 	Revision  int64
 }
 type console struct {
+	gateway  botconfig.Gateway
 	accounts *players.Service
 	q        *storage.Queries
 	start    time.Time
@@ -88,6 +90,14 @@ func (a *console) handler(login *auth) http.Handler {
 				return
 			}
 		}
+		if strings.HasPrefix(r.URL.Path, "/api/bots") {
+			if !admin {
+				w.WriteHeader(403)
+				return
+			}
+			a.bots(ctx, w, r, user.subject)
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, "/api/directory") {
 			a.directory(ctx, w, r, user.subject)
 			return
@@ -110,6 +120,10 @@ func (a *console) handler(login *auth) http.Handler {
 			return
 		}
 	}
+	mux.HandleFunc("GET /api/bots", private)
+	mux.HandleFunc("GET /api/bots/local.ini", private)
+	mux.HandleFunc("PUT /api/bots", private)
+	mux.HandleFunc("POST /api/bots/test", private)
 	mux.HandleFunc("GET /api/directory", private)
 	mux.HandleFunc("POST /api/directory/players", private)
 	mux.HandleFunc("PUT /api/directory/block", private)

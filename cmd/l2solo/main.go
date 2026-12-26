@@ -27,7 +27,7 @@ func main() {
 	root.AddCommand(&cobra.Command{Use: "login-server", Short: "Serve Interlude login and directory", Args: cobra.NoArgs, RunE: execute})
 	root.AddCommand(loginCommands(), &cobra.Command{Use: "game", Short: "Run the local sandbox world", Args: cobra.NoArgs, RunE: execute})
 	root.AddCommand(&cobra.Command{Use: "benchmark", Args: cobra.NoArgs, Run: benchmark})
-	for _, name := range []string{"admin", "all", "migrate"} {
+	for _, name := range []string{"admin", "all", "migrate", "bot-gateway"} {
 		root.AddCommand(&cobra.Command{Use: name, Args: cobra.NoArgs, RunE: execute})
 	}
 	if err := root.Execute(); err != nil {
@@ -66,6 +66,9 @@ func execute(cmd *cobra.Command, args []string) error {
 	defer cancel()
 	if cmd.Name() == "login-server" {
 		return runInterlude(ctx, db)
+	}
+	if cmd.Name() == "bot-gateway" {
+		return runBots(ctx, db)
 	}
 	if cmd.Name() == "game" {
 		return runWorld(ctx, db)

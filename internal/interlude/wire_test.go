@@ -9,6 +9,7 @@ import (
 	"testing/iotest"
 	"time"
 
+	"filippo.io/bigmod"
 	"l2solo/internal/storage"
 )
 
@@ -126,4 +127,38 @@ func FuzzReadPacket(f *testing.F) {
 	f.Add([]byte{10, 0, 1, 2, 3, 4, 5, 6, 7, 8})
 	c, _ := legacyCipher(initKey[:])
 	f.Fuzz(func(t *testing.T, b []byte) { _, _ = readPacket(bytes.NewReader(b), c) })
+}
+
+func TestRequestAuthLoginLayouts(t *testing.T) {
+	k, err := generateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	seal := func(raw [128]byte) []byte {
+		n, err := bigmod.NewNat().SetBytes(raw[:], k.modulus)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return bigmod.NewNat().Exp(n, []byte{1, 0, 1}, k.modulus).Bytes(k.modulus)
+	}
+	var single, first, second [128]byte
+	copy(single[94:], "FixtureUser")
+	copy(single[108:], "testing-only")
+	copy(first[78:], " Fixture ")
+	copy(second[78:], " User ")
+	copy(second[92:], "testing-only")
+	one := append([]byte{0}, seal(single)...)
+	two := append(append([]byte{0}, seal(first)...), seal(second)...)
+	for _, b := range [][]byte{one, two, append(bytes.Clone(two), 1, 2, 3, 4)} {
+		user, pw, err := k.credentials(b)
+		if err != nil || user != "FixtureUser" || string(pw) != "testing-only" {
+			t.Fatal("incorrect field layout")
+		}
+	}
+	for _, b := range [][]byte{nil, one[:128], append([]byte{1}, one[1:]...), append(bytes.Clone(two[:129]), bytes.Repeat([]byte{255}, 128)...)} {
+		_, _, err := k.credentials(b)
+		if err == nil {
+			t.Fatal("invalid request accepted")
+		}
+	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
+	"database/sql"
 	"errors"
 	"io"
 	"log/slog"
@@ -24,19 +25,36 @@ type pass struct {
 }
 
 type Game struct {
-	ln      net.Listener
-	q       *storage.Queries
-	server  storage.InterludeServersRow
-	mu      sync.Mutex
-	pending map[string]pass
-	active  map[string]bool
+	db *sql.DB
+	gamePack
+	reference time.Time
+	ln        net.Listener
+	q         *storage.Queries
+	server    storage.InterludeServersRow
+	mu        sync.Mutex
+	pending   map[string]pass
+	active    map[string]bool
 }
 
-func ListenGame(ctx context.Context, bind string, q *storage.Queries, rows []storage.InterludeServersRow) (*Game, error) {
+func ListenGame(ctx context.Context, bind string, db *sql.DB, rows []storage.InterludeServersRow, geoDir, root string) (*Game, error) {
+	q := storage.New(db)
+	pack, err := loadGamePack(root, geoDir)
+	if err != nil {
+		return nil, err
+	}
+	if pack.geo == nil {
+		slog.Warn("CT0 movement disabled: no geodata")
+	}
+	slog.Info("CT0 data loaded", "summary", pack.report)
 	probe, stop := context.WithTimeout(ctx, 3*time.Second)
 	defer stop()
 	if _, err := q.InterludeCharacters(probe, ""); err != nil {
 		return nil, errors.New("character schema unavailable")
+	}
+	if pack.kits != nil {
+		if _, err := q.ListInterludeItems(probe, ""); err != nil {
+			return nil, errors.New("inventory schema unavailable, check migration 011")
+		}
 	}
 	ln, err := net.Listen("tcp4", bind)
 	if err != nil {
@@ -44,7 +62,7 @@ func ListenGame(ctx context.Context, bind string, q *storage.Queries, rows []sto
 	}
 	for _, row := range rows {
 		if row.ID == 1 && int(row.Port) == ln.Addr().(*net.TCPAddr).Port {
-			return &Game{ln: ln, q: q, server: row, pending: make(map[string]pass), active: make(map[string]bool)}, nil
+			return &Game{db: db, gamePack: pack, reference: midnight(time.Now()), ln: ln, q: q, server: row, pending: make(map[string]pass), active: make(map[string]bool)}, nil
 		}
 	}
 	_ = ln.Close()
@@ -119,9 +137,10 @@ type stream struct {
 	in, out gameKey
 }
 
-func (s *stream) read() ([]byte, error) {
+func (s *stream) read() ([]byte, error) { return s.readFrom(s) }
+func (s *stream) readFrom(reader io.Reader) ([]byte, error) {
 	var h [2]byte
-	if _, err := io.ReadFull(s, h[:]); err != nil {
+	if _, err := io.ReadFull(reader, h[:]); err != nil {
 		return nil, err
 	}
 	n := int(le.Uint16(h[:])) - 2
@@ -129,7 +148,7 @@ func (s *stream) read() ([]byte, error) {
 		return nil, errPacket
 	}
 	b := make([]byte, n)
-	if _, err := io.ReadFull(s, b); err != nil {
+	if _, err := io.ReadFull(reader, b); err != nil {
 		return nil, err
 	}
 	if s.in[15] != 0 {
@@ -170,13 +189,17 @@ func readName(b []byte) (string, []byte) {
 	return "", nil
 }
 
-func (g *Game) handle(ctx context.Context, c net.Conn) error {
+func (g *Game) handle(ctx context.Context, c net.Conn, trace *connectionTrace) error {
+	trace.stage = "revision"
 	s := &stream{Conn: c}
 	if err := s.SetDeadline(time.Now().Add(20 * time.Second)); err != nil {
 		return err
 	}
 	b, err := s.read()
-	if err != nil || len(b) < 5 || b[0] != 0 || le.Uint32(b[1:]) != 746 {
+	if err != nil {
+		return err
+	}
+	if len(b) < 5 || b[0] != 0 || le.Uint32(b[1:]) != 746 {
 		return errPacket
 	}
 	k := gameKey{8: 0xc8, 0x27, 0x93, 0x01, 0xa1, 0x6c, 0x31, 0x97}
@@ -186,8 +209,12 @@ func (g *Game) handle(ctx context.Context, c net.Conn) error {
 		return err
 	}
 	s.in, s.out = k, k
+	trace.stage = "game_auth"
 	b, err = s.read()
-	if err != nil || b[0] != 8 {
+	if err != nil {
+		return err
+	}
+	if b[0] != 8 {
 		return errPacket
 	}
 	name, key := readName(b[1:])
@@ -195,12 +222,15 @@ func (g *Game) handle(ctx context.Context, c net.Conn) error {
 	if len(key) < 16 {
 		return errPacket
 	}
+	trace.stage = "ticket"
 	dir := g.take(user, key[:16])
 	if dir == nil {
 		return errPacket
 	}
 	defer func() { g.mu.Lock(); delete(g.active, user); g.mu.Unlock() }()
+	trace.stage = "characters"
 	session := play{stream: s, game: g, dir: dir, user: user, id: int32(le.Uint32(key[4:]))}
+	defer func() { _ = session.savePosition(ctx) }()
 	if err = session.check(ctx); err != nil {
 		return err
 	}
@@ -209,10 +239,11 @@ func (g *Game) handle(ctx context.Context, c net.Conn) error {
 	}
 	limit := rate.NewLimiter(30, 60)
 	for {
-		if err = s.SetDeadline(time.Now().Add(3 * time.Minute)); err != nil {
+		idle := time.Now().Add(3 * time.Minute)
+		if err = s.SetDeadline(idle); err != nil {
 			return err
 		}
-		b, err = s.read()
+		b, err = s.readFrom(routeReader{&session, idle})
 		if err != nil {
 			return err
 		}
@@ -220,6 +251,9 @@ func (g *Game) handle(ctx context.Context, c net.Conn) error {
 			return errPacket
 		}
 		if b[0] == 9 {
+			if err = session.savePosition(ctx); err != nil {
+				return err
+			}
 			return s.send(packet{0x7e})
 		}
 		if time.Since(session.checked) > 15*time.Second || b[0] == 11 || b[0] == 13 || b[0] == 3 {
@@ -230,10 +264,27 @@ func (g *Game) handle(ctx context.Context, c net.Conn) error {
 		if err = session.process(ctx, b); err != nil {
 			return err
 		}
+		if err = session.syncNPCs(); err != nil {
+			return err
+		}
+		if session.inside {
+			trace.stage = "world"
+		} else {
+			trace.stage = "characters"
+		}
 	}
 }
 
 type play struct {
+	auto         *npc
+	hp           map[int32]int32
+	pending      []impact
+	ready, reuse time.Time
+	mp           int32
+	cell         point
+	visible      map[int32]*npc
+	target       int32
+	bags         map[int32]bag
 	*stream
 	game     *Game
 	dir      *login.Directory
@@ -243,6 +294,8 @@ type play struct {
 	chars    []storage.InterludeCharacter
 	selected *storage.InterludeCharacter
 	inside   bool
+	move     motion
+	walking  bool
 }
 
 func (s *play) check(ctx context.Context) error {
@@ -265,26 +318,58 @@ func (s *play) list(ctx context.Context) error {
 		return err
 	}
 	s.chars = chars
-	return s.send(selection(chars, s.id))
+	if err := s.loadBags(q); err != nil {
+		return err
+	}
+	return s.send(s.game.classes.selection(chars, s.id, s.bags))
 }
 
 func (s *play) process(ctx context.Context, b []byte) error {
 	if s.inside {
 		switch b[0] {
+		case 4, 10, 0x37, 0x2f:
+			return s.action(b, time.Now())
 		case 0x46:
+			s.auto = nil
+			s.ready = time.Time{}
+			s.reuse = time.Time{}
+			s.pending = nil
+			s.hp = nil
+			if err := s.savePosition(ctx); err != nil {
+				return err
+			}
+			s.walking = false
 			s.inside = false
+			s.visible = nil
+			s.target = 0
 			s.selected = nil
 			if err := s.send(packet{0x5f}.ints(1)); err != nil {
 				return err
 			}
 			return s.list(ctx)
 		case 0x0f:
-			return s.send(items())
+			return s.send(s.bag().list(1))
+		case 0x11, 0x14:
+			return s.changeGear(ctx, b)
 		case 0x3f:
-			return s.send(skills())
-		case 1:
-			return s.send(packet{0x25}, location(*s.selected))
+			return s.send(s.game.classes[s.selected.ClassID].skillList())
+		case 0x1c, 0x45:
+			return s.send(s.changeSpeed(b, time.Now()))
+		case 1, 0x48:
+			if b[0] == 1 {
+				if err := s.stopAttack(); err != nil {
+					return err
+				}
+				if len(s.pending) > 0 && s.pending[0].spell != nil {
+					s.pending = nil
+					if err := s.send(packet{0x49}.ints(s.selected.ObjectID)); err != nil {
+						return err
+					}
+				}
+			}
+			return s.send(s.movement(b, time.Now())...)
 		case 0x30:
+			s.advance(time.Now())
 			return s.send(location(*s.selected))
 		}
 		return nil
@@ -294,12 +379,13 @@ func (s *play) process(ctx context.Context, b []byte) error {
 			return errPacket
 		}
 		s.inside = true
+		s.mp = int32(s.game.classes[s.selected.ClassID].mp)
 		slog.Info("Interlude EnterWorld", "object_id", s.selected.ObjectID)
-		return s.send(userInfo(*s.selected), items(), packet{0x45}.ints(0), skills(), packet{0x80, 0, 0}, location(*s.selected))
+		return s.send(s.game.classes.userInfo(*s.selected, s.bag()), s.bag().list(0), packet{0x45}.ints(0), s.game.classes[s.selected.ClassID].skillList(), packet{0x80, 0, 0}, location(*s.selected))
 	}
 	switch b[0] {
 	case 14:
-		return s.send(templates())
+		return s.send(s.game.classes.templates())
 	case 11:
 		return s.create(ctx, b[1:])
 	case 13:
@@ -311,7 +397,15 @@ func (s *play) process(ctx context.Context, b []byte) error {
 			return errPacket
 		}
 		s.selected = &s.chars[slot]
-		return s.send(selected(*s.selected, s.id))
+		if s.game.geo != nil {
+			p := position(s.selected)
+			z, ok := s.game.geo.entrySurface(p)
+			if !ok {
+				return errPacket
+			}
+			s.selected.PosZ = z.z
+		}
+		return s.send(s.game.classes.selected(*s.selected, s.id, gameMinutes(s.game.reference, time.Now())))
 	case 3:
 		return errPacket
 	}

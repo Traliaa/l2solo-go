@@ -147,24 +147,41 @@ func (k *serverKey) initPacket(id uint32, key [16]byte) []byte {
 	return append(b, 0)
 }
 
-// CT0 requires a single raw RSA block. Use a fixed-width, constant-time
-// private operation and check the result with the public exponent.
+// RequestAuthLogin.readImpl accepts either one or two fixed-size blocks.
+// Any remaining bytes belong to the transport or login metadata.
 func (k *serverKey) credentials(b []byte) (string, []byte, error) {
-	if len(b) < 129 || len(b) >= 257 || b[0] != 0 {
+	if len(b) < 129 || b[0] != 0 {
 		return "", nil, errPacket
 	}
-	input, err := bigmod.NewNat().SetBytes(b[1:129], k.modulus)
+	first, err := k.openBlock(b[1:129])
 	if err != nil {
-		return "", nil, errPacket
+		return "", nil, err
+	}
+	defer clear(first)
+	trim := func(field []byte) []byte { return bytes.TrimFunc(field, func(r rune) bool { return r <= 32 }) }
+	if len(b) < 257 {
+		return string(trim(first[0x5e:0x6c])), bytes.Clone(trim(first[0x6c:0x7c])), nil
+	}
+	second, err := k.openBlock(b[129:257])
+	if err != nil {
+		return "", nil, err
+	}
+	defer clear(second)
+	user := string(trim(first[0x4e:])) + string(trim(second[0x4e:0x5c]))
+	return user, bytes.Clone(trim(second[0x5c:0x6c])), nil
+}
+
+// Use the same fixed-width operation and public verification for both blocks.
+func (k *serverKey) openBlock(block []byte) ([]byte, error) {
+	input, err := bigmod.NewNat().SetBytes(block, k.modulus)
+	if err != nil {
+		return nil, errPacket
 	}
 	plain := bigmod.NewNat().Exp(input, k.exponent[:], k.modulus)
 	if bigmod.NewNat().Exp(plain, []byte{1, 0, 1}, k.modulus).Equal(input) != 1 {
-		return "", nil, errPacket
+		return nil, errPacket
 	}
-	data := plain.Bytes(k.modulus)
-	defer clear(data)
-	trim := func(field []byte) []byte { return bytes.TrimFunc(field, func(r rune) bool { return r <= 32 }) }
-	return string(trim(data[94:108])), bytes.Clone(trim(data[108:124])), nil
+	return plain.Bytes(k.modulus), nil
 }
 
 func serverList(rows []storage.InterludeServersRow) ([]byte, error) {

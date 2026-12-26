@@ -17,6 +17,11 @@ import (
 
 var playerFragment = regexp.MustCompile(`^[a-zA-Z0-9_]{0,32}$`)
 
+// Interlude has fixed-width login and password fields. Reject incompatible
+// credentials before creating a player that cannot sign in.
+var gameLogin = regexp.MustCompile(`^[A-Za-z0-9_]{3,14}$`)
+var gamePassword = regexp.MustCompile(`^[!-~]{8,16}$`)
+
 func directoryFilter(raw string) (storage.DirectoryPlayersParams, bool) {
 	values, err := url.ParseQuery(raw)
 	cursor, fragment, status := values.Get("after"), values.Get("q"), values.Get("status")
@@ -69,7 +74,7 @@ func (a *console) directory(ctx context.Context, w http.ResponseWriter, r *http.
 		return
 	case "/api/directory/players":
 		var body struct{ Username, Password string }
-		if !decodeForm(w, r, &body) {
+		if !decodeForm(w, r, &body) || !gameLogin.MatchString(body.Username) || !gamePassword.MatchString(body.Password) {
 			w.WriteHeader(400)
 			return
 		}
