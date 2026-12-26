@@ -11,19 +11,23 @@
  const t=(ru:string,eng:string)=>en?eng:ru
  let data=$state<Directory>(),busy=$state(false),error=$state(0)
  let cursor=$state(''),creating=$state(''),selected=$state<Player>()
+ let query=$state(''),status=$state('')
+ let applied=$state({q:'',status:''})
  const controller=new AbortController()
  const eventLabel=(key:string)=>({
    create:t('Создан аккаунт','Account created'), block:t('Заблокирован','Blocked'),
    unblock:t('Разблокирован','Unblocked'),server:t('Добавлен сервер','Server added')
  }[key]??key)
 
- async function load(after=''){
-   const r=await fetch('/api/directory?after='+encodeURIComponent(after),{signal:controller.signal})
+ async function load(after:string,filter=applied){
+   const r=await fetch('/api/directory?after='+encodeURIComponent(after)+'&'+new URLSearchParams(filter),{signal:controller.signal})
    if(!r.ok){error=r.status;return}
    data=await r.json()
    cursor=after
+   applied=filter
+   selected=undefined
  }
- async function run(after:string,path?:string,body?:object){
+ async function run(after:string,path?:string,body?:object,filter=applied){
    if(busy)return
    busy=true
    error=0
@@ -41,9 +45,12 @@
        creating=''
        selected=undefined
      }
-     await load(after)
+     await load(after,filter)
    }catch{if(!controller.signal.aborted)error=503}
    finally{busy=false}
+ }
+ function search(){
+   void run('',undefined,undefined,{q:query,status})
  }
  onMount(()=>{void run('');return ()=>controller.abort()})
 </script>
@@ -61,6 +68,31 @@
     <h2>{t('Игроки','Players')}</h2>
     {#if admin}<button class="primary" disabled={busy} onclick={()=>{creating='player';selected=undefined}}>{t('+ Аккаунт','+ Account')}</button>{/if}
    </div>
+   <form role="search" onsubmit={e=>{
+     e.preventDefault()
+     search()
+   }}>
+    <label>{t('Поиск по логину','Search by login')}
+     <input type="search" bind:value={query} disabled={busy} maxlength="32" pattern={'[A-Za-z0-9_]*'} placeholder={t('Часть логина','Part of login')}/>
+    </label>
+    <label>{t('Доступ','Access')}
+     <select bind:value={status} disabled={busy}>
+      <option value="">{t('Все','All')}</option>
+      <option value="active">{t('Активные','Active')}</option>
+      <option value="blocked">{t('Заблокированные','Blocked')}</option>
+     </select>
+    </label>
+    <footer>
+     <button disabled={busy}>{t('Найти','Search')}</button>
+     <button type="button" disabled={busy} onclick={()=>{
+       query='';status=''
+       search()
+     }}>{t('Сбросить','Reset')}</button>
+    </footer>
+   </form>
+   {#if query!==applied.q||status!==applied.status}
+    <p>{t('Нажмите «Найти», чтобы обновить список.','Press Search to update results.')}</p>
+   {/if}
    {#if creating==='player'}
     <form onsubmit={e=>{
       e.preventDefault()
@@ -88,7 +120,7 @@
       {/if}
      {/if}
     </div>
-   {:else}<p>{t('Аккаунтов пока нет','No accounts yet')}</p>{/each}
+   {:else}<p>{cursor||applied.q||applied.status?t('Нет совпадений','No matches'):t('Аккаунтов пока нет','No accounts yet')}</p>{/each}
    {#if cursor}<button disabled={busy} onclick={()=>run('')}>{t('В начало','First page')}</button>{/if}
    {#if data.next}<button disabled={busy} onclick={()=>run(data?.next??'')}>{t('Далее','Next')}</button>{/if}
   </article>
@@ -126,6 +158,7 @@
  .toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:20px}
  .toolbar h1,.toolbar h2{margin:0}
  form{padding:16px;margin:12px 0;background:var(--bg)}
+ select{margin-top:10px;width:100%;min-width:0;background:var(--card);border:1px solid var(--edge);border-radius:12px;padding:12px;color:inherit;font:inherit}
  .row,footer{flex-wrap:wrap;gap:8px;overflow-wrap:anywhere}
  article{min-width:0}
  p{color:var(--muted);line-height:1.55}

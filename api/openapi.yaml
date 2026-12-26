@@ -1,5 +1,5 @@
 openapi: 3.0.3
-info: {title: Solo Console, version: 0.4.0}
+info: {title: Solo Console, version: 0.4.1}
 components:
   securitySchemes:
     session: {type: apiKey, in: cookie, name: solo_session}
@@ -99,7 +99,9 @@ paths:
     get:
       summary: Player accounts, server directory and ten recent events
       parameters:
-        - {name: after, in: query, schema: {type: string, maxLength: 32}}
+        - {name: after, in: query, schema: {type: string, pattern: '^[a-zA-Z0-9_]{0,32}$'}}
+        - {name: q, in: query, description: Case-insensitive literal login substring, schema: {type: string, pattern: '^[a-zA-Z0-9_]{0,32}$'}}
+        - {name: status, in: query, schema: {type: string, enum: ['', active, blocked]}}
       responses:
         '200':
           description: Up to 50 accounts. Pass next as after until next is empty.
@@ -135,7 +137,7 @@ paths:
                         action: {type: string, enum: [create, block, unblock, server]}
                         target: {type: string}
                         created_at: {type: string, format: date-time}
-        '400': {description: Invalid cursor}
+        '400': {description: Invalid cursor or account filter}
         '401': {description: Session required}
         '429': {description: Rate limited}
         '503': {description: Storage unavailable}

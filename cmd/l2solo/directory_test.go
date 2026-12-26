@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -81,6 +82,32 @@ func testDirectory(t *testing.T, db *sql.DB) {
 	if !strings.Contains(got, "tester") || !strings.Contains(got, "Third") || strings.Contains(got, "password") || strings.Contains(got, "testing-only") {
 		t.Fatal("unexpected response")
 	}
+	for _, path := range []string{"?q=%00", "?q=%25", "?q=%zz", "?status=other", "?q=a&q=b", "?after=" + strings.Repeat("x", 33)} {
+		call("observer", path, "", 400)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO player_accounts(username,password_hash,disabled)
+ SELECT 'find_' || lpad(i::text,3,'0'), 'fixture', i=52 FROM generate_series(1,52) i
+ UNION ALL SELECT 'findx001','fixture',false`); err != nil {
+		t.Fatal(err)
+	}
+	checkPage := func(path string, count int, first, next string) {
+		t.Helper()
+		var page struct {
+			Players []storage.DirectoryPlayersRow
+			Next    string
+		}
+		if err := json.Unmarshal([]byte(call("observer", path, "", 200)), &page); err != nil {
+			t.Fatal(err)
+		}
+		if len(page.Players) != count || page.Next != next || (count > 0 && page.Players[0].Username != first) {
+			t.Fatalf("%s: unexpected page %+v", path, page)
+		}
+	}
+	checkPage("?q=FiNd_&status=active", 50, "find_001", "find_050")
+	checkPage("?q=find_&status=active&after=find_050", 1, "find_051", "")
+	checkPage("?q=ND_&status=blocked", 1, "find_052", "")
+	checkPage("?q=_001", 1, "find_001", "")
+	checkPage("?q=_052&status=active", 0, "", "")
 	var n int
 	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM directory_events WHERE actor='owner'").Scan(&n); err != nil || n != 4 {
 		t.Fatal(n, err)

@@ -106,7 +106,7 @@ func (a *console) handler(login *auth) http.Handler {
 			w.WriteHeader(503)
 			return
 		}
-		if err := json.NewEncoder(w).Encode(map[string]any{"settings": cfg, "history": history, "simulation": a.status(), "enabled": a.enabled, "admin": admin, "uptime": int(time.Since(a.start).Seconds()), "goroutines": runtime.NumGoroutine(), "version": "0.4.0"}); err != nil {
+		if err := json.NewEncoder(w).Encode(map[string]any{"settings": cfg, "history": history, "simulation": a.status(), "enabled": a.enabled, "admin": admin, "uptime": int(time.Since(a.start).Seconds()), "goroutines": runtime.NumGoroutine(), "version": "0.4.1"}); err != nil {
 			return
 		}
 	}

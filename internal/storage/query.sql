@@ -61,6 +61,8 @@ RETURNING s.username;
 -- name: DirectoryPlayers :many
 SELECT username,disabled,revision FROM player_accounts
 WHERE username > sqlc.arg(cursor_name)::text
+  AND strpos(username, sqlc.arg(fragment)::text) > 0
+  AND (sqlc.arg(status_filter)::text = '' OR disabled = (sqlc.arg(status_filter)::text = 'blocked'))
 ORDER BY username LIMIT 51;
 
 -- name: DirectoryEvents :many

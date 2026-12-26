@@ -6,11 +6,27 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"l2solo/internal/login"
 	"l2solo/internal/storage"
 )
+
+var playerFragment = regexp.MustCompile(`^[a-zA-Z0-9_]{0,32}$`)
+
+func directoryFilter(raw string) (storage.DirectoryPlayersParams, bool) {
+	values, err := url.ParseQuery(raw)
+	cursor, fragment, status := values.Get("after"), values.Get("q"), values.Get("status")
+	if err != nil || len(values["after"]) > 1 || len(values["q"]) > 1 || len(values["status"]) > 1 ||
+		!playerFragment.MatchString(cursor) || !playerFragment.MatchString(fragment) ||
+		(status != "" && status != "active" && status != "blocked") {
+		return storage.DirectoryPlayersParams{}, false
+	}
+	return storage.DirectoryPlayersParams{CursorName: cursor, Fragment: strings.ToLower(fragment), StatusFilter: status}, true
+}
 
 func decodeForm(w http.ResponseWriter, r *http.Request, target any) bool {
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048))
@@ -22,12 +38,12 @@ func (a *console) directory(ctx context.Context, w http.ResponseWriter, r *http.
 	var err error
 	switch r.URL.Path {
 	case "/api/directory":
-		cursor := r.URL.Query().Get("after")
-		if len(cursor) > 32 {
+		filter, ok := directoryFilter(r.URL.RawQuery)
+		if !ok {
 			w.WriteHeader(400)
 			return
 		}
-		players, e := a.q.DirectoryPlayers(ctx, cursor)
+		players, e := a.q.DirectoryPlayers(ctx, filter)
 		if e != nil {
 			w.WriteHeader(503)
 			return

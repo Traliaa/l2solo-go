@@ -145,8 +145,16 @@ func (q *Queries) DirectoryEvents(ctx context.Context) ([]DirectoryEventsRow, er
 const directoryPlayers = `-- name: DirectoryPlayers :many
 SELECT username,disabled,revision FROM player_accounts
 WHERE username > $1::text
+  AND strpos(username, $2::text) > 0
+  AND ($3::text = '' OR disabled = ($3::text = 'blocked'))
 ORDER BY username LIMIT 51
 `
+
+type DirectoryPlayersParams struct {
+	CursorName   string `json:"cursor_name"`
+	Fragment     string `json:"fragment"`
+	StatusFilter string `json:"status_filter"`
+}
 
 type DirectoryPlayersRow struct {
 	Username string `json:"username"`
@@ -154,8 +162,8 @@ type DirectoryPlayersRow struct {
 	Revision int64  `json:"revision"`
 }
 
-func (q *Queries) DirectoryPlayers(ctx context.Context, cursorName string) ([]DirectoryPlayersRow, error) {
-	rows, err := q.db.QueryContext(ctx, directoryPlayers, cursorName)
+func (q *Queries) DirectoryPlayers(ctx context.Context, arg DirectoryPlayersParams) ([]DirectoryPlayersRow, error) {
+	rows, err := q.db.QueryContext(ctx, directoryPlayers, arg.CursorName, arg.Fragment, arg.StatusFilter)
 	if err != nil {
 		return nil, err
 	}
