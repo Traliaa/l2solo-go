@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -19,15 +20,38 @@ type npcData struct {
 	Level   int32  `xml:"level,attr"`
 	Type    string `xml:"type,attr"`
 	Title   string `xml:"title,attr"`
-	Stats   struct {
+	Reward  struct {
+		XP int64 `xml:"exp,attr"`
+		SP int32 `xml:"sp,attr"`
+	} `xml:"acquire"`
+	Group struct {
+		Chance float64 `xml:"chance,attr"`
+		Item   struct {
+			ID     int32   `xml:"id,attr"`
+			Min    int32   `xml:"min,attr"`
+			Max    int32   `xml:"max,attr"`
+			Chance float64 `xml:"chance,attr"`
+		} `xml:"item"`
+	} `xml:"dropLists>drop>group"`
+	AI struct {
+		Aggressive bool `xml:"isAggressive,attr"`
+	} `xml:"ai"`
+	Stats struct {
+		Str int32 `xml:"str,attr"`
 		Dex int32 `xml:"dex,attr"`
 		Con int32 `xml:"con,attr"`
 		Men int32 `xml:"men,attr"`
 		HP  struct {
 			Value float64 `xml:"hp,attr"`
+			Regen float64 `xml:"hpRegen,attr"`
 		} `xml:"vitals"`
 		Attack struct {
-			Speed int32 `xml:"attackSpeed,attr"`
+			Speed    int32   `xml:"attackSpeed,attr"`
+			Power    float64 `xml:"physical,attr"`
+			Spread   int32   `xml:"random,attr"`
+			Critical int32   `xml:"critical,attr"`
+			Hit      float64 `xml:"accuracy,attr"`
+			Reach    int32   `xml:"range,attr"`
 		} `xml:"attack"`
 		Defence struct {
 			Physical float64 `xml:"physical,attr"`
@@ -48,6 +72,8 @@ type npcData struct {
 	} `xml:"collision>height"`
 }
 type npc struct {
+	moved atomic.Pointer[point]
+	battle
 	point
 	data               *npcData
 	id, heading, maxHP int32
@@ -175,6 +201,15 @@ func (p *gamePack) loadNPCs(root string) error {
 		return err
 	}
 	files = append(files, filepath.Join(dir, "spawns", "Others", "Gremlins.xml"))
+	money, err := readItem(root, 57)
+	if err != nil {
+		return err
+	}
+	money.category = 4
+	if p.defs == nil {
+		return errors.New("missing initial equipment")
+	}
+	p.defs[57] = money
 	data := map[int32]*npcData{}
 	p.npcs = cells{}
 	for _, file := range files {
@@ -210,6 +245,9 @@ func (p *gamePack) loadNPCs(root string) error {
 				if d == nil {
 					return fmt.Errorf("unknown npc %d", row.ID)
 				}
+				if d.ID == 18342 && !d.validStarter() {
+					return errors.New("unsupported gremlin reward or AI")
+				}
 				if d.ID == 18342 && (d.Level != 1 || d.Stats.Defence.Magic < 1 || d.Stats.Defence.Physical < 1 || d.Stats.HP.Value < 1 || p.mods == nil) {
 					return errors.New("invalid Gremlin parameters or missing stat bonuses")
 				}
@@ -241,6 +279,7 @@ func (p *gamePack) loadNPCs(root string) error {
 					n.maxHP = int32(float64(float32(d.Stats.HP.Value)) * p.mods.conAt(d.Stats.Con))
 					n.hp = n.maxHP
 					if n.monster() {
+						p.mobiles = append(p.mobiles, n)
 						p.report.Monsters++
 					}
 					key := cellID(n.point)
@@ -266,7 +305,8 @@ func (n *npc) info(m *statMods) packet {
 	speed := max(d.Stats.Attack.Speed, 1)
 	dex := m.dexAt(d.Stats.Dex)
 	atk := int32(math.Round(float64(speed) * dex))
-	p := packet{0x16}.ints(n.id, id+1000000, attackable, n.x, n.y, n.z, n.heading, 0, 333, atk, d.Stats.Run.Speed, d.Stats.Walk.Speed, 0, 0, 0, 0, 0, 0)
+	pos := n.location()
+	p := packet{0x16}.ints(n.id, id+1000000, attackable, pos.x, pos.y, pos.z, n.heading, 0, 333, atk, d.Stats.Run.Speed, d.Stats.Walk.Speed, 0, 0, 0, 0, 0, 0)
 	p = p.doubles(dex, float64(float32(1.1*float64(atk)/float64(speed))), d.Radius.Value, d.Height.Value).zero(12).bytes(1, 0, 0, 0, 0).text("").text(d.Title)
 	return p.zero(34).doubles(d.Radius.Value, d.Height.Value).zero(8)
 }
@@ -276,11 +316,40 @@ func (s *play) syncNPCs() error {
 	}
 	k := cellID(position(s.selected))
 	if s.visible != nil && s.cell == k {
-		return nil
+		dirty := false
+		for _, n := range s.game.mobiles {
+			loc := n.location()
+			prev, seen := s.observed[n.id]
+			if nearCell(k, cellID(loc)) != seen || seen && prev != loc {
+				dirty = true
+				break
+			}
+		}
+		if !dirty {
+			return nil
+		}
 	}
 	next := map[int32]*npc{}
 	var msgs []packet
+	seen := map[int32]point{}
+	for _, n := range s.game.mobiles {
+		loc := n.location()
+		if !nearCell(k, cellID(loc)) {
+			continue
+		}
+		seen[n.id] = loc
+		next[n.id] = n
+		if prev, ok := s.observed[n.id]; !ok {
+			msgs = append(msgs, n.info(s.game.mods))
+		} else if prev != loc {
+			msgs = append(msgs, packet{1}.ints(n.id, loc.x, loc.y, loc.z, prev.x, prev.y, prev.z))
+		}
+	}
+	s.observed = seen
 	s.game.npcs.near(k, func(n *npc) {
+		if n.monster() {
+			return
+		}
 		next[n.id] = n
 		if s.visible[n.id] == nil {
 			msgs = append(msgs, n.info(s.game.mods))

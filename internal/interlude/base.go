@@ -121,25 +121,47 @@ func accuracy(dex, level int32, hit float64) int32 {
 	return int32(math.Round(math.Sqrt(float64(dex))*6 + float64(level) + hit))
 }
 
-// BaseStat and the default Func*Mod functions at character level one.
+// BaseStat and the default Func*Mod functions at the current character level.
 func (t *template) calculate(hit float64, baseSpeed int32) {
 	t.atkSpeedRatio = 1
 	m := t.mods
 	if m == nil {
 		return
 	}
-	const levelMod = 0.90
+	level := max(t.level, 1)
+	levelMod := float64(89+level) / 100
 	dex := m.dexAt(t.dex)
+	t.mpFactor = 1
+	casting := 1.0
+	physical := 1.0
+	for _, s := range t.skills {
+		switch s.ID {
+		case 214:
+			if t.magicArmor {
+				t.mpFactor = s.Bonus
+			}
+		case 118:
+			if !t.magicArmor {
+				physical = s.Bonus
+			}
+		case 163:
+			if !t.magicArmor {
+				casting = s.Bonus
+			}
+		}
+	}
 	t.attack = float64(t.pAtk) * factor(&m.str, t.str) * levelMod
 	t.magic = float64(t.mAtk) * math.Pow(factor(&m.intel, t.intel), 2) * (levelMod * levelMod)
+	t.attack += t.soul
 	t.pAtk, t.mAtk = int32(t.attack), int32(t.magic)
-	t.pSpeed = int32(math.Round(float64(t.pSpeed) * dex))
+	t.pSpeed = int32(math.Round(float64(t.pSpeed) * dex * physical))
 	if baseSpeed > 0 {
 		t.atkSpeedRatio = float64(float32(1.1 * float64(t.pSpeed) / float64(baseSpeed)))
 	}
-	t.mSpeed = int32(math.Round(float64(t.mSpeed) * factor(&m.wit, t.wit)))
+	t.mSpeed = int32(math.Round(float64(t.mSpeed) * casting * factor(&m.wit, t.wit)))
 	t.crit = int32(math.Round(float64(t.crit) * dex * 10))
-	t.accuracy, t.evasion = accuracy(t.dex, 1, hit), accuracy(t.dex, 1, 0)
-	t.pDef = int32(float64(t.pDef) * levelMod)
+	t.accuracy, t.evasion = accuracy(t.dex, level, hit), accuracy(t.dex, level, 0)
+	t.defence = float64(t.pDef) * levelMod
+	t.pDef = int32(t.defence)
 	t.mDef = int32(float64(t.mDef) * factor(&m.men, t.men) * levelMod)
 }

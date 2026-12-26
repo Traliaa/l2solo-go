@@ -198,3 +198,16 @@ FROM interlude_characters c WHERE c.object_id=i.character_id AND c.owner_name=$1
 -- name: WearInterludeItem :execrows
 UPDATE interlude_items i SET equipped_slot=$1
 FROM interlude_characters c WHERE c.object_id=i.character_id AND c.owner_name=$2 AND i.character_id=$3 AND i.object_id=$4 AND i.equipped_slot=-1;
+
+-- name: AwardInterlude :one
+UPDATE interlude_characters SET xp=xp+sqlc.arg(gain_xp)::bigint, sp=sp+sqlc.arg(gain_sp)::integer
+WHERE object_id=$1 AND owner_name=$2 AND sqlc.arg(gain_xp)::bigint>=0 AND sqlc.arg(gain_sp)::integer>=0
+RETURNING xp,sp;
+
+-- name: PickInterludeAdena :one
+INSERT INTO interlude_items(character_id,item_id,quantity)
+SELECT c.object_id,57,sqlc.arg(amount)::integer FROM interlude_characters c
+WHERE c.object_id=$1 AND owner_name=$2 AND sqlc.arg(amount)::integer>0
+ON CONFLICT(character_id,item_id) WHERE item_id=57
+DO UPDATE SET quantity=interlude_items.quantity+excluded.quantity
+RETURNING *;

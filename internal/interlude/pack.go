@@ -72,6 +72,8 @@ type PackReport struct {
 	PlayerCap, PetCap        int
 }
 type gamePack struct {
+	restart    restartMap
+	mobiles    []*npc
 	bonus      hitBonus
 	mods       *statMods
 	npcs       cells
@@ -121,6 +123,10 @@ func loadGamePack(root, dir string) (gamePack, error) {
 	if err := p.loadEquipment(root); err != nil {
 		return p, err
 	}
+	for id, t := range p.classes {
+		t.curve = x
+		p.classes[id] = t
+	}
 	p.report.Classes = len(p.classes)
 	for _, t := range p.classes {
 		p.report.Spawns += len(t.points)
@@ -145,6 +151,9 @@ func loadGamePack(root, dir string) (gamePack, error) {
 		if err = p.classes.validateSpawns(p.geo); err != nil {
 			return p, err
 		}
+	}
+	if err = p.restart.load(root); err != nil {
+		return p, err
 	}
 	if err = p.loadNPCs(root); err != nil {
 		return p, err

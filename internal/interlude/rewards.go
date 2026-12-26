@@ -1,0 +1,200 @@
+// Adapted from CT0 Attackable.calculateRewards, Npc.dropItem, DropProtection,
+// PlayerAI.thinkPickUp and the item packets. See NOTICE.
+package interlude
+
+import (
+	"context"
+	"math"
+	"math/rand/v2"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"l2solo/internal/storage"
+)
+
+func (d *npcData) validStarter() bool {
+	g := d.Group
+	a := d.Stats.Attack
+	return d.Reward.XP > 0 && d.Reward.SP >= 0 && !d.AI.Aggressive && g.Chance == 100 && g.Item.ID == 57 && g.Item.Chance == 100 && g.Item.Min > 0 && g.Item.Max >= g.Item.Min && a.Power > 0 && a.Speed > 0 && a.Spread >= 0 && a.Spread <= 100
+}
+func nearCell(a, b point) bool {
+	return absDelta(a.x, b.x) <= 1 && absDelta(a.y, b.y) <= 1 && absDelta(a.z, b.z) <= 1
+}
+func distance3(a, b point) float64 {
+	return math.Hypot(math.Hypot(float64(a.x-b.x), float64(a.y-b.y)), float64(a.z-b.z))
+}
+
+type presence struct {
+	point
+	level int32
+}
+type participant struct {
+	id       int32
+	owner    string
+	here     atomic.Pointer[presence]
+	progress atomic.Pointer[storage.AwardInterludeRow]
+}
+type share struct {
+	a     *participant
+	level int32
+	xp    int64
+	sp    int32
+}
+
+func (n *npc) split() (shares []share, owner int32) {
+	var total, highest int64
+	for a, damage := range n.damage {
+		p := a.here.Load()
+		if damage <= 1 || p == nil || distance3(n.location(), p.point) > 1500 {
+			continue
+		}
+		total += damage
+		if damage > highest {
+			owner = a.id
+			highest = damage
+		}
+		shares = append(shares, share{a: a, level: p.level})
+	}
+	for i := range shares {
+		v := &shares[i]
+		delta := v.level - n.data.Level
+		rate := math.Pow(5.0/6.0, float64(max(0, delta-5)))
+		damage := n.damage[v.a]
+		v.xp = int64(math.Round(float64(n.data.Reward.XP*damage/total) * rate))
+		v.sp = int32(float64(int64(n.data.Reward.SP)*damage/total) * rate)
+	}
+	slices.SortFunc(shares, func(a, b share) int { return int(a.a.id) - int(b.a.id) })
+	return
+}
+func (s *play) award(shares []share) error {
+	if len(shares) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
+	defer cancel()
+	tx, err := s.game.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := s.game.q.WithTx(tx)
+	results := make([]storage.AwardInterludeRow, len(shares))
+	for i, r := range shares {
+		results[i], err = q.AwardInterlude(ctx, storage.AwardInterludeParams{ObjectID: r.a.id, OwnerName: r.a.owner, GainXp: r.xp, GainSp: r.sp})
+		if err != nil {
+			return err
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	for i, r := range shares {
+		for {
+			old := r.a.progress.Load()
+			if old != nil && old.Xp >= results[i].Xp && old.Sp >= results[i].Sp {
+				break
+			}
+			if r.a.progress.CompareAndSwap(old, &results[i]) {
+				break
+			}
+		}
+	}
+	return nil
+}
+
+type pile struct {
+	point
+	id, owner, source, count int32
+	at                       time.Time
+	claimed                  bool
+}
+type lootStore struct {
+	sync.Mutex
+	next  int32
+	items map[int32]*pile
+}
+
+func (g *lootStore) drop(n *npc, owner int32, now time.Time) {
+	g.Lock()
+	defer g.Unlock()
+	if g.items == nil {
+		g.items = map[int32]*pile{}
+		g.next = 0x30000000
+	}
+	g.next++
+	item := n.data.Group.Item
+	p := n.location()
+	p.x += rand.Int32N(141) - 70
+	p.y += rand.Int32N(141) - 70
+	p.z += 20
+	g.items[g.next] = &pile{point: p, id: g.next, owner: owner, source: n.id, count: item.Min + rand.Int32N(item.Max-item.Min+1), at: now}
+}
+func (s *play) syncLoot(now time.Time) error {
+	g := &s.game.ground
+	next := map[int32]*pile{}
+	var out []packet
+	g.Lock()
+	for id, v := range g.items {
+		if !v.claimed && now.Sub(v.at) >= 600*time.Second {
+			delete(g.items, id)
+			continue
+		}
+		k := cellID(v.point)
+		if !nearCell(k, s.cell) {
+			continue
+		}
+		next[id] = v
+		if s.seen[id] == nil {
+			if s.visible[v.source] != nil && s.entered.Before(v.at) {
+				out = append(out, packet{12}.ints(v.source, id, 57, v.x, v.y, v.z, 1, v.count, 1))
+			} else {
+				out = append(out, packet{11}.ints(id, 57, v.x, v.y, v.z, 1, v.count, 0))
+			}
+		}
+	}
+	g.Unlock()
+	for id := range s.seen {
+		if next[id] == nil {
+			out = append(out, packet{18}.ints(id, 0))
+		}
+	}
+	s.seen = next
+	return s.send(out...)
+}
+func (s *play) pick(id int32, now time.Time) error {
+	g := &s.game.ground
+	c := s.selected
+	g.Lock()
+	v := g.items[id]
+	if v == nil || v.claimed || now.Sub(v.at) >= 600*time.Second || v.owner != 0 && v.owner != c.ObjectID && now.Sub(v.at) < 15*time.Second || distance3(v.point, position(c)) > 36+s.game.classes[c.ClassID].radius[c.Sex] {
+		g.Unlock()
+		return s.send(packet{0x25})
+	}
+	v.claimed = true
+	g.Unlock()
+	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
+	defer cancel()
+	row, err := s.game.q.PickInterludeAdena(ctx, storage.PickInterludeAdenaParams{OwnerName: s.user, ObjectID: c.ObjectID, Amount: v.count})
+	g.Lock()
+	if err == nil {
+		delete(g.items, id)
+	} else {
+		v.claimed = false
+	}
+	g.Unlock()
+	if err != nil {
+		return err
+	}
+	delete(s.seen, id)
+	b := s.bag()
+	i := slices.IndexFunc(b, func(i held) bool { return i.ItemID == 57 })
+	if i < 0 {
+		b = append(b, held{row, s.game.defs[57]})
+		s.bags[c.ObjectID] = b
+	} else {
+		b[i].InterludeItem = row
+	}
+	return s.send(packet{13}.ints(c.ObjectID, id, v.x, v.y, v.z), b.list(0), s.info())
+}

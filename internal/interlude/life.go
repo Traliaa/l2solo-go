@@ -1,0 +1,160 @@
+// CT0 CreatureStatus, Formulas.calcHpRegen/calcMpRegen, PlayerStat,
+// Heal and ManaDamOverTime. See NOTICE.
+package interlude
+
+import (
+	"math"
+	"time"
+)
+
+const regenPeriod = 3 * time.Second
+
+type life struct {
+	picking                            int32
+	actor                              *participant
+	entered, regen, healReuse, cryTick time.Time
+	health, mpPart                     float64
+	cry                                *skillDefinition
+	seen                               map[int32]*pile
+}
+
+func (t template) atXP(xp int64) template {
+	t.level = 1
+	if t.curve != nil {
+		for i := 2; i < t.curve.Max && t.curve.ToLevel[i] <= xp; i++ {
+			g, ok := t.gains[i]
+			if !ok {
+				break
+			}
+			t.level = int32(i)
+			t.hp = math.Trunc(float64(g.HP) * t.mods.conAt(t.con))
+			t.mp = math.Trunc(float64(g.MP) * factor(&t.mods.men, t.men))
+			t.cp = math.Trunc(float64(g.CP) * t.mods.conAt(t.con))
+		}
+	}
+	return t
+}
+func (s *play) base() template { return s.game.classes[s.selected.ClassID].atXP(s.selected.Xp) }
+func (s *play) attributes() (template, int32, int32) {
+	t := s.base()
+	if s.cry != nil {
+		t.soul = s.cry.Bonus
+	}
+	return s.bag().attributes(t)
+}
+func (s *play) info() packet {
+	t, load, weapon := s.attributes()
+	return t.playerInfo(*s.selected, s.bag(), int32(math.Round(s.health)), s.mp, load, weapon)
+}
+func (s *play) enter() {
+	t := s.base()
+	s.life = life{actor: &participant{id: s.selected.ObjectID, owner: s.user}, entered: time.Now(), health: t.hp}
+	s.actor.here.Store(&presence{position(s.selected), t.level})
+	s.mp = int32(t.mp)
+}
+func (s *play) leave() {
+	if s.actor != nil {
+		s.actor.here.Store(nil)
+	}
+	s.life = life{}
+}
+func (s *play) vitals() packet {
+	return packet{14}.ints(s.selected.ObjectID, 2, 9, int32(math.Round(s.health)), 11, s.mp)
+}
+func (s *play) setMana(v float64) {
+	v = max(0, v)
+	s.mp = int32(v)
+	s.mpPart = v - float64(s.mp)
+}
+func (s *play) updateLife(now time.Time) error {
+	if s.health <= 0 {
+		return nil
+	}
+	oldLevel := s.base().level
+	changed := false
+	if v := s.actor.progress.Load(); v != nil && (v.Xp > s.selected.Xp || v.Sp > s.selected.Sp) {
+		s.selected.Xp, s.selected.Sp = v.Xp, v.Sp
+		changed = true
+	}
+	t, _, _ := s.attributes()
+	pos := presence{position(s.selected), t.level}
+	if old := s.actor.here.Load(); old == nil || *old != pos {
+		s.actor.here.Store(&pos)
+	}
+	oldHP, oldMP := int32(math.Round(s.health)), s.mp
+	if d := s.cry; d != nil {
+		for !now.Before(s.cryTick) {
+			charge := d.Drain * float64(float32(d.Period.Milliseconds())/1000)
+			if charge > float64(s.mp)+s.mpPart {
+				s.cry = nil
+				changed = true
+				break
+			}
+			s.setMana(float64(s.mp) + s.mpPart - charge)
+			s.cryTick = s.cryTick.Add(d.Period)
+		}
+	}
+	if s.health >= t.hp && float64(s.mp) >= t.mp {
+		s.regen = time.Time{}
+	} else if s.regen.IsZero() {
+		s.regen = now.Add(regenPeriod)
+	} else {
+		g := t.gains[int(t.level)]
+		level := float64(t.level+89) / 100
+		mult := 1.1
+		if len(s.move.path) > 0 {
+			mult = 1
+			if !s.walking {
+				mult = 0.7
+			}
+		}
+		for !now.Before(s.regen) {
+			s.health = min(t.hp, s.health+max(1, g.HPRegen*level*t.mods.conAt(t.con))*mult)
+			s.setMana(min(t.mp, float64(s.mp)+s.mpPart+max(1, g.MPRegen*level*factor(&t.mods.men, t.men))*mult*t.mpFactor))
+			s.regen = s.regen.Add(regenPeriod)
+		}
+	}
+	if oldLevel != t.level {
+		return s.send(s.info(), t.skillList())
+	}
+	if changed {
+		return s.send(s.info())
+	}
+	if oldHP != int32(math.Round(s.health)) || oldMP != s.mp {
+		return s.send(s.vitals())
+	}
+	return nil
+}
+func (s *play) self(now time.Time, d *skillDefinition, t template) error {
+	if s.actor == nil || s.health <= 0 || len(s.pending) > 0 || now.Before(s.ready) {
+		return s.send(packet{37})
+	}
+	c := s.selected
+	if d.ID == 1001 && s.cry != nil {
+		s.cry = nil
+		return s.send(s.info())
+	}
+	if d.Initial+d.Cost > s.mp || d.ID == 1216 && now.Before(s.healReuse) {
+		return s.send(packet{37})
+	}
+	if err := s.stopAttack(); err != nil {
+		return err
+	}
+	var hit, reuse int32
+	s.mp -= d.Initial
+	if d.ID == 1216 {
+		hit = max(550, int32(float64(d.Hit)*333/float64(t.mSpeed)))
+		reuse = int32(float32(d.Delay) * 333 / float32(t.mSpeed))
+		s.healReuse = now.Add(time.Duration(reuse) * time.Millisecond)
+		s.ready = now.Add(time.Duration(hit) * time.Millisecond)
+		s.pending = []impact{{at: s.ready, heal: d}}
+	} else {
+		s.cry = d
+		s.cryTick = now.Add(d.Period)
+	}
+	msg := packet{0x48}.ints(c.ObjectID, c.ObjectID, d.ID, 1, hit, reuse, c.PosX, c.PosY, c.PosZ, 0, c.PosX, c.PosY, c.PosZ)
+	if d.ID == 1001 {
+		return s.send(msg, packet{0x76}.ints(c.ObjectID, d.ID, 1, 1, c.ObjectID), s.info())
+	}
+	return s.send(msg, s.mana())
+}

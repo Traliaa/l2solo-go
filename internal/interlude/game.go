@@ -25,7 +25,8 @@ type pass struct {
 }
 
 type Game struct {
-	db *sql.DB
+	ground lootStore
+	db     *sql.DB
 	gamePack
 	reference time.Time
 	ln        net.Listener
@@ -229,8 +230,8 @@ func (g *Game) handle(ctx context.Context, c net.Conn, trace *connectionTrace) e
 	}
 	defer func() { g.mu.Lock(); delete(g.active, user); g.mu.Unlock() }()
 	trace.stage = "characters"
-	session := play{stream: s, game: g, dir: dir, user: user, id: int32(le.Uint32(key[4:]))}
-	defer func() { _ = session.savePosition(ctx) }()
+	session := play{ctx: ctx, stream: s, game: g, dir: dir, user: user, id: int32(le.Uint32(key[4:]))}
+	defer func() { session.leave(); _ = session.savePosition(ctx) }()
 	if err = session.check(ctx); err != nil {
 		return err
 	}
@@ -276,6 +277,9 @@ func (g *Game) handle(ctx context.Context, c net.Conn, trace *connectionTrace) e
 }
 
 type play struct {
+	observed map[int32]point
+	ctx      context.Context
+	life
 	auto         *npc
 	hp           map[int32]int32
 	pending      []impact
@@ -326,10 +330,17 @@ func (s *play) list(ctx context.Context) error {
 
 func (s *play) process(ctx context.Context, b []byte) error {
 	if s.inside {
+		if b[0] == 0x6d && s.actor != nil {
+			return s.restartTown(b)
+		}
+		if s.actor != nil && s.health <= 0 && b[0] != 0x46 && b[0] != 0x0f {
+			return s.send(packet{37})
+		}
 		switch b[0] {
 		case 4, 10, 0x37, 0x2f:
 			return s.action(b, time.Now())
 		case 0x46:
+			s.leave()
 			s.auto = nil
 			s.ready = time.Time{}
 			s.reuse = time.Time{}
@@ -341,6 +352,7 @@ func (s *play) process(ctx context.Context, b []byte) error {
 			s.walking = false
 			s.inside = false
 			s.visible = nil
+			s.observed = nil
 			s.target = 0
 			s.selected = nil
 			if err := s.send(packet{0x5f}.ints(1)); err != nil {
@@ -352,15 +364,16 @@ func (s *play) process(ctx context.Context, b []byte) error {
 		case 0x11, 0x14:
 			return s.changeGear(ctx, b)
 		case 0x3f:
-			return s.send(s.game.classes[s.selected.ClassID].skillList())
+			return s.send(s.base().skillList())
 		case 0x1c, 0x45:
 			return s.send(s.changeSpeed(b, time.Now()))
 		case 1, 0x48:
 			if b[0] == 1 {
+				s.picking = 0
 				if err := s.stopAttack(); err != nil {
 					return err
 				}
-				if len(s.pending) > 0 && s.pending[0].spell != nil {
+				if len(s.pending) > 0 && (s.pending[0].spell != nil || s.pending[0].heal != nil) {
 					s.pending = nil
 					if err := s.send(packet{0x49}.ints(s.selected.ObjectID)); err != nil {
 						return err
@@ -375,13 +388,18 @@ func (s *play) process(ctx context.Context, b []byte) error {
 		return nil
 	}
 	if s.selected != nil {
+		// Client 746 may request the manor list while loading the map.
+		// Ignore this in-game query until EnterWorld, without admitting the player.
+		if len(b) == 3 && b[0] == 0xd0 && le.Uint16(b[1:]) == 0x08 {
+			return nil
+		}
 		if b[0] != 3 {
 			return errPacket
 		}
 		s.inside = true
-		s.mp = int32(s.game.classes[s.selected.ClassID].mp)
+		s.enter()
 		slog.Info("Interlude EnterWorld", "object_id", s.selected.ObjectID)
-		return s.send(s.game.classes.userInfo(*s.selected, s.bag()), s.bag().list(0), packet{0x45}.ints(0), s.game.classes[s.selected.ClassID].skillList(), packet{0x80, 0, 0}, location(*s.selected))
+		return s.send(s.info(), s.bag().list(0), packet{0x45}.ints(0), s.base().skillList(), packet{0x80, 0, 0}, location(*s.selected))
 	}
 	switch b[0] {
 	case 14:

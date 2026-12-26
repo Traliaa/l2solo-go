@@ -16,6 +16,7 @@ import (
 )
 
 type itemDef struct {
+	robe               bool
 	hit                float64
 	slot, mask, weight int32
 	kind, category     uint16
@@ -65,6 +66,8 @@ func readItem(root string, id int32) (itemDef, error) {
 		}
 		for _, attr := range i.Sets {
 			switch attr.Key {
+			case "armor_type":
+				d.robe = attr.Value == "MAGIC"
 			case "weight":
 				n, e := strconv.ParseInt(attr.Value, 10, 32)
 				if e != nil || n < 0 {
@@ -284,7 +287,7 @@ func (s *play) changeGear(ctx context.Context, b []byte) error {
 	if wear {
 		target.EquippedSlot = slot
 	}
-	return s.send(bag.list(0), s.game.classes.userInfo(*s.selected, bag, s.mp))
+	return s.send(bag.list(0), s.info())
 }
 
 func (b bag) attributes(t template) (template, int32, int32) {
@@ -302,6 +305,7 @@ func (b bag) attributes(t template) (template, int32, int32) {
 			t.reach, t.spread = stats["pAtkRange"], stats["randomDamage"]
 			t.pAtk, t.mAtk, t.pSpeed, t.crit = stats["pAtk"], stats["mAtk"], stats["pAtkSpd"], stats["critRate"]
 		case 10:
+			t.magicArmor = i.def.robe
 			t.pDef += stats["pDef"] - t.chest
 		case 11:
 			t.pDef += stats["pDef"] - t.legs

@@ -1,5 +1,5 @@
 // CT0 Formulas, HitChance, Attack, MagicSkillUse. See NOTICE.
-// Level one, no effects or shots, against the starting Gremlin only.
+// Starting weapons and spells against the starting Gremlin, without shots.
 package interlude
 
 import (
@@ -20,6 +20,7 @@ type hitBonus struct {
 	Low   bonusValue `xml:"low"`
 }
 type impact struct {
+	heal   *skillDefinition
 	at     time.Time
 	target *npc
 	damage int32
@@ -30,7 +31,10 @@ type impact struct {
 func (n *npc) health(now time.Time, damage int32) int32 {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	n.regenerate(now)
 	if n.hp == 0 && !n.revive.IsZero() && !now.Before(n.revive) {
+		n.moved.Store(nil)
+		n.battle = battle{}
 		n.hp = n.maxHP
 		n.revive = time.Time{}
 	}
@@ -45,19 +49,41 @@ func (n *npc) health(now time.Time, damage int32) int32 {
 func status(n *npc, hp int32) packet { return packet{14}.ints(n.id, 2, 9, hp, 10, n.maxHP) }
 func (s *play) mana() packet         { return packet{14}.ints(s.selected.ObjectID, 1, 11, s.mp) }
 func (s *play) tick(now time.Time) error {
+	if s.actor != nil {
+		if err := s.updateLife(now); err != nil {
+			return err
+		}
+	}
 	var out []packet
 	for len(s.pending) > 0 && !now.Before(s.pending[0].at) {
 		h := s.pending[0]
 		s.pending = s.pending[1:]
+		if d := h.heal; d != nil {
+			t, _, _ := s.attributes()
+			if s.mp < d.Cost {
+				out = append(out, packet{0x49}.ints(s.selected.ObjectID))
+				continue
+			}
+			s.mp -= d.Cost
+			s.health = min(t.hp, s.health+d.Bonus+math.Sqrt(2*t.magic))
+			out = append(out, packet{0x76}.ints(s.selected.ObjectID, d.ID, 1, 1, s.selected.ObjectID), s.vitals())
+			continue
+		}
 		n := h.target
 		if n != s.visible[s.target] || n.health(now, 0) == 0 {
 			continue
 		}
 		if h.spell != nil {
+			if s.mp < h.spell.cost {
+				out = append(out, packet{0x49}.ints(s.selected.ObjectID))
+				continue
+			}
 			s.mp -= h.spell.cost
 			out = append(out, packet{0x76}.ints(s.selected.ObjectID, 1177, 1, 1, n.id), s.mana())
 		}
-		n.health(now, h.damage)
+		if err := s.land(n, now, h.damage); err != nil {
+			return err
+		}
 	}
 	if s.hp == nil {
 		s.hp = make(map[int32]int32)
@@ -65,6 +91,11 @@ func (s *play) tick(now time.Time) error {
 	for id, n := range s.visible {
 		if !n.monster() {
 			continue
+		}
+		if s.actor != nil {
+			if err := s.respond(n, now); err != nil {
+				return err
+			}
 		}
 		hp := n.health(now, 0)
 		old, known := s.hp[id]
@@ -84,12 +115,26 @@ func (s *play) tick(now time.Time) error {
 	if err := s.send(out...); err != nil {
 		return err
 	}
+	if s.actor != nil {
+		if s.picking != 0 && len(s.move.path) == 0 && len(s.move.remaining) == 0 {
+			id := s.picking
+			s.picking = 0
+			if s.health > 0 && s.seen[id] != nil {
+				if err := s.pick(id, now); err != nil {
+					return err
+				}
+			}
+		}
+		if err := s.syncLoot(now); err != nil {
+			return err
+		}
+	}
 	if n := s.auto; n != nil {
 		if s.visible[s.target] != n || n.health(now, 0) == 0 {
 			return s.stopAttack()
 		}
-		if !now.Before(s.ready) && len(s.pending) == 0 {
-			t, _, weapon := s.bag().attributes(s.game.classes[s.selected.ClassID])
+		if !now.Before(s.ready) && len(s.pending) == 0 && len(s.move.path) == 0 {
+			t, _, weapon := s.attributes()
 			return s.begin(now, n, t, weapon, nil)
 		}
 	}
@@ -103,7 +148,8 @@ func (s *play) stopAttack() error {
 	return s.send(packet{0x2c}.ints(s.selected.ObjectID))
 }
 func (b hitBonus) condition(p point, n *npc, night bool) (int, float64) {
-	a := math.Atan2(float64(n.y-p.y), float64(n.x-p.x))
+	loc := n.location()
+	a := math.Atan2(float64(loc.y-p.y), float64(loc.x-p.x))
 	if a < 0 {
 		a += 2 * math.Pi
 	}
@@ -115,9 +161,9 @@ func (b hitBonus) condition(p point, n *npc, night bool) (int, float64) {
 	case diff > 0x6000 && diff < 0xa000:
 		bonus, proximity = b.Front.Value, 1
 	}
-	if p.z-n.z > 50 {
+	if p.z-loc.z > 50 {
 		bonus += b.High.Value
-	} else if n.z-p.z > 50 {
+	} else if loc.z-p.z > 50 {
 		bonus += b.Low.Value
 	}
 	if night {
@@ -161,7 +207,8 @@ func (s *play) strike(now time.Time, n *npc, t template, dual bool) error {
 			msg = msg.ints(p.x, p.y, p.z).short(uint16(count - 1))
 		}
 	}
-	return s.send(msg.ints(n.x, n.y, n.z))
+	loc := n.location()
+	return s.send(msg.ints(loc.x, loc.y, loc.z))
 }
 func (s *play) cast(now time.Time, n *npc, t template, w *windStrike, armed bool) error {
 	if s.mp < w.initial+w.cost || now.Before(s.reuse) || t.mSpeed <= 0 {
@@ -190,11 +237,13 @@ func (s *play) cast(now time.Time, n *npc, t template, w *windStrike, armed bool
 	}
 	s.pending = []impact{{target: n, at: s.ready, damage: int32(d * randomFactor(t.spread)), spell: w}}
 	c := s.selected
-	return s.send(packet{0x48}.ints(c.ObjectID, n.id, 1177, 1, hit, reuse, c.PosX, c.PosY, c.PosZ, 0, n.x, n.y, n.z), s.mana())
+	loc := n.location()
+	return s.send(packet{0x48}.ints(c.ObjectID, n.id, 1177, 1, hit, reuse, c.PosX, c.PosY, c.PosZ, 0, loc.x, loc.y, loc.z), s.mana())
 }
 func (s *play) action(b []byte, now time.Time) error {
 	c := s.selected
 	s.advance(now)
+	s.picking = 0
 	fail := func() error { return s.send(packet{0x25}) }
 	if b[0] == 0x37 {
 		if len(b) != 3 {
@@ -207,7 +256,7 @@ func (s *play) action(b []byte, now time.Time) error {
 		s.target = 0
 		return s.send(packet{0x2a}.ints(c.ObjectID, c.PosX, c.PosY, c.PosZ, 0))
 	}
-	t, _, weapon := s.bag().attributes(s.game.classes[c.ClassID])
+	t, _, weapon := s.attributes()
 	n := s.visible[s.target]
 	var w *windStrike
 	if b[0] == 0x2f {
@@ -216,6 +265,12 @@ func (s *play) action(b []byte, now time.Time) error {
 		}
 		for _, d := range t.skills {
 			if d.ID == int32(le.Uint32(b[1:])) {
+				if d.ID == 1321 || d.ID == 1322 {
+					return s.send(packet{0xd6}.ints(d.ID-1321, int32(t.mp), 0))
+				}
+				if d.ID == 1216 || d.ID == 1001 {
+					return s.self(now, &d, t)
+				}
 				w = d.Wind
 				break
 			}
@@ -228,6 +283,24 @@ func (s *play) action(b []byte, now time.Time) error {
 			return errPacket
 		}
 		id := int32(le.Uint32(b[1:]))
+		if b[0] == 4 && b[17] == 0 && s.seen[id] != nil {
+			if len(s.pending) > 0 {
+				return fail()
+			}
+			if err := s.stopAttack(); err != nil {
+				return err
+			}
+			v := s.seen[id]
+			if distance3(v.point, position(c)) > 36+t.radius[c.Sex] && s.game.geo != nil {
+				s.move.remaining = s.game.geo.destinations(position(c), v.point)
+				if next := s.nextSegment(now); next != nil {
+					s.picking = id
+					return s.send(next)
+				}
+				return fail()
+			}
+			return s.pick(id, now)
+		}
 		n = s.visible[id]
 		if n == nil || b[17] > 1 {
 			return fail()
@@ -240,7 +313,7 @@ func (s *play) action(b []byte, now time.Time) error {
 			s.pending = nil
 			var delta int32
 			if n.monster() {
-				delta = 1 - n.data.Level
+				delta = t.level - n.data.Level
 			}
 			out := []packet{packet{0xa6}.ints(id).short(uint16(delta)).ints(0), packet{0x29}.ints(c.ObjectID, id, c.PosX, c.PosY, c.PosZ, 0)}
 			if n.monster() {
@@ -261,15 +334,16 @@ func (s *play) begin(now time.Time, n *npc, t template, weapon int32, w *windStr
 	if w != nil {
 		reach = w.reach
 	}
-	distance := math.Hypot(math.Hypot(float64(n.x-c.PosX), float64(n.y-c.PosY)), float64(n.z-c.PosZ))
-	if distance > float64(reach)+t.radius[c.Sex]+n.data.Radius.Value || s.game.geo == nil || !s.game.geo.canMoveToTarget(position(c), n.point, geoPolicy{avoidObstructed: true, pathfinding: true}) {
+	loc := n.location()
+	distance := distance3(loc, position(c))
+	if distance > float64(reach)+t.radius[c.Sex]+n.data.Radius.Value || s.game.geo == nil || !s.game.geo.canMoveToTarget(position(c), loc, geoPolicy{avoidObstructed: true, pathfinding: true}) {
 		if err := s.stopAttack(); err != nil {
 			return err
 		}
 		return fail()
 	}
 	if weapon == 20 {
-		t.spread = 6
+		t.spread = 5 + int32(math.Sqrt(float64(t.level)))
 	}
 	if w != nil {
 		if err := s.stopAttack(); err != nil {

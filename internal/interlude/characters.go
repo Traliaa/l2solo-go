@@ -153,13 +153,13 @@ type character = storage.InterludeCharacter
 func (r roster) selection(chars []character, id int32, bags map[int32]bag) packet {
 	p := packet{0x13}.ints(int32(len(chars)))
 	for i, c := range chars {
-		t := r[c.ClassID]
+		t := r[c.ClassID].atXP(c.Xp)
 		var active int32
 		if i == len(chars)-1 {
 			active = 1
 		}
 		p = p.text(c.Name).ints(c.ObjectID).text(c.OwnerName).ints(id, 0, 0, c.Sex, t.race, c.ClassID, 1, 0, 0, 0)
-		p = p.doubles(t.hp, t.mp).ints(0, 0, 0, 1, 0).zero(9 * 4)
+		p = p.doubles(t.hp, t.mp).ints(c.Sp, int32(c.Xp), int32(c.Xp>>32), t.level, 0).zero(9 * 4)
 		p = bags[c.ObjectID].doll(p)
 		p = p.ints(c.Hair, c.Color, c.Face).doubles(t.hp, t.mp).ints(0, c.ClassID, active).bytes(0).ints(0)
 	}
@@ -167,20 +167,19 @@ func (r roster) selection(chars []character, id int32, bags map[int32]bag) packe
 }
 
 func (r roster) selected(c character, id, minutes int32) packet {
-	t := r[c.ClassID]
+	t := r[c.ClassID].atXP(c.Xp)
 	p := packet{0x15}.text(c.Name).ints(c.ObjectID).text("").ints(id, 0, 0, c.Sex, t.race, c.ClassID, 1, c.PosX, c.PosY, c.PosZ)
-	p = p.doubles(t.hp, t.mp).ints(0, 0, 0, 1, 0, 0, t.intel, t.str, t.con, t.men, t.dex, t.wit)
+	p = p.doubles(t.hp, t.mp).ints(c.Sp, int32(c.Xp), int32(c.Xp>>32), t.level, 0, 0, t.intel, t.str, t.con, t.men, t.dex, t.wit)
 	return p.zero(32*4).ints(minutes, 0, c.ClassID).zero(12 * 4)
 }
 
-func (r roster) userInfo(c character, b bag, currentMP ...int32) packet {
-	mp := int32(r[c.ClassID].mp)
-	if len(currentMP) > 0 {
-		mp = currentMP[0]
-	}
-	t, load, weapon := b.attributes(r[c.ClassID])
+func (r roster) userInfo(c character, b bag) packet {
+	t, load, weapon := b.attributes(r[c.ClassID].atXP(c.Xp))
+	return t.playerInfo(c, b, int32(t.hp), int32(t.mp), load, weapon)
+}
+func (t template) playerInfo(c character, b bag, hp, mp, load, weapon int32) packet {
 	p := packet{4}.ints(c.PosX, c.PosY, c.PosZ, 0, c.ObjectID).text(c.Name)
-	p = p.ints(t.race, c.Sex, c.ClassID, 1, 0, 0, t.str, t.dex, t.con, t.intel, t.wit, t.men, int32(t.hp), int32(math.Round(t.hp)), int32(t.mp), mp, 0, load, t.maxLoad, weapon)
+	p = p.ints(t.race, c.Sex, c.ClassID, t.level, int32(c.Xp), int32(c.Xp>>32), t.str, t.dex, t.con, t.intel, t.wit, t.men, int32(t.hp), hp, int32(t.mp), mp, c.Sp, load, t.maxLoad, weapon)
 	// 17 object IDs, 17 display IDs, then 17 augmentation slots.
 	p = b.doll(p).zero(17*4).ints(t.pAtk, t.pSpeed, t.pDef, t.evasion, t.accuracy, t.crit, t.mAtk, t.mSpeed, t.pSpeed, t.mDef, 0, 0)
 	p = p.ints(t.run, t.walk, t.swimRun, t.swimWalk, 0, 0, 0, 0).doubles(t.mods.dexAt(t.dex), t.atkSpeedRatio, t.radius[c.Sex], t.height[c.Sex])

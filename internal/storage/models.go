@@ -83,6 +83,8 @@ type InterludeCharacter struct {
 	PosY      int32  `json:"pos_y"`
 	PosZ      int32  `json:"pos_z"`
 	Heading   int32  `json:"heading"`
+	Xp        int64  `json:"xp"`
+	Sp        int32  `json:"sp"`
 }
 
 type InterludeItem struct {

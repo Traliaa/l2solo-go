@@ -25,6 +25,13 @@ type levelGain struct {
 	CPRegen float64 `xml:"cpRegen"`
 }
 type template struct {
+	unlocks                          []unlock
+	defence                          float64
+	curve                            *experienceData
+	level                            int32
+	soul                             float64
+	magicArmor                       bool
+	mpFactor                         float64
 	mods                             *statMods
 	accuracy, evasion, reach, spread int32
 	attack, magic, atkSpeedRatio     float64

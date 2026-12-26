@@ -82,6 +82,36 @@ func (q *Queries) Avatars(ctx context.Context, ownerName string) ([]AvatarsRow, 
 	return items, nil
 }
 
+const awardInterlude = `-- name: AwardInterlude :one
+UPDATE interlude_characters SET xp=xp+$3::bigint, sp=sp+$4::integer
+WHERE object_id=$1 AND owner_name=$2 AND $3::bigint>=0 AND $4::integer>=0
+RETURNING xp,sp
+`
+
+type AwardInterludeParams struct {
+	ObjectID  int32  `json:"object_id"`
+	OwnerName string `json:"owner_name"`
+	GainXp    int64  `json:"gain_xp"`
+	GainSp    int32  `json:"gain_sp"`
+}
+
+type AwardInterludeRow struct {
+	Xp int64 `json:"xp"`
+	Sp int32 `json:"sp"`
+}
+
+func (q *Queries) AwardInterlude(ctx context.Context, arg AwardInterludeParams) (AwardInterludeRow, error) {
+	row := q.db.QueryRowContext(ctx, awardInterlude,
+		arg.ObjectID,
+		arg.OwnerName,
+		arg.GainXp,
+		arg.GainSp,
+	)
+	var i AwardInterludeRow
+	err := row.Scan(&i.Xp, &i.Sp)
+	return i, err
+}
+
 const botSettings = `-- name: BotSettings :one
 SELECT revision, settings, credential FROM bot_profile WHERE singleton
 `
@@ -396,7 +426,7 @@ func (q *Queries) InitInterludeBag(ctx context.Context, arg InitInterludeBagPara
 }
 
 const interludeCharacters = `-- name: InterludeCharacters :many
-SELECT object_id, owner_name, slot, name, class_id, sex, hair, color, face, pos_x, pos_y, pos_z, heading FROM interlude_characters WHERE owner_name=$1 ORDER BY slot
+SELECT object_id, owner_name, slot, name, class_id, sex, hair, color, face, pos_x, pos_y, pos_z, heading, xp, sp FROM interlude_characters WHERE owner_name=$1 ORDER BY slot
 `
 
 func (q *Queries) InterludeCharacters(ctx context.Context, ownerName string) ([]InterludeCharacter, error) {
@@ -422,6 +452,8 @@ func (q *Queries) InterludeCharacters(ctx context.Context, ownerName string) ([]
 			&i.PosY,
 			&i.PosZ,
 			&i.Heading,
+			&i.Xp,
+			&i.Sp,
 		); err != nil {
 			return nil, err
 		}
@@ -645,6 +677,34 @@ func (q *Queries) NewAvatar(ctx context.Context, arg NewAvatarParams) (int64, er
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const pickInterludeAdena = `-- name: PickInterludeAdena :one
+INSERT INTO interlude_items(character_id,item_id,quantity)
+SELECT c.object_id,57,$3::integer FROM interlude_characters c
+WHERE c.object_id=$1 AND owner_name=$2 AND $3::integer>0
+ON CONFLICT(character_id,item_id) WHERE item_id=57
+DO UPDATE SET quantity=interlude_items.quantity+excluded.quantity
+RETURNING object_id, character_id, item_id, quantity, equipped_slot
+`
+
+type PickInterludeAdenaParams struct {
+	ObjectID  int32  `json:"object_id"`
+	OwnerName string `json:"owner_name"`
+	Amount    int32  `json:"amount"`
+}
+
+func (q *Queries) PickInterludeAdena(ctx context.Context, arg PickInterludeAdenaParams) (InterludeItem, error) {
+	row := q.db.QueryRowContext(ctx, pickInterludeAdena, arg.ObjectID, arg.OwnerName, arg.Amount)
+	var i InterludeItem
+	err := row.Scan(
+		&i.ObjectID,
+		&i.CharacterID,
+		&i.ItemID,
+		&i.Quantity,
+		&i.EquippedSlot,
+	)
+	return i, err
 }
 
 const redeem = `-- name: Redeem :one

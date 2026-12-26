@@ -61,6 +61,7 @@ func checkStartingBattle(t *testing.T, p gamePack) {
 		t.Fatal("gremlin")
 	}
 	now := time.Now()
+	checkResponse(t, p, n)
 	for _, id := range []int32{0, 44, 10} {
 		var items []kitItem
 		if err := json.Unmarshal(p.kits[id], &items); err != nil {

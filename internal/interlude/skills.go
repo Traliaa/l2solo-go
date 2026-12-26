@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type skillLearn struct {
@@ -26,6 +27,30 @@ func (s skillLearn) initial() bool {
 }
 
 type skillDefinition struct {
+	Bonus, Drain              float64       `xml:"-"`
+	Period                    time.Duration `xml:"-"`
+	Hit, Delay, Initial, Cost int32         `xml:"-"`
+	RawHit                    string        `xml:"hitTime"`
+	RawDelay                  string        `xml:"reuseDelay"`
+	RawInitial                string        `xml:"mpInitialConsume"`
+	RawCost                   string        `xml:"mpConsume"`
+	Tables                    []struct {
+		Name   string `xml:"name,attr"`
+		Values string `xml:",chardata"`
+	} `xml:"table"`
+	Effects []struct {
+		Name  string `xml:"name,attr"`
+		Ticks int    `xml:"ticks,attr"`
+		Power string `xml:"power"`
+		Add   struct {
+			Stat  string `xml:"stat,attr"`
+			Value string `xml:",chardata"`
+		} `xml:"add"`
+		Mul struct {
+			Value string `xml:"value"`
+		} `xml:"mul"`
+	} `xml:"effects>effect"`
+
 	ID           int32 `xml:"id,attr"`
 	DisplayID    int32 `xml:"displayId"`
 	DisplayLevel int32 `xml:"displayLevel"`
@@ -82,10 +107,11 @@ func (r roster) loadSkills(root string) error {
 		t.skills = []skillDefinition{}
 		seen := map[int32]bool{}
 		for _, s := range doc.Tree.Skills {
-			if !s.initial() {
+			future := s.Required > 1 && s.Auto && (s.ID == 1320 || s.ID == 239)
+			if !s.initial() && !future {
 				continue
 			}
-			if s.ID <= 0 || s.ID > 99999 || seen[s.ID] {
+			if s.ID <= 0 || s.ID > 99999 || seen[s.ID] && !future {
 				return fmt.Errorf("invalid or duplicate initial skill %d for class %d", s.ID, id)
 			}
 			seen[s.ID] = true
@@ -122,7 +148,14 @@ func (r roster) loadSkills(root string) error {
 				}
 				d.Wind = w
 			}
-			t.skills = append(t.skills, d)
+			if err := d.resolve(); err != nil {
+				return err
+			}
+			if future {
+				t.unlocks = append(t.unlocks, unlock{s.Required, d})
+			} else {
+				t.skills = append(t.skills, d)
+			}
 		}
 		r[id] = t
 	}
@@ -133,7 +166,30 @@ func (r roster) loadSkills(root string) error {
 	}
 	return nil
 }
+
+type unlock struct {
+	level int32
+	skill skillDefinition
+}
+
 func (t template) skillList() packet {
+	if t.level > 1 {
+		known := map[int32]int{}
+		t.skills = append([]skillDefinition(nil), t.skills...)
+		for _, u := range t.unlocks {
+			if t.level < u.level {
+				continue
+			}
+			if i, ok := known[u.skill.ID]; ok {
+				if t.skills[i].DisplayLevel < u.skill.DisplayLevel {
+					t.skills[i] = u.skill
+				}
+			} else {
+				known[u.skill.ID] = len(t.skills)
+				t.skills = append(t.skills, u.skill)
+			}
+		}
+	}
 	p := packet{0x58}.ints(int32(len(t.skills)))
 	for _, s := range t.skills {
 		var passive int32
@@ -191,4 +247,75 @@ func loadWind(dir string) (*windStrike, error) {
 		return w, nil
 	}
 	return nil, errors.New("missing Wind Strike effect")
+}
+
+// Resolve only the CT0 starting levels. Unrelated skills can have nonnumeric
+// table references and must not be interpreted as literals.
+func (d *skillDefinition) resolve() error {
+	if d.ID == 1001 || d.ID == 1216 {
+		for dst, ref := range map[*int32]string{&d.Hit: d.RawHit, &d.Delay: d.RawDelay, &d.Initial: d.RawInitial, &d.Cost: d.RawCost} {
+			if ref == "" {
+				continue
+			}
+			for _, tbl := range d.Tables {
+				if tbl.Name == ref && len(strings.Fields(tbl.Values)) > 0 {
+					ref = strings.Fields(tbl.Values)[0]
+					break
+				}
+			}
+			n, err := strconv.ParseInt(ref, 10, 32)
+			if err != nil {
+				return err
+			}
+			*dst = int32(n)
+		}
+	}
+	for _, e := range d.Effects {
+		switch d.ID {
+		case 1216:
+			if e.Name != "Heal" {
+				continue
+			}
+			power, err := strconv.ParseFloat(e.Power, 64)
+			if err != nil || !finitePositive(power) || d.Hit <= 0 || d.Delay <= 0 || d.Initial < 0 || d.Cost <= 0 {
+				return errors.New("invalid Self Heal")
+			}
+			d.Bonus = power
+			return nil
+		case 1001:
+			if e.Name != "ManaDamOverTime" {
+				continue
+			}
+			for dst, ref := range map[*float64]string{&d.Drain: e.Power, &d.Bonus: e.Add.Value} {
+				for _, tbl := range d.Tables {
+					if tbl.Name == ref && len(strings.Fields(tbl.Values)) > 0 {
+						*dst, _ = strconv.ParseFloat(strings.Fields(tbl.Values)[0], 64)
+					}
+				}
+				if !finitePositive(*dst) {
+					return errors.New("invalid Soul Cry table")
+				}
+			}
+			d.Period = time.Duration(e.Ticks) * 666 * time.Millisecond
+			if d.Period <= 0 || d.Initial <= 0 || e.Add.Stat != "pAtk" {
+				return errors.New("invalid Soul Cry")
+			}
+			return nil
+		case 214, 118, 163:
+			if e.Name != "Buff" {
+				continue
+			}
+			v, err := strconv.ParseFloat(e.Mul.Value, 64)
+			if err != nil || !finitePositive(v) {
+				return errors.New("invalid starting passive")
+			}
+			d.Bonus = v
+			return nil
+		}
+	}
+	switch d.ID {
+	case 1216, 1001, 214, 118, 163:
+		return fmt.Errorf("missing effect for %d", d.ID)
+	}
+	return nil
 }
