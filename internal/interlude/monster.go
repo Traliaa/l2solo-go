@@ -9,6 +9,8 @@ import (
 )
 
 type battle struct {
+	weakness                attackModifier
+	weakUntil               time.Time
 	resolving               bool
 	damage, hate            map[*participant]int64
 	regen, ready, hit, step time.Time
@@ -219,7 +221,7 @@ func (s *play) counter(n *npc, now time.Time) packet {
 		flags = 128
 	} else {
 		power := math.Trunc(a.Power) * factor(&s.game.mods.str, d.Str) * float64(n.data.Level+89) / 100
-		damage := 76 * power * bonus / math.Max(1, t.defence)
+		damage := 76 * n.attackPower(power, now) * bonus / math.Max(1, t.defence)
 		if int32(math.Round(float64(a.Critical)*dex*10)) > rand.Int32N(1000) {
 			flags = 32
 			damage *= 2

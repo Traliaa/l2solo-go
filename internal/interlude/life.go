@@ -87,11 +87,7 @@ func (s *play) setMana(v float64) {
 	s.mp = int32(v)
 	s.mpPart = v - float64(s.mp)
 }
-func (s *play) updateLife(now time.Time) error {
-	if s.health <= 0 {
-		return nil
-	}
-	oldLevel := s.base().level
+func (s *play) expireBoosts(now time.Time) bool {
 	changed := false
 	for id, h := range s.boosts {
 		if !now.Before(h.until) {
@@ -99,6 +95,15 @@ func (s *play) updateLife(now time.Time) error {
 			changed = true
 		}
 	}
+	return changed
+}
+
+func (s *play) updateLife(now time.Time) error {
+	if s.health <= 0 {
+		return nil
+	}
+	oldLevel := s.base().level
+	changed := s.expireBoosts(now)
 	if changed {
 		if err := s.send(s.effects(now)); err != nil {
 			return err

@@ -63,6 +63,7 @@ func (d *npcData) roll(level int32, random func() float64) []dropEntry {
 }
 
 type herbEffect struct {
+	priority              int32
 	id, level, hit, reuse int32
 	stat                  string
 	amount                float64

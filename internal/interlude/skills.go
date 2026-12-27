@@ -33,12 +33,17 @@ func (s skillLearn) initial() bool {
 }
 
 type skillDefinition struct {
-	Modifier *attackModifier `xml:"-"`
-	Ranks    string          `xml:"levels,attr"`
-	Group    string          `xml:"abnormalType"`
-	Priority string          `xml:"abnormalLevel"`
-	Lifetime string          `xml:"abnormalTime"`
-	Debuff   string          `xml:"isDebuff"`
+	Activation string          `xml:"activateRate"`
+	LevelBonus string          `xml:"lvlBonusRate"`
+	Property   string          `xml:"basicProperty"`
+	MagicKind  string          `xml:"isMagic"`
+	TargetKind string          `xml:"targetType"`
+	Modifier   *attackModifier `xml:"-"`
+	Ranks      string          `xml:"levels,attr"`
+	Group      string          `xml:"abnormalType"`
+	Priority   string          `xml:"abnormalLevel"`
+	Lifetime   string          `xml:"abnormalTime"`
+	Debuff     string          `xml:"isDebuff"`
 
 	ArmorCasting, ArmorSpeed, ArmorRegen float64 `xml:"-"`
 	RawMagic                             string  `xml:"magicLevel"`
@@ -182,7 +187,7 @@ func (r roster) loadSkills(root string) error {
 			if d.DisplayLevel == 0 {
 				d.DisplayLevel = s.Level
 			}
-			if d.ID == 1177 || d.ID == 3 || d.ID == 29 {
+			if d.Modifier != nil || d.ID == 1177 || d.ID == 3 || d.ID == 29 {
 				w, err := d.resolveAttack(s.Level)
 				if err != nil {
 					return err
@@ -246,6 +251,8 @@ func (t template) skillList() packet {
 }
 
 type attackSkill struct {
+	modifier                                                                    *attackModifier
+	activation, levelBonus                                                      int32
 	id, rank, magicLevel, power, initial, cost, reach, hit, cool, reuse, escape int32
 	weapons                                                                     []string
 	overHit, follow                                                             bool
@@ -255,7 +262,24 @@ func (d skillDefinition) resolveAttack(rank int32) (*attackSkill, error) {
 	w := &attackSkill{id: d.ID, rank: rank}
 	params := map[*int32]string{&w.magicLevel: d.RawMagic, &w.power: d.RawPower, &w.cost: d.RawCost, &w.reach: d.RawRange, &w.hit: d.RawHit, &w.reuse: d.RawDelay}
 	effect := "MagicalDamage"
-	if d.ID == 1177 {
+	if d.Modifier != nil {
+		if d.MagicKind != "1" || d.TargetKind != "ONE" {
+			return nil, fmt.Errorf("unsupported modifier cast %d", d.ID)
+		}
+		w.modifier = d.Modifier
+		delete(params, &w.power)
+		params[&w.initial] = d.RawInitial
+		params[&w.escape] = d.RawEffectRange
+		effect = "Buff"
+		if d.ID == 1164 {
+			if d.Property != "MEN" {
+				return nil, fmt.Errorf("unsupported curse property %q", d.Property)
+			}
+			effect = "Debuff"
+			params[&w.activation] = d.Activation
+			params[&w.levelBonus] = d.LevelBonus
+		}
+	} else if d.ID == 1177 {
 		params[&w.initial] = d.RawInitial
 	} else {
 		effect = "PhysicalDamage"

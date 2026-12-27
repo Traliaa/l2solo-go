@@ -21,6 +21,7 @@ type hitBonus struct {
 	Low   bonusValue `xml:"low"`
 }
 type impact struct {
+	shot       float64
 	launch     bool
 	checkSight bool
 	charged    bool
@@ -68,6 +69,12 @@ func (s *play) tick(now time.Time) error {
 	for len(s.pending) > 0 && !now.Before(s.pending[0].at) {
 		h := s.pending[0]
 		s.pending = s.pending[1:]
+		if h.spell != nil && h.spell.modifier != nil {
+			if err := s.modifierImpact(now, h, rand.IntN(100)); err != nil {
+				return err
+			}
+			continue
+		}
 		if d := h.heal; d != nil {
 			t, _, _ := s.attributes()
 			if s.mp < d.Cost {
@@ -308,6 +315,11 @@ func (s *play) cast(now time.Time, n *npc, t template, w *attackSkill, armed boo
 }
 func (s *play) action(b []byte, now time.Time) error {
 	c := s.selected
+	if s.expireBoosts(now) {
+		if err := s.send(s.effects(now), s.info()); err != nil {
+			return err
+		}
+	}
 	s.advance(now)
 	if s.picking != 0 && len(b) == 18 && b[0] == 4 && b[17] == 0 && int32(le.Uint32(b[1:])) == s.picking {
 		return nil
@@ -349,6 +361,15 @@ func (s *play) action(b []byte, now time.Time) error {
 					return s.self(now, &d, t)
 				}
 				w = d.Attack
+				if w != nil && w.modifier != nil && !s.canCastModifier(now, t, w) {
+					return fail()
+				}
+				if w != nil && w.id == 1068 {
+					if s.target != c.ObjectID {
+						return fail()
+					}
+					return s.castModifier(now, nil, t, w)
+				}
 				break
 			}
 		}
@@ -376,6 +397,17 @@ func (s *play) action(b []byte, now time.Time) error {
 				return fail()
 			}
 			return s.pick(id, now)
+		}
+		if b[0] == 4 && id == c.ObjectID && b[17] == 0 {
+			if s.target == id {
+				return fail()
+			}
+			if err := s.stopAttack(); err != nil {
+				return err
+			}
+			s.target = id
+			s.pending = nil
+			return s.send(packet{0xa6}.ints(id).short(0).ints(0), packet{0x29}.ints(id, id, c.PosX, c.PosY, c.PosZ, 0))
 		}
 		n = s.visible[id]
 		if n == nil || b[17] > 1 {
@@ -431,6 +463,9 @@ func (s *play) begin(now time.Time, n *npc, t template, weapon int32, w *attackS
 		}
 		if w.physical() {
 			return s.castPhysical(now, n, t, w)
+		}
+		if w.modifier != nil {
+			return s.castModifier(now, n, t, w)
 		}
 		return s.cast(now, n, t, w, weapon != 20)
 	}
