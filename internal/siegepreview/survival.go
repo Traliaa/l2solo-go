@@ -22,12 +22,39 @@ func (t *Temperament) retreatPolicy() (float64, float64) {
 	return min(.6, max(.1, .15*mult)), clamp((.15 + .45*clamp(t.Caution) + .25*(1-clamp(t.Resilience))) * mult)
 }
 
+// Build reverse links in encounter order. Keep the live checks below:
+// an earlier actor may retreat and clear its focus during this pass.
+func (e *encounter) threats() map[int64][]*combatant {
+	byTarget := map[int64][]*combatant{}
+	incoming := map[int64][]int64{}
+	for _, c := range e.all {
+		if c.id > 0 && c.recent(e.at, 15000) {
+			incoming[c.Aggressor] = append(incoming[c.Aggressor], c.id)
+		}
+	}
+	for _, o := range e.all {
+		if !o.present() {
+			continue
+		}
+		if o.Focus > 0 && o.FocusUntil >= e.at {
+			byTarget[o.Focus] = append(byTarget[o.Focus], o)
+		}
+		if o.LastVictim > 0 && e.at-o.LastStrike <= 15000 {
+			byTarget[o.LastVictim] = append(byTarget[o.LastVictim], o)
+		}
+		for _, id := range incoming[o.id] {
+			byTarget[id] = append(byTarget[id], o)
+		}
+	}
+	return byTarget
+}
+
 // Use the nearest active aggressor. One critical check per encounter,
 // not one random roll per tick or per attacker.
-func (e *encounter) pressure(c *combatant) *combatant {
+func (e *encounter) pressure(c *combatant, candidates []*combatant) *combatant {
 	var closest *combatant
 	d := 1800.
-	for _, o := range e.all {
+	for _, o := range candidates {
 		if !o.present() || !c.enemy(o) {
 			continue
 		}
@@ -60,11 +87,12 @@ func (e *encounter) defend(c *combatant) bool {
 	return false
 }
 func (e *encounter) survive() {
+	threats := e.threats()
 	for _, c := range e.all {
 		if c.id <= 0 || !c.present() || c.Actor.Busy || c.Actor.CastingSeal != 0 || c.Raising != 0 || e.used[c.id] {
 			continue
 		}
-		o := e.pressure(c)
+		o := e.pressure(c, threats[c.id])
 		if o == nil {
 			c.Escape = Escape{}
 			continue

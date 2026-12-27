@@ -187,6 +187,7 @@ func (e *encounter) recruit(clan int64, p *RaidPlan) {
 }
 
 func (e *encounter) raidOrders() {
+	e.prepareMarch()
 	for _, a := range e.all {
 		if a.access != nil && !e.used[a.id] {
 			e.accessOrder(a)

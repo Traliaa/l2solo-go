@@ -3,7 +3,6 @@
 package interlude
 
 import (
-	"container/heap"
 	sp "l2solo/internal/siegepreview"
 	"math"
 	"slices"
@@ -36,19 +35,17 @@ func (g siegeTerrain) questSearch(a, b point, radius float64, limit int) []sp.Po
 	score := func(p point) float64 {
 		return 2.5*math.Hypot(float64(p.x-goal.x), float64(p.y-goal.y)) + float64(absDelta(p.z, goal.z))*.8
 	}
-	start := &node{point: cell(a)}
-	seen := map[point]*node{start.point: start}
-	var open frontier
-	heap.Push(&open, start)
-
-	for len(open) > 0 && limit > 0 {
+	search := routeSearch{pages: make(map[[2]int32]*routePage)}
+	first := cell(a)
+	search.offer(search.add(search.cell(first.x, first.y), first, 0))
+	for len(search.open) > 0 && limit > 0 {
 		limit--
-		cur := heap.Pop(&open).(*node)
-		cur.closed = true
+		id := search.pop()
+		cur := search.node(id)
 		here := center(cur.point)
 		if cur.point == goal || absDelta(cur.z, b.z) <= 64 && heuristic(cur.point, goal)*16 <= radius-32 && g.Sight(siegeCoords(here), siegeCoords(b), 0) {
 			var path []point
-			for n := cur; n.parent != nil; n = n.parent {
+			for n := cur; n.parent != 0; n = search.node(n.parent) {
 				path = append(path, center(n.point))
 			}
 			slices.Reverse(path)
@@ -57,38 +54,53 @@ func (g siegeTerrain) questSearch(a, b point, radius float64, limit int) []sp.Po
 			}
 			return g.smoothQuest(a, path)
 		}
-		for _, d := range [][2]int32{{1, 0}, {0, 1}, {-1, 0}, {0, -1}} {
-			next := point{cur.x + d[0], cur.y + d[1], cur.z}
-			floor, ok := g.geo.nearest(center(next))
-			if !ok || floor.mask == 0 || floor.z-cur.z > maxStep {
+		// Cardinal edges use the source NSWE mask. Read it once per expansion.
+		source, ok := g.geo.nearest(here)
+		if !ok {
+			continue
+		}
+		for _, d := range [...]struct {
+			dx, dy int32
+			mask   byte
+		}{{1, 0, 1}, {0, 1, 4}, {-1, 0, 2}, {0, -1, 8}} {
+			if source.mask&d.mask == 0 {
 				continue
 			}
-			next.z = floor.z
-			v := seen[next]
-			cost := cur.g + 1
-			if v != nil && (v.closed || cost >= v.g) {
+			next := point{cur.x + d.dx, cur.y + d.dy, cur.z}
+			head := search.cell(next.x, next.y)
+			candidate := *head
+			// An already visited node at precisely this height needs no layer lookup.
+			if candidate == 0 || search.node(candidate).z != cur.z {
+				floor, ok := g.geo.nearest(center(next))
+				if !ok || floor.mask == 0 || floor.z-cur.z > maxStep {
+					continue
+				}
+				next.z = floor.z
+				for candidate != 0 && search.node(candidate).z != next.z {
+					candidate = search.node(candidate).lower
+				}
+			}
+			cost := cur.cost + 1
+			if candidate != 0 {
+				v := search.node(candidate)
+				if v.slot == -2 || cost >= v.cost {
+					continue
+				}
+			}
+			if g.layout.Blocks(g.battle, siegeCoords(here), siegeCoords(center(next)), 0) {
 				continue
 			}
-			if !g.geo.cross(cur.x, cur.y, cur.z, next.x, next.y) || g.layout.Blocks(g.battle, siegeCoords(here), siegeCoords(center(next)), 0) {
-				continue
+			if candidate == 0 {
+				candidate = search.add(head, next, score(next))
 			}
-			if v == nil {
-				v = &node{point: next, slot: -1, h: score(next)}
-				seen[next] = v
-			}
-			v.g = cost
-			v.parent = cur
-			if v.slot < 0 {
-				heap.Push(&open, v)
-			} else {
-				heap.Fix(&open, v.slot)
-			}
+			v := search.node(candidate)
+			v.cost = cost
+			v.parent = id
+			search.offer(candidate)
 		}
 	}
-
 	return nil
 }
-
 func (g siegeTerrain) smoothQuest(a point, path []point) []sp.Point {
 	from := siegeCoords(a)
 	var out []sp.Point

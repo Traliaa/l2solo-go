@@ -84,6 +84,7 @@ type World struct {
 	TowerDefence, FlagDefence float64
 }
 type Report struct {
+	Navigation        NavigationStats
 	Combat            []CombatEvent
 	Phase             string
 	Applied, Deferred []p.AssaultCommand

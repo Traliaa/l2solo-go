@@ -19,6 +19,7 @@ type QuestPath struct {
 	Radius     float64
 	Via, Steps []Point
 	Retry      int64
+	WaitSince  int64 `json:",omitempty"`
 }
 
 var (
@@ -90,34 +91,27 @@ func (e *encounter) questWalk(c *combatant, to Point, radius float64, action str
 	if p.Retry > e.at {
 		return false
 	}
-	goal, r := to, radius
+
 	for len(p.Via) > 0 {
-		goal, r = p.Via[0], 96
+		goal, r := p.Via[0], 96.
 		if distance(a, goal) > r || math.Abs(a.Z-goal.Z) > 64 || !e.geo.Sight(a, goal, 0) {
 			break
 		}
 		p.Via = p.Via[1:]
 		p.Steps = nil
-		goal, r = to, radius
+		p.WaitSince = 0
 	}
 	if len(p.Steps) == 0 {
-		if e.paths == nil {
-			e.paths = map[questLeg][]Point{}
+		if !e.planMarch(nav, p.leg(a), p) {
+			return p.WaitSince != 0
 		}
-		key := questLeg{a, goal, r}
-		path, found := e.paths[key]
-		if !found {
-			path = nav.QuestRoute(a, goal, r)
-			e.paths[key] = path
-		}
-		if len(path) == 0 {
-			p.Retry = e.at + 30000
-			return false
-		}
-		p.Steps = path
 	}
 	_, speed := c.rideStats(c.member.Level)
-	budget := speed * c.factor("slow") * float64(e.elapsed) / 1000
+	speed = e.marchSpeed(c, p, speed*c.factor("slow"))
+	if speed <= 0 {
+		return true
+	}
+	budget := speed * float64(e.elapsed) / 1000
 	pos := a
 	for len(p.Steps) > 0 && budget > 0 {
 		end := p.Steps[0]
@@ -151,6 +145,7 @@ func (e *encounter) questWalk(c *combatant, to Point, radius float64, action str
 		p.Retry = e.at + 1000
 		return false
 	}
+	e.march.stats.Moving++
 	c.face(pos)
 	c.Actor.Position = pos
 	if c.riding() {
@@ -296,7 +291,13 @@ func (e *encounter) forgePassage(clan int64, p *RaidPlan, boss *combatant, h hig
 				if to == stops[2].pos {
 					r = 120
 				}
+				// Only the zone owner compares the two corridors, once per
+				// admission. Keep these four probes separate from the march queue.
+				e.march.stats.ForgeSearches++
 				path := nav.QuestRoute(from, to, r)
+				if len(path) > 0 {
+					e.march.remember(questLeg{from, to, r}, path)
+				}
 				if len(path) == 0 {
 					length = math.Inf(1)
 					break

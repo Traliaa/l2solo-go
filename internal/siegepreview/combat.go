@@ -457,6 +457,7 @@ func (w *World) round(at int64, terrain Terrain) (Report, error) {
 	}
 	out.Phase = "battle"
 	out.Combat = e.events
+	out.Navigation = e.march.stats
 	for _, id := range slices.Sorted(maps.Keys(w.Squads)) {
 		s := w.Squads[id]
 		order, ok := w.Battle.OrderFor(s.Clan, at)
