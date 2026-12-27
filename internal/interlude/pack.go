@@ -66,6 +66,7 @@ func loadExperience(root string) (*experienceData, error) {
 }
 
 type PackReport struct {
+	HumanWizardPreview       bool `json:",omitempty"`
 	AttackModifierRanks      int
 	NPCs, Monsters           int
 	Classes, Spawns, Regions int
@@ -99,6 +100,11 @@ func CheckPack(root, dir string) (PackReport, error) {
 	if p.geo == nil {
 		return p.report, errors.New("no geodata: set GEODATA_DIR or provide geodata under CT0_DATAPACK")
 	}
+	wizard, err := p.previewHumanWizard(root)
+	if err != nil {
+		return PackReport{}, fmt.Errorf("preview Human Wizard: %w", err)
+	}
+	p.report.HumanWizardPreview = wizard != nil
 	return p.report, nil
 }
 func loadGamePack(root, dir string) (gamePack, error) {

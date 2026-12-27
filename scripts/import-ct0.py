@@ -21,7 +21,7 @@ allowed = re.compile(
     r"html/(?:default|teleporter|merchant|warehouse|trainer|villagemaster|guard)/[0-9]+(?:-[0-9]+)?\.htm|"
     r"mapregion/[\w.-]+\.xml|zones/respawn\.xml|geodata/\d{2}_\d{2}\.l2j|spawns/(?:[\w -]+/)*[\w .-]+\.xml|"
     r"stats/(?:hitConditionBonus\.xml|statBonus\.xml|(?:skills|items|npcs)/\d{5}-\d{5}\.xml|"
-    r"players/(?:experience\.xml|initialEquipment\.xml|skillTrees/StartingClass/\w+\.xml|"
+    r"players/(?:experience\.xml|initialEquipment\.xml|skillTrees/1stClass/HumanWizard\.xml|skillTrees/StartingClass/\w+\.xml|"
     r"templates/(?:\w+/)*\w+\.xml))))"
 )
 with ZipFile(args.archive) as source, tempfile.TemporaryDirectory(dir=target.parent) as tmp:
