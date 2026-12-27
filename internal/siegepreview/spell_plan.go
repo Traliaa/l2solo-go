@@ -184,13 +184,19 @@ func (e *encounter) victims(c, target *combatant, s Skill) []*combatant {
 		return nil
 	}
 	center := target
-	if s.Aura {
+	if s.Aura || s.ID == 9 || s.ID == 17 {
 		center = c
 	}
 	var list []*combatant
 	for _, o := range e.all {
 		if !o.present() || o.id > 0 || !c.enemy(o) || distance(center.Actor.Position, o.Actor.Position) > s.Radius || !e.geo.Visible(c.Actor.Position, o.Actor.Position) {
 			continue
+		}
+		if (s.ID == 9 || s.ID == 17) && o != target {
+			from, to, other := c.Actor.Position, target.Actor.Position, o.Actor.Position
+			if (to.X-from.X)*(other.X-from.X)+(to.Y-from.Y)*(other.Y-from.Y) < .5*planar(from, to)*planar(from, other) {
+				continue
+			}
 		}
 		if o.protected() || e.reserved(c, o, s) {
 			return nil

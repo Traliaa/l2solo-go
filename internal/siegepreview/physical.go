@@ -109,7 +109,7 @@ func (h strike) resolve(roll func() float64) physicalHit {
 	}
 	variation := math.Floor(roll()*(2*h.a.Spread+1)) - h.a.Spread
 	result.damage = int64(math.Round(damage * (1 + variation/100)))
-	if s.ID == 347 && 150*strMod(h.a.STR) > roll()*1000 {
+	if (s.ID == 345 || s.ID == 346 || s.ID == 347) && 150*strMod(h.a.STR) > roll()*1000 {
 		result.critical = true
 		result.damage *= 2
 	}
@@ -128,7 +128,7 @@ func (c *combatant) profile() Physical {
 	return Physical{DEX: dex, Accuracy: base + c.NPCAccuracy, Evasion: base, Spread: c.NPCSpread}
 }
 func (e *encounter) physical(c, o *combatant, s Skill, q Charge) int64 {
-	if c.Physical == nil && o.Physical == nil && !s.blow() && s.ID != 347 {
+	if c.Physical == nil && o.Physical == nil && !s.blow() && s.ID != 347 && s.ID != 345 && s.ID != 346 {
 		return int64(e.rawDamage(c, o, s, q))
 	}
 	h := strike{a: c.profile(), d: o.profile(), attack: c.Attack * c.factor("might", "curse_weakness"), defence: o.Defence * o.factor("shield", "song_of_earth"),

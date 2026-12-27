@@ -111,6 +111,10 @@ func TestSiegeGludioMagic(t *testing.T) {
 }
 
 func TestSiegeGludioSpellReconnect(t *testing.T) {
+	t.Run("under_fire", func(t *testing.T) { checkSpellReload(t, true) })
+	t.Run("uninterrupted", func(t *testing.T) { checkSpellReload(t, false) })
+}
+func checkSpellReload(t *testing.T, underFire bool) {
 	dsn := os.Getenv("TEST_SIEGE_DB")
 	if dsn == "" {
 		t.Skip("requires disposable database")
@@ -118,6 +122,15 @@ func TestSiegeGludioSpellReconnect(t *testing.T) {
 	start := time.Now().UnixMilli()
 	k := sp.Key{Castle: 1, Start: start}
 	w, g := magicGludio(t, start)
+	// Keep a quiet casting window in one case. The other uses the full garrison.
+	if !underFire {
+		for _, u := range w.Squads[8].Units {
+			u.ReadyAt = start + 6000
+		}
+		for _, guard := range w.Guards {
+			guard.Unit.ReadyAt = start + 6000
+		}
+	}
 	mage := w.Squads[7].Units[701]
 	mage.Weapon = sp.Weapon{Kind: "Weapon.Sword", Rank: "b", Spiritshot: 2}
 	mage.Shots = map[int]int{3950: 4}
@@ -137,12 +150,18 @@ func TestSiegeGludioSpellReconnect(t *testing.T) {
 	if err := sp.Create(ctx, a, w); err != nil {
 		t.Fatal(err)
 	}
-	saved, _, err := sp.Tick(ctx, a, k, 0, 0, start+1000, g)
+	saved, first, err := sp.Tick(ctx, a, k, 0, 0, start+1000, g)
 	if err != nil {
 		t.Fatal(err)
 	}
 	u := saved.Squads[7].Units[701]
-	if u.Casting == nil || u.Casting.Skill.ID != 1230 || u.MP != 266 || u.Shots[3950] != 2 || !u.Casting.Charge.Blessed {
+	interrupted := false
+	for _, event := range first.Combat {
+		if event.Action == "interrupt" && event.Target == 701 && event.Amount == 1230 {
+			interrupted = true
+		}
+	}
+	if interrupted != underFire || u.MP != 266 || u.Shots[3950] != 2 || underFire != (u.Casting == nil) || !underFire && (u.Casting.Skill.ID != 1230 || !u.Casting.Charge.Blessed) {
 		t.Fatal(u.Casting, u.MP)
 	}
 	if err = a.Close(); err != nil {
@@ -154,8 +173,11 @@ func TestSiegeGludioSpellReconnect(t *testing.T) {
 		t.Fatal(v, err)
 	}
 	current := loaded.Squads[7].Units[701]
-	if current.Shots[3950] != 2 || current.Casting == nil || *current.Casting != *u.Casting || current.Reuse[1230] != u.Reuse[1230] {
+	if current.Shots[3950] != 2 || (current.Casting == nil) != underFire || !underFire && *current.Casting != *u.Casting || current.Reuse[1230] != u.Reuse[1230] {
 		t.Fatal("lost cast")
+	}
+	if underFire {
+		return
 	}
 	var magic int
 	for ; v < 5; v++ {

@@ -6,7 +6,7 @@ import (
 )
 
 func (e *encounter) begin(c, o *combatant, s Skill) bool {
-	if c.Casting != nil || !c.present() || !c.ready(s, e.at, 0) || !e.reaches(c, o, s) {
+	if s.required() > c.Combo.Count || c.Casting != nil || !c.present() || !c.ready(s, e.at, 0) || !e.reaches(c, o, s) {
 		return false
 	}
 	if c.Reuse == nil {
@@ -61,6 +61,9 @@ func (e *encounter) land(c, o *combatant, s Skill, q Charge) {
 		return
 	}
 	switch s.Kind {
+	case "focus":
+		c.Combo.gain(e.at, min(7, s.Level))
+		e.log("focus", c, c, int64(c.Combo.Count))
 	case "convert", "recharge":
 		if !c.party(o) || s.Power <= 0 || o.MaxMP <= o.MP {
 			return
@@ -101,9 +104,25 @@ func (e *encounter) land(c, o *combatant, s Skill, q Charge) {
 			e.status(c, a, s)
 		}
 	case "damage":
-		for _, a := range e.victims(c, o, s) {
+		targets := e.victims(c, o, s)
+		if len(targets) == 0 || !s.compatible(c.Weapon.Kind) {
+			return
+		}
+		count := 0
+		if need := s.required(); need > 0 {
+			count = c.Combo.consume(need)
+			if count == 0 {
+				return
+			}
+			e.log("combo", c, o, int64(s.ID))
+		}
+		if s.ID == 345 || s.ID == 346 {
+			c.Combo.gain(e.at, 7)
+		}
+		for _, a := range targets {
 			if s.Physical {
 				if n := e.physical(c, a, s, q); n > 0 {
+					n = int64(math.Round(float64(n) * s.comboFactor(count)))
 					e.damage(blow{c, a, n}, "skill_hit")
 				}
 				continue
@@ -123,6 +142,9 @@ func (e *encounter) land(c, o *combatant, s Skill, q Charge) {
 
 func (e *encounter) magic() {
 	for _, c := range e.all {
+		if c.Combo.Count > 0 && e.at >= c.Combo.Until {
+			c.Combo = Combo{}
+		}
 		c.Effects = slices.DeleteFunc(c.Effects, func(s Status) bool { return s.Until <= e.at })
 		if !c.present() {
 			c.Casting = nil

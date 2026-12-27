@@ -254,10 +254,7 @@ func (e *encounter) attacks() {
 			continue
 		}
 		c.face(o.Actor.Position)
-		damage := e.physical(c, o, Skill{Physical: true}, c.charge(false))
-		if damage > 0 {
-			hits = append(hits, blow{c, o, damage})
-		}
+		hits = e.swing(c, o, hits)
 		e.used[c.id] = true
 		c.ReadyAt = e.at + max(1, int64(float64(c.Cooldown)/c.factor("dance_of_fury")))
 	}
@@ -271,9 +268,7 @@ func (e *encounter) damage(h blow, action string) {
 	if !o.Actor.Alive {
 		return
 	}
-	if action == "hit" {
-		e.spend(c, c.charge(false))
-	}
+	e.interrupt(c, o, h.damage)
 	damage := h.damage
 	if c.id > 0 && o.id > 0 {
 		cp := min(o.CP, damage)
@@ -290,6 +285,8 @@ func (e *encounter) damage(h blow, action string) {
 		return
 	}
 	o.Effects = nil
+	o.Combo = Combo{}
+	o.Footwork = Footwork{}
 	o.Casting = nil
 	clear(o.ControlClaims)
 	o.Actor.Alive = false
@@ -329,6 +326,7 @@ func (w *World) round(at int64, terrain Terrain) (Report, error) {
 			}
 		}
 	}
+	e.reposition()
 	e.planMagic()
 	e.attacks()
 	for _, c := range e.all {

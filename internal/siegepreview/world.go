@@ -18,6 +18,9 @@ type Surface interface {
 }
 
 type Fighter struct {
+	Footwork
+	Combo                           Combo
+	MEN, PoleBonus                  int
 	NPCDex                          int
 	Physical                        *Physical
 	Heading, NPCAccuracy, NPCSpread float64

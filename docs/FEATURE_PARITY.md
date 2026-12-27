@@ -45,6 +45,7 @@
 |Умения в осаде|BotClassPolicy, BotSkillIntent, HitRules, Formulas|[Магия, поддержка, контроль и MP](BOT_SIEGE_MAGIC.md) в симуляторе. 144 сравнения правил и проверка восстановления заклинания в PostgreSQL.|
 |Обучение и ротация в осаде|ClassProgression, Skillset, BotCombatUtility, ShotStock, Formulas|[Автоизучение, атаки, криты и заряды](BOT_SIEGE_ROTATION.md) в симуляторе. 29 исполняемых умений, сверка 119 ID и 72 комбинаций параметров.|
 |Физический бой в осаде|CalculateStats, C4SkillRules, Attack, HitRules|[Пассивные эффекты, криты, уклонение, блок и приёмы](BOT_SIEGE_PHYSICAL.md) проверены в симуляции на 144 примерах. 35 активных умений с учётом предыдущих этапов.|
+|Тактика осадных групп|BotPvpPositioning, BotRetreatPlanner, BotCombatUtility, ChargeLifecycle, Attack|[Обход, кайтинг лучников, комбо, копья и прерывания](BOT_SIEGE_TACTICS.md) проверены в симуляторе. 100 сравнений отдельных правил. Маршрут обхода адаптирован для Go.|
 
 Автовыкладка игры и панели из main описана в [инструкции](../ops/README.md).
 

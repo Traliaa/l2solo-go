@@ -129,6 +129,8 @@ func (a *Academy) recalculate(u *Fighter, level int) error {
 		u.Reach = 40
 	}
 	u.WIT = ct.Base.Wit
+	u.MEN = ct.Base.Men
+	u.PoleBonus = int(b["atkCountMaxAdd"])
 	u.Attack = math.Round(math.Round(l*strMod(p.STR)*w.PAtk)*b["pAtkMul"]) + b["pAtkAdd"]
 	pd, md := armor.PDef, armor.MDef
 	if pd <= 0 {

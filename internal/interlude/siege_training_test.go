@@ -3,6 +3,7 @@
 package interlude
 
 import (
+	"math"
 	"os"
 	"testing"
 
@@ -26,6 +27,20 @@ func TestSiegeGludioTraining(t *testing.T) {
 			m.Level = 65
 			u := s.Units[m.ID]
 			u.Training = &sp.Training{ClassID: classes[i%9], WeaponID: 79}
+			switch i {
+			case 4:
+				m.Role = "fighter"
+				u.Training.ClassID = 2
+				u.Training.WeaponID = 2566
+			case 7:
+				m.Role = "fighter"
+				u.Training.ClassID = 48
+				u.Training.WeaponID = 264
+			case 8:
+				m.Role = "fighter"
+				u.Training.ClassID = 3
+				u.Training.WeaponID = 97
+			}
 			if i == 17 {
 				m.Role = "dagger"
 				u.Training.ClassID = 8
@@ -83,9 +98,57 @@ func TestSiegeGludioTraining(t *testing.T) {
 	if specials == 0 {
 		t.Fatal("no dagger attacks")
 	}
-	for _, key := range []string{"magic", "shot", "cast", "buff", "skill_hit", "block", "miss", "physical_crit"} {
+	for _, key := range []string{"magic", "shot", "cast", "buff", "skill_hit", "block", "miss", "physical_crit", "interrupt", "pole_secondary", "kite", "focus", "combo"} {
 		if counts[key] == 0 {
 			t.Fatal(key)
 		}
 	}
+}
+
+func TestSiegeGludioFlank(t *testing.T) {
+	w, g := fieldGludio(t, 1)
+	// An occupied defender keeps facing the tank while the rogue circles.
+	w.Guards = nil
+	for _, s := range w.Squads {
+		for id, u := range s.Units {
+			if id != 701 && id != 703 && id != 801 {
+				u.Actor.OnField = false
+			}
+			u.ReadyAt = 10000
+		}
+	}
+	rogue := w.Squads[7].Units[701]
+	w.Squads[7].Clan.Members[0].Role = "dagger"
+	rogue.Weapon.Kind = "Weapon.Knife"
+	rogue.MaxMP = 300
+	rogue.ReadyAt = 0
+	rogue.Skills = []sp.Skill{{ID: 30, Kind: "damage", Physical: true, Range: 40, Cost: 53, Power: 1107, CastMS: 1080, ReuseMS: 11000}}
+	defender := w.Squads[8].Units[801]
+	defender.Actor.Position.Y = 113430
+	defender.Oriented = true
+	defender.Heading = math.Pi / 2
+	defender.Focus = 703
+	defender.FocusUntil = 10000
+	var moves, hits int
+	for i := int64(1); i <= 12; i++ {
+		report, err := w.Step(0, 1+500*i, g)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, event := range report.Combat {
+			if event.Actor != 701 {
+				continue
+			}
+			switch event.Action {
+			case "flank":
+				moves++
+			case "skill_hit":
+				hits++
+			}
+		}
+	}
+	if moves == 0 || hits != 1 || rogue.Actor.Position.Y >= defender.Actor.Position.Y {
+		t.Fatal(moves, hits, rogue.Actor.Position)
+	}
+	t.Log(moves, hits)
 }
