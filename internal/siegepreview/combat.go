@@ -62,6 +62,9 @@ func (w *World) encounter(at int64, terrain Terrain) (*encounter, error) {
 				if u.Actor.OnField && !w.Layout.onField(u.Actor.Position) {
 					return nil, errors.New("actor outside siege field")
 				}
+				if p := u.Companion; p != nil && (!w.Layout.onField(p.Position) || p.HP < 0 || p.HP > p.Stats.MaxHP || p.MP < 0 || p.MP > p.Stats.MaxMP || p.Life < 0 || p.Next <= 0 || p.Feed < 0 || p.Feed > p.Stats.MaxFeed || p.Life == 0 && p.Stats.FeedNormal <= 0) {
+					return nil, errors.New("invalid companion position or vitals")
+				}
 				if trainer, ok := terrain.(interface{ prepare(*Fighter, int) error }); ok && u.Training != nil {
 					if err := trainer.prepare(u, members[actor].Level); err != nil {
 						return nil, err
@@ -241,6 +244,9 @@ func (e *encounter) attacks() {
 		if o == nil {
 			continue
 		}
+		if c.id < 0 && e.guardAgainstPet(c, o) {
+			continue
+		}
 		c.Focus = o.id
 		c.FocusUntil = e.at + 4000
 		d := distance(c.Actor.Position, o.Actor.Position)
@@ -251,6 +257,10 @@ func (e *encounter) attacks() {
 			continue
 		}
 		if !e.geo.Sight(c.Actor.Position, o.Actor.Position, 0) {
+			continue
+		}
+		if c.id > 0 && o.id < 0 && e.holdStrike(c, o, e.geo.Damage(c.Attack, 0, o.pDef())) {
+			e.used[c.id] = true
 			continue
 		}
 		c.face(o.Actor.Position)
@@ -272,10 +282,17 @@ func (e *encounter) damage(h blow, action string) {
 		e.interrupt(c, o, h.damage)
 	}
 	damage := h.damage
+	if n := o.Companion.transfer(o.Actor.Position, damage); n > 0 {
+		damage -= n
+		e.events = append(e.events, CombatEvent{"transfer_pain", o.id, o.id, n})
+	}
 	if c.id > 0 && o.id > 0 {
 		cp := min(o.CP, damage)
 		damage -= cp
 		o.CP -= cp
+	}
+	if p := c.Companion; p != nil && o.id < 0 && p.Target == o.id && action != "pet_hit" {
+		p.OwnerHate += damage
 	}
 	o.HP = max(0, o.HP-damage)
 	o.Aggressor = c.id
@@ -290,6 +307,7 @@ func (e *encounter) damage(h blow, action string) {
 	if o.HP != 0 {
 		return
 	}
+	o.Companion = nil
 	o.Effects = nil
 	o.Combo = Combo{}
 	o.Footwork = Footwork{}
@@ -324,9 +342,11 @@ func (w *World) round(at int64, terrain Terrain) (Report, error) {
 	}
 	w.Combined = true
 	w.At = at
+	e.upkeep()
 	e.magic()
 	e.raises()
 	e.survive()
+	e.companions()
 	for _, c := range e.all {
 		if c.id > 0 && c.present() && !e.used[c.id] && !c.Actor.Busy && c.Actor.CastingSeal == 0 && at >= c.ReadyAt {
 			if !c.has("silence") {

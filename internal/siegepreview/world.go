@@ -18,6 +18,9 @@ type Surface interface {
 }
 
 type Fighter struct {
+	Companion    *Companion `json:",omitempty"`
+	Calls        []call     `json:",omitempty"`
+	PainRank     int        `json:",omitempty"`
 	LethalImmune bool
 	Temperament  *Temperament
 	Escape       Escape
@@ -162,7 +165,7 @@ func (w *World) assault(id, at int64, terrain Terrain, used map[int64]bool) (Rep
 		if used[actor] || u.ReadyAt > at {
 			a.Busy = true
 		}
-		if u.SummonCost <= 0 || u.SummonStock < u.SummonCost {
+		if u.Companion != nil || u.SummonCost <= 0 || u.SummonStock < u.SummonCost {
 			a.ReadySummon = 0
 		}
 		frame.Actors[actor] = a
@@ -274,7 +277,7 @@ func (w *World) apply(s *Squad, c p.AssaultCommand, g Surface, at, elapsed int64
 		s.CampSupplies -= 300
 		return true
 	case "summon":
-		if a.GolemSkill != 0 || a.ReadySummon != c.Skill || !slices.Contains([]int{13, 299}, c.Skill) || u.SummonCost <= 0 || u.SummonStock < u.SummonCost {
+		if u.Companion != nil || a.GolemSkill != 0 || a.ReadySummon != c.Skill || !slices.Contains([]int{13, 299}, c.Skill) || u.SummonCost <= 0 || u.SummonStock < u.SummonCost {
 			return false
 		}
 		if !slices.ContainsFunc(s.Clan.Members, func(m p.SiegeMember) bool { return m.ID == c.Actor && m.EngineSkill == c.Skill }) {

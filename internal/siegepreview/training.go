@@ -36,6 +36,7 @@ type course struct {
 	Levels []rank
 }
 type Academy struct {
+	companionCatalog
 	classes    map[int]classTemplate
 	shields    map[int]equipmentStats
 	passives   map[int]passive
@@ -114,6 +115,9 @@ func ReadAcademy(data fs.FS) (*Academy, error) {
 	if err := a.loadStats(read); err != nil {
 		return nil, err
 	}
+	if err := a.loadCompanions(read); err != nil {
+		return nil, err
+	}
 	return a, nil
 }
 
@@ -139,7 +143,7 @@ func (a *Academy) train(u *Fighter, level int) error {
 		return fmt.Errorf("unknown weapon %d", t.WeaponID)
 	}
 	u.Weapon = weapon
-	if t.LastClass == id && t.LastLevel == level && t.Known != nil {
+	if t.LastClass == id && t.LastLevel == level && t.Known != nil && (len(u.Calls) > 0 || t.Known[1127] == 0) {
 		return nil
 	}
 	u.BaseClass = id
@@ -164,10 +168,20 @@ func (a *Academy) train(u *Fighter, level int) error {
 		}
 	}
 	u.Skills = nil
+	u.Calls = nil
+	u.PainRank = 0
 	for _, key := range order {
 		for n, required := range ranks[key] {
 			if required <= level && n > t.Known[key] && a.defined[[2]int{key, n}] {
 				t.Known[key] = n
+			}
+		}
+		if u.BaseClass == 14 || u.BaseClass == 28 || u.BaseClass == 41 || u.BaseClass == 13 {
+			if key == 1262 {
+				u.PainRank = min(5, t.Known[key])
+			}
+			if x, ok := a.calls[[2]int{key, t.Known[key]}]; ok && (u.BaseClass != 13 || key == 1127) {
+				u.Calls = append(u.Calls, x)
 			}
 		}
 		if s, ok := a.book[[2]int{key, t.Known[key]}]; ok {

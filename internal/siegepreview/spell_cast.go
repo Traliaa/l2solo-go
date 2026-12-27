@@ -9,6 +9,9 @@ func (e *encounter) begin(c, o *combatant, s Skill) bool {
 	if s.required() > c.Combo.Count || c.Casting != nil || !c.present() || !c.ready(s, e.at, 0) || !e.reaches(c, o, s) {
 		return false
 	}
+	if s.Kind == "damage" && o.id < 0 && e.holdStrike(c, o, int64(e.rawDamage(c, o, s, Charge{}))) {
+		return false
+	}
 	if c.Reuse == nil {
 		c.Reuse = map[int]int64{}
 	}
@@ -61,6 +64,8 @@ func (e *encounter) land(c, o *combatant, s Skill, q Charge) {
 		return
 	}
 	switch s.Kind {
+	case "servitor", "pet_heal":
+		e.landCompanion(c, s, q)
 	case "focus":
 		c.Combo.gain(e.at, min(7, s.Level))
 		e.log("focus", c, c, int64(c.Combo.Count))
