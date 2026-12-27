@@ -5,6 +5,8 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    outputs:
+      digest: ${{ steps.release.outputs.digest }}
     services:
       postgres:
         image: postgres:17
@@ -19,7 +21,22 @@ jobs:
           go-version-file: go.mod
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: '24.24.0'
       - run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.11.3
       - run: make check && make linux
       - run: TEST_DATABASE_URL=postgres://postgres:ci@localhost/postgres?sslmode=disable go test -race -count=1 -run TestPostgres ./cmd/l2solo
+      - name: Test release gate
+        run: python3 -m unittest discover -s ops
+      - name: Build deployment binary with embedded Svelte
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        id: release
+        run: |
+          CGO_ENABLED=0 GOAMD64=v1 go build -mod=readonly -buildvcs=false -trimpath -ldflags="-s -w" -o bin/solo ./cmd/l2solo
+          echo "digest=$(sha256sum bin/solo | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+  deploy:
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.verify.outputs.digest != ''
+    runs-on: ubuntu-latest
+    name: deploy-${{ needs.verify.outputs.digest }}
+    steps:
+      - run: echo "Approved $GITHUB_SHA for pickup by the container after workflow success" >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,16 @@
+[Unit]
+Description=Install verified Solo main build
+After=network-online.target
+ConditionPathExists=/etc/solo-update/enable
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /opt/solo-deploy/update.py
+UMask=0077
+TimeoutStartSec=25min
+MemoryMax=800M
+Nice=10
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/solo-deploy/releases /var/cache/solo-build /var/backups/solo-update

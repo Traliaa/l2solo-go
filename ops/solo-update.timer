@@ -1,0 +1,11 @@
+[Unit]
+Description=Check GitHub Actions for Solo releases
+
+[Timer]
+OnBootSec=90s
+OnUnitInactiveSec=3min
+AccuracySec=15s
+Unit=solo-update.service
+
+[Install]
+WantedBy=timers.target
