@@ -10,7 +10,8 @@ import (
 // Raids are opt-in by squad. Boss zero lets the group select a compatible site.
 // Members start with a tank, two healers and six damage dealers, then helper parties.
 type RaidPlan struct {
-	Patrol       *RaidPatrol `json:",omitempty"`
+	Calendar     *EpicCalendar `json:",omitempty"`
+	Patrol       *RaidPatrol   `json:",omitempty"`
 	Channel      RaidChannel
 	Review       RaidReview
 	PrepareUntil int64
@@ -113,7 +114,7 @@ func (e *encounter) recruit(clan int64, p *RaidPlan) {
 			if p.Boss != 0 && p.Boss != id {
 				continue
 			}
-			if g := e.world.Guards[bossSlot(id)]; g != nil && !g.Unit.Actor.Alive && g.ReturnAt > e.at {
+			if g := e.world.Guards[bossSlot(id)]; p.Calendar == nil && g != nil && !g.Unit.Actor.Alive && g.ReturnAt > e.at {
 				continue
 			}
 			roster := e.roster(clan, id)
@@ -175,6 +176,9 @@ func (e *encounter) raidOrders() {
 			continue
 		}
 		boss := e.byID[-bossSlot(p.Boss)]
+		if p.Calendar != nil && e.survey(p, boss) {
+			continue
+		}
 		if boss == nil || !boss.present() {
 			continue
 		}
@@ -224,6 +228,10 @@ func (e *encounter) raidOrders() {
 		}
 		if p.Stage == "withdraw" && before != "withdraw" {
 			p.Next = e.at + 15000
+			if p.Calendar != nil && before == "fight" && p.Channel.Order != "withdraw" {
+				f := p.Calendar.defeat(p.Boss, boss, e.at)
+				e.events = append(e.events, CombatEvent{f.Reason, clan, boss.id, int64(f.Count)})
+			}
 		}
 		if p.Stage == "gather" && gathered {
 			z.Clan = clan
@@ -259,6 +267,13 @@ func (e *encounter) raidOrders() {
 		}
 		if p.Stage == "withdraw" && e.at >= p.Next {
 			p.Stage = "failed"
+			if s := p.Calendar; s != nil {
+				result := "withdraw"
+				if f := s.Failures[p.Boss]; f.Count > 0 && f.At == p.Next-15000 {
+					result = f.Reason
+				}
+				p.reschedule(result, p.Next+30*60000)
+			}
 		}
 	}
 	e.epicOrders(clans)

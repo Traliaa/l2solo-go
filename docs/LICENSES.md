@@ -92,3 +92,5 @@ internal/siegepreview/raid_rules.json, testdata/raid.cjs и код подгот�
 internal/siegepreview/raid_channel.go и связанный код адаптируют ClanRaidExpedition, ClanRaidPolicy, RaidCasualtyPolicy, RaidEncounterScope и BotRaidSafety из pmbstyle/L2Solo a09aef1. [Apache 2.0](../internal/botconfig/LICENSE). [Особенности переноса и расширения симулятора](BOT_RAID_CHANNEL.md).
 
 internal/siegepreview/raid_front.go и связанные изменения адаптируют параметры и правила ClanWarConfig, BotClanWarOperation, BotPvpThreats и BotPvpTactics из pmbstyle/L2Solo a09aef1. [Apache 2.0](../internal/botconfig/LICENSE). [Особенности применения в симуляторе](BOT_EPIC_PVP.md).
+
+internal/siegepreview/raid_calendar.go и связанные изменения адаптируют правила GrandBossRaidLifecycle, ClanRaidFailurePolicy, ClanEquipmentService и PopulationConfig из pmbstyle/L2Solo a09aef1. [Apache 2.0](../internal/botconfig/LICENSE). [Изменения в симуляторе](BOT_EPIC_CALENDAR.md).

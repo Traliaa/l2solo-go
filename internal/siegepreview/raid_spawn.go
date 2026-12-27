@@ -30,7 +30,9 @@ func (e *encounter) raidSites(active map[int64]site) {
 		if p == nil {
 			continue
 		}
-		e.recruit(clan, p)
+		if p.Calendar == nil || e.schedule(clan, p, ids) {
+			e.recruit(clan, p)
+		}
 		if p.Boss != 0 {
 			ids[p.Boss] = true
 		}
@@ -161,11 +163,17 @@ func (e *encounter) raidDeath(g *Guard) {
 	e.raidLoot(g, winner)
 	r.Zone = RaidZone{}
 	for _, p := range e.world.Raids {
-		if p != nil && p.Boss == r.Boss && (p.Stage == "fight" || p.Stage == "withdraw" || p.Stage == "waiting" || p.Stage == "gather" || p.Stage == "supply") {
+		if p != nil && p.Boss == r.Boss && (p.Stage == "scout" || p.Stage == "fight" || p.Stage == "withdraw" || p.Stage == "waiting" || p.Stage == "gather" || p.Stage == "supply") {
 			p.Patrol = nil
+			if p.Calendar != nil {
+				p.Review.Reason = ""
+			}
 			p.Stage = "failed"
 			if slices.Contains(p.Members, winner) {
 				p.Stage = "won"
+				if p.Calendar != nil {
+					delete(p.Calendar.Failures, p.Boss)
+				}
 			}
 			p.Next = g.ReturnAt
 		}

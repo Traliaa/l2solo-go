@@ -83,4 +83,39 @@ func TestRegionalRaidCT0(t *testing.T) {
 		}
 		t.Log(id, n)
 	}
+	// Exercise live detection with actual terrain, keeping balance out of this fixture.
+	var queen *sp.Guard
+	for _, g := range w.Guards {
+		if g.Post.Template == 12001 {
+			queen = g
+			break
+		}
+	}
+	if queen == nil {
+		t.Fatal("missing Queen Ant")
+	}
+	for i := range 9 {
+		m := &s.Clan.Members[i]
+		m.Level = 40
+		u := s.Units[m.ID]
+		u.Actor.Position = queen.Unit.Actor.Position
+		u.MaxHP = 1000000
+		u.HP = u.MaxHP
+		u.MP = u.MaxMP
+		u.Attack = 100000
+		u.Defence = 10000
+		u.MDef = 10000
+		if m.Healer {
+			u.Heal = 100000
+		}
+	}
+	plan := &sp.RaidPlan{Boss: 12001, Calendar: &sp.EpicCalendar{}}
+	w.Raids[7] = plan
+	if _, err = w.Step(0, w.At+1000, tr); err != nil {
+		t.Fatal(err)
+	}
+	if plan.Calendar.SeenAt != w.At || plan.Stage != "fight" {
+		t.Fatal("epic activation", plan.Stage, plan.Review, plan.Calendar)
+	}
+	t.Log("Queen Ant sighted", plan.Calendar.Scout, plan.Calendar.SeenAt)
 }
