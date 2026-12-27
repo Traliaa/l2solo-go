@@ -19,6 +19,7 @@ type QuestPath struct {
 	Radius     float64
 	Via, Steps []Point
 	Retry      int64
+	Leading    bool  `json:",omitempty"`
 	WaitSince  int64 `json:",omitempty"`
 }
 
@@ -279,6 +280,7 @@ func (e *encounter) forgePassage(clan int64, p *RaidPlan, boss *combatant, h hig
 		if !ok || leader == nil {
 			return true
 		}
+		best := 0
 		shortest := math.Inf(1)
 		for _, gate := range []struct {
 			id  int
@@ -293,8 +295,23 @@ func (e *encounter) forgePassage(clan int64, p *RaidPlan, boss *combatant, h hig
 				}
 				// Only the zone owner compares the two corridors, once per
 				// admission. Keep these four probes separate from the march queue.
-				e.march.stats.ForgeSearches++
-				path := nav.QuestRoute(from, to, r)
+				var path []Point
+				if async, yes := nav.(asyncNavigator); yes {
+					var state RouteState
+					path, state = async.PollRoute(from, to, r, true)
+					if state == RouteSubmitted {
+						e.march.stats.ForgeSearches++
+					}
+					if state != RouteReady && state != RouteClosed {
+						for _, id := range p.Members {
+							e.used[id] = true
+						}
+						return true
+					}
+				} else {
+					e.march.stats.ForgeSearches++
+					path = nav.QuestRoute(from, to, r)
+				}
 				if len(path) > 0 {
 					e.march.remember(questLeg{from, to, r}, path)
 				}
@@ -309,9 +326,10 @@ func (e *encounter) forgePassage(clan int64, p *RaidPlan, boss *combatant, h hig
 			}
 			if length < shortest {
 				shortest = length
-				p.ForgeGate = gate.id
+				best = gate.id
 			}
 		}
+		p.ForgeGate = best
 		if p.ForgeGate == 0 {
 			p.Review.Reason = "forge_path"
 			p.Stage = "failed"

@@ -31,6 +31,7 @@ type marchRoute struct {
 type marchPlanner struct {
 	exact     map[questLeg][]Point
 	corridors map[marchKey][]marchRoute
+	waiting   map[*QuestPath]questLeg
 	stats     NavigationStats
 }
 
@@ -40,6 +41,8 @@ func corridorKey(key questLeg) marchKey {
 func (m *marchPlanner) remember(key questLeg, steps []Point) {
 	if m.exact == nil {
 		m.exact = map[questLeg][]Point{}
+	}
+	if m.corridors == nil {
 		m.corridors = map[marchKey][]marchRoute{}
 	}
 	if _, ok := m.exact[key]; ok {
@@ -58,7 +61,8 @@ func (m *marchPlanner) remember(key questLeg, steps []Point) {
 
 // Only splice onto a visible, walkable prefix on the same layer. Never
 // reverse a path or share a negative result with another starting point.
-func (e *encounter) joinMarch(key questLeg) []Point {
+func (e *encounter) joinMarch(key questLeg) ([]Point, bool) {
+	waiting := false
 	center := corridorKey(key)
 	for _, delta := range [...][2]int{{0, 0}, {1, 0}, {0, 1}, {-1, 0}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}} {
 		k := center
@@ -68,37 +72,85 @@ func (e *encounter) joinMarch(key questLeg) []Point {
 			if math.Abs(candidate.start.Z-key.From.Z) > routeTolerance || planar(candidate.start, key.From) > partyRadius {
 				continue
 			}
+			if candidate.steps == nil {
+				if !waiting && (candidate.start == key.From || e.geo.Straight(key.From, candidate.start)) {
+					waiting = true
+				}
+				continue
+			}
 			for i := min(5, len(candidate.steps)-1); i >= 0; i-- {
 				turn := candidate.steps[i]
 				if math.Abs(turn.Z-key.From.Z) > routeTolerance || planar(key.From, turn) > partyRadius || !e.geo.Straight(key.From, turn) {
 					continue
 				}
-				return candidate.steps[i:]
+				return candidate.steps[i:], false
+			}
+			// A turn may lie beyond the leash even though the departure is reachable.
+			if _, async := e.geo.(asyncNavigator); async && candidate.start != key.From && e.geo.Straight(key.From, candidate.start) {
+				return append([]Point{candidate.start}, candidate.steps...), false
 			}
 		}
 	}
-	return nil
+	return nil, waiting
 }
 
 func (e *encounter) planMarch(nav QuestNavigator, key questLeg, p *QuestPath) bool {
 	m := &e.march
+	if last, found := m.waiting[p]; found && last == key {
+		return false
+	}
+	deferPath := func() bool {
+		if p.WaitSince == 0 {
+			p.WaitSince = e.at
+		}
+		if m.waiting == nil {
+			m.waiting = map[*QuestPath]questLeg{}
+		}
+		m.waiting[p] = key
+		m.stats.Deferred++
+		return false
+	}
+	p.Leading = false
 	steps, ok := m.exact[key]
 	if !ok && len(m.corridors) > 0 {
-		steps = e.joinMarch(key)
+		var waiting bool
+		steps, waiting = e.joinMarch(key)
+		if waiting {
+			return deferPath()
+		}
 		ok = len(steps) > 0
 	}
 	if ok {
 		m.stats.Shared++
 	} else {
 		if m.stats.Searches >= walkSearchLimit {
-			if p.WaitSince == 0 {
-				p.WaitSince = e.at
-			}
-			m.stats.Deferred++
-			return false
+			return deferPath()
 		}
-		m.stats.Searches++
-		steps = nav.QuestRoute(key.From, key.To, key.Radius)
+		if async, yes := nav.(asyncNavigator); yes {
+			var state RouteState
+			steps, state = async.PollRoute(key.From, key.To, key.Radius, false)
+			switch state {
+			case RouteSubmitted, RoutePending:
+				p.Leading = true
+				if state == RouteSubmitted {
+					m.stats.Searches++
+				}
+				if m.corridors == nil {
+					m.corridors = map[marchKey][]marchRoute{}
+				}
+				k := corridorKey(key)
+				if len(m.corridors[k]) < 8 {
+					m.corridors[k] = append(m.corridors[k], marchRoute{start: key.From})
+				}
+				return deferPath()
+			case RouteBusy:
+				return deferPath()
+			case RouteReady, RouteClosed:
+			}
+		} else {
+			m.stats.Searches++
+			steps = nav.QuestRoute(key.From, key.To, key.Radius)
+		}
 	}
 	m.remember(key, steps)
 	p.WaitSince = 0
@@ -138,7 +190,14 @@ func (e *encounter) prepareMarch() {
 		}
 	}
 	slices.SortFunc(pending, func(a, b *combatant) int {
-		return cmp.Or(cmp.Compare(a.Bag.Route.WaitSince, b.Bag.Route.WaitSince), cmp.Compare(a.id, b.id))
+		x, y := a.Bag.Route, b.Bag.Route
+		if x.WaitSince == y.WaitSince && x.Leading != y.Leading {
+			if x.Leading {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Or(cmp.Compare(x.WaitSince, y.WaitSince), cmp.Compare(a.id, b.id))
 	})
 	for _, c := range pending {
 		if e.march.stats.Searches >= walkSearchLimit {

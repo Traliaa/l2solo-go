@@ -30,6 +30,8 @@ func OpenSiegeTerrain(dir string, tiles ...[2]int32) (sp.Terrain, error) {
 }
 
 type siegeTerrain struct {
+	pool   *sp.RoutePool
+	stop   <-chan struct{}
 	geo    *region
 	layout sp.CastleMap
 	battle *p.SiegeBattle
@@ -38,6 +40,9 @@ type siegeTerrain struct {
 func (g siegeTerrain) Bind(m sp.CastleMap, b *p.SiegeBattle) sp.Surface {
 	g.layout = m
 	g.battle = b
+	if g.pool != nil {
+		return g.asyncSurface()
+	}
 	return g
 }
 func (g siegeTerrain) locate(v sp.Point) (point, bool) {

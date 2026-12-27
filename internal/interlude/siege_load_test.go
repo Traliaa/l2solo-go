@@ -3,6 +3,7 @@
 package interlude
 
 import (
+	"context"
 	p "l2solo/internal/bots/population"
 	sp "l2solo/internal/siegepreview"
 	"math"
@@ -12,6 +13,21 @@ import (
 	"testing"
 	"time"
 )
+
+func TestAsyncGateSnapshot(t *testing.T) {
+	pool := sp.NewRoutePool(1, 1)
+	defer pool.Close()
+	g := siegeTerrain{pool: pool}
+	m := sp.CastleMap{Gates: []sp.Barrier{{ID: 1, X: 42}}}
+	b := &p.SiegeBattle{Doors: map[int64]p.SiegeStructure{}}
+	closed := g.Bind(m, b).(asyncSurface)
+	b.Doors[1] = p.SiegeStructure{Open: true}
+	m.Gates[0].X = 100
+	opened := g.Bind(m, b).(asyncSurface)
+	if opened.geometry == closed.geometry || len(opened.frozen.layout.Gates) != 0 || closed.frozen.layout.Gates[0].X != 42 || closed.frozen.battle.Doors[1].Open {
+		t.Fatal("worker sees mutable gates")
+	}
+}
 
 func BenchmarkCT0QuestRoute(b *testing.B) {
 	root := os.Getenv("SIEGE_DATA")
@@ -57,7 +73,18 @@ func TestMassMarchCT0(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, scenario := range []struct{ count, regions int }{{300, 1}, {1000, 1}, {3000, 1}, {3000, 3}} {
+	for _, scenario := range []struct {
+		count, regions int
+		async          bool
+	}{{300, 1, false}, {1000, 1, false}, {3000, 1, false}, {3000, 3, false}, {3000, 3, true}} {
+		var pool *sp.RoutePool
+		if scenario.async {
+			tr, pool, err = OpenAsyncRegionalTerrain(os.DirFS(root), filepath.Join(root, "Geodata"), 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer pool.Close()
+		}
 		count := scenario.count
 		w, _ := fieldGludio(t, 1)
 		w.Guards = nil
@@ -127,7 +154,11 @@ func TestMassMarchCT0(t *testing.T) {
 		var times []time.Duration
 		var first time.Duration
 		var searches, shared, moves int
-		for tick := range 22 {
+		began := time.Now()
+		var firstMove, allMove time.Duration
+		ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+		defer cancel()
+		for tick := 0; tick < 50 && len(times) < 21; tick++ {
 			start := time.Now()
 			report, err := w.Step(0, int64(1001+tick*1000), tr)
 			elapsed := time.Since(start)
@@ -136,15 +167,36 @@ func TestMassMarchCT0(t *testing.T) {
 			}
 			if tick == 0 {
 				first = elapsed
-			} else {
-				times = append(times, elapsed)
 			}
 			n := report.Navigation
+			if n.Moving > 0 && firstMove == 0 {
+				firstMove = time.Since(began)
+			}
+			if n.Moving == count && allMove == 0 {
+				allMove = time.Since(began)
+			} else if allMove != 0 {
+				times = append(times, elapsed)
+			}
+			if pool != nil && n.Deferred > 0 {
+				if err := pool.WaitIdle(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
 			searches += n.Searches
 			shared += n.Shared
 			moves += n.Moving
 			if n.Failed > 0 || n.Searches > 4 {
 				t.Fatal(count, tick, n)
+			}
+		}
+		if len(times) < 21 || allMove == 0 {
+			t.Fatal("march never ready", moves, searches)
+		}
+		if pool != nil {
+			s := pool.Stats()
+			t.Logf("async pool=%+v firstMove=%s allMove=%s", s, firstMove, allMove)
+			if s.Peak > s.Workers || s.Completed != searches {
+				t.Fatal(s)
 			}
 		}
 		slices.Sort(times)

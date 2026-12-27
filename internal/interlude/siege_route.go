@@ -11,6 +11,9 @@ import (
 // QuestRoute uses a separate node per layer. A partial approach to a wall
 // cannot stand in for a route to the next floor.
 func (g siegeTerrain) QuestRoute(from, to sp.Point, radius float64) []sp.Point {
+	if g.stop != nil && g.geo.lookup != nil {
+		g.geo = localTiles(g.geo.lookup)
+	}
 	a, ok := g.locate(from)
 	if !ok {
 		return nil
@@ -39,6 +42,13 @@ func (g siegeTerrain) questSearch(a, b point, radius float64, limit int) []sp.Po
 	first := cell(a)
 	search.offer(search.add(search.cell(first.x, first.y), first, 0))
 	for len(search.open) > 0 && limit > 0 {
+		if limit%128 == 0 {
+			select {
+			case <-g.stop:
+				return nil
+			default:
+			}
+		}
 		limit--
 		id := search.pop()
 		cur := search.node(id)
@@ -105,6 +115,11 @@ func (g siegeTerrain) smoothQuest(a point, path []point) []sp.Point {
 	from := siegeCoords(a)
 	var out []sp.Point
 	for len(path) > 0 {
+		select {
+		case <-g.stop:
+			return nil
+		default:
+		}
 		end := -1
 		for i := 0; i < len(path) && i < 6; i++ {
 			if absDelta(a.z, path[i].z) > 48 && i > 0 {
