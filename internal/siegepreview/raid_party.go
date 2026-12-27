@@ -10,7 +10,10 @@ import (
 // Raids are opt-in by squad. Boss zero lets the group select a compatible site.
 // Members start with a tank, two healers and six damage dealers, then helper parties.
 type RaidPlan struct {
-	AccessBoss     int `json:",omitempty"`
+	ForgeGate      int   `json:",omitempty"`
+	Passage        int   `json:",omitempty"`
+	PassageUntil   int64 `json:",omitempty"`
+	AccessBoss     int   `json:",omitempty"`
 	Admitted, Gift bool
 	Finance        RaidFinance
 	Calendar       *EpicCalendar `json:",omitempty"`
@@ -279,8 +282,12 @@ func (e *encounter) raidOrders() {
 			case "gather":
 				e.used[id] = true
 				pos := boss.Actor.Position
-				if distance(c.Actor.Position, pos) > 700 && !e.travel(c, pos, 0) {
-					e.move(c, pos, "raid_march")
+				if distance(c.Actor.Position, pos) > 700 {
+					if p.Admitted {
+						e.questWalk(c, pos, 480, "raid_march")
+					} else if !e.travel(c, pos, 0) {
+						e.move(c, pos, "raid_march")
+					}
 				}
 			case "fight":
 				if id == p.Members[0] && c.ReadyAt <= e.at && p.Next <= e.at && !boss.recent(e.at, 3000) {

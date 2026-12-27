@@ -169,7 +169,7 @@ func (e *encounter) raidDeath(g *Guard) {
 	e.raidLoot(g, winner)
 	r.Zone = RaidZone{}
 	for _, p := range e.world.Raids {
-		if p != nil && p.Boss == r.Boss && (p.Stage == "approach" || p.Stage == "awakening" || p.Stage == "scout" || p.Stage == "fight" || p.Stage == "withdraw" || p.Stage == "waiting" || p.Stage == "gather" || p.Stage == "supply") {
+		if p != nil && p.Boss == r.Boss && (p.Stage == "passage" || p.Stage == "approach" || p.Stage == "awakening" || p.Stage == "scout" || p.Stage == "fight" || p.Stage == "withdraw" || p.Stage == "waiting" || p.Stage == "gather" || p.Stage == "supply") {
 			p.Patrol = nil
 			if p.Calendar != nil {
 				p.Review.Reason = ""

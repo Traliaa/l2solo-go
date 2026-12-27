@@ -84,6 +84,9 @@ func hasPass(c *combatant, id int) bool {
 // Reserve the chamber only after the entire channel has arrived. Admission,
 // item consumption and the awakening clock survive snapshots together.
 func (e *encounter) highEntry(clan int64, p *RaidPlan, boss *combatant, h highEpic) bool {
+	if p.Stage == "passage" {
+		return e.forgePassage(clan, p, boss, h)
+	}
 	if p.Stage == "withdraw" || p.Admitted && p.Stage != "awakening" {
 		return false
 	}
@@ -92,6 +95,9 @@ func (e *encounter) highEntry(clan int64, p *RaidPlan, boss *combatant, h highEp
 			s := p.Calendar
 			if s.SearchUntil == 0 {
 				s.SearchUntil = max(s.SpawnAt, e.at) + 15*60000
+				if _, ok := e.geo.(QuestNavigator); ok && h.pass != 0 {
+					s.SearchUntil += 45 * 60000
+				}
 			}
 			if e.at >= s.SearchUntil {
 				p.Stage = "failed"
@@ -115,10 +121,10 @@ func (e *encounter) highEntry(clan int64, p *RaidPlan, boss *combatant, h highEp
 				p.Review.Reason = "raid_access_item"
 				ready = false
 			}
-			if distance(c.Actor.Position, h.gate) > 200 {
+			if !e.questNear(c, h.gate, 200) {
 				ready = false
-				if !e.travel(c, h.gate, 0) {
-					e.move(c, h.gate, "epic_gate")
+				if !e.questTravel(c, h.gate, 0, 160, "epic_gate") {
+					p.Review.Reason = "epic_gate_path"
 				}
 			}
 		}
@@ -130,8 +136,19 @@ func (e *encounter) highEntry(clan int64, p *RaidPlan, boss *combatant, h highEp
 			p.Stage = "waiting"
 			return true
 		}
-		// The chamber traversal is compressed to one transfer in the preview.
-		pos, ok := e.regionalFloor(boss.Actor.Position)
+		landing := boss.Actor.Position
+		_, regional := e.geo.(QuestNavigator)
+		if regional {
+			switch p.Boss {
+			case 12372:
+				landing = Point{X: 113100, Y: 14500, Z: 10077}
+			case 12211:
+				landing = Point{X: 179700, Y: 113800, Z: -7709}
+			case 12899:
+				landing = Point{X: 183813, Y: -115157, Z: -3303}
+			}
+		}
+		pos, ok := e.regionalFloor(landing)
 		if !ok {
 			return true
 		}
@@ -148,6 +165,13 @@ func (e *encounter) highEntry(clan int64, p *RaidPlan, boss *combatant, h highEp
 		*z = RaidZone{Clan: clan, Until: p.Next + 15000}
 		if p.Calendar != nil {
 			p.Calendar.SeenAt = e.at
+		}
+		if regional && p.Boss == 12899 {
+			p.Stage = "passage"
+			p.PassageUntil = e.at + 30*60000
+			p.Next = 0
+			z.Until = p.PassageUntil
+			return true
 		}
 	}
 	if boss == nil || !boss.present() {
@@ -166,7 +190,19 @@ func (e *encounter) highEntry(clan int64, p *RaidPlan, boss *combatant, h highEp
 		}
 		return true
 	}
+	if _, ok := e.geo.(QuestNavigator); ok && p.Boss == 12211 {
+		// Antharas leaves the spawn ledge. The NSWE slope is one-way.
+		muster := Point{X: 180600, Y: 114200, Z: -7704}
+		if distance(boss.Actor.Position, muster) > 160 {
+			e.questWalk(boss, muster, 96, "antharas_emerge")
+			for _, id := range p.Members {
+				e.used[id] = true
+			}
+			return true
+		}
+	}
 	p.Stage = "gather"
+	e.world.Guards[-boss.id].Raid.Zone.Until = e.at + 600000
 	p.Next = 0
 	e.log("epic_awake", boss, boss, int64(p.Boss))
 	return false

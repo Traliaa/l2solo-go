@@ -8,6 +8,7 @@ import (
 // AccessQuest belongs to one fighter. Intermediate rewards are isolated from
 // trade, while supplies and the final pass use the regular raid inventory.
 type AccessQuest struct {
+	Target  int64 `json:",omitempty"`
 	Step    int
 	Items   map[int]int
 	Started int64
@@ -125,6 +126,15 @@ func (e *encounter) accessOrder(c *combatant) {
 		e.accessPurchase(c, step)
 		return
 	}
+	// A short respawn is cheaper than crossing an entire hunting region
+	// for the next unit of ore.
+	if q.Target < 0 && step.count > 1 {
+		g := e.world.Guards[-q.Target]
+		if g != nil && !g.Unit.Actor.Alive && g.ReturnAt > e.at && g.ReturnAt <= e.at+5000 && distance(c.Actor.Position, g.Post.Spawn) < 1200 {
+			q.Reason = "quest_respawn"
+			return
+		}
+	}
 	var target *combatant
 	best := math.Inf(1)
 	for _, a := range e.all {
@@ -135,7 +145,12 @@ func (e *encounter) accessOrder(c *combatant) {
 		if g.Raid != nil || !g.Wild || !slices.Contains(step.prey, int(g.Post.Template)) {
 			continue
 		}
-		if d := distance(c.Actor.Position, a.Actor.Position); d < best {
+		d := distance(c.Actor.Position, a.Actor.Position)
+		if q.Target == a.id {
+			target, best = a, d
+			break
+		}
+		if d < best {
 			target, best = a, d
 		}
 	}
@@ -143,8 +158,14 @@ func (e *encounter) accessOrder(c *combatant) {
 		q.Reason = "quest_respawn"
 		return
 	}
-	if best > 900 || !e.visible(c, target) {
-		e.accessVisit(c, target.Actor.Position, 0)
+	q.Target = target.id
+	if best > 900 || !e.visible(c, target) || math.Abs(c.Actor.Position.Z-target.Actor.Position.Z) > 64 {
+		pos := target.Actor.Position
+		// Keep a stable approach while the creature wanders at the far end.
+		if route := c.Bag.Route; route != nil && best > 1200 && distance(route.Goal, pos) < 600 && math.Abs(route.Goal.Z-pos.Z) < 64 {
+			pos = route.Goal
+		}
+		e.accessVisit(c, pos, 0)
 		return
 	}
 	c.questTarget = target
@@ -152,10 +173,10 @@ func (e *encounter) accessOrder(c *combatant) {
 }
 
 func (e *encounter) accessVisit(c *combatant, pos Point, keep int64) bool {
-	if distance(c.Actor.Position, pos) <= 120 && e.geo.Sight(c.Actor.Position, pos, 0) {
+	if e.questNear(c, pos, 120) {
 		return true
 	}
-	if !e.travel(c, pos, keep) && !e.move(c, pos, "access_travel") {
+	if !e.questTravel(c, pos, keep, 120, "access_travel") {
 		c.access.Reason = "quest_path"
 	}
 	return false
@@ -242,6 +263,7 @@ func (e *encounter) finishAccessStep(c *combatant, s accessStep) bool {
 	for _, item := range s.give {
 		q.Items[item]++
 	}
+	q.Target = 0
 	q.Step++
 	if q.Step == len(accessRoutes[id]) {
 		pass := highEpics[id].pass

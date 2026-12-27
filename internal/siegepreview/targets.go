@@ -25,6 +25,7 @@ type combatant struct {
 	member        p.SiegeMember
 }
 type encounter struct {
+	paths       map[questLeg][]Point
 	regions     *RegionIndex
 	academy     *Academy
 	world       *World

@@ -173,6 +173,9 @@ func (e *encounter) travel(c *combatant, to Point, keep int64) bool {
 				return true
 			}
 		}
+		if c.access != nil || c.raid != nil && highEpics[c.raid.Boss].pass != 0 {
+			return e.questWalk(c, gate, 96, "gatekeeper_walk")
+		}
 		return e.move(c, gate, "gatekeeper_walk")
 	}
 	if !e.geo.Sight(c.Actor.Position, gate, 0) {

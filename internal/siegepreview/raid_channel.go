@@ -115,7 +115,7 @@ func (e *encounter) releaseZones() {
 			z.Until = e.at + 15000
 			continue
 		}
-		if p != nil && p.Boss == g.Raid.Boss && p.Stage == "awakening" && p.Admitted {
+		if p != nil && p.Boss == g.Raid.Boss && (p.Stage == "awakening" || p.Stage == "passage") && p.Admitted {
 			continue
 		}
 		if e.at >= z.Until {
