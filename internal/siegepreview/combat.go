@@ -173,7 +173,8 @@ func (e *encounter) support(c *combatant) bool {
 		var target *combatant
 		ratio := .72
 		for _, o := range e.all {
-			if !o.present() || !c.party(o) || distance(c.Actor.Position, o.Actor.Position) > 1200 {
+			canHeal := c.party(o) || c.patrol && c.epicAlly(o) && c.clan != o.clan
+			if !o.present() || !canHeal || distance(c.Actor.Position, o.Actor.Position) > 1200 {
 				continue
 			}
 			r := float64(o.HP) / float64(o.MaxHP)
@@ -305,6 +306,9 @@ func (e *encounter) attacks() {
 }
 func (e *encounter) damage(h blow, action string) {
 	c, o := h.from, h.to
+	if c.id > 0 && o.id > 0 && c != o && (c.epic != nil || o.epic != nil) && !c.epicEnemy(o) {
+		return
+	}
 	if !o.Actor.Alive || !e.zoneAccess(c, o) {
 		return
 	}

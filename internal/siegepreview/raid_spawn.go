@@ -162,6 +162,7 @@ func (e *encounter) raidDeath(g *Guard) {
 	r.Zone = RaidZone{}
 	for _, p := range e.world.Raids {
 		if p != nil && p.Boss == r.Boss && (p.Stage == "fight" || p.Stage == "withdraw" || p.Stage == "waiting" || p.Stage == "gather" || p.Stage == "supply") {
+			p.Patrol = nil
 			p.Stage = "failed"
 			if slices.Contains(p.Members, winner) {
 				p.Stage = "won"

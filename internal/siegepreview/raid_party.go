@@ -10,6 +10,7 @@ import (
 // Raids are opt-in by squad. Boss zero lets the group select a compatible site.
 // Members start with a tank, two healers and six damage dealers, then helper parties.
 type RaidPlan struct {
+	Patrol       *RaidPatrol `json:",omitempty"`
 	Channel      RaidChannel
 	Review       RaidReview
 	PrepareUntil int64
@@ -153,11 +154,18 @@ func (e *encounter) recruit(clan int64, p *RaidPlan) {
 		if c := e.byID[id]; c != nil && c.clan == clan {
 			c.raid = p
 			c.raidGroup = i / raidPartySize
+			if _, ok := e.regions.boss.hours[p.Boss]; ok {
+				c.epic = &e.world.Squads[clan].Clan
+			}
 		}
 	}
 }
 
 func (e *encounter) raidOrders() {
+	for _, a := range e.all {
+		a.patrol = false
+		a.intercept = nil
+	}
 	e.releaseZones()
 	clans := slices.Sorted(maps.Keys(e.world.Raids))
 	slices.SortStableFunc(clans, func(a, b int64) int { return cmp.Compare(e.raidArrival(a), e.raidArrival(b)) })
@@ -183,9 +191,6 @@ func (e *encounter) raidOrders() {
 			}
 			p.Stage = "waiting"
 			p.PrepareUntil = 0
-			for _, id := range p.Members {
-				e.used[id] = true
-			}
 			continue
 		}
 		if (p.Stage == "supply" || p.Stage == "gather") && !e.supply(p) {
@@ -256,9 +261,18 @@ func (e *encounter) raidOrders() {
 			p.Stage = "failed"
 		}
 	}
+	e.epicOrders(clans)
+	for _, a := range e.all {
+		if a.raid != nil && a.raid.Stage == "waiting" && !a.patrol {
+			e.used[a.id] = true
+		}
+	}
 }
 func (e *encounter) raidTarget(c *combatant) *combatant {
 	p := c.raid
+	if c.patrol {
+		return c.intercept
+	}
 	if p.Stage != "fight" {
 		return nil
 	}

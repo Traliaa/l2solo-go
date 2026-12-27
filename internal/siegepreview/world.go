@@ -65,6 +65,7 @@ type Squad struct {
 	LastTick     int64
 }
 type World struct {
+	EpicEntrances             map[int][]Point     `json:",omitempty"`
 	RaidOffers                []RaidOffer         `json:",omitempty"`
 	Unclaimed                 []RaidDrop          `json:",omitempty"`
 	Raids                     map[int64]*RaidPlan `json:",omitempty"`

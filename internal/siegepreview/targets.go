@@ -9,6 +9,9 @@ import (
 )
 
 type combatant struct {
+	epic        *p.SiegeClan
+	patrol      bool
+	intercept   *combatant
 	raid        *RaidPlan
 	raidGroup   int
 	landed      bool
@@ -42,6 +45,9 @@ func (c *combatant) party(o *combatant) bool {
 func (c *combatant) enemy(o *combatant) bool {
 	if c.side == "wild" || o.side == "wild" {
 		return c.id > 0 || o.id > 0
+	}
+	if c.epic != nil || o.epic != nil {
+		return c.epicEnemy(o)
 	}
 	return c.clan != o.clan && (c.side == "attacker" || o.side == "attacker")
 }

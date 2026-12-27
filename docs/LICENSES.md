@@ -90,3 +90,5 @@ internal/siegepreview/raid_*.go и связанные изменения ада�
 internal/siegepreview/raid_rules.json, testdata/raid.cjs и код подготовки, боя и наград рейда адаптируют C4SkillRules, RaidCombatAssessment, RaidSupplyPolicy, RaidSupplyPreparation, ShotStock, ProgressionRates и PartyLootAllocator из pmbstyle/L2Solo a09aef1. [Apache 2.0](../internal/botconfig/LICENSE). [Изменения и способ пересборки](BOT_RAID_RESOURCES.md).
 
 internal/siegepreview/raid_channel.go и связанный код адаптируют ClanRaidExpedition, ClanRaidPolicy, RaidCasualtyPolicy, RaidEncounterScope и BotRaidSafety из pmbstyle/L2Solo a09aef1. [Apache 2.0](../internal/botconfig/LICENSE). [Особенности переноса и расширения симулятора](BOT_RAID_CHANNEL.md).
+
+internal/siegepreview/raid_front.go и связанные изменения адаптируют параметры и правила ClanWarConfig, BotClanWarOperation, BotPvpThreats и BotPvpTactics из pmbstyle/L2Solo a09aef1. [Apache 2.0](../internal/botconfig/LICENSE). [Особенности применения в симуляторе](BOT_EPIC_PVP.md).
