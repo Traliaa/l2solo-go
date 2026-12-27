@@ -15,6 +15,7 @@ import (
 )
 
 type npcData struct {
+	Name    string `xml:"name,attr"`
 	pages   map[int]string
 	ID      int32  `xml:"id,attr"`
 	Display int32  `xml:"displayId,attr"`

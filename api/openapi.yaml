@@ -283,6 +283,52 @@ paths:
         '409': {description: Stale revision}
         '429': {description: Limit reached or circuit open}
         '502': {description: No valid provider response}
+  /world/api/actors:
+    get:
+      summary: Current in-world character names, NPCs and monsters for signed-in viewers
+      responses:
+        '200':
+          description: Snapshot with stable object IDs for the running game process
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [at, actors]
+                properties:
+                  at: {type: string, format: date-time}
+                  actors:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name, kind, level, x, y, z]
+                      properties:
+                        id: {type: integer}
+                        name: {type: string}
+                        kind: {type: string, enum: [player, npc, mob, dead]}
+                        level: {type: integer}
+                        x: {type: integer}
+                        y: {type: integer}
+                        z: {type: integer}
+                        template: {type: integer}
+                        role: {type: string}
+                        hp: {type: integer}
+                        maxHP: {type: integer}
+                        revive: {type: integer, format: int64, description: Unix milliseconds}
+        '401': {description: Sign in required}
+        '429': {description: Rate limit}
+        '503': {description: Stale or unavailable frame}
+  /world/api/media:
+    get:
+      summary: Private map, skill or item data
+      parameters:
+        - {in: query, name: file, required: true, schema: {type: string}}
+      responses:
+        '200': {description: JSON or PNG or JPEG}
+        '400': {description: Invalid name}
+        '401': {description: Sign in required}
+        '404': {description: Missing file}
+        '429': {description: Rate limit}
+        '503': {description: Observer unavailable}
   /world/api/meta:
     get:
       summary: Catalog counts by category

@@ -72,3 +72,25 @@ func TestWorldHost(t *testing.T) {
 		}
 	}
 }
+
+func TestAtlasEndpoints(t *testing.T) {
+	h := (&console{}).handler(testAuth())
+	for _, name := range []string{"media?file=atlas.png", "actors"} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "http://example.com/world/api/"+name, nil))
+		if w.Code != 401 {
+			t.Fatal(name, w.Code)
+		}
+	}
+	dir := t.TempDir()
+	if e := os.WriteFile(dir+"/tiles.json", []byte("{}"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	for path, status := range map[string]int{"tiles.json": 200, "missing.png": 400, "../tiles.json": 400, "item6579.json": 404, "/etc/passwd": 400, "": 400} {
+		w := httptest.NewRecorder()
+		atlasMedia(dir)(w, httptest.NewRequest("GET", "/world/api/media?file="+path, nil))
+		if w.Code != status {
+			t.Fatal(path, w.Code)
+		}
+	}
+}

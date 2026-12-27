@@ -12,12 +12,13 @@ import (
 	"l2solo/internal/interlude"
 )
 
-// Only anonymous sector counts cross the process boundary. Never expose a
+// The snapshot is anonymous. A separate route serves the live atlas. Never expose a
 // generic proxy or pass browser headers to the game process.
 const worldAddr = "127.0.0.1:18090"
 
 func worldSource(g *interlude.Game) http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /actors", atlasSource(g))
 	limit := rate.NewLimiter(4, 8)
 	mux.HandleFunc("GET /snapshot", func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != worldAddr || r.Header.Get("Origin") != "" || r.Header.Get("Sec-Fetch-Site") != "" {

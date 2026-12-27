@@ -27,10 +27,12 @@ type presence struct {
 	level int32
 }
 type participant struct {
-	id       int32
-	owner    string
-	here     atomic.Pointer[presence]
-	progress atomic.Pointer[storage.AwardInterludeRow]
+	name       string
+	profession int32
+	id         int32
+	owner      string
+	here       atomic.Pointer[presence]
+	progress   atomic.Pointer[storage.AwardInterludeRow]
 }
 type share struct {
 	a     *participant

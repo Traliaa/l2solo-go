@@ -1,15 +1,30 @@
 <script lang="ts">
  import {onMount} from 'svelte'
- import Observer from './Observer.svelte'
+ import WorldMap from './WorldMap.svelte'
+ const sprite=new URL('./world-icons.svg',import.meta.url).href
+ let en=$state(localStorage.getItem('world.lang')==='en')
+ const t=(ru:string,eng:string)=>en?eng:ru
+ const media=(name:string)=>api+'/world/api/media?file='+name
+ const glyph=['history','map','users','trophy','search','skull']
+ let mapOffline=$state(false)
+ let preview=$state(''),logo=$state(''),towns=$state.raw<{name:string,x:number,y:number}[]>([])
+ let bank=$state.raw<{images:string[],ids:Record<string,number>,names:Record<string,number>}>()
+ let descriptions=$state.raw<string[]>([])
+ let detail=$state(false),search=$state(''),globalSearch=$state(''),searchOpen=$state(false)
+ type Source={id:number,name:string,level:number,raid:boolean,kind:string,chance:number,low:number,high:number}
+ let extra=$state.raw<{stats:Record<string,string>,sources:Source[]}>(),extraError=$state(false)
+ let theme=$state(localStorage.getItem('world.theme')??'light')
+ $effect(()=>{document.documentElement.dataset.theme=theme;document.documentElement.lang=en?'en':'ru';localStorage.setItem('world.lang',en?'en':'ru');localStorage.setItem('world.theme',theme)})
+
  const api=location.origin==='https://l2-world.etk3.xyz'?'https://l2-admin.etk3.xyz':''
  type Hero={name:string,profession:string,level:number,skills:number,equipped:number,xp:number,sp:number}
  type Row={source:string,seq:number,tag:string,code:string,name:string,props:Record<string,unknown>}
  type Result={total:number,items:Row[]}
- const categories:Record<string,string>={items:'Предметы',npcs:'NPC и монстры',raids:'Рейдовые боссы',skills:'Навыки',classes:'Классы',training:'Обучение',experience:'Опыт',recipes:'Рецепты',spawns:'Точки появления',teleports:'Телепорты',shops:'Магазины',exchange:'Обмен',zones:'Зоны',regions:'Регионы',doors:'Двери',other:'Другие справочники'}
- const menu:Record<string,string>={overview:'Сводка',map:'Карта мира',heroes:'Персонажи',ranking:'Рейтинг',database:'База знаний',raids:'Рейдовые боссы'}
- const labels:Record<string,string>={name:'Название',level:'Уровень',levels:'Уровней',id:'ID',type:'Тип',price:'Цена',weight:'Вес',crystal_type:'Грейд',icon:'Значок',race:'Раса',sex:'Пол',drop:'Добыча',spoil:'Спойл',stats:'Параметры',skillName:'Навык',skillId:'ID навыка',skillLevel:'Ранг',getLevel:'Требуемый уровень',levelUpSp:'Стоимость SP',count:'Количество',chance:'Шанс',min:'Мин.',max:'Макс.',classId:'Класс',tolevel:'Нужно опыта',ingredient:'Компоненты',production:'Результат',successRate:'Шанс успеха'}
- const fmt=(n:number)=>n.toLocaleString('ru-RU')
- let light=$state(localStorage.getItem('world.theme')==='light')
+ let categories=$derived<Record<string,string>>(en?{items:'Items',npcs:'NPCs and monsters',raids:'Raid bosses',skills:'Skills',classes:'Classes',training:'Training',experience:'Experience',recipes:'Recipes',spawns:'Spawns',teleports:'Teleports',shops:'Shops',exchange:'Exchange',zones:'Zones',regions:'Regions',doors:'Doors',other:'Other'}:{items:'Предметы',npcs:'NPC и монстры',raids:'Рейдовые боссы',skills:'Навыки',classes:'Классы',training:'Обучение',experience:'Опыт',recipes:'Рецепты',spawns:'Точки появления',teleports:'Телепорты',shops:'Магазины',exchange:'Обмен',zones:'Зоны',regions:'Регионы',doors:'Двери',other:'Другие справочники'})
+ let menu=$derived<Record<string,string>>(en?{overview:'Overview',map:'World map',heroes:'Characters',ranking:'Rankings',database:'Database',raids:'Raid bosses'}:{overview:'Сводка',map:'Карта мира',heroes:'Персонажи',ranking:'Рейтинг',database:'База знаний',raids:'Рейдовые боссы'})
+ const labels:Record<string,string>={weapon_type:'Тип оружия',crystal_count:'Кристаллы',soulshots:'Заряды души',spiritshots:'Заряды духа',material:'Материал',bodypart:'Слот',pAtk:'Физ. атака',mAtk:'Маг. атака',pDef:'Физ. защита',mDef:'Маг. защита',pAtkSpd:'Скорость атаки',critRate:'Крит. удар',accCombat:'Точность',randomDamage:'Разброс урона',pAtkRange:'Дальность',name:'Название',level:'Уровень',levels:'Уровней',id:'ID',type:'Тип',price:'Цена',weight:'Вес',crystal_type:'Грейд',icon:'Значок',race:'Раса',sex:'Пол',drop:'Добыча',spoil:'Спойл',stats:'Параметры',skillName:'Навык',skillId:'ID навыка',skillLevel:'Ранг',getLevel:'Требуемый уровень',levelUpSp:'Стоимость SP',count:'Количество',chance:'Шанс',min:'Мин.',max:'Макс.',classId:'Класс',tolevel:'Нужно опыта',ingredient:'Компоненты',production:'Результат',successRate:'Шанс успеха'}
+ const fmt=(n:number)=>n.toLocaleString(en?'en-US':'ru-RU')
+
  let page=$state('overview'),kind=$state('items'),q=$state(''),number=$state(1),selected=$state(0)
  let meta=$state<Record<string,number>>(),heroes=$state<Hero[]>([]),result=$state<Result>(),failure=$state(''),signedOut=$state(false),loading=$state(false),retry=$state(0)
  let entry=$derived(result?.items[selected])
@@ -19,7 +34,7 @@
  const [p,k]=location.hash.slice(1).split('/')
  page=Object.hasOwn(menu,p)?p:'overview'
  kind=p==='raids'?'raids':Object.hasOwn(categories,k)?k:'items'
- q='';number=1;selected=0
+ q='';number=1;selected=0;detail=false;search='';searchOpen=false
  }
  function jump(k:string,code=''){
  const hash='#database/'+k
@@ -27,7 +42,7 @@
  }
  onMount(()=>{route();window.addEventListener('hashchange',route);return ()=>window.removeEventListener('hashchange',route)})
  async function read(path:string,signal:AbortSignal){
- const r=await fetch(api+'/world/api/'+path,{credentials:'include',signal:AbortSignal.any([signal,AbortSignal.timeout(8500)]),cache:'no-store'})
+ const r=await fetch(api+'/world/api/'+path,{credentials:'include',signal:AbortSignal.any([signal,AbortSignal.timeout(path.startsWith('media?')?35000:8500)]),cache:'no-store'})
  if(r.status===401){signedOut=true;throw Error()}
  if(!r.ok)throw Error()
  return r.json()
@@ -35,7 +50,7 @@
  $effect(()=>{
   void retry
   const stop=new AbortController()
-  read('meta',stop.signal).then(v=>{meta=v}).catch(()=>{if(!stop.signal.aborted)failure='Не удалось загрузить каталог'})
+  read('meta',stop.signal).then(v=>{meta=v}).catch(()=>{if(!stop.signal.aborted)failure=t('Не удалось загрузить каталог','Catalog unavailable')})
   return ()=>stop.abort()
  })
  $effect(()=>{
@@ -43,133 +58,199 @@
   void retry
   const stop=new AbortController(),s=stop.signal
   const mode=page, search=encodeURIComponent(q.trim()),url=catalog?'catalog?kind='+kind+'&page='+number+'&q='+search:'heroes?q='+search
-  failure='';loading=true;selected=0;result=undefined;heroes=[]
+  failure='';loading=true;selected=0;detail=false;result=undefined;heroes=[]
   let timer:number
   async function load(){
    try{
-    if(mode==='overview'){stats=await read('snapshot',s)}
+    if(mode==='overview'){const data=await read('snapshot',s);if(!s.aborted)stats=data}
     else if(mode!=='map'){
      const v=await read(url,s)
-     if(!s.aborted){if(mode==='heroes'||mode==='ranking')heroes=v;else result=v}
+     if(!s.aborted){if(mode==='heroes'||mode==='ranking')heroes=v;else {result=v;detail=!!q&&v.items[0]?.code===q}}
     }
     if(!s.aborted)failure=''
-   }catch{if(!s.aborted){failure='Данные временно недоступны';stats=undefined}}
+   }catch{if(!s.aborted){failure=t('Данные временно недоступны','Data unavailable');stats=undefined}}
    finally{if(!s.aborted){loading=false;if(mode==='overview')timer=window.setTimeout(load,5000)}}
   }
   timer=window.setTimeout(load,search?200:0)
   return ()=>{stop.abort();clearTimeout(timer)}
  })
- const display=(v:unknown)=>typeof v==='object'&&v?Object.entries(v).map(([k,x])=>(labels[k]??k)+' '+String(x)).join(' · '):String(v)
+ function label(key:string){return en?key.replaceAll('_',' '):labels[key]??key}
+ function display(v:unknown){return typeof v==='object'&&v?Object.entries(v).map(([k,x])=>label(k)+' '+String(x)).join(' · '):String(v)}
+ function icon(r:Row){
+  if(!bank||!['items','skills'].includes(kind))return ''
+  const idx=kind==='skills'?bank.ids['skill'+Number(r.code)]:bank.names[String(r.props.icon).toLowerCase().replace(/^icon\./,'')]??bank.ids[r.code]
+  const data=bank.images[idx]
+  return data?'data:image/'+(data.startsWith('/9j')?'jpeg':'png')+';base64,'+data:''
+ }
+ $effect(()=>{
+  if(!meta)return
+  const stop=new AbortController(),s=stop.signal
+  read('media?file=places.json',s).then(r=>towns=r.towns).catch(()=>{})
+  read('media?file=overview.json',s).then(r=>preview='data:image/webp;base64,'+r).catch(()=>{})
+  fetch(media('logo.png'),{credentials:'include',signal:s}).then(r=>r.ok?r.blob():Promise.reject()).then(b=>{if(!s.aborted)logo=URL.createObjectURL(b)}).catch(()=>{})
+  return ()=>{stop.abort();if(logo)URL.revokeObjectURL(logo)}
+ })
+ $effect(()=>{
+  if(!meta||bank||!catalog)return
+  const stop=new AbortController()
+  read('media?file=icons.json',stop.signal).then(r=>bank=r).catch(()=>{})
+  return ()=>stop.abort()
+ })
+ $effect(()=>{
+  extra=undefined;extraError=false;descriptions=[]
+  if(detail&&entry&&kind==='skills'){
+   const stop=new AbortController()
+   read('media?file=skill'+entry.code+'.json',stop.signal).then(r=>{if(!stop.signal.aborted)descriptions=r}).catch(()=>{})
+   return ()=>stop.abort()
+  }
+  if(!detail||!entry||kind!=='items')return
+  const stop=new AbortController()
+  read('media?file=item'+entry.code+'.json',stop.signal).then(r=>{if(!stop.signal.aborted)extra=r}).catch(()=>{if(!stop.signal.aborted)extraError=true})
+  return ()=>stop.abort()
+ })
+ function go(id:string){
+  const v=globalSearch.trim()
+  if(id==='map'||id==='heroes'){history.pushState(null,'','#'+id);route();if(id==='map')search=v;else q=v}
+  else jump(id,v)
+ }
+ function keys(e:KeyboardEvent){
+  if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();searchOpen=true}
+  if(e.key==='Escape'){searchOpen=false;detail=false}
+ }
 </script>
-<main class:light>
- <aside>
-  <a class="brand" href="#overview"><span>✦</span> World Observer</a>
-  <small>INTERLUDE　 /　 CT0</small>
-  <nav>{#each Object.entries(menu) as [id,name],i}
-   <a class:current={page===id} href={'#'+id}><i>{['◫','◎','♙','♜','▤','♛'][i]}</i>{name}</a>
-  {/each}</nav>
-  <button onclick={()=>{light=!light;localStorage.setItem('world.theme',light?'light':'dark')}}>{light?'☾　Тёмная тема':'☼　Светлая тема'}</button>
-  <a class="back" href="https://l2-admin.etk3.xyz/">Панель сервера ↗</a>
- </aside>
- <div class="content">
-  <header><span>Мир　 /　 {menu[page]}</span><small>Living Worlds · 0.1.27</small></header>
-  {#if signedOut}
-   <h1>World Observer</h1><p>Для просмотра мира войдите через Keycloak.</p><a class="signin" href={api+'/auth/login?next='+(api?'world':'world-local')}>Войти через Keycloak →</a>
+<svelte:window onkeydown={keys}/>
+{#snippet symbol(id:string)}<svg aria-hidden="true"><use href={sprite+'#'+id}/></svg>{/snippet}
+<aside class="app-navigation">
+ <a class="app-brand" href="#overview">{#if logo}<img src={logo} width="39" height="39" alt=""/>{/if}<div><strong>World Observer</strong><small>LINEAGE II · INTERLUDE</small></div></a>
+ <p class="app-nav-label">{t('Исследуйте мир','Explore your world')}</p>
+ <nav>{#each Object.entries(menu) as [id,name],i}
+  <a aria-current={page===id?'page':undefined} href={'#'+id}>{@render symbol(glyph[i])}{name}</a>
+ {/each}</nav>
+ <div class="app-nav-footer">
+  <label for="theme">{t('Оформление','Appearance')}</label>
+  <select id="theme" bind:value={theme}><option value="light">{t('Светлое','Light')}</option><option value="dark">{t('Тёмное','Dark')}</option></select>
+  <label for="language">{t('Язык','Language')}</label>
+  <select id="language" bind:value={en}><option value={false}>Русский</option><option value={true}>English</option></select>
+  <span><a href="https://l2-admin.etk3.xyz/">{t('Панель сервера','Server console')} ↗</a></span>
+ </div>
+</aside>
+<header class="app-header">
+ <div class="app-page-heading"><span>World Observer</span><strong>{menu[page]}</strong></div>
+ <button class="app-search-button" onclick={()=>searchOpen=!searchOpen}>{@render symbol('search')}{t('Поиск по миру','Search the world')}<kbd>⌘ K</kbd></button>
+ {#if meta&&!signedOut}<span class="app-connection" class:is-disconnected={!!failure||(page==='map'&&mapOffline)}><i></i>{failure||(page==='map'&&mapOffline)?t('Ошибка','Error'):t('Мир Interlude','Live world')}</span>{/if}
+ {#if searchOpen}
+ <div class="popup">
+  <input placeholder={t('Имя или ID','Name or ID')} bind:value={globalSearch} onkeydown={e=>{if(e.key==='Enter')go('items')}}/>
+  {#each ['map','heroes','items','npcs','skills','raids'] as k}<button onclick={()=>go(k)}>{menu[k]??categories[k]} ↗</button>{/each}
+ </div>
+ {/if}
+</header>
+<main>
+ {#if signedOut}
+  <h1>World Observer</h1><p>{t('Для просмотра мира войдите через Keycloak.','Sign in to explore the world.')}</p>
+  <a class="signin" href={api+'/auth/login?next='+(api?'world':'world-local')}>{t('Войти через Keycloak','Sign in with Keycloak')} →</a>
+ {:else}
+  {#if failure}<p role="alert">{failure} <button onclick={()=>{failure='';retry++}}>{t('Повторить','Retry')}</button> {#if api}<a href={api+'/world/'+location.hash}>{t('Открыть через домен панели','Open via console')} ↗</a>{/if}</p>{/if}
+  {#if !meta}{#if !failure}<p>{t('Подключение к серверу…','Connecting…')}</p>{/if}
+  {:else if page==='map'}<WorldMap bind:failed={mapOffline} {en} {read} {media} {towns} {jump} query={search}/>
+  {:else if page==='overview'}
+   <small>{t('Ваш мир','Your world')}</small>
+   <h1>{t('Жизнь Адена','Aden, alive.')}</h1>
+   <p>{t('Игроки, города и события вашего мира.','Discover the people, places and stories in your world.')}</p>
+   {#if stats}
+    <section class="summary">
+     {#each [[t('Игроки онлайн','Online players'),stats.online],['NPC',stats.cells.reduce((n,c)=>n+c.npcs,0)],[t('Живые монстры','Live monsters'),stats.cells.reduce((n,c)=>n+c.alive,0)],[t('Добыча на земле','Ground drops'),stats.ground]] as pair}
+      <article>{pair[0]}<strong>{fmt(Number(pair[1]))}</strong><span>{t('Снимок','Snapshot')} · {new Date(stats.at).toLocaleTimeString()}</span></article>
+     {/each}
+    </section>
+   {/if}
+   <div class="overview">
+    <article><h2><a href="#map">{t('Открыть карту','Open world map')} ↗</a>{t('Исследуйте Аден','Find your next adventure')}</h2>
+     <a href="#map">{#if preview}<img class="preview" alt={t('Карта Адена','Aden world map')} src={preview}/>{/if}</a>
+     {#if stats}<p>{stats.cells.length} {t('секторов с объектами','populated sectors')} · {stats.regions} {t('регионов геоданных','terrain regions')}</p>{/if}
+    </article>
+    <article><h2>{menu.database}</h2>
+     {#each Object.entries(categories) as [id,name]}<a class="stat" href={'#database/'+id}>{name}<b>{fmt(meta[id]??0)} ›</b></a>{/each}
+    </article>
+   </div>
   {:else}
-   {#if failure}<p role="alert">{failure} <button onclick={()=>{failure='';retry++}}>Повторить</button>{#if api} <a class="signin" href={api+'/world/'+location.hash}>Открыть через домен панели ↗</a>{/if}</p>{/if}
-   {#if !meta}<p>Подключение к серверу…</p>
-   {:else if page==='map'}<Observer en={false} endpoint={api+'/world/api/snapshot'}/>
-   {:else if page==='overview'}
-    <h1>Сводка мира</h1>
-    {#if stats}
-     <small>СНИМОК　{new Date(stats.at).toLocaleTimeString('ru-RU')}</small>
-     <section>
-      {#each [['Игроки онлайн',stats.online],['NPC в мире',stats.cells.reduce((s,c)=>s+c.npcs,0)],['Живые монстры',stats.cells.reduce((s,c)=>s+c.alive,0)],['Добыча на земле',stats.ground]] as v}
-       <article>{v[0]}<b>{v[1]}</b></article>
-      {/each}
-     </section>
-     <a class="banner" href="#map"><strong>Карта мира ↗</strong><span>{stats.cells.length} секторов с объектами · {stats.regions} регионов геоданных</span></a>
-    {/if}
-    <h2>Справочники Interlude</h2>
-    <div class="tiles">{#each Object.entries(categories) as [id,name]}
-     <a href={'#database/'+id}>{name}<strong>{fmt(meta[id]??0)}</strong></a>
-    {/each}</div>
-   {:else}
-    <h1>{menu[page]}</h1>
+   {#if catalog}
+    <div class="intro">
+     <div><small>INTERLUDE · {t('Этот сервер','This server')}</small><h1>{page==='raids'?menu.raids:t('Архивы Адена','Aden Archives')}</h1>
+     <p>{t('Предметы, существа, добыча и места появления из данных Living Worlds.','Items, creatures, drops and spawn locations from Living Worlds.')}</p></div>
+     {#each ['items','npcs','spawns'] as k}<div class="metric">{fmt(meta[k])}<span>{categories[k]}</span></div>{/each}
+    </div>
     {#if page==='database'}
-     <div class="categories">{#each Object.entries(categories) as [k,name]}<a href={'#database/'+k} class:current={k===kind}>{name}</a>{/each}</div>
+     <div class="tabs">{#each ['items','npcs','skills','recipes'] as k}<a href={'#database/'+k} class:active={k===kind}>{categories[k]}</a>{/each}
+      <select aria-label={t('Другие разделы','Other categories')} value={kind} onchange={e=>location.hash='database/'+e.currentTarget.value}>
+      {#each Object.entries(categories) as [k,name]}<option value={k}>{name}</option>{/each}</select>
+     </div>
     {/if}
-    <div class="find"><input type="search" maxlength="64" placeholder={catalog?'Название, тип или ID':'Имя персонажа'} value={q} oninput={e=>{q=e.currentTarget.value;number=1}}/>
-    <span>{loading?'Поиск…':catalog?'Найдено '+fmt(result?.total??0):'Топ 100 по опыту'}</span></div>
-    {#if result}
-     <div class="split">
+   {:else}<h1>{menu[page]}</h1>{/if}
+   {#if !detail}
+    <div class="find"><input type="search" maxlength="64" placeholder={catalog?t('Название, тип или ID','Name, type or ID'):t('Имя персонажа','Character name')} value={q} oninput={e=>{q=e.currentTarget.value;number=1}}/>
+     <span>{loading?t('Поиск…','Searching…'):catalog?t('Найдено ','Found ')+fmt(result?.total??0):t('Топ 100 по опыту','Top 100 by XP')}</span></div>
+   {/if}
+   {#if result}
+    {#if detail&&entry}
+     <button class="back" onclick={()=>{detail=false;if(q===entry?.code)q=''}}>← {categories[kind]}</button>
+     <div class="identity">
+      {#if icon(entry)}<img width="96" height="96" alt={entry.name} src={icon(entry)}/>{/if}
+      <div><code>{entry.tag} · {entry.code}</code><h2>{entry.name}</h2><span>{[entry.props.weapon_type,entry.props.crystal_type,entry.props.level].filter(Boolean).join(' · ')}</span></div>
+     </div>
+     <div class="columns">
       <div>
-       {#each result.items as row,i}
-        <button class="row" class:current={i===selected} onclick={()=>selected=i}><small>{row.code||'—'}</small><span>{row.name}</span><small>{row.tag}</small></button>
-       {:else}<p>По вашему запросу ничего нет.</p>{/each}
-       <div class="pager"><button disabled={number===1} onclick={()=>number--}>← Назад</button>{number} / {Math.max(1,Math.ceil(result.total/30))}<button disabled={number*30>=result.total} onclick={()=>number++}>Далее →</button></div>
+       <small>{t('Свойства','Properties')}</small>
+       <dl>{#each Object.entries(entry.props) as [key,value]}
+        {#if !Array.isArray(value)&&!['id','name','icon'].includes(key)&&(!['items'].includes(kind)||['weapon_type','crystal_type','weight','price','material','crystal_count','soulshots','spiritshots','bodypart','type','etcitem_type','armor_type'].includes(key))}
+        <div><dt>{label(key)}</dt><dd>{typeof value==='string'&&/^\d+$/.test(value)?fmt(Number(value)):display(value)}{key==='price'?' Adena':''}</dd></div>
+        {/if}
+       {/each}</dl>
+       {#if extra&&Object.keys(extra.stats).length}<small>{t('Боевые характеристики','Combat stats')}</small><dl>
+        {#each Object.entries(extra.stats) as [key,v]}<div><dt>{label(key)}</dt><dd>{v}</dd></div>{/each}
+       </dl>{/if}
+       <details><summary>{t('Все параметры','All fields')}</summary>{#each Object.entries(entry.props) as [key,v]}{#if !Array.isArray(v)}<p>{label(key)} · {display(v)}</p>{/if}{/each}<code>{entry.source}</code></details>
       </div>
-      {#if entry}<article class="detail">
-       <small>{categories[kind]}　/　{entry.code}</small><h2>{entry.name}</h2>
-       {#each Object.entries(entry.props) as [key,value]}
-        {#if !Array.isArray(value)||value.length}
-        <div class="prop"><strong>{labels[key]??key}</strong>
-         {#if Array.isArray(value)}
-          {#each value as v}
-           {#if ['drop','spoil','ingredient','production'].includes(key)&&v.id}<button class="loot" onclick={()=>jump('items',String(v.id))}>{display(v)} ↗</button>
-           {:else}<p>{display(v)}</p>{/if}
-          {/each}
-         {:else}<span>{display(value)}</span>{/if}
-        </div>
+      <div>
+       {#if kind==='skills'}
+        <small>{t('Описание по уровням · оригинал','Descriptions by level')}</small>
+        {#each descriptions as desc}<p>{desc.replace(/^Level /,t('Уровень ','Level '))}</p>{/each}
+        <p><a target="_blank" rel="noopener noreferrer" href="https://l2db.ru/skills/tree/_/interlude">{t('Дерево навыков Interlude','Interlude skill tree')} · L2DB ↗</a></p>
+       {/if}
+       {#if kind==='items'}
+        {#if extra}{#each ['drop','spoil'] as method}
+         <small>{method==='drop'?t('Добыча','Dropped by'):t('Спойл','Spoiled from')} · {t('Базовый шанс за один розыгрыш группы','Base chance per group roll')}</small>
+         <div class="sources">{#each extra.sources.filter(r=>r.kind===method) as r}
+          <button class="source" onclick={()=>jump(r.raid?'raids':'npcs',String(r.id))}><i>{r.level}</i><span>{r.name}<em>ID {r.id}</em></span><b>{r.chance}%</b><span>× {r.low}{r.high!==r.low?'–'+r.high:''}</span>›</button>
+         {:else}<p>{t('Источники не указаны.','No known sources.')}</p>{/each}</div>
+        {/each}{:else}<p>{extraError?t('Нет сведений','Unavailable'):t('Загрузка…','Loading…')}</p>{/if}
+       {/if}
+       {#each Object.entries(entry.props) as [key,v]}
+        {#if Array.isArray(v)&&v.length}
+         <small>{label(key)}</small>
+         {#each v as value}
+          {#if ['drop','spoil','ingredient','production'].includes(key)&&value.id}<button class="stat" onclick={()=>jump('items',String(value.id))}>{display(value)} ↗</button>
+          {:else}<p>{display(value)}</p>{/if}
+         {/each}
         {/if}
        {/each}
-       <p class="source">{entry.source} · № {entry.seq}</p>
-      </article>{/if}
+      </div>
      </div>
-    {:else if !catalog&&!loading}
-     {#each heroes as h,i}
-      <article class="hero"><small>#{i+1}</small><strong>{h.name}</strong><span>{h.profession} · ур. {h.level}</span><span>{fmt(h.xp)} XP · {fmt(h.sp)} SP</span>
-      {#if page==='heroes'}<span>Изучено навыков · {h.skills}　Экипировано · {h.equipped}</span>{/if}</article>
-     {:else}<p>Персонажи не найдены.</p>{/each}
+    {:else}
+     {#each result.items as row,i}
+      <button class="record" onclick={()=>{selected=i;detail=true;window.scrollTo(0,0)}}>
+       {#if icon(row)}<img src={icon(row)} alt="" width="34" height="34"/>{/if}
+       <span>{row.name}</span><code>{row.code}</code><em>{row.tag}</em> ›
+      </button>
+     {:else}<p>{t('Ничего не найдено.','No results.')}</p>{/each}
+     <div class="pager"><button disabled={number===1} onclick={()=>number--}>← {t('Назад','Back')}</button>{number} / {Math.max(1,Math.ceil(result.total/30))}<button disabled={number*30>=result.total} onclick={()=>number++}>{t('Далее','Next')} →</button></div>
     {/if}
+   {:else if !catalog&&!loading}
+    {#each heroes as h,i}
+     <article class="hero"><b>#{i+1}　{h.name}</b><span>{h.profession} · {t('ур.','Lv.')} {h.level}</span><span>{fmt(h.xp)} XP · {fmt(h.sp)} SP</span>
+      {#if page==='heroes'}<span>{t('Навыки','Skills')} · {h.skills}　{t('Экипировка','Equipment')} · {h.equipped}</span>{/if}</article>
+    {:else}<p>{t('Персонажи не найдены.','No characters found.')}</p>{/each}
    {/if}
   {/if}
- </div>
+ {/if}
 </main>
-<style>
- main{--gold:#e6c286;--bg:#0d1718;--card:#142123;--edge:#2b413f;--accent:#77cca5;padding:0;display:grid;grid-template-columns:244px minmax(0,1fr)}
- main.light{--gold:#896421;--accent:#247455}
- aside{background:var(--card);border-right:1px solid var(--edge);padding:30px 18px;position:sticky;top:0;height:100vh;display:flex;flex-direction:column;gap:12px}
- a{color:inherit;text-decoration:none}
- .brand{font-size:21px;font-weight:650;color:var(--gold)}
- .brand span{font-size:25px;margin-right:5px}
- nav{display:grid;gap:4px;margin-bottom:auto}
- nav a,.categories a,.back{display:flex;align-items:center;font-size:14px;padding:12px;border-radius:8px;color:var(--muted)}
- i{font-style:normal;width:30px;font-size:19px}
- .current,a:hover,button:hover{color:var(--gold);background:color-mix(in srgb,var(--gold) 10%,var(--card))}
- .content{padding:0 4vw 50px;min-width:0;max-width:1520px;width:100%;margin:auto;margin-top:0}
- header,.find,.pager,.hero,.banner,.tiles a{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
- header{height:68px;border-bottom:1px solid var(--edge);color:var(--muted);margin:0 0 32px;font-size:14px}
- h1{font-size:32px;margin-bottom:24px}
- h2{margin:18px 0}
- section{margin-top:14px}
- .banner,.tiles a,.signin{border:1px solid var(--edge);border-radius:12px;padding:20px;background:var(--card)}
- .banner,.signin{color:var(--gold);display:flex;margin-bottom:30px}
- .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px}
- .tiles strong,.hero strong{color:var(--gold)}
- .categories{display:flex;gap:4px;flex-wrap:wrap}
- .categories a{padding:8px 10px}
- .find{margin:20px 0;color:var(--muted)}
- input{width:min(400px,100%)}
- .split{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:18px}
- .row{width:100%;display:grid;grid-template-columns:56px 1fr auto;gap:8px;text-align:left;align-items:center;overflow-wrap:anywhere;border-radius:0;border-width:0 0 1px;padding:15px 10px;font-weight:500}
- .row small:last-child{max-width:110px}
- .detail{position:sticky;top:16px;align-self:start;max-height:90vh;overflow:auto;overflow-wrap:anywhere}
- .prop{border-top:1px solid var(--edge);padding:12px 0;display:grid;gap:6px;font-size:14px}
- .prop strong,.source,.hero span{color:var(--muted);font-size:13px;font-weight:450}
- .prop p{margin:0}
- .loot{font-size:13px;text-align:left;padding:8px}
- .pager{margin-top:18px}
- .hero{margin:10px 0}
- @media(max-width:900px){main{display:block}aside{height:auto;position:static;padding:16px;display:block}aside small{display:none}nav{display:flex;flex-wrap:wrap;margin:10px 0}nav a{padding:6px}.content{padding:0 14px 30px}.back{display:inline-flex}.split{grid-template-columns:1fr}.split>div{max-height:40vh;overflow:auto}.detail{position:static}.row small:last-child{display:none}header{margin-bottom:20px}}
-</style>

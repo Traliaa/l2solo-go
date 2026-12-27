@@ -1,0 +1,84 @@
+"""Build private map, skill illustrations and item references from an operator's CT0 archive."""
+import argparse
+import collections
+import json
+import re
+import struct
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from zipfile import ZipFile
+
+
+def build(archive, dest):
+    dest.mkdir(exist_ok=False)
+    sources = collections.defaultdict(list)
+    stats, towns, icons = {}, [], []
+    total = 0
+    for entry in archive.infolist():
+        path = ('/'+entry.filename).partition('/dist/game/data/')[2]
+        if not path or entry.is_dir() or not path.endswith(('.xml', '.png')):
+            continue
+        if entry.file_size > 16 << 20:
+            raise ValueError(path)
+        if path == 'world map.png':
+            raw = archive.read(entry)
+            if raw[:8] != b'\x89PNG\r\n\x1a\n' or struct.unpack('>II', raw[16:24]) != (1812, 2620):
+                raise ValueError('unsupported projection')
+            (dest/'atlas.png').write_bytes(raw)
+        elif re.fullmatch(r'skill icons/Texture/skill[0-9]{4,6}\.png', path):
+            code = int(Path(path).stem[5:])
+            raw = archive.read(entry)
+            if not raw.startswith(b'\x89PNG\r\n\x1a\n'):
+                continue
+            (dest/f'skill{code}.png').write_bytes(raw)
+            icons.append(code)
+        elif re.fullmatch(r'(stats/(items|npcs|skills)/[^/]+|mapregion/[^/]*town[^/]*)\.xml', path):
+            total += entry.file_size
+            raw = archive.read(entry)
+            if total > 128 << 20 or re.search(br'<!\s*(DOCTYPE|ENTITY)', raw, re.I):
+                raise ValueError(path)
+            root = ET.fromstring(raw, parser=ET.XMLParser(target=ET.TreeBuilder(insert_comments=True)))
+            for skill in root.findall('skill'):
+                descriptions = []
+                for child in skill:
+                    if child.tag is ET.Comment:
+                        text = (child.text or '').strip()
+                        if text.startswith('Level ') and len(text) < 800 and '(+' not in text:
+                            descriptions.append(text)
+                code = int(skill.get('id'))
+                (dest/f'skill{code}.json').write_text(json.dumps(descriptions[:100]))
+            if path.startswith('mapregion/'):
+                town = root.find('region')
+                points = town.findall('respawnPoint')
+                if points and town.get('name') != 'floran_town':
+                    towns.append(dict(name=town.get('town'), **{
+                        axis.lower(): round(sum(int(p.get(axis)) for p in points)/len(points))
+                        for axis in 'XY'}))
+            for item in root.findall('item'):
+                stats[int(item.get('id'))] = {s.get('type'): s.text for s in item.findall('stats/stat')}
+            for n in root.findall('npc'):
+                for kind in ('drop', 'spoil'):
+                    for table in n.findall('dropLists/'+kind):
+                        for group in [table, *table.findall('group')]:
+                            for row in group.findall('item'):
+                                chance = float(row.get('chance'))*float(group.get('chance', 100))/100
+                                sources[int(row.get('id'))].append(dict(
+                                    id=int(n.get('id')), name=n.get('name'), level=int(n.get('level','0')),
+                                    raid=n.get('type') in ('RaidBoss','GrandBoss'), kind=kind,
+                                    chance=round(chance, 9), low=int(row.get('min')), high=int(row.get('max'))))
+    if not (dest/'atlas.png').exists() or not towns or not sources or not stats:
+        raise ValueError('incomplete media')
+    for code, values in stats.items():
+        loot = sorted(sources.get(code, []), key=lambda x: -x['chance'])
+        (dest/f'item{code}.json').write_text(json.dumps(dict(stats=values, sources=loot), allow_nan=False))
+    (dest/'places.json').write_text(json.dumps(dict(towns=towns, icons=icons)))
+    print(len(towns), 'towns', len(icons), 'icons', len(stats), 'items')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('archive')
+    parser.add_argument('dest', type=Path)
+    args = parser.parse_args()
+    with ZipFile(args.archive) as source:
+        build(source, args.dest)

@@ -63,3 +63,41 @@ func TestObserverHTTP(t *testing.T) {
 		check("/observer/api/snapshot", true, 503)
 	}
 }
+
+func TestAtlasHTTP(t *testing.T) {
+	source := worldSource(&interlude.Game{})
+	for _, tc := range []struct {
+		host, origin string
+		want         int
+	}{{worldAddr, "", 200}, {"example.com", "", 403}, {worldAddr, "https://example.com", 403}} {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("GET", "http://"+tc.host+"/actors", nil)
+		r.Header.Set("Origin", tc.origin)
+		source.ServeHTTP(w, r)
+		if w.Code != tc.want {
+			t.Fatal(tc, w.Code)
+		}
+	}
+	old := worldClient
+	defer func() { worldClient = old }()
+	for _, tc := range []struct {
+		at   time.Time
+		want int
+	}{{time.Now(), 200}, {time.Now().Add(-time.Minute), 503}} {
+		worldClient = &http.Client{Transport: observerTransport(func(r *http.Request) (*http.Response, error) {
+			if r.URL.String() != "http://"+worldAddr+"/actors" || r.Header.Get("Cookie") != "" {
+				t.Error("wrong boundary")
+			}
+			w := httptest.NewRecorder()
+			_, _ = fmt.Fprintf(w, `{"at":%q,"actors":[{"id":7,"kind":"player","name":"Character","owner":"secret"}]}`, tc.at.UTC().Format(time.RFC3339Nano))
+			return w.Result(), nil
+		})}
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("GET", "/world/api/actors", nil)
+		r.Header.Set("Cookie", "secret")
+		liveAtlas(w, r)
+		if w.Code != tc.want || strings.Contains(w.Body.String(), "secret") || tc.want == 200 && !strings.Contains(w.Body.String(), "Character") {
+			t.Fatal(w.Code)
+		}
+	}
+}

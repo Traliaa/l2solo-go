@@ -26,27 +26,46 @@ var siteClient = &http.Client{Timeout: 5 * time.Second, Transport: &http.Transpo
 	},
 }, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
+var mediaClient = &http.Client{Timeout: 28 * time.Second, Transport: siteClient.Transport, CheckRedirect: siteClient.CheckRedirect}
+
 // Forward only catalog reads. Session cookies and forwarded headers stay at the OIDC boundary.
 func siteProxy(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	switch path {
-	case "/world/api/meta", "/world/api/heroes", "/world/api/catalog", "/world/api/snapshot":
+	case "/world/api/media", "/world/api/actors", "/world/api/meta", "/world/api/heroes", "/world/api/catalog", "/world/api/snapshot":
 	default:
 		w.WriteHeader(404)
 		return
+	}
+	client := siteClient
+	if path == "/world/api/media" {
+		client = mediaClient
 	}
 	req, err := http.NewRequestWithContext(r.Context(), "GET", "http://observer"+path+"?"+r.URL.Query().Encode(), nil)
 	if err != nil {
 		w.WriteHeader(400)
 		return
 	}
-	resp, err := siteClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		w.WriteHeader(503)
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
 	w.Header().Set("Content-Type", "application/json")
+	if path == "/world/api/actors" {
+		sendAtlas(w, r, resp)
+		return
+	}
+	if path == "/world/api/media" {
+		if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(30 * time.Second)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			w.WriteHeader(503)
+			return
+		}
+	}
+	if path == "/world/api/media" && resp.StatusCode == 200 && (resp.Header.Get("Content-Type") == "image/png" || resp.Header.Get("Content-Type") == "image/jpeg") {
+		w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
+	}
 	w.WriteHeader(resp.StatusCode)
 	_, _ = io.Copy(w, resp.Body)
 }
@@ -73,6 +92,8 @@ const catalogSQL = `WITH hits AS MATERIALIZED (
 
 func siteData(db *sql.DB) http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /world/api/actors", liveAtlas)
+	mux.HandleFunc("GET /world/api/media", atlasMedia("/var/lib/l2world/media"))
 	mux.HandleFunc("GET /world/api/snapshot", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		serveWorldSnapshot(w, r, worldClient)
@@ -130,7 +151,7 @@ func runWorldSite(ctx context.Context, db *sql.DB) error {
 	if err = os.Chmod(worldSocket, 0600); err != nil {
 		return err
 	}
-	srv := http.Server{Handler: siteData(db), ReadTimeout: 4 * time.Second, WriteTimeout: 6 * time.Second, IdleTimeout: 15 * time.Second}
+	srv := http.Server{Handler: siteData(db), ReadTimeout: 4 * time.Second, WriteTimeout: 28 * time.Second, IdleTimeout: 15 * time.Second}
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ln) }()
 	select {

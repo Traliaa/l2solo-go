@@ -162,9 +162,12 @@ func (a *console) handler(login *auth) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
+		if r.URL.Path == "/world/" || r.URL.Path == "/world.html" {
+			w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' blob: data:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'")
+		}
 		if login.origin == panelOrigin {
 			if "https://"+r.Host == worldOrigin {
-				w.Header().Set("Content-Security-Policy", "default-src 'self'; connect-src 'self' "+panelOrigin+"; frame-ancestors 'none'; object-src 'none'; base-uri 'none'")
+				w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' blob: data:; connect-src 'self' "+panelOrigin+"; frame-ancestors 'none'; object-src 'none'; base-uri 'none'")
 				world.ServeHTTP(w, r)
 				return
 			}
