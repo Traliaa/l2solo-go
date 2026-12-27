@@ -15,6 +15,8 @@ if target.exists() or target.is_symlink():
     parser.error("destination must be new")
 allowed = re.compile(
     r"(?:[\w .-]+/)*dist/game/(data/(?:"
+    r"SkillLearn\.xml|MerchantPriceConfig\.xml|zones/custom_town\.xml|buylists/\d+\.xml|teleporters/town/\d+\.xml|html/teleporter/teleports\.htm|html/trainer/\d+-noteach\.htm|"
+    r"scripts/quests/(?:Q00999_T0Tutorial/\d{5}-\d{2}a?|Q00255_Tutorial/tutorial_(?:09|11|15))\.htm|"
     r"html/(?:default|teleporter|merchant|warehouse|trainer|villagemaster|guard)/[0-9]+(?:-[0-9]+)?\.htm|"
     r"mapregion/[\w.-]+\.xml|zones/respawn\.xml|geodata/\d{2}_\d{2}\.l2j|spawns/(?:[\w -]+/)*[\w .-]+\.xml|"
     r"stats/(?:hitConditionBonus\.xml|statBonus\.xml|(?:skills|items|npcs)/\d{5}-\d{5}\.xml|"

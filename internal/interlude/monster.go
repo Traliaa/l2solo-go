@@ -68,7 +68,8 @@ func (s *play) land(n *npc, now time.Time, damage int32) error {
 	shares, owner := n.split()
 	n.resolving = true
 	n.mu.Unlock()
-	err := s.award(shares)
+	firstKill := (n.data.ID == 18342 || n.data.ID == 20001) && s.quest.Stage == 1
+	err := s.award(shares, firstKill)
 	n.mu.Lock()
 	n.resolving = false
 	if err != nil {
@@ -95,8 +96,8 @@ func (s *play) land(n *npc, now time.Time, damage int32) error {
 			}
 		}
 	}
-	s.game.ground.drop(n, owner, now, level, s.game.defs)
-	return nil
+	s.game.ground.drop(n, owner, now, level, &s.game.gamePack)
+	return s.tutorialKill(n, now)
 }
 func (n *npc) enemy() *participant {
 	var enemy *participant

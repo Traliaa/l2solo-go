@@ -134,8 +134,25 @@ func (t *template) calculate(hit float64, baseSpeed int32) {
 	t.mpFactor = 1
 	casting := 1.0
 	physical := 1.0
+	weaponFactor, magicFactor := 1.0, 1.0
+	var magicBonus float64
+	var attackBonus, armorBonus, evasionBonus float64
 	for _, s := range t.skills {
 		switch s.ID {
+		case 249, 250:
+			magicFactor, magicBonus = s.MagicFactor, s.MagicBonus
+			if t.pole {
+				casting *= s.PoleSpeed
+				hit -= s.PolePenalty
+			}
+			fallthrough
+		case 141:
+			weaponFactor, attackBonus = s.Factor, s.Bonus
+		case 142, 244:
+			armorBonus = s.Bonus
+			if t.lightArmor {
+				evasionBonus = s.Evasion
+			}
 		case 214:
 			if t.magicArmor {
 				t.mpFactor = s.Bonus
@@ -169,7 +186,8 @@ func (t *template) calculate(hit float64, baseSpeed int32) {
 			t.run += int32(h.amount)
 		}
 	}
-	t.attack += t.soul
+	t.magic = t.magic*magicFactor + magicBonus
+	t.attack = t.attack*weaponFactor + attackBonus + t.soul
 	t.pAtk, t.mAtk = int32(t.attack), int32(t.magic)
 	t.pSpeed = int32(math.Round(float64(t.pSpeed) * dex * physical))
 	if baseSpeed > 0 {
@@ -178,7 +196,8 @@ func (t *template) calculate(hit float64, baseSpeed int32) {
 	t.mSpeed = int32(math.Round(float64(t.mSpeed) * casting * factor(&m.wit, t.wit)))
 	t.crit = int32(math.Round(float64(t.crit) * dex * 10 * critical))
 	t.accuracy, t.evasion = accuracy(t.dex, level, hit), accuracy(t.dex, level, 0)
-	t.defence = float64(t.pDef) * levelMod
+	t.evasion += int32(evasionBonus)
+	t.defence = float64(t.pDef)*levelMod + armorBonus
 	t.pDef = int32(t.defence)
 	t.mDef = int32(float64(t.mDef) * factor(&m.men, t.men) * levelMod)
 }

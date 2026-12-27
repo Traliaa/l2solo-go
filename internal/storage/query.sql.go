@@ -73,6 +73,36 @@ func (q *Queries) AddServer(ctx context.Context, arg AddServerParams) error {
 	return err
 }
 
+const advanceTutorial = `-- name: AdvanceTutorial :execrows
+UPDATE interlude_tutorial t SET stage=$3,guide_reward=$4
+FROM interlude_characters c WHERE t.character_id=c.object_id AND c.object_id=$1 AND c.owner_name=$2
+AND t.stage=$5 AND t.guide_reward=$6
+`
+
+type AdvanceTutorialParams struct {
+	ObjectID      int32  `json:"object_id"`
+	OwnerName     string `json:"owner_name"`
+	NextStage     int32  `json:"next_stage"`
+	NextGuide     bool   `json:"next_guide"`
+	PreviousStage int32  `json:"previous_stage"`
+	PreviousGuide bool   `json:"previous_guide"`
+}
+
+func (q *Queries) AdvanceTutorial(ctx context.Context, arg AdvanceTutorialParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, advanceTutorial,
+		arg.ObjectID,
+		arg.OwnerName,
+		arg.NextStage,
+		arg.NextGuide,
+		arg.PreviousStage,
+		arg.PreviousGuide,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const avatars = `-- name: Avatars :many
 SELECT name,x,y,hp,xp,shards FROM avatars WHERE owner_name=$1 ORDER BY slot
 `
@@ -610,6 +640,39 @@ func (q *Queries) IssueLogin(ctx context.Context, arg IssueLoginParams) (int64, 
 	return result.RowsAffected()
 }
 
+const learnedSkills = `-- name: LearnedSkills :many
+SELECT s.character_id, s.skill_id, s.skill_level FROM interlude_training s JOIN interlude_characters c ON c.object_id=s.character_id
+WHERE c.owner_name=$1 AND c.object_id=$2 ORDER BY s.skill_id
+`
+
+type LearnedSkillsParams struct {
+	OwnerName string `json:"owner_name"`
+	ObjectID  int32  `json:"object_id"`
+}
+
+func (q *Queries) LearnedSkills(ctx context.Context, arg LearnedSkillsParams) ([]InterludeTraining, error) {
+	rows, err := q.db.QueryContext(ctx, learnedSkills, arg.OwnerName, arg.ObjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []InterludeTraining{}
+	for rows.Next() {
+		var i InterludeTraining
+		if err := rows.Scan(&i.CharacterID, &i.SkillID, &i.SkillLevel); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const leaveWorld = `-- name: LeaveWorld :exec
 DELETE FROM player_sessions WHERE digest=$1 AND server_id IS NULL
 `
@@ -787,6 +850,23 @@ func (q *Queries) PickInterludeAdena(ctx context.Context, arg PickInterludeAdena
 	return i, err
 }
 
+const readTutorial = `-- name: ReadTutorial :one
+SELECT t.character_id, t.stage, t.guide_reward FROM interlude_tutorial t JOIN interlude_characters c ON c.object_id=t.character_id
+WHERE c.object_id=$1 AND c.owner_name=$2
+`
+
+type ReadTutorialParams struct {
+	ObjectID  int32  `json:"object_id"`
+	OwnerName string `json:"owner_name"`
+}
+
+func (q *Queries) ReadTutorial(ctx context.Context, arg ReadTutorialParams) (InterludeTutorial, error) {
+	row := q.db.QueryRowContext(ctx, readTutorial, arg.ObjectID, arg.OwnerName)
+	var i InterludeTutorial
+	err := row.Scan(&i.CharacterID, &i.Stage, &i.GuideReward)
+	return i, err
+}
+
 const redeem = `-- name: Redeem :one
 DELETE FROM player_sessions s WHERE s.digest=$1 AND s.server_id=$2::integer
   AND s.expires_at>now()
@@ -805,6 +885,34 @@ func (q *Queries) Redeem(ctx context.Context, arg RedeemParams) (string, error) 
 	var username string
 	err := row.Scan(&username)
 	return username, err
+}
+
+const removeStack = `-- name: RemoveStack :execrows
+DELETE FROM interlude_items i USING interlude_characters c
+WHERE c.object_id=i.character_id AND c.owner_name=$1 AND c.object_id=$2
+AND i.object_id=$3 AND i.item_id=$4 AND i.quantity=$5 AND i.equipped_slot=-1
+`
+
+type RemoveStackParams struct {
+	OwnerName  string `json:"owner_name"`
+	ObjectID   int32  `json:"object_id"`
+	ObjectID_2 int32  `json:"object_id_2"`
+	ItemID     int32  `json:"item_id"`
+	Quantity   int32  `json:"quantity"`
+}
+
+func (q *Queries) RemoveStack(ctx context.Context, arg RemoveStackParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, removeStack,
+		arg.OwnerName,
+		arg.ObjectID,
+		arg.ObjectID_2,
+		arg.ItemID,
+		arg.Quantity,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const renewWorld = `-- name: RenewWorld :one
@@ -1001,6 +1109,80 @@ func (q *Queries) SelectServer(ctx context.Context, arg SelectServerParams) (int
 	return result.RowsAffected()
 }
 
+const spendSP = `-- name: SpendSP :one
+UPDATE interlude_characters SET sp=sp-$3::integer
+WHERE owner_name=$1 AND object_id=$2 AND sp>=$3::integer AND $3::integer>=0
+RETURNING xp,sp
+`
+
+type SpendSPParams struct {
+	OwnerName string `json:"owner_name"`
+	ObjectID  int32  `json:"object_id"`
+	Cost      int32  `json:"cost"`
+}
+
+type SpendSPRow struct {
+	Xp int64 `json:"xp"`
+	Sp int32 `json:"sp"`
+}
+
+func (q *Queries) SpendSP(ctx context.Context, arg SpendSPParams) (SpendSPRow, error) {
+	row := q.db.QueryRowContext(ctx, spendSP, arg.OwnerName, arg.ObjectID, arg.Cost)
+	var i SpendSPRow
+	err := row.Scan(&i.Xp, &i.Sp)
+	return i, err
+}
+
+const spendStack = `-- name: SpendStack :execrows
+UPDATE interlude_items i SET quantity=i.quantity-$6::integer
+FROM interlude_characters c WHERE c.object_id=i.character_id AND c.owner_name=$1 AND c.object_id=$2
+AND i.object_id=$3 AND i.item_id=$4 AND i.quantity=$5 AND i.equipped_slot=-1
+AND $6::integer>0 AND i.quantity>$6::integer
+`
+
+type SpendStackParams struct {
+	OwnerName  string `json:"owner_name"`
+	ObjectID   int32  `json:"object_id"`
+	ObjectID_2 int32  `json:"object_id_2"`
+	ItemID     int32  `json:"item_id"`
+	Quantity   int32  `json:"quantity"`
+	Amount     int32  `json:"amount"`
+}
+
+func (q *Queries) SpendStack(ctx context.Context, arg SpendStackParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, spendStack,
+		arg.OwnerName,
+		arg.ObjectID,
+		arg.ObjectID_2,
+		arg.ItemID,
+		arg.Quantity,
+		arg.Amount,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const startTutorial = `-- name: StartTutorial :execrows
+INSERT INTO interlude_tutorial(character_id,stage)
+SELECT object_id,1 FROM interlude_characters WHERE object_id=$1 AND owner_name=$2
+ON CONFLICT DO NOTHING
+`
+
+type StartTutorialParams struct {
+	ObjectID  int32  `json:"object_id"`
+	OwnerName string `json:"owner_name"`
+}
+
+func (q *Queries) StartTutorial(ctx context.Context, arg StartTutorialParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, startTutorial, arg.ObjectID, arg.OwnerName)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const stepAvatar = `-- name: StepAvatar :one
 UPDATE avatars SET x=x+$3::integer,y=y+$4::integer
 WHERE owner_name=$1 AND name=$2
@@ -1105,6 +1287,54 @@ func (q *Queries) Strike(ctx context.Context, arg StrikeParams) (bool, error) {
 	var defeated bool
 	err := row.Scan(&defeated)
 	return defeated, err
+}
+
+const takeTutorialItem = `-- name: TakeTutorialItem :execrows
+DELETE FROM interlude_items i USING interlude_characters c
+WHERE c.object_id=i.character_id AND c.object_id=$1 AND c.owner_name=$2
+AND i.item_id=$3 AND i.equipped_slot=-1 AND (i.item_id=6353 OR i.quantity=1)
+`
+
+type TakeTutorialItemParams struct {
+	ObjectID  int32  `json:"object_id"`
+	OwnerName string `json:"owner_name"`
+	ItemID    int32  `json:"item_id"`
+}
+
+func (q *Queries) TakeTutorialItem(ctx context.Context, arg TakeTutorialItemParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, takeTutorialItem, arg.ObjectID, arg.OwnerName, arg.ItemID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const trainSkill = `-- name: TrainSkill :execrows
+INSERT INTO interlude_training(character_id,skill_id,skill_level)
+SELECT c.object_id,$3::integer,$4::integer FROM interlude_characters c
+WHERE c.owner_name=$1 AND c.object_id=$2
+ON CONFLICT(character_id,skill_id) DO UPDATE SET skill_level=excluded.skill_level
+WHERE interlude_training.skill_level=excluded.skill_level-1
+`
+
+type TrainSkillParams struct {
+	OwnerName string `json:"owner_name"`
+	ObjectID  int32  `json:"object_id"`
+	Skill     int32  `json:"skill"`
+	Rank      int32  `json:"rank"`
+}
+
+func (q *Queries) TrainSkill(ctx context.Context, arg TrainSkillParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, trainSkill,
+		arg.OwnerName,
+		arg.ObjectID,
+		arg.Skill,
+		arg.Rank,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const updateBotSettings = `-- name: UpdateBotSettings :one

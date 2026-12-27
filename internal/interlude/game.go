@@ -339,6 +339,19 @@ func (s *play) process(ctx context.Context, b []byte) error {
 			return s.send(packet{37})
 		}
 		switch b[0] {
+		case 0xd0:
+			return s.toggleShot(b)
+		case 0x1e, 0x1f:
+			return s.trade(b)
+		case 0x6b, 0x6c:
+			return s.learn(b)
+		case 0x7d:
+			return s.tutorialHint(b)
+		case 0x7b:
+			if cmd, rest := readText(b[1:], 16); cmd == "TE00" && len(rest) == 0 {
+				return s.send(packet{0xa3})
+			}
+			return s.send(packet{37})
 		case 0x38:
 			return s.say(b[1:])
 		case 0x21:
@@ -375,6 +388,7 @@ func (s *play) process(ctx context.Context, b []byte) error {
 			return s.send(s.changeSpeed(b, time.Now()))
 		case 1, 0x48:
 			if b[0] == 1 {
+				s.closingOn, s.closingSpell = nil, nil
 				s.approaching = 0
 				s.picking = 0
 				if err := s.stopAttack(); err != nil {
@@ -405,6 +419,12 @@ func (s *play) process(ctx context.Context, b []byte) error {
 		}
 		s.inside = true
 		s.enter()
+		if err := s.resumeTraining(ctx); err != nil {
+			return err
+		}
+		if err := s.resumeTutorial(ctx); err != nil {
+			return err
+		}
 		slog.Info("Interlude EnterWorld", "object_id", s.selected.ObjectID)
 		return s.send(s.info(), s.bag().list(0), packet{0x45}.ints(0), s.base().skillList(), packet{0x80, 0, 0}, location(*s.selected))
 	}

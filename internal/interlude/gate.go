@@ -1,0 +1,97 @@
+// CT0 TeleportHolder.NORMAL and Creature.teleToLocation.
+package interlude
+
+import (
+	"context"
+	"fmt"
+	"math/rand/v2"
+	"strings"
+	"time"
+
+	"l2solo/internal/storage"
+)
+
+func (d destination) allowed(level int32) bool {
+	return level >= d.Min && (d.Max <= 0 || level <= d.Max) && (d.Item == 0 || d.Item == 57) && d.Fee >= 0
+}
+func (d destination) cost(level int32, now time.Time) int32 {
+	if level <= 40 {
+		return 0
+	}
+	if now.Hour() >= 20 && (now.Weekday() == time.Monday || now.Weekday() == time.Tuesday) {
+		return d.Fee / 2
+	}
+	return d.Fee
+}
+func (s *play) gateMenu(n *npc) error {
+	var lines strings.Builder
+	level := s.base().level
+	for i, d := range s.game.gates[n.data.ID] {
+		if !d.allowed(level) {
+			continue
+		}
+		name := d.Name
+		if price := d.cost(level, time.Now()); price != 0 {
+			name += fmt.Sprintf(" - %d Adena", price)
+		}
+		fmt.Fprintf(&lines, `<a action="bypass -h npc_%d_teleport NORMAL %d" msg="811;%s">%s</a><br1>`, n.id, i, d.Name, name)
+	}
+	if lines.Len() == 0 {
+		return s.send(packet{37})
+	}
+	return s.showPage(n, strings.ReplaceAll(s.game.gateHTML, "%locations%", lines.String()))
+}
+func (s *play) travel(n *npc, i int) error {
+	routes := s.game.gates[n.data.ID]
+	level := s.base().level
+	if i < 0 || i >= len(routes) || !routes[i].allowed(level) || s.game.geo == nil {
+		return s.send(packet{37})
+	}
+	d := routes[i]
+	fee := d.cost(level, time.Now())
+	if fee > s.count(57) {
+		return s.send(packet{37})
+	}
+	origin := point{d.X, d.Y, d.Z}
+	geo := s.game.geo
+	if _, ok := geo.entrySurface(origin); !ok {
+		return s.send(packet{37})
+	}
+	at := origin
+	policy := geoPolicy{avoidObstructed: true, pathfinding: true}
+	for range 101 {
+		candidate := point{origin.x + rand.Int32N(101) - 50, origin.y + rand.Int32N(101) - 50, origin.z}
+		if distance3(origin, candidate) >= min(50, 2*s.base().radius[s.selected.Sex]) && geo.canSeeTarget(origin, candidate) && geo.canMoveToTarget(origin, candidate, policy) {
+			at = candidate
+			break
+		}
+	}
+	at = geo.getValidLocation(origin, at, policy)
+	at.z += 5
+	c := s.selected
+	err := s.exchange(func(ctx context.Context, q *storage.Queries) error {
+		if fee > 0 {
+			if e := s.spend(ctx, q, s.findItem(57), fee); e != nil {
+				return e
+			}
+		}
+		count, e := q.SaveInterludePosition(ctx, storage.SaveInterludePositionParams{OwnerName: s.user, ObjectID: c.ObjectID, PosX: at.x, PosY: at.y, PosZ: at.z})
+		if e != nil {
+			return e
+		}
+		if count != 1 {
+			return errRefused
+		}
+		return nil
+	})
+	if err != nil {
+		return s.exchangeResult(err)
+	}
+	c.PosX, c.PosY, c.PosZ, c.Heading = at.x, at.y, at.z, 0
+	s.move = motion{}
+	s.target, s.picking, s.approaching = 0, 0, 0
+	s.closingOn, s.closingSpell = nil, nil
+	s.page = ""
+	s.actor.here.Store(&presence{at, level})
+	return s.send(packet{0x28}.ints(c.ObjectID, at.x, at.y, at.z, 0, 0), s.bag().list(0), s.info())
+}

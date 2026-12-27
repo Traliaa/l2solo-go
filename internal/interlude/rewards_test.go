@@ -145,7 +145,7 @@ func TestRewardPostgres(t *testing.T) {
 	var n *npc
 	for _, group := range p.npcs {
 		for _, v := range group {
-			if v.data.ID == 18342 {
+			if v.data.ID == 18342 && v.x>>15 == regionX>>15 && v.y>>15 == regionY>>15 {
 				n = v
 				break
 			}
@@ -221,11 +221,54 @@ func TestRewardPostgres(t *testing.T) {
 			if e := outsider.pick(id, now.Add(15*time.Second-time.Nanosecond)); e != nil || v.claimed {
 				t.Fatal("protected drop", e)
 			}
-			s.selected.PosX = v.x
-			s.selected.PosY = v.y
-			s.selected.PosZ = v.z
-			if err = s.pick(id, now); err != nil {
+			// Exercise the real Action route, including an out-of-date
+			// ValidatePosition and repeated clicks during approach.
+			if z, ok := p.geo.nearest(v.point); !ok || z.z != v.z {
+				t.Fatal("floating drop", v.point)
+			}
+			terrain := s.game.geo
+			s.game.geo, err = parseRegion(flatMap(int16(v.z)))
+			if err != nil {
 				t.Fatal(err)
+			}
+			s.selected.PosX, s.selected.PosY, s.selected.PosZ = v.x-300, v.y, v.z
+			sink := s.Conn.(*packetSink)
+			sink.buf.Reset()
+			click := packet{4}.ints(id, 0, 0, 0).bytes(0)
+			for range 2 {
+				if err = s.action(click, now); err != nil || s.picking != id || v.claimed {
+					t.Fatal("approach", err)
+				}
+			}
+			s.movement(packet{0x48}.ints(v.x, v.y, v.z, 0, 0), now)
+			if len(s.move.path) == 0 {
+				t.Fatal("route cancelled by position report")
+			}
+			s.advance(now.Add(4 * time.Second))
+			if err = s.tick(now.Add(4 * time.Second)); err != nil || s.picking != 0 || !v.claimed {
+				t.Fatal("pickup", err)
+			}
+			if d := distance2(position(s.selected), v.point); d < 1 || d > s.pickupRange() {
+				t.Fatal("pickup distance", d)
+			}
+			s.game.geo = terrain
+			var received, notified int
+			for frames := sink.buf.Bytes(); len(frames) > 0; {
+				size := int(le.Uint16(frames))
+				msg := frames[2:size]
+				frames = frames[size:]
+				switch msg[0] {
+				case 13:
+					received++
+				case 0x64:
+					notified++
+					if int32(le.Uint32(msg[len(msg)-4:])) != v.count {
+						t.Fatal("wrong amount")
+					}
+				}
+			}
+			if received != 1 || notified != 1 {
+				t.Fatal("pickup messages", received, notified)
 			}
 			if err = s.pick(id, now); err != nil {
 				t.Fatal(err)

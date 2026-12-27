@@ -10,6 +10,14 @@ import (
 const regenPeriod = 3 * time.Second
 
 type life struct {
+	learned []skillDefinition
+	npcMenu
+	shots        shots
+	followCheck  time.Time
+	destination  point
+	closingOn    *npc
+	closingSpell *windStrike
+	tutorialState
 	potion                             potionEffect
 	boosts                             map[int32]herbEffect
 	picking                            int32
@@ -36,7 +44,9 @@ func (t template) atXP(xp int64) template {
 	}
 	return t
 }
-func (s *play) base() template { return s.game.classes[s.selected.ClassID].atXP(s.selected.Xp) }
+func (s *play) base() template {
+	return s.withTraining(s.game.classes[s.selected.ClassID].atXP(s.selected.Xp))
+}
 func (s *play) attributes() (template, int32, int32) {
 	t := s.base()
 	t.boosts = s.boosts
@@ -163,18 +173,18 @@ func (s *play) self(now time.Time, d *skillDefinition, t template) error {
 	var hit, reuse int32
 	s.mp -= d.Initial
 	if d.ID == 1216 {
-		hit = max(550, int32(float64(d.Hit)*333/float64(t.mSpeed)))
+		hit, _ = s.magicCharge(int32(float64(d.Hit) * 333 / float64(t.mSpeed)))
 		reuse = int32(float32(d.Delay) * 333 / float32(t.mSpeed))
 		s.healReuse = now.Add(time.Duration(reuse) * time.Millisecond)
 		s.ready = now.Add(time.Duration(hit) * time.Millisecond)
-		s.pending = []impact{{at: s.ready, heal: d}}
+		s.pending = []impact{{at: s.ready, heal: d, charged: s.shots.loaded[2] != 0}}
 	} else {
 		s.cry = d
 		s.cryTick = now.Add(d.Period)
 	}
-	msg := packet{0x48}.ints(c.ObjectID, c.ObjectID, d.ID, 1, hit, reuse, c.PosX, c.PosY, c.PosZ, 0, c.PosX, c.PosY, c.PosZ)
+	msg := packet{0x48}.ints(c.ObjectID, c.ObjectID, d.ID, d.DisplayLevel, hit, reuse, c.PosX, c.PosY, c.PosZ, 0, c.PosX, c.PosY, c.PosZ)
 	if d.ID == 1001 {
-		return s.send(msg, packet{0x76}.ints(c.ObjectID, d.ID, 1, 1, c.ObjectID), s.info())
+		return s.send(msg, packet{0x76}.ints(c.ObjectID, d.ID, d.DisplayLevel, 1, c.ObjectID), s.info())
 	}
 	return s.send(msg, s.mana())
 }

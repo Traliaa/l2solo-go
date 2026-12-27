@@ -1,0 +1,99 @@
+// CT0 NPC transactions. Prices and templates are always server-side.
+package interlude
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"math"
+	"time"
+
+	"l2solo/internal/storage"
+)
+
+var errRefused = errors.New("invalid or stale CT0 exchange")
+
+func (s *play) findItem(id int32) *held {
+	for i, v := range s.bag() {
+		if v.ItemID == id && v.EquippedSlot < 0 {
+			return &s.bag()[i]
+		}
+	}
+	return nil
+}
+func (s *play) count(id int32) int32 {
+	if v := s.findItem(id); v != nil {
+		return v.Quantity
+	}
+	return 0
+}
+
+func (s *play) spend(ctx context.Context, q *storage.Queries, v *held, amount int32) error {
+	if v == nil || amount <= 0 || v.Quantity < amount || v.EquippedSlot >= 0 {
+		return errRefused
+	}
+	var n int64
+	var err error
+	if amount == v.Quantity {
+		n, err = q.RemoveStack(ctx, storage.RemoveStackParams{OwnerName: s.user, ObjectID: s.selected.ObjectID, ObjectID_2: v.ObjectID, ItemID: v.ItemID, Quantity: v.Quantity})
+	} else {
+		n, err = q.SpendStack(ctx, storage.SpendStackParams{OwnerName: s.user, ObjectID: s.selected.ObjectID, ObjectID_2: v.ObjectID, ItemID: v.ItemID, Quantity: v.Quantity, Amount: amount})
+	}
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return errRefused
+	}
+	return nil
+}
+func (s *play) give(ctx context.Context, q *storage.Queries, id, amount int32) error {
+	def, ok := s.game.defs[id]
+	if !ok || amount <= 0 || (!def.stackable && amount != 1) {
+		return errRefused
+	}
+	if v := s.findItem(id); def.stackable && v != nil {
+		if v.Quantity > math.MaxInt32-amount {
+			return errRefused
+		}
+		_, err := q.AddInterludeStack(ctx, storage.AddInterludeStackParams{OwnerName: s.user, CharacterID: s.selected.ObjectID, ObjectID: v.ObjectID, ItemID: id, Amount: amount})
+		return err
+	}
+	if id == 57 {
+		_, err := q.PickInterludeAdena(ctx, storage.PickInterludeAdenaParams{OwnerName: s.user, ObjectID: s.selected.ObjectID, Amount: amount})
+		return err
+	}
+	_, err := q.StoreInterludeLoot(ctx, storage.StoreInterludeLootParams{OwnerName: s.user, ObjectID: s.selected.ObjectID, TemplateID: id, Amount: amount})
+	return err
+}
+
+func (s *play) exchange(fn func(context.Context, *storage.Queries) error) error {
+	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
+	defer cancel()
+	tx, err := s.game.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	err = fn(ctx, s.game.q.WithTx(tx))
+	if errors.Is(err, sql.ErrNoRows) {
+		return errRefused
+	}
+	if err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	return s.loadBags(ctx)
+}
+
+func (s *play) exchangeResult(err error) error {
+	if errors.Is(err, errRefused) {
+		return s.send(packet{37})
+	}
+	if err != nil {
+		return err
+	}
+	return s.send(s.bag().list(0), s.info())
+}

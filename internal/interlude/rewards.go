@@ -4,6 +4,7 @@ package interlude
 
 import (
 	"context"
+	"errors"
 	"math"
 	"math/rand/v2"
 	"slices"
@@ -63,8 +64,8 @@ func (n *npc) split() (shares []share, owner int32) {
 	slices.SortFunc(shares, func(a, b share) int { return int(a.a.id) - int(b.a.id) })
 	return
 }
-func (s *play) award(shares []share) error {
-	if len(shares) == 0 {
+func (s *play) award(shares []share, firstKill bool) error {
+	if len(shares) == 0 && !firstKill {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
@@ -75,6 +76,15 @@ func (s *play) award(shares []share) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := s.game.q.WithTx(tx)
+	if firstKill {
+		changed, e := q.AdvanceTutorial(ctx, storage.AdvanceTutorialParams{ObjectID: s.selected.ObjectID, OwnerName: s.user, PreviousStage: 1, NextStage: 2})
+		if e != nil {
+			return e
+		}
+		if changed != 1 {
+			return errors.New("tutorial kill state changed")
+		}
+	}
 	results := make([]storage.AwardInterludeRow, len(shares))
 	for i, r := range shares {
 		results[i], err = q.AwardInterlude(ctx, storage.AwardInterludeParams{ObjectID: r.a.id, OwnerName: r.a.owner, GainXp: r.xp, GainSp: r.sp})
@@ -113,7 +123,7 @@ type lootStore struct {
 	items map[int32]*pile
 }
 
-func (g *lootStore) drop(n *npc, owner int32, now time.Time, level int32, defs itemDefs) {
+func (g *lootStore) drop(n *npc, owner int32, now time.Time, level int32, pack *gamePack) {
 	g.Lock()
 	defer g.Unlock()
 	if g.items == nil {
@@ -121,20 +131,31 @@ func (g *lootStore) drop(n *npc, owner int32, now time.Time, level int32, defs i
 		g.next = 0x30000000
 	}
 	for _, item := range n.data.roll(level, rand.Float64) {
-		g.next++
-		p := n.location()
-		p.x += rand.Int32N(141) - 70
-		p.y += rand.Int32N(141) - 70
-		p.z += 20
-		v := &pile{point: p, id: g.next, owner: owner, source: n.id, item: item.ID, count: item.Min + rand.Int32N(item.Max-item.Min+1), at: now, duration: 600 * time.Second}
-		if defs[v.item].stackable {
-			v.stack = 1
-		}
-		if defs[v.item].herb != nil {
-			v.duration = 60 * time.Second
-		}
-		g.items[g.next] = v
+		g.place(n, owner, now, item.ID, item.Min+rand.Int32N(item.Max-item.Min+1), pack)
 	}
+}
+
+// Caller holds the loot store lock.
+func (g *lootStore) place(n *npc, owner int32, now time.Time, id, count int32, pack *gamePack) {
+	g.next++
+	origin := n.location()
+	p := origin
+	p.x += rand.Int32N(141) - 70
+	p.y += rand.Int32N(141) - 70
+	p.z += 20
+	// Item.dropMe clips the random scatter back to reachable terrain.
+	if pack.geo != nil {
+		p = pack.geo.getValidLocation(origin, p, geoPolicy{pathfinding: true})
+	}
+	defs := pack.defs
+	v := &pile{point: p, id: g.next, owner: owner, source: n.id, item: id, count: count, at: now, duration: 600 * time.Second}
+	if defs[v.item].stackable {
+		v.stack = 1
+	}
+	if defs[v.item].herb != nil {
+		v.duration = 60 * time.Second
+	}
+	g.items[g.next] = v
 }
 func (s *play) syncLoot(now time.Time) error {
 	g := &s.game.ground
@@ -169,11 +190,14 @@ func (s *play) syncLoot(now time.Time) error {
 	return s.send(out...)
 }
 func (s *play) pick(id int32, now time.Time) error {
+	if err := s.send(s.stopMoving()); err != nil {
+		return err
+	}
 	g := &s.game.ground
 	c := s.selected
 	g.Lock()
 	v := g.items[id]
-	if v == nil || v.claimed || now.Sub(v.at) >= v.duration || v.owner != 0 && v.owner != c.ObjectID && now.Sub(v.at) < 15*time.Second || distance3(v.point, position(c)) > 36+s.game.classes[c.ClassID].radius[c.Sex] {
+	if v == nil || v.claimed || now.Sub(v.at) >= v.duration || v.owner != 0 && v.owner != c.ObjectID && now.Sub(v.at) < 15*time.Second || !s.withinPickupRange(v.point) {
 		g.Unlock()
 		return s.send(packet{0x25})
 	}
@@ -215,5 +239,21 @@ func (s *play) pick(id int32, now time.Time) error {
 	} else {
 		b[i].InterludeItem = row
 	}
-	return s.send(packet{13}.ints(c.ObjectID, id, v.x, v.y, v.z), b.list(0), s.info())
+	out := []packet{packet{13}.ints(c.ObjectID, id, v.x, v.y, v.z)}
+	if v.item == 57 {
+		switch {
+		case i >= 0:
+			out = append(out, packet{0x64}.ints(52, 1, 1, v.count))
+		case v.count > 1:
+			out = append(out, packet{0x64}.ints(29, 2, 3, 57, 1, v.count))
+		default:
+			out = append(out, packet{0x64}.ints(30, 1, 3, 57))
+		}
+	}
+	out = append(out, b.list(0), s.info())
+	if v.item == 6353 && i < 0 && s.base().level < 6 {
+		s.question = 5
+		out = append(out, s.voice("013"), questSound(), packet{0xa1}.ints(5))
+	}
+	return s.send(out...)
 }

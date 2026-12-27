@@ -24,6 +24,7 @@ type State = {
  let en = $state(false), light = $state(false)
  const t=(ru:string,eng:string)=>en?eng:ru
  const reason=new URLSearchParams(location.search).get('login')
+ let localDev=$state(false)
  let signedOut=$state(false)
  let data=$state<State>(), draft=$state<Config>()
  let error=$state(0), saving=$state(false), generation=$state(0)
@@ -52,6 +53,7 @@ type State = {
        else {
          const result=await r.json()
          if(abort.signal.aborted)return
+         localDev=r.headers.get("X-Solo-Local")==="1"
          data=result
          if(!draft)error=0
        }
@@ -81,7 +83,7 @@ type State = {
    <strong>◈　SOLO <small> / CONSOLE</small></strong>
    <button onclick={()=>en=!en}>{en?'RU':'EN'}</button>
    <button aria-label={t('Тема','Theme')} onclick={()=>light=!light}>◐</button>
-   {#if data}<button disabled={saving} onclick={logout}>{t('Выйти','Sign out')}</button>{/if}
+   {#if localDev}<strong>{t("Локальная разработка","Local development")}</strong>{:else if data}<button disabled={saving} onclick={logout}>{t('Выйти','Sign out')}</button>{/if}
   </header>
   {#if error}
    <p role="alert">{error===409?t('Настройки изменились. Сбросьте правки.','Settings changed. Reset edits.'):t('Ошибка подключения или записи','Connection or write error')} · {error}</p>

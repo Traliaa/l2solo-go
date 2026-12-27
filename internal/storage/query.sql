@@ -233,3 +233,49 @@ AND c.owner_name=$2 AND i.object_id=$3 AND i.item_id=1060 AND i.quantity=$4 AND 
 DELETE FROM interlude_items i USING interlude_characters c
 WHERE c.object_id=i.character_id AND i.character_id=$1 AND c.owner_name=$2
 AND i.object_id=$3 AND i.item_id=1060 AND i.quantity=1;
+
+-- name: ReadTutorial :one
+SELECT t.* FROM interlude_tutorial t JOIN interlude_characters c ON c.object_id=t.character_id
+WHERE c.object_id=$1 AND c.owner_name=$2;
+
+-- name: StartTutorial :execrows
+INSERT INTO interlude_tutorial(character_id,stage)
+SELECT object_id,1 FROM interlude_characters WHERE object_id=$1 AND owner_name=$2
+ON CONFLICT DO NOTHING;
+
+-- name: AdvanceTutorial :execrows
+UPDATE interlude_tutorial t SET stage=sqlc.arg(next_stage),guide_reward=sqlc.arg(next_guide)
+FROM interlude_characters c WHERE t.character_id=c.object_id AND c.object_id=$1 AND c.owner_name=$2
+AND t.stage=sqlc.arg(previous_stage) AND t.guide_reward=sqlc.arg(previous_guide);
+
+-- name: TakeTutorialItem :execrows
+DELETE FROM interlude_items i USING interlude_characters c
+WHERE c.object_id=i.character_id AND c.object_id=$1 AND c.owner_name=$2
+AND i.item_id=$3 AND i.equipped_slot=-1 AND (i.item_id=6353 OR i.quantity=1);
+
+-- name: SpendStack :execrows
+UPDATE interlude_items i SET quantity=i.quantity-sqlc.arg(amount)::integer
+FROM interlude_characters c WHERE c.object_id=i.character_id AND c.owner_name=$1 AND c.object_id=$2
+AND i.object_id=$3 AND i.item_id=$4 AND i.quantity=$5 AND i.equipped_slot=-1
+AND sqlc.arg(amount)::integer>0 AND i.quantity>sqlc.arg(amount)::integer;
+
+-- name: RemoveStack :execrows
+DELETE FROM interlude_items i USING interlude_characters c
+WHERE c.object_id=i.character_id AND c.owner_name=$1 AND c.object_id=$2
+AND i.object_id=$3 AND i.item_id=$4 AND i.quantity=$5 AND i.equipped_slot=-1;
+
+-- name: LearnedSkills :many
+SELECT s.* FROM interlude_training s JOIN interlude_characters c ON c.object_id=s.character_id
+WHERE c.owner_name=$1 AND c.object_id=$2 ORDER BY s.skill_id;
+
+-- name: TrainSkill :execrows
+INSERT INTO interlude_training(character_id,skill_id,skill_level)
+SELECT c.object_id,sqlc.arg(skill)::integer,sqlc.arg(rank)::integer FROM interlude_characters c
+WHERE c.owner_name=$1 AND c.object_id=$2
+ON CONFLICT(character_id,skill_id) DO UPDATE SET skill_level=excluded.skill_level
+WHERE interlude_training.skill_level=excluded.skill_level-1;
+
+-- name: SpendSP :one
+UPDATE interlude_characters SET sp=sp-sqlc.arg(cost)::integer
+WHERE owner_name=$1 AND object_id=$2 AND sp>=sqlc.arg(cost)::integer AND sqlc.arg(cost)::integer>=0
+RETURNING xp,sp;

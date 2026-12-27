@@ -14,6 +14,12 @@ import (
 )
 
 type skillLearn struct {
+	Def   skillDefinition `xml:"-"`
+	Cost  int32           `xml:"levelUpSp,attr"`
+	Books []struct {
+		ID    int32 `xml:"id,attr"`
+		Count int32 `xml:"count,attr"`
+	} `xml:"item"`
 	ID       int32 `xml:"skillId,attr"`
 	Level    int32 `xml:"skillLevel,attr"`
 	Required int32 `xml:"getLevel,attr"`
@@ -27,14 +33,15 @@ func (s skillLearn) initial() bool {
 }
 
 type skillDefinition struct {
-	Bonus, Drain              float64       `xml:"-"`
-	Period                    time.Duration `xml:"-"`
-	Hit, Delay, Initial, Cost int32         `xml:"-"`
-	RawHit                    string        `xml:"hitTime"`
-	RawDelay                  string        `xml:"reuseDelay"`
-	RawInitial                string        `xml:"mpInitialConsume"`
-	RawCost                   string        `xml:"mpConsume"`
-	Tables                    []struct {
+	MagicFactor, MagicBonus, PoleSpeed, PolePenalty float64       `xml:"-"`
+	Bonus, Drain, Factor, Evasion                   float64       `xml:"-"`
+	Period                                          time.Duration `xml:"-"`
+	Hit, Delay, Initial, Cost                       int32         `xml:"-"`
+	RawHit                                          string        `xml:"hitTime"`
+	RawDelay                                        string        `xml:"reuseDelay"`
+	RawInitial                                      string        `xml:"mpInitialConsume"`
+	RawCost                                         string        `xml:"mpConsume"`
+	Tables                                          []struct {
 		Name   string `xml:"name,attr"`
 		Values string `xml:",chardata"`
 	} `xml:"table"`
@@ -46,7 +53,12 @@ type skillDefinition struct {
 			Stat  string `xml:"stat,attr"`
 			Value string `xml:",chardata"`
 		} `xml:"add"`
-		Mul struct {
+		Sub struct {
+			Value float64 `xml:"value"`
+		} `xml:"sub"`
+		Mul []struct {
+			Stat  string `xml:"stat,attr"`
+			Raw   string `xml:",chardata"`
 			Value string `xml:"value"`
 		} `xml:"mul"`
 	} `xml:"effects>effect"`
@@ -108,13 +120,16 @@ func (r roster) loadSkills(root string) error {
 		seen := map[int32]bool{}
 		for _, s := range doc.Tree.Skills {
 			future := s.Required > 1 && s.Auto && (s.ID == 1320 || s.ID == 239)
-			if !s.initial() && !future {
+			train := s.NPC && !s.Auto && !s.initial() && s.Cost >= 0 && s.Level > 0
+			if !s.initial() && !future && !train {
 				continue
 			}
-			if s.ID <= 0 || s.ID > 99999 || seen[s.ID] && !future {
+			if s.ID <= 0 || s.ID > 99999 || seen[s.ID] && !future && !train {
 				return fmt.Errorf("invalid or duplicate initial skill %d for class %d", s.ID, id)
 			}
-			seen[s.ID] = true
+			if !train {
+				seen[s.ID] = true
+			}
 			if _, ok = defs[s.ID]; !ok {
 				lo := s.ID / 100 * 100
 				file := filepath.Join(dir, "skills", fmt.Sprintf("%05d-%05d.xml", lo, lo+99))
@@ -142,7 +157,7 @@ func (r roster) loadSkills(root string) error {
 				d.DisplayLevel = s.Level
 			}
 			if d.ID == 1177 {
-				w, err := loadWind(dir)
+				w, err := loadWind(dir, s.Level)
 				if err != nil {
 					return err
 				}
@@ -151,7 +166,10 @@ func (r roster) loadSkills(root string) error {
 			if err := d.resolve(); err != nil {
 				return err
 			}
-			if future {
+			if train {
+				s.Def = d
+				t.training = append(t.training, s)
+			} else if future {
 				t.unlocks = append(t.unlocks, unlock{s.Required, d})
 			} else {
 				t.skills = append(t.skills, d)
@@ -201,10 +219,10 @@ func (t template) skillList() packet {
 	return p
 }
 
-// Resolve the first level of Wind Strike from SkillData tables.
-type windStrike struct{ magicLevel, power, initial, cost, reach, hit, reuse int32 }
+// Resolve the requested level of Wind Strike from SkillData tables.
+type windStrike struct{ rank, magicLevel, power, initial, cost, reach, hit, reuse int32 }
 
-func loadWind(dir string) (*windStrike, error) {
+func loadWind(dir string, rank int32) (*windStrike, error) {
 	var list struct {
 		Skills []struct {
 			ID     int32 `xml:"id,attr"`
@@ -231,11 +249,14 @@ func loadWind(dir string) (*windStrike, error) {
 		if d.ID != 1177 || d.Effect.Name != "MagicalDamage" {
 			continue
 		}
-		w := new(windStrike)
+		w := &windStrike{rank: rank}
 		for dst, key := range map[*int32]string{&w.magicLevel: d.MagicLevel, &w.power: d.Power, &w.initial: d.Initial, &w.cost: d.Cost, &w.reach: d.Reach, &w.hit: d.Hit, &w.reuse: d.Reuse} {
 			for _, tbl := range d.Tables {
 				if tbl.Name == key && len(strings.Fields(tbl.Values)) > 0 {
-					key = strings.Fields(tbl.Values)[0]
+					if rank < 1 || int(rank) > len(strings.Fields(tbl.Values)) {
+						return nil, errors.New("invalid Wind Strike rank")
+					}
+					key = strings.Fields(tbl.Values)[rank-1]
 					break
 				}
 			}
@@ -260,7 +281,11 @@ func (d *skillDefinition) resolve() error {
 			}
 			for _, tbl := range d.Tables {
 				if tbl.Name == ref && len(strings.Fields(tbl.Values)) > 0 {
-					ref = strings.Fields(tbl.Values)[0]
+					idx := max(1, d.DisplayLevel) - 1
+					if int(idx) >= len(strings.Fields(tbl.Values)) {
+						return errors.New("invalid skill level")
+					}
+					ref = strings.Fields(tbl.Values)[idx]
 					break
 				}
 			}
@@ -273,6 +298,60 @@ func (d *skillDefinition) resolve() error {
 	}
 	for _, e := range d.Effects {
 		switch d.ID {
+		case 141, 142, 244, 249, 250:
+			if e.Name != "Buff" {
+				continue
+			}
+			for _, tbl := range d.Tables {
+				if tbl.Name != "#pAtk" && tbl.Name != "#pDef" && tbl.Name != "#rEvas" && tbl.Name != "#mAtk" {
+					continue
+				}
+				vals := strings.Fields(tbl.Values)
+				if d.DisplayLevel < 1 || int(d.DisplayLevel) > len(vals) {
+					return errors.New("invalid mastery rank")
+				}
+				val, err := strconv.ParseFloat(vals[d.DisplayLevel-1], 64)
+				if err != nil {
+					return err
+				}
+				switch tbl.Name {
+				case "#mAtk":
+					d.MagicBonus = val
+				case "#rEvas":
+					d.Evasion = val
+				default:
+					d.Bonus = val
+				}
+			}
+			for _, m := range e.Mul {
+				raw := strings.TrimSpace(m.Raw)
+				if raw == "" {
+					raw = m.Value
+				}
+				factor, err := strconv.ParseFloat(raw, 64)
+				if err != nil || !finitePositive(factor) {
+					return errors.New("invalid mastery multiplier")
+				}
+				switch m.Stat {
+				case "pAtk":
+					d.Factor = factor
+				case "mAtk":
+					d.MagicFactor = factor
+				case "mAtkSpd":
+					d.PoleSpeed = factor
+					d.PolePenalty = e.Sub.Value
+				}
+			}
+			if (d.ID == 141 || d.ID == 249 || d.ID == 250) && d.Factor == 0 {
+				return errors.New("missing weapon multiplier")
+			}
+			if (d.ID == 249 || d.ID == 250) && (d.MagicFactor == 0 || d.PoleSpeed == 0) {
+				return errors.New("missing magic multiplier")
+			}
+			if !finitePositive(d.Bonus) {
+				return errors.New("invalid mastery bonus")
+			}
+			return nil
 		case 1216:
 			if e.Name != "Heal" {
 				continue
@@ -290,7 +369,11 @@ func (d *skillDefinition) resolve() error {
 			for dst, ref := range map[*float64]string{&d.Drain: e.Power, &d.Bonus: e.Add.Value} {
 				for _, tbl := range d.Tables {
 					if tbl.Name == ref && len(strings.Fields(tbl.Values)) > 0 {
-						*dst, _ = strconv.ParseFloat(strings.Fields(tbl.Values)[0], 64)
+						idx := max(1, d.DisplayLevel) - 1
+						if int(idx) >= len(strings.Fields(tbl.Values)) {
+							return errors.New("invalid skill level")
+						}
+						*dst, _ = strconv.ParseFloat(strings.Fields(tbl.Values)[idx], 64)
 					}
 				}
 				if !finitePositive(*dst) {
@@ -306,7 +389,10 @@ func (d *skillDefinition) resolve() error {
 			if e.Name != "Buff" {
 				continue
 			}
-			v, err := strconv.ParseFloat(e.Mul.Value, 64)
+			if len(e.Mul) == 0 {
+				return errors.New("missing passive multiplier")
+			}
+			v, err := strconv.ParseFloat(e.Mul[0].Value, 64)
 			if err != nil || !finitePositive(v) {
 				return errors.New("invalid starting passive")
 			}
@@ -315,7 +401,7 @@ func (d *skillDefinition) resolve() error {
 		}
 	}
 	switch d.ID {
-	case 1216, 1001, 214, 118, 163:
+	case 141, 142, 244, 249, 250, 1216, 1001, 214, 118, 163:
 		return fmt.Errorf("missing effect for %d", d.ID)
 	}
 	return nil

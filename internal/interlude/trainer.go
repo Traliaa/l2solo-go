@@ -1,0 +1,129 @@
+// SkillLearnData, Folk.showSkillList and RequestAcquireSkill (CLASS).
+package interlude
+
+import (
+	"context"
+	"slices"
+	"time"
+
+	"l2solo/internal/storage"
+)
+
+func (s *play) withTraining(t template) template {
+	if len(s.learned) == 0 {
+		return t
+	}
+	t.skills = slices.Clone(t.skills)
+	for _, d := range s.learned {
+		i := slices.IndexFunc(t.skills, func(k skillDefinition) bool { return k.ID == d.ID })
+		if i >= 0 {
+			t.skills[i] = d
+		} else {
+			t.skills = append(t.skills, d)
+		}
+	}
+	return t
+}
+func (s *play) resumeTraining(ctx context.Context) error {
+	if s.game.teachers == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	rows, e := s.game.q.LearnedSkills(ctx, storage.LearnedSkillsParams{OwnerName: s.user, ObjectID: s.selected.ObjectID})
+	if e != nil {
+		return e
+	}
+	s.learned = nil
+	for _, row := range rows {
+		for _, v := range s.game.classes[s.selected.ClassID].training {
+			if v.ID == row.SkillID && v.Level == row.SkillLevel {
+				s.learned = append(s.learned, v.Def)
+				break
+			}
+		}
+	}
+	return nil
+}
+func (s *play) available() []skillLearn {
+	t := s.base()
+	known := map[int32]int32{}
+	for _, v := range t.skills {
+		known[v.ID] = v.DisplayLevel
+	}
+	var list []skillLearn
+	for _, v := range t.training {
+		// Only offer ranks whose effects are executable. Never charge for a placeholder.
+		switch v.ID {
+		case 141, 142, 244, 249, 250, 1001, 1177:
+		default:
+			continue
+		}
+		if t.level >= v.Required && known[v.ID]+1 == v.Level {
+			list = append(list, v)
+		}
+	}
+	return list
+}
+func (s *play) trainingMenu(n *npc) error {
+	if !slices.Contains(s.game.teachers[n.data.ID], s.selected.ClassID) {
+		return s.showPage(n, s.game.denial[n.data.ID])
+	}
+	list := s.available()
+	msg := packet{0x8a}.ints(0, int32(len(list)))
+	for _, v := range list {
+		msg = msg.ints(v.ID, v.Level, v.Level, v.Cost, 0)
+	}
+	s.trainer = n.id
+	return s.send(msg)
+}
+func (s *play) learn(b []byte) error {
+	n := s.serviceNPC()
+	if n == nil || s.trainer != n.id || len(b) != 13 || le.Uint32(b[9:]) != 0 || !slices.Contains(s.game.teachers[n.data.ID], s.selected.ClassID) {
+		return s.send(packet{37})
+	}
+	for _, v := range s.available() {
+		if v.ID != int32(le.Uint32(b[1:])) || v.Level != int32(le.Uint32(b[5:])) {
+			continue
+		}
+		if b[0] == 0x6b {
+			msg := packet{0x8b}.ints(v.ID, v.Level, v.Cost, 0, int32(len(v.Books)))
+			for _, book := range v.Books {
+				msg = msg.ints(99, book.ID, book.Count, 0, 50)
+			}
+			return s.send(msg)
+		}
+		c := s.selected
+		var gain storage.SpendSPRow
+		before := s.actor.progress.Load()
+		err := s.exchange(func(ctx context.Context, q *storage.Queries) error {
+			for _, book := range v.Books {
+				if e := s.spend(ctx, q, s.findItem(book.ID), book.Count); e != nil {
+					return e
+				}
+			}
+			count, e := q.TrainSkill(ctx, storage.TrainSkillParams{OwnerName: s.user, ObjectID: c.ObjectID, Skill: v.ID, Rank: v.Level})
+			if e != nil {
+				return e
+			}
+			if count != 1 {
+				return errRefused
+			}
+			gain, e = q.SpendSP(ctx, storage.SpendSPParams{OwnerName: s.user, ObjectID: c.ObjectID, Cost: v.Cost})
+			return e
+		})
+		if err != nil {
+			return s.exchangeResult(err)
+		}
+		c.Sp, c.Xp = gain.Sp, gain.Xp
+		s.actor.progress.CompareAndSwap(before, &storage.AwardInterludeRow{Xp: gain.Xp, Sp: gain.Sp})
+		if err = s.resumeTraining(s.ctx); err != nil {
+			return err
+		}
+		if err = s.send(packet{0x8e}, s.bag().list(0), s.info(), s.base().skillList()); err != nil {
+			return err
+		}
+		return s.trainingMenu(n)
+	}
+	return s.send(packet{37})
+}

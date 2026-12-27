@@ -16,14 +16,17 @@ import (
 )
 
 type itemDef struct {
-	potion             *potionEffect
-	stackable, bow     bool
-	herb               []herbEffect
-	robe               bool
-	hit                float64
-	slot, mask, weight int32
-	kind, category     uint16
-	stats              map[string]int32
+	price, ss, sps, shotSkill, shotLevel int32
+	grade, handler                       string
+	noSale                               bool
+	potion                               *potionEffect
+	stackable, bow, pole                 bool
+	herb                                 []herbEffect
+	robe, light                          bool
+	hit                                  float64
+	slot, mask, weight                   int32
+	kind, category                       uint16
+	stats                                map[string]int32
 }
 type itemDefs map[int32]itemDef
 type kitItem struct {
@@ -33,30 +36,35 @@ type kitItem struct {
 	Slot     int32 `json:"equipped_slot"`
 }
 
+type itemBatch struct {
+	Items []struct {
+		ID     int32  `xml:"id,attr"`
+		Type   string `xml:"type,attr"`
+		Skills []struct {
+			ID    int32 `xml:"id,attr"`
+			Level int32 `xml:"level,attr"`
+		} `xml:"skills>skill"`
+		Sets []struct {
+			Key   string `xml:"name,attr"`
+			Value string `xml:"val,attr"`
+		} `xml:"set"`
+		Stats []struct {
+			Key   string `xml:"type,attr"`
+			Value string `xml:",chardata"`
+		} `xml:"stats>stat"`
+	} `xml:"item"`
+}
+
 func readItem(root string, id int32) (itemDef, error) {
-	var items struct {
-		Items []struct {
-			ID     int32  `xml:"id,attr"`
-			Type   string `xml:"type,attr"`
-			Skills []struct {
-				ID    int32 `xml:"id,attr"`
-				Level int32 `xml:"level,attr"`
-			} `xml:"skills>skill"`
-			Sets []struct {
-				Key   string `xml:"name,attr"`
-				Value string `xml:"val,attr"`
-			} `xml:"set"`
-			Stats []struct {
-				Key   string `xml:"type,attr"`
-				Value string `xml:",chardata"`
-			} `xml:"stats>stat"`
-		} `xml:"item"`
-	}
+	var items itemBatch
 	lo := id / 100 * 100
 	file := filepath.Join(root, "data", "stats", "items", fmt.Sprintf("%05d-%05d.xml", lo, lo+99))
 	if err := readDataXML(file, &items); err != nil {
 		return itemDef{}, err
 	}
+	return items.lookup(root, id)
+}
+func (items itemBatch) lookup(root string, id int32) (itemDef, error) {
 	for _, i := range items.Items {
 		if i.ID != id {
 			continue
@@ -73,10 +81,40 @@ func readItem(root string, id int32) (itemDef, error) {
 		}
 		for _, attr := range i.Sets {
 			switch attr.Key {
+			case "price", "soulshots", "spiritshots":
+				v, e := strconv.ParseInt(attr.Value, 10, 32)
+				if e != nil || v < 0 {
+					return d, fmt.Errorf("invalid item %d %s", id, attr.Key)
+				}
+				switch attr.Key {
+				case "price":
+					d.price = int32(v)
+				case "soulshots":
+					d.ss = int32(v)
+				case "spiritshots":
+					d.sps = int32(v)
+				}
+			case "crystal_type":
+				if attr.Value != "NONE" {
+					d.grade = attr.Value
+				}
+			case "is_sellable":
+				d.noSale = attr.Value == "false"
+			case "handler":
+				d.handler = attr.Value
+				if len(i.Skills) > 0 {
+					d.shotSkill = i.Skills[0].ID
+					d.shotLevel = i.Skills[0].Level
+				}
+			case "is_questitem":
+				if attr.Value == "true" {
+					d.category = 3
+				}
 			case "is_stackable":
 				d.stackable = attr.Value == "true"
 			case "weapon_type":
 				d.bow = attr.Value == "BOW"
+				d.pole = attr.Value == "POLE"
 			case "ex_immediate_effect":
 				if attr.Value == "true" {
 					if len(i.Skills) == 0 {
@@ -92,6 +130,7 @@ func readItem(root string, id int32) (itemDef, error) {
 				}
 			case "armor_type":
 				d.robe = attr.Value == "MAGIC"
+				d.light = attr.Value == "LIGHT"
 			case "weight":
 				n, e := strconv.ParseInt(attr.Value, 10, 32)
 				if e != nil || n < 0 {
@@ -291,6 +330,9 @@ func (s *play) changeGear(ctx context.Context, b []byte) error {
 			break
 		}
 	}
+	if target != nil && b[0] == 0x14 && target.def.shot() != 0 {
+		return s.charge(target.ItemID, false)
+	}
 	if target != nil && target.def.potion != nil && b[0] == 0x14 {
 		return s.drink(ctx, target, time.Now())
 	}
@@ -331,6 +373,16 @@ func (s *play) changeGear(ctx context.Context, b []byte) error {
 	if wear {
 		target.EquippedSlot = slot
 	}
+	if slot == 7 {
+		for _, id := range s.shots.auto {
+			if id != 0 {
+				if err := s.send(autoShot(id, 0)); err != nil {
+					return err
+				}
+			}
+		}
+		s.shots = shots{}
+	}
 	return s.send(bag.list(0), s.info())
 }
 
@@ -345,6 +397,7 @@ func (b bag) attributes(t template) (template, int32, int32) {
 		switch i.EquippedSlot {
 		case 7:
 			weapon = 40
+			t.pole = i.def.pole
 			hit = i.def.hit
 			t.reach, t.spread = stats["pAtkRange"], stats["randomDamage"]
 			t.pAtk, t.mAtk, t.pSpeed, t.crit = stats["pAtk"], stats["mAtk"], stats["pAtkSpd"], stats["critRate"]
@@ -356,6 +409,7 @@ func (b bag) attributes(t template) (template, int32, int32) {
 			t.pDef += stats["pDef"] - t.feet
 		case 10:
 			t.magicArmor = i.def.robe
+			t.lightArmor = i.def.light
 			t.pDef += stats["pDef"] - t.chest
 		case 11:
 			t.pDef += stats["pDef"] - t.legs

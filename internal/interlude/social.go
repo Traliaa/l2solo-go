@@ -136,7 +136,20 @@ func (s *play) talk(n *npc, page int) error {
 	if n == nil || n.monster() || n.id != s.target || distance3(position(s.selected), n.location()) > 250 {
 		return s.send(packet{37})
 	}
-	html := strings.ReplaceAll(n.data.pages[page], "%objectId%", strconv.Itoa(int(n.id)))
+	html := n.data.pages[page]
+	if page == 0 && s.game.tutorial != nil {
+		name, err := s.firstLesson(n.data.ID)
+		if err != nil {
+			return err
+		}
+		if name != "" {
+			html = s.game.tutorial[name]
+		}
+	}
+	return s.showPage(n, html)
+}
+func (s *play) showPage(n *npc, html string) error {
+	html = strings.ReplaceAll(html, "%objectId%", strconv.Itoa(int(n.id)))
 	msg := packet{15}.ints(n.id).text(html).ints(0)
 	if html == "" || len(msg) > 16384 {
 		return s.send(packet{37})
@@ -162,6 +175,12 @@ func (s *play) interact(n *npc, now time.Time) error {
 
 func (s *play) bypass(b []byte) error {
 	cmd, rest := readText(b, 128)
+	if len(rest) == 0 && strings.HasPrefix(cmd, "npc_") && !strings.Contains(cmd, "_Chat ") {
+		return s.service(cmd)
+	}
+	if len(rest) == 0 && strings.HasPrefix(cmd, "Script Q00999_T0Tutorial ") {
+		return s.masterEvent(cmd)
+	}
 	prefix := fmt.Sprintf("npc_%d_Chat ", s.target)
 	suffix, ok := strings.CutPrefix(cmd, prefix)
 	page, err := strconv.Atoi(suffix)

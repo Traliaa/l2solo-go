@@ -22,8 +22,14 @@ import (
 	"l2solo/internal/storage"
 )
 
+// Set only in a localdev build.
+var localCommand *cobra.Command
+
 func main() {
 	root := &cobra.Command{Use: "l2solo", SilenceUsage: true, SilenceErrors: true}
+	if localCommand != nil {
+		root.AddCommand(localCommand)
+	}
 	root.AddCommand(&cobra.Command{Use: "login-server", Short: "Serve Interlude login and directory", Args: cobra.NoArgs, RunE: execute})
 	root.AddCommand(loginCommands(), &cobra.Command{Use: "game", Short: "Run the local sandbox world", Args: cobra.NoArgs, RunE: execute})
 	root.AddCommand(&cobra.Command{Use: "benchmark", Args: cobra.NoArgs, Run: benchmark})

@@ -72,6 +72,8 @@ type PackReport struct {
 	PlayerCap, PetCap        int
 }
 type gamePack struct {
+	services
+	tutorial   map[string]string
 	restart    restartMap
 	mobiles    []*npc
 	bonus      hitBonus
@@ -155,7 +157,13 @@ func loadGamePack(root, dir string) (gamePack, error) {
 	if err = p.restart.load(root); err != nil {
 		return p, err
 	}
+	if err = p.loadTutorial(root); err != nil {
+		return p, err
+	}
 	if err = p.loadNPCs(root); err != nil {
+		return p, err
+	}
+	if err = p.loadServices(root); err != nil {
 		return p, err
 	}
 	return p, nil

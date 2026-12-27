@@ -1,0 +1,133 @@
+// CT0 CreatureAI.maybeMoveToPawn, PlayerAI.thinkPickUp / thinkAttack.
+// Collision radii apply in the horizontal plane. The terrain trace still
+// has to reach the destination layer.
+package interlude
+
+import (
+	"log/slog"
+	"math"
+	"time"
+)
+
+func distance2(a, b point) float64 {
+	return math.Hypot(float64(a.x)-float64(b.x), float64(a.y)-float64(b.y))
+}
+
+func (s *play) stopMoving() packet {
+	c := s.selected
+	s.move.path = nil
+	s.move.remaining = nil
+	return packet{0x47}.ints(c.ObjectID, c.PosX, c.PosY, c.PosZ, c.Heading)
+}
+
+func (s *play) pickupRange() float64 {
+	return 36 + s.game.classes[s.selected.ClassID].radius[s.selected.Sex]
+}
+
+func (s *play) withinPickupRange(to point) bool {
+	from := position(s.selected)
+	if distance2(from, to) > s.pickupRange() {
+		return false
+	}
+	if s.game.geo == nil {
+		return from.z == to.z
+	}
+	return s.game.geo.canMoveToTarget(from, to, geoPolicy{})
+}
+
+func (s *play) approach(to point, limit float64, attack bool, now time.Time) packet {
+	from := position(s.selected)
+	geo := s.game.geo
+	if geo == nil {
+		return nil
+	}
+	path := geo.destinations(from, to)
+	if attack && (len(path) == 0 || distance2(path[len(path)-1], to) > limit) {
+		// Short clipped moves can miss the normal 30-unit pathfinding threshold.
+		if detour := geo.findPath(from, to, true); len(detour) > 0 {
+			path = detour
+		} else {
+			slog.Debug("CT0 attack blocked", "from", from, "target", to, "reason", "no geodata route")
+			return nil
+		}
+	}
+	if len(path) == 0 {
+		return nil
+	}
+	last := len(path) - 1
+	prev := from
+	if last > 0 {
+		prev = path[last-1]
+	}
+	// Stop at the first reachable point in range on the last segment.
+	for _, pt := range geo.segment(prev, path[last]) {
+		if distance2(pt, to) <= limit && (attack && geo.canSeeTarget(pt, to) || !attack && geo.canMoveToTarget(pt, to, geoPolicy{})) {
+			path[last] = pt
+			break
+		}
+	}
+	s.move.remaining = path
+	return s.nextSegment(now)
+}
+
+func (s *play) attackOrFollow(now time.Time, n *npc, t template, weapon int32, w *windStrike) error {
+	if s.actor != nil && n != nil && n.monster() && len(s.pending) == 0 && n.health(now, 0) > 0 {
+		reach := t.reach
+		if w != nil {
+			reach = w.reach
+		}
+		from, to := position(s.selected), n.location()
+		limit := float64(reach) + t.radius[s.selected.Sex] + n.data.Radius.Value
+		if distance2(from, to) > limit {
+			if err := s.stopAttack(); err != nil {
+				return err
+			}
+			if next := s.approach(to, limit, true, now); next != nil {
+				s.closingOn, s.closingSpell, s.destination = n, w, to
+				s.followCheck = now.Add(500 * time.Millisecond)
+				return s.send(next)
+			}
+			return s.send(s.stopMoving(), packet{37})
+		}
+		if len(s.move.path) > 0 || len(s.move.remaining) > 0 {
+			if err := s.send(s.stopMoving()); err != nil {
+				return err
+			}
+		}
+		if now.Before(s.ready) && s.auto == nil {
+			s.closingOn, s.closingSpell, s.destination = n, w, to
+			s.followCheck = now.Add(500 * time.Millisecond)
+			return nil
+		}
+	}
+	return s.begin(now, n, t, weapon, w)
+}
+
+func (s *play) followTick(now time.Time) error {
+	n := s.closingOn
+	if s.health <= 0 || s.visible[s.target] != n || n.health(now, 0) == 0 {
+		s.closingOn, s.closingSpell = nil, nil
+		return s.send(s.stopMoving(), packet{37})
+	}
+	// CreatureFollowTaskManager checks attack targets every 500 ms.
+	if len(s.move.path) > 0 || len(s.move.remaining) > 0 {
+		if now.Before(s.followCheck) {
+			return nil
+		}
+		s.followCheck = now.Add(500 * time.Millisecond)
+		if n.location() == s.destination {
+			return nil
+		}
+	} else if now.Before(s.ready) {
+		return nil
+	}
+	spell := s.closingSpell
+	s.closingOn, s.closingSpell = nil, nil
+	t, _, weapon := s.attributes()
+	// A mob can move while we approach. Never replay a clipped path
+	// to an unchanged destination.
+	if n.location() != s.destination {
+		return s.attackOrFollow(now, n, t, weapon, spell)
+	}
+	return s.begin(now, n, t, weapon, spell)
+}
