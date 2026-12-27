@@ -8,7 +8,7 @@ func (b bossData) healer(g *Guard) bool {
 		return true
 	}
 	for _, s := range b.skills[int(g.Post.Template)] {
-		if s.Kind == "heal" {
+		if raidRules[[2]int{s.ID, s.Level}].Kind == "heal" {
 			return true
 		}
 	}
@@ -196,26 +196,7 @@ func (e *encounter) raidActions() {
 		if o == nil {
 			continue
 		}
-		for _, s := range e.regions.boss.skills[int(g.Post.Template)] {
-			target := o
-			switch s.Kind {
-			case "heal":
-				if g.Raid.Boss == 12001 || g.Raid.Boss == 12169 || boss.HP*4 >= boss.MaxHP*3 {
-					continue
-				}
-				s.Kind = "raid_heal"
-				target = boss
-			case "control":
-				s.Kind = "raid_control"
-			}
-			if s.Range <= 0 {
-				s.Range = max(100, c.Reach)
-			}
-			if s.Power > 0 && e.begin(c, target, s) {
-				g.Raid.Next = e.at + max(5000, s.ReuseMS+s.CastMS)
-				break
-			}
-		}
+		e.chooseRaidSkill(c, o, boss, g)
 	}
 }
 

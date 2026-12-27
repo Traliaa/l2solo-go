@@ -9,10 +9,13 @@ import (
 // Raids are opt-in by squad. Boss zero lets the group select a compatible site.
 // Members are ordered tank, two healers, six damage dealers.
 type RaidPlan struct {
-	Boss    int
-	Members []int64
-	Stage   string
-	Next    int64
+	Review       RaidReview
+	PrepareUntil int64
+	Drops        []RaidDrop
+	Boss         int
+	Members      []int64
+	Stage        string
+	Next         int64
 }
 
 func raidBuffs(c *combatant) int {
@@ -90,6 +93,7 @@ func (e *encounter) recruit(clan int64, p *RaidPlan) {
 	}
 	if len(p.Members) != 9 {
 		p.Stage = "recruit"
+		p.Review = RaidReview{Reason: "raid_composition"}
 		best := math.Inf(1)
 		selected := 0
 		for _, id := range slices.Sorted(maps.Keys(e.regions.boss.sites)) {
@@ -103,12 +107,20 @@ func (e *encounter) recruit(clan int64, p *RaidPlan) {
 			if len(roster) != 9 {
 				continue
 			}
+			review := e.review(roster, id)
+			if review.Reason != "" {
+				if selected == 0 {
+					p.Review = review
+				}
+				continue
+			}
 			d := 0.
 			for _, member := range roster {
 				d += distance(e.byID[member].Actor.Position, e.regions.boss.sites[id][0])
 			}
 			if d < best {
 				best, p.Members = d, roster
+				p.Review = review
 				p.Stage = "gather"
 				selected = id
 			}
@@ -135,6 +147,9 @@ func (e *encounter) raidOrders() {
 		}
 		boss := e.byID[-bossSlot(p.Boss)]
 		if boss == nil || !boss.present() {
+			continue
+		}
+		if (p.Stage == "supply" || p.Stage == "gather") && !e.supply(p) {
 			continue
 		}
 		before := p.Stage

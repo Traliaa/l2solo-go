@@ -18,6 +18,7 @@ type Surface interface {
 }
 
 type Fighter struct {
+	Bag          *RaidBag        `json:",omitempty"`
 	PetPlan      *PetPlan        `json:",omitempty"`
 	Wyvern       *Wyvern         `json:",omitempty"`
 	CrystalsB    int             `json:",omitempty"`
@@ -64,6 +65,8 @@ type Squad struct {
 	LastTick     int64
 }
 type World struct {
+	RaidOffers                []RaidOffer         `json:",omitempty"`
+	Unclaimed                 []RaidDrop          `json:",omitempty"`
 	Raids                     map[int64]*RaidPlan `json:",omitempty"`
 	WildlifeSeed              uint32              `json:",omitempty"`
 	Sleeping                  map[int64]*Guard    `json:",omitempty"`

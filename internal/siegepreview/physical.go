@@ -128,6 +128,13 @@ func (c *combatant) profile() Physical {
 	return Physical{DEX: dex, Accuracy: base + c.NPCAccuracy, Evasion: base, Spread: c.NPCSpread}
 }
 func (e *encounter) physical(c, o *combatant, s Skill, q Charge) int64 {
+	n := e.weaponDamage(c, o, s, q)
+	if v := o.Resist["bow"]; v > 0 && c.Weapon.Kind == "Weapon.Bow" {
+		return int64(float64(n) * v)
+	}
+	return n
+}
+func (e *encounter) weaponDamage(c, o *combatant, s Skill, q Charge) int64 {
 	if c.Physical == nil && o.Physical == nil && !s.blow() && s.ID != 347 && s.ID != 345 && s.ID != 346 {
 		return int64(e.rawDamage(c, o, s, q))
 	}

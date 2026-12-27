@@ -110,6 +110,7 @@ func (e *encounter) move(c *combatant, to Point, action string) bool {
 		return false
 	}
 	_, speed := c.rideStats(c.member.Level)
+	speed *= c.factor("slow")
 	q, ok := advance(e.geo, c.Actor.Position, to, speed*float64(e.elapsed)/1000)
 	if !ok || !e.inBounds(q, c.PetPlan != nil || c.raid != nil || c.side == "wild") || c.side == "attacker" && e.world.Layout.Inside(q) && !e.world.Layout.Inside(c.Actor.Position) && !e.world.breached() {
 		return false

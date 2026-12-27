@@ -8,6 +8,7 @@ import (
 
 // RaidUnit stays in the world snapshot with its own timer and template slot.
 type RaidUnit struct {
+	Cursor        int
 	Damage        map[int64]int64 `json:",omitempty"`
 	Boss          int
 	Pack, Index   int
@@ -135,6 +136,7 @@ func (e *encounter) refillRaids() {
 func (e *encounter) raidDeath(g *Guard) {
 	r := g.Raid
 	if g.Roam.Leader != 0 {
+		e.raidLoot(g, g.Unit.Aggressor)
 		rule := e.regions.boss.packs[r.Boss][r.Pack]
 		if rule.RespawnMS > 0 {
 			jitter := rule.RespawnJitterMS
@@ -155,6 +157,7 @@ func (e *encounter) raidDeath(g *Guard) {
 			high, winner = r.Damage[id], id
 		}
 	}
+	e.raidLoot(g, winner)
 	for _, p := range e.world.Raids {
 		if p != nil && p.Boss == r.Boss && p.Stage == "fight" {
 			p.Stage = "failed"

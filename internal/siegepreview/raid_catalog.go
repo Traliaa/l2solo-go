@@ -2,7 +2,6 @@ package siegepreview
 
 import (
 	"math"
-	"strings"
 )
 
 const raidDelay = 5 * 60 * 60 * 1000
@@ -16,6 +15,9 @@ type raidPack struct {
 	Ambient, Passive, Healer   bool
 }
 type bossData struct {
+	items  map[int]raidGear
+	loot   map[int][]dropGroup
+	regen  map[int]float64
 	sites  map[int][]Point
 	packs  map[int][]raidPack
 	skills map[int][]Skill
@@ -28,6 +30,8 @@ func (p spawnPoint) point() Point { return Point{X: p.LocX, Y: p.LocY, Z: p.LocZ
 
 func (r *RegionIndex) loadRaids(read func(string, any) error, rows []npcTemplate) error {
 	var grand struct {
+		Items         []raidItem
+		EpicDrops     []epicDrop
 		NPCs          []npcTemplate
 		Minions       []raidPack
 		Locations     map[int][]spawnPoint
@@ -48,7 +52,7 @@ func (r *RegionIndex) loadRaids(read func(string, any) error, rows []npcTemplate
 	if err := read("Npcs/Minions/c4_raid_bosses", &packs); err != nil {
 		return err
 	}
-	b := bossData{sites: map[int][]Point{}, packs: map[int][]raidPack{}, skills: map[int][]Skill{}, hours: grand.RespawnHours, lair: grand.OrfenLair.point()}
+	b := bossData{regen: map[int]float64{}, sites: map[int][]Point{}, packs: map[int][]raidPack{}, skills: map[int][]Skill{}, hours: grand.RespawnHours, lair: grand.OrfenLair.point()}
 	var vertices []spawnPoint
 	for _, v := range grand.OrfenZone {
 		vertices = append(vertices, spawnPoint{LocX: v[0], LocY: v[1]})
@@ -91,6 +95,7 @@ func (r *RegionIndex) loadRaids(read func(string, any) error, rows []npcTemplate
 		row.Stats.PDef = scale(row.Stats.PDef)
 		row.Stats.MDef = scale(row.Stats.MDef)
 		row.Vitals.MaxHP = scale(row.Vitals.MaxHP)
+		b.regen[id] = scale(row.Vitals.RevHP) / 3
 		u, ok := npcFighters([]npcTemplate{row})[int64(id)]
 		if !ok {
 			continue
@@ -111,6 +116,12 @@ func (r *RegionIndex) loadRaids(read func(string, any) error, rows []npcTemplate
 			}
 		}
 	}
+	var shared []npcSpell
+	if err := read("Npcs/Skills/active", &shared); err != nil {
+		return err
+	}
+	all := append(shared, grand.SkillTemplates...)
+	entries := grand.SkillRows
 	for _, source := range []string{"c4_raid_bosses", "c4_low_level_raid_bosses", "c4_raid_boss_minions"} {
 		var ranks []npcRank
 		var templates []npcSpell
@@ -120,9 +131,15 @@ func (r *RegionIndex) loadRaids(read func(string, any) error, rows []npcTemplate
 		if err := read("Npcs/Skills/"+source+"_templates", &templates); err != nil {
 			return err
 		}
-		b.learn(ranks, templates)
+		all = append(all, templates...)
+		entries = append(entries, ranks...)
 	}
-	b.learn(grand.SkillRows, grand.SkillTemplates)
+	if err := r.learnRaidSkills(b, entries, all); err != nil {
+		return err
+	}
+	if err := b.loadLoot(read, grand.Items, grand.EpicDrops); err != nil {
+		return err
+	}
 	r.boss = b
 	return nil
 }
@@ -143,37 +160,6 @@ type npcSpell struct {
 	}
 }
 
-func (b bossData) learn(rows []npcRank, templates []npcSpell) {
-	book := map[[2]int]Skill{}
-	for _, v := range templates {
-		if v.Template.Passive {
-			continue
-		}
-		for _, l := range v.Levels {
-			s := Skill{ID: v.SelfID, Level: l.Level, Range: v.Template.Distance, Power: int64(l.Power), Cost: int64(l.MP), CastMS: int64(v.Time.HitTime), ReuseMS: int64(v.Time.Reuse), Duration: int64(v.Time.Buff)}
-			switch {
-			case strings.Contains(v.Template.Name, "Heal"):
-				s.Kind = "heal"
-			case s.ID == 4197:
-				s.Kind = "control"
-				s.Effect = "root"
-			case s.ID == 4063 || s.ID == 4064:
-				s.Kind = "control"
-				s.Effect = "paralyze"
-			case s.ID == 4017 || s.ID == 4067 || strings.HasPrefix(v.Template.Name, "BOSS ") && s.ID != 4176:
-				s.Kind = "damage"
-			default:
-				continue
-			}
-			book[[2]int{s.ID, s.Level}] = s
-		}
-	}
-	for _, row := range rows {
-		if s, ok := book[[2]int{row.SkillID, row.Level}]; ok {
-			b.skills[row.NPCID] = append(b.skills[row.NPCID], s)
-		}
-	}
-}
 func (b bossData) delay(id int, roll float64) int64 {
 	h, ok := b.hours[id]
 	if !ok {

@@ -160,6 +160,10 @@ func (e *encounter) periodic() {
 			}
 			for a.Tick <= min(e.at, a.Until) {
 				a.Tick += a.Period
+				if a.Skill.Kind == "raid_hot" {
+					o.HP = min(o.MaxHP, o.HP+a.Skill.Power)
+					continue
+				}
 				used := e.used[c.id]
 				e.damage(blow{c, o, a.Skill.Power}, "dot")
 				e.used[c.id] = used

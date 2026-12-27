@@ -77,10 +77,8 @@ func (e *encounter) land(c, o *combatant, s Skill, q Charge) {
 		return
 	}
 	switch s.Kind {
-	case "raid_heal":
-		e.applyRaidHeal(c, o, s.Power, s.ID)
-	case "raid_control":
-		e.raidControl(c, o, s)
+	case "raid_spell":
+		e.raidImpact(c, o, s)
 	case "recall":
 		e.recall(c)
 	case "pet_revive":
@@ -206,7 +204,7 @@ func (e *encounter) magic() {
 		}
 		if c.MaxMP > 0 && c.RegenPerSecond > 0 {
 			n := c.RegenRemainder + c.RegenPerSecond*e.elapsed
-			c.MP = min(c.MaxMP, c.MP+n/1000)
+			c.MP = min(c.mpLimit(), c.MP+n/1000)
 			c.RegenRemainder = n % 1000
 		}
 		if c.disabled() {

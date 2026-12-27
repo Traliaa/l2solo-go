@@ -21,6 +21,9 @@ func raidScene() (World, RegionalTerrain) {
 		id := int64(7 + i)
 		m := p.SiegeMember{ID: id, Bot: true, Level: 23, Tank: i == 0, Healer: i == 1 || i == 2}
 		u := soldier(70)
+		u.Weapon = Weapon{Rank: "none", Kind: "Weapon.Sword", Soulshot: 1}
+		u.Shots = map[int]int{1835: 1000}
+		u.Bag = &RaidBag{Equipped: []int{18, 25, 32}}
 		u.MaxMP = 100
 		u.MP = 100
 		u.HP = 2000
@@ -46,7 +49,7 @@ func raidScene() (World, RegionalTerrain) {
 	boss.HP = 1000
 	add := soldier(100)
 	add.NPCType = "Monster"
-	b := bossData{sites: map[int][]Point{10001: {{X: 100}}}, packs: map[int][]raidPack{10001: {{MinionID: 10002, Min: 1, Max: 1, RespawnMS: 300000}, {MinionID: 10003, Min: 1, Max: 1, RespawnMS: 300000, Healer: true}}}}
+	b := bossData{items: map[int]raidGear{18: {Kind: "Armor.Shield", Slot: 8}, 25: {Kind: "Armor.Chain", Slot: 10}, 32: {Kind: "Armor.Chain", Slot: 11}}, sites: map[int][]Point{10001: {{X: 100}}}, packs: map[int][]raidPack{10001: {{MinionID: 10002, Min: 1, Max: 1, RespawnMS: 300000}, {MinionID: 10003, Min: 1, Max: 1, RespawnMS: 300000, Healer: true}}}}
 	r := &RegionIndex{templates: map[int64]Fighter{10001: *boss, 10002: *add, 10003: *add}, boss: b}
 	return w, RegionalTerrain{TrainingTerrain{ground{}, &Academy{}}, r}
 }

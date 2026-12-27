@@ -157,8 +157,8 @@ type npcTemplate struct {
 	SelfID  int64
 	Stats   struct{ PAtk, MAtk, PDef, MDef, AtkRadius, AtkSpd, Accur, PAtkRnd float64 }
 	Vitals  struct {
-		MaxHP, MaxMP float64
-		CorpseTime   int64
+		MaxHP, MaxMP, RevHP float64
+		CorpseTime          int64
 	}
 	Speed struct{ Walk, Run float64 }
 	Clan  struct {

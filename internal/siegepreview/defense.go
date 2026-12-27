@@ -67,6 +67,9 @@ func (c *combatant) modifier(id int) float64 {
 		return 1
 	}
 	result := 1.
+	if f := c.Resist[trait]; f > 0 {
+		result = f
+	}
 	for _, status := range c.Effects {
 		s := status.Skill
 		if s.ID == 1352 {
@@ -113,7 +116,13 @@ func (c *combatant) mDef() float64 {
 	return c.MDef*c.shadeDef()*c.factor("curse_gloom") + c.protection(110, 1350, 2700)
 }
 func (c *combatant) reflectRate() float64 {
-	return c.protection(86, 10, 15, 20) + c.protection(1232, 10, 15, 20) + c.protection(1238, 10, 15, 20) + c.protection(305, 20)
+	var reflect float64
+	for _, a := range c.Effects {
+		if a.Skill.Effect == "boss_reflect_damage" {
+			reflect = a.Skill.Factor
+		}
+	}
+	return reflect + c.protection(86, 10, 15, 20) + c.protection(1232, 10, 15, 20) + c.protection(1238, 10, 15, 20) + c.protection(305, 20)
 }
 
 func reflectHit(damage int64, percent float64, maxHP int64) (int64, int64) {

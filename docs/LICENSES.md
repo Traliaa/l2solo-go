@@ -86,3 +86,5 @@ internal/siegepreview/regions.go адаптирует часть правил Da
 internal/siegepreview/wildlife.go, wild_ai.go и изменения регионального симулятора адаптируют правила DataCache, SpawnNpcs, RaidBossMinionManager, NpcAggro, NpcAggroRange, NpcWander и SocialAggro из pmbstyle/L2Solo a09aef1. [Apache 2.0](../internal/botconfig/LICENSE). [Источники и отличия](BOT_WILDLIFE.md).
 
 internal/siegepreview/raid_*.go и связанные изменения адаптируют правила RaidBossBalance, RaidCurse, RespawnPolicy, GrandBossRules, GrandBossRuntime, RaidBossMinionManager, OpportunisticRaidPolicy, RaidCasualtyPolicy и RaidMinionPriority из pmbstyle/L2Solo a09aef1. [Apache 2.0](../internal/botconfig/LICENSE). [Описание изменений](BOT_RAIDS.md). Данные шаблонов и геометрия остаются в частном пакете.
+
+internal/siegepreview/raid_rules.json, testdata/raid.cjs и код подготовки, боя и наград рейда адаптируют C4SkillRules, RaidCombatAssessment, RaidSupplyPolicy, RaidSupplyPreparation, ShotStock, ProgressionRates и PartyLootAllocator из pmbstyle/L2Solo a09aef1. [Apache 2.0](../internal/botconfig/LICENSE). [Изменения и способ пересборки](BOT_RAID_RESOURCES.md).

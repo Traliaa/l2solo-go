@@ -44,6 +44,9 @@ func TestRegionalRaidCT0(t *testing.T) {
 		u.Actor.Position = pos
 		u.MaxMP = 300
 		u.Attack = 12000
+		u.Weapon = sp.Weapon{Rank: "none", Kind: "Weapon.Sword", Soulshot: 1}
+		u.Shots = map[int]int{1835: 1000}
+		u.Bag = &sp.RaidBag{Equipped: []int{18, 25, 32}}
 		if m.Tank {
 			u.Skills = []sp.Skill{{ID: 28, Kind: "taunt", Physical: true, Cost: 20, Range: 400, CastMS: 1000}}
 		}
@@ -61,7 +64,7 @@ func TestRegionalRaidCT0(t *testing.T) {
 		}
 	}
 	if w.Raids[7].Stage != "won" {
-		t.Error(w.Raids[7], pos, len(w.Guards))
+		t.Fatal(w.Raids[7], pos, len(w.Guards))
 	}
 	t.Log(w.At, w.Raids[7])
 	for i, id := range []int{12001, 12052, 12169} {
