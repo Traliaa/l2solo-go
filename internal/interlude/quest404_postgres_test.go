@@ -19,13 +19,14 @@ import (
 
 // TEST_QUEST404_DB must point to a disposable PostgreSQL 17 database with
 // the game's existing tables through 015. Only test characters are inserted.
-func TestPostgresQuest404(t *testing.T) {
+func quest404Database(t *testing.T) (context.Context, func() *sql.DB, *sql.DB, characterKey) {
+	t.Helper()
 	dsn := os.Getenv("TEST_QUEST404_DB")
 	if dsn == "" {
 		t.Skip("requires disposable PostgreSQL")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-	defer cancel()
+	t.Cleanup(cancel)
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -40,7 +41,7 @@ func TestPostgresQuest404(t *testing.T) {
 		t.Cleanup(func() { must(db.Close()) })
 		return db
 	}
-	a, b := open(), open()
+	a := open()
 	c := characterKey{owner: fmt.Sprintf("q404_%d", time.Now().UnixNano())}
 	_, err := a.ExecContext(ctx, `INSERT INTO player_accounts(username,password_hash,disabled) VALUES ($1,'fixture',true)`, c.owner)
 	must(err)
@@ -54,13 +55,27 @@ func TestPostgresQuest404(t *testing.T) {
 	})
 	must(a.QueryRowContext(ctx, `INSERT INTO interlude_characters(owner_name,slot,name,class_id,sex,hair,color,face,xp,sp)
  VALUES ($1,0,$2,10,0,0,0,0,0,17) RETURNING object_id`, c.owner, fmt.Sprintf("Q%x", time.Now().UnixNano()&0xfffffffffff)).Scan(&c.id))
+	_, err = a.ExecContext(ctx, "INSERT INTO interlude_bags(character_id) VALUES ($1)", c.id)
+	must(err)
+	_, err = a.ExecContext(ctx, "INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,57,123)", c.id)
+	must(err)
+	return ctx, open, a, c
+}
+
+func TestPostgresQuest404(t *testing.T) {
+	ctx, open, a, c := quest404Database(t)
+	b := open()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	exec := func(query string, args ...any) {
 		t.Helper()
 		_, err := a.ExecContext(ctx, query, args...)
 		must(err)
 	}
-	exec("INSERT INTO interlude_bags(character_id) VALUES ($1)", c.id)
-	exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,57,123)", c.id)
 	// Reload from an independent connection, with no in-memory quest state.
 	reload := func() savedQuest {
 		t.Helper()
