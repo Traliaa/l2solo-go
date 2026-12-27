@@ -38,6 +38,7 @@ func (t Travel) method(now time.Time, s Supplies) string {
 }
 
 type SupplyView struct {
+	Economy *EconomyView
 	// A positive, monotonically increasing revision of the economic decision.
 	Revision              uint64
 	Supplies              Supplies
@@ -46,7 +47,7 @@ type SupplyView struct {
 	Hunt                  HuntView
 	Potions               PotionView
 	Fighting, TargetAlive bool
-	// Result of the command identified by Ack. A purchase acknowledgement
+	// Result of the command identified by Ack. A sale or purchase acknowledgement
 	// must include a fresh post-transaction inventory and wallet in Supplies.
 	Ack         uint64
 	Failed      bool
@@ -54,6 +55,7 @@ type SupplyView struct {
 }
 
 type Command struct {
+	Sell []SaleLine
 	Intent
 	Token uint64
 	Town  string
@@ -102,6 +104,30 @@ func (v *Visit) finish(failed bool) Command {
 	return Command{Intent: Intent{Action: "resume_hunt", Replan: true}, Event: event}
 }
 
+func (s SupplyView) plan(h Hunter) (Order, EconomyPlan) {
+	m := s.Market
+	var p EconomyPlan
+	if s.Economy != nil {
+		p = h.PlanEconomy(s.Supplies, m, *s.Economy)
+		m.Offers = append([]Offer(nil), m.Offers...)
+		for i := range m.Offers {
+			m.Offers[i].Protected = max(m.Offers[i].Protected, p.Budget.Protected)
+		}
+	}
+	return s.Supplies.Order(h.Level, m), p
+}
+
+func (v *Visit) atCounter(now time.Time, p EconomyPlan) Command {
+	if len(p.Sell) > 0 {
+		v.phase = "sale"
+		cmd := v.issue("sell")
+		cmd.Sell = p.Sell
+		return cmd
+	}
+	v.begin(now)
+	return Command{Intent: Intent{Action: "wait"}}
+}
+
 func (v *Visit) counter(now time.Time, h Hunter, s SupplyView) Command {
 	wait := Command{Intent: Intent{Action: "wait"}}
 	if v.phase == "counter" {
@@ -111,7 +137,8 @@ func (v *Visit) counter(now time.Time, h Hunter, s SupplyView) Command {
 		if !s.Travel.AtCounter || !s.Travel.AtTown || s.Market.Town != v.town {
 			return v.finish(true)
 		}
-		v.baskets = s.Supplies.Order(h.Level, s.Market).Baskets
+		order, _ := s.plan(h)
+		v.baskets = order.Baskets
 		v.phase = "buy"
 	}
 	if v.phase == "buy" && len(v.baskets) > 0 {
@@ -157,6 +184,13 @@ func (v *Visit) Step(now time.Time, h Hunter, s SupplyView) Command {
 			v.phase = ""
 			return wait
 		}
+		if v.phase == "sale" {
+			if s.Failed {
+				return v.finish(true)
+			}
+			v.begin(now)
+			return wait
+		}
 		if v.phase == "trip" {
 			if s.Interrupted {
 				*v = Visit{actor: v.actor, serial: v.serial, revision: v.revision - 1}
@@ -183,7 +217,8 @@ func (v *Visit) Step(now time.Time, h Hunter, s SupplyView) Command {
 		if s.Travel.blocked(now) {
 			return wait
 		}
-		v.begin(now)
+		_, p := s.plan(h)
+		return v.atCounter(now, p)
 	}
 	if v.phase != "" {
 		if s.Travel.blocked(now) {
@@ -203,16 +238,16 @@ func (v *Visit) Step(now time.Time, h Hunter, s SupplyView) Command {
 		return wait
 	}
 	if s.Revision > v.revision {
-		order := s.Supplies.Order(h.Level, s.Market)
-		if order.Pays(s.Travel.Road) {
+		order, plan := s.plan(h)
+		cleanup := plan.Cleanup != "" && len(plan.Sell) > 0 && s.Market.Town != "" && s.Travel.Road.Known && s.Travel.Road.Fee >= 0
+		if cleanup || order.Pays(s.Travel.Road) {
 			method := s.Travel.method(now, s.Supplies)
 			if method == "deferred" || method == "unpaid" {
 				return Command{Intent: Intent{Action: method}}
 			}
 			v.town, v.revision = s.Market.Town, s.Revision
 			if s.Travel.AtTown && s.Travel.AtCounter {
-				v.begin(now)
-				return wait
+				return v.atCounter(now, plan)
 			}
 			v.phase = "trip"
 			cmd := v.issue(method)
