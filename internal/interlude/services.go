@@ -122,8 +122,8 @@ func (p *gamePack) loadServices(root string) error {
 			lo := it.ID / 100 * 100
 			batch, ok := batches[lo]
 			if !ok {
-				path := filepath.Join(dir, "stats", "items", fmt.Sprintf("%05d-%05d.xml", lo, lo+99))
-				if e := readDataXML(path, &batch); e != nil {
+				batch, e = p.itemBatch(root, it.ID)
+				if e != nil {
 					return e
 				}
 				batches[lo] = batch

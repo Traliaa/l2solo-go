@@ -48,7 +48,7 @@ func (p *gamePack) loadTutorial(root string) error {
 		"mysticsOnly":  "<html><body>I`m sorry. I only help mystics. Please go to another Newbie Helper who may assist you.</body></html>",
 	}
 	for _, id := range []int32{1067, 1068, 1069, 1070, 1496, 1498, 5789, 5790, 6353, 8542, 8594} {
-		d, err := readItem(root, id)
+		d, err := p.readItem(root, id)
 		if err != nil {
 			return err
 		}

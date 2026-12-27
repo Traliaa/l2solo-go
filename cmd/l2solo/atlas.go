@@ -12,7 +12,9 @@ import (
 	"sync"
 	"time"
 
+	"l2solo/internal/gamedata"
 	"l2solo/internal/interlude"
+	"strconv"
 )
 
 // Coalesce reads across tabs. Keep serialization outside game locks.
@@ -62,7 +64,7 @@ func liveAtlas(w http.ResponseWriter, r *http.Request) {
 
 var mediaFile = regexp.MustCompile(`^(overview\.json|logo\.png|tiles\.json|icons\.json|atlas\.png|relief\.jpg|places\.json|skill[0-9]{1,6}\.json|item[0-9]{1,6}\.json)$`)
 
-func atlasMedia(dir string) http.HandlerFunc {
+func atlasMedia(dir string, items *gamedata.Catalog) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		name := r.URL.Query().Get("file")
 		if !mediaFile.MatchString(name) {
@@ -81,6 +83,23 @@ func atlasMedia(dir string) http.HandlerFunc {
 			w.Header().Set("Content-Type", "image/png")
 		} else {
 			w.Header().Set("Content-Type", "application/json")
+		}
+		if items != nil && strings.HasPrefix(name, "item") {
+			id, err := strconv.ParseInt(strings.TrimSuffix(strings.TrimPrefix(name, "item"), ".json"), 10, 32)
+			i, ok := items.Lookup(int32(id))
+			if err == nil && ok {
+				var detail struct {
+					Sources json.RawMessage   `json:"sources"`
+					Stats   map[string]string `json:"stats"`
+				}
+				if json.NewDecoder(file).Decode(&detail) != nil || len(detail.Sources) == 0 {
+					w.WriteHeader(503)
+					return
+				}
+				detail.Stats = i.StatsMap()
+				_ = json.NewEncoder(w).Encode(detail)
+				return
+			}
 		}
 		_, _ = io.Copy(w, file)
 	}

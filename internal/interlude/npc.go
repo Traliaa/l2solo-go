@@ -213,7 +213,7 @@ func (p *gamePack) loadNPCs(root string) error {
 	if err != nil {
 		return err
 	}
-	money, err := readItem(root, 57)
+	money, err := p.readItem(root, 57)
 	if err != nil {
 		return err
 	}
@@ -277,7 +277,7 @@ func (p *gamePack) loadNPCs(root string) error {
 							if _, ok := p.defs[it.ID]; ok {
 								continue
 							}
-							def, err := readItem(root, it.ID)
+							def, err := p.readItem(root, it.ID)
 							if err != nil {
 								return fmt.Errorf("loot %d: %w", it.ID, err)
 							}

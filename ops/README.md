@@ -68,3 +68,20 @@ go run ./cmd/relief "$GEO" > "$MEDIA/relief.jpg"
 Перенесите только *.json, atlas.png, relief.jpg и logo.png с проверкой SHA-256 в /var/lib/l2world/media. Владелец root, группа soloapp, каталоги 0750, файлы 0640. Расположите пакет до обновления службы. На откате верните прежний релиз, дополнительные файлы им не читаются. Повторное развёртывание бинарника сохраняет частный пакет. Не размещайте ресурсы в публичном каталоге. При смене пакета проверяйте идентификаторы и даты версий. Слой L2Solo служит фоном и может расходиться с геометрией Interlude.
 
 Для фильтра «Нет в C4» выполните `python3 scripts/observer_c4.py "$SOLO" > c4-items.json` в отдельном приватном каталоге. Установите файл до запуска службы в /var/lib/l2world/c4-items.json с правами root:soloapp 0640. При отсутствии файла или несовпадении SHA-256 с эталоном в c4Index только запросы сравнения вернут 503. Для интеграционного теста задайте TEST_C4_INDEX абсолютным путём к файлу вместе с TEST_OBSERVER_CATALOG временной базы. При откате предыдущая версия игнорирует файл.
+
+### Общий справочник предметов Interlude
+
+Из корня проекта соберите приватный пакет для Living Worlds 0.1.27. Переменная CT0_DATAPACK указывает на каталог с data. Для Windows используйте перенаправление stdout в cmd.exe без изменения кодировки.
+
+```sh
+mkdir -p bin
+go run ./cmd/itempack > bin/items.json
+python3 scripts/verify_items.py "$CT0_DATAPACK" bin/items.json
+export CT0_ITEMS_JSON="$PWD/bin/items.json"
+go run ./cmd/ct0check
+TEST_CT0_0127="$CT0_DATAPACK" go test -race -count=1 -run TestJSONItemParity ./internal/interlude
+```
+
+Переменная CT0_ITEMS_JSON задаёт явный путь для обеих служб. Отсутствие явно заданного файла либо неверный SHA-256 прерывает запуск. Без переменной пути по умолчанию для игры и сайта соответственно /var/lib/l2gamedata/game/items.json и /var/lib/l2gamedata/world/items.json. Если файла по умолчанию нет, доступен прежний режим XML и PostgreSQL. На 501 один файл имеет две жёсткие ссылки внутри каталогов root:sologin и root:soloapp с правами 0750. При замене готовьте оба пути вместе до рестарта. Сверяйте JSONItems в журнале l2login и Observer JSON item index verified в l2world. При откате предыдущая версия проигнорирует пакет. Миграций нет.
+
+Сохраняйте индекс PostgreSQL и файлы media для поиска и источников добычи. Временный каталог можно проверить через TEST_OBSERVER_CATALOG, TEST_C4_INDEX и TEST_ITEMS_JSON с тестом TestWorldSiteCatalog. Не добавляйте игровые данные в git.

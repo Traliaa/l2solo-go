@@ -46,7 +46,7 @@ func (p *gamePack) loadStories(root string) error {
 		}
 	}
 	for _, id := range []int32{687, 688, 1079, 1080, 906, 1092, 1093, 1094, 689, 693, 113} {
-		d, e := readItem(root, id)
+		d, e := p.readItem(root, id)
 		if e != nil {
 			return e
 		}

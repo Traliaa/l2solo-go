@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"time"
 
+	"l2solo/internal/gamedata"
 	"l2solo/internal/interlude/quest404"
 	"l2solo/internal/storage"
 )
@@ -38,30 +39,25 @@ type kitItem struct {
 	Slot     int32 `json:"equipped_slot"`
 }
 
-type itemBatch struct {
-	Items []struct {
-		ID     int32  `xml:"id,attr"`
-		Type   string `xml:"type,attr"`
-		Skills []struct {
-			ID    int32 `xml:"id,attr"`
-			Level int32 `xml:"level,attr"`
-		} `xml:"skills>skill"`
-		Sets []struct {
-			Key   string `xml:"name,attr"`
-			Value string `xml:"val,attr"`
-		} `xml:"set"`
-		Stats []struct {
-			Key   string `xml:"type,attr"`
-			Value string `xml:",chardata"`
-		} `xml:"stats>stat"`
-	} `xml:"item"`
-}
+type itemBatch gamedata.Batch
 
-func readItem(root string, id int32) (itemDef, error) {
+func (p *gamePack) itemBatch(root string, id int32) (itemBatch, error) {
+	if p.catalog != nil {
+		if _, ok := p.catalog.Lookup(id); !ok {
+			return itemBatch{}, fmt.Errorf("unknown item %d", id)
+		}
+		return itemBatch(p.catalog.Batch(id)), nil
+	}
 	var items itemBatch
 	lo := id / 100 * 100
 	file := filepath.Join(root, "data", "stats", "items", fmt.Sprintf("%05d-%05d.xml", lo, lo+99))
-	if err := readDataXML(file, &items); err != nil {
+	err := readDataXML(file, &items)
+	return items, err
+}
+
+func (p *gamePack) readItem(root string, id int32) (itemDef, error) {
+	items, err := p.itemBatch(root, id)
+	if err != nil {
 		return itemDef{}, err
 	}
 	return items.lookup(root, id)
@@ -239,7 +235,7 @@ func (p *gamePack) loadEquipment(root string) error {
 			}
 			d, ok := p.defs[item.ID]
 			if !ok {
-				d, err = readItem(root, item.ID)
+				d, err = p.readItem(root, item.ID)
 				if err != nil {
 					return err
 				}
@@ -263,8 +259,8 @@ func (p *gamePack) loadEquipment(root string) error {
 		return errors.New("missing initial equipment group")
 	}
 	// Saved bags are decoded before NPCs or quest interactions are needed.
-	var batch itemBatch
-	if err := readDataXML(filepath.Join(root, "data", "stats", "items", "01200-01299.xml"), &batch); err != nil {
+	batch, err := p.itemBatch(root, quest404.FirstItem)
+	if err != nil {
 		return err
 	}
 	return p.defs.addQuest404Items(root, batch)

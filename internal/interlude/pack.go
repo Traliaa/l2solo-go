@@ -6,6 +6,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"l2solo/internal/gamedata"
 	"os"
 	"path/filepath"
 )
@@ -66,6 +67,7 @@ func loadExperience(root string) (*experienceData, error) {
 }
 
 type PackReport struct {
+	JSONItems                int  `json:",omitempty"`
 	HumanWizardPreview       bool `json:",omitempty"`
 	AttackModifierRanks      int
 	NPCs, Monsters           int
@@ -74,6 +76,7 @@ type PackReport struct {
 	PlayerCap, PetCap        int
 }
 type gamePack struct {
+	catalog *gamedata.Catalog
 	stories
 	services
 	tutorial   map[string]string
@@ -108,7 +111,18 @@ func CheckPack(root, dir string) (PackReport, error) {
 	return p.report, nil
 }
 func loadGamePack(root, dir string) (gamePack, error) {
-	var p gamePack
+	catalog, err := gamedata.Optional("/var/lib/l2gamedata/game/items.json")
+	if err != nil {
+		return gamePack{}, err
+	}
+	return buildGamePack(root, dir, catalog)
+}
+
+func buildGamePack(root, dir string, catalog *gamedata.Catalog) (gamePack, error) {
+	p := gamePack{catalog: catalog}
+	if catalog != nil {
+		p.report.JSONItems = gamedata.Count
+	}
 	x, err := loadExperience(root)
 	if err != nil {
 		return p, err

@@ -9,6 +9,8 @@ import (
 	"errors"
 	"io"
 	"l2solo"
+	"l2solo/internal/gamedata"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -141,10 +143,10 @@ func validItemFilter(kind, category, grade string) bool {
 	return false
 }
 
-func siteData(db *sql.DB, baseline string) http.Handler {
+func siteData(db *sql.DB, baseline string, items *gamedata.Catalog) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /world/api/actors", liveAtlas)
-	mux.HandleFunc("GET /world/api/media", atlasMedia("/var/lib/l2world/media"))
+	mux.HandleFunc("GET /world/api/media", atlasMedia("/var/lib/l2world/media", items))
 	mux.HandleFunc("GET /world/api/snapshot", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		serveWorldSnapshot(w, r, worldClient)
@@ -201,6 +203,14 @@ func siteData(db *sql.DB, baseline string) http.Handler {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if items != nil && statement == catalogSQL && r.URL.Query().Get("kind") == "items" {
+			page, err := itemPage(body, items)
+			if err != nil {
+				w.WriteHeader(503)
+				return
+			}
+			body = page
+		}
 		_, _ = w.Write(body)
 	})
 	return mux
@@ -211,6 +221,19 @@ func runWorldSite(ctx context.Context, db *sql.DB) error {
 	if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM world_observer.catalog WHERE kind='classes')").Scan(&ready); err != nil || !ready {
 		return errors.New("observer catalog unavailable")
 	}
+	items, err := gamedata.Optional("/var/lib/l2gamedata/world/items.json")
+	if err != nil {
+		return err
+	}
+	if items != nil {
+		probe, cancel := context.WithTimeout(ctx, 10*time.Second)
+		err = verifyItemIndex(probe, db, items)
+		cancel()
+		if err != nil {
+			return err
+		}
+		slog.Info("Observer JSON item index verified", "count", gamedata.Count)
+	}
 	ln, err := net.Listen("unix", worldSocket)
 	if err != nil {
 		return err
@@ -219,7 +242,7 @@ func runWorldSite(ctx context.Context, db *sql.DB) error {
 	if err = os.Chmod(worldSocket, 0600); err != nil {
 		return err
 	}
-	srv := http.Server{Handler: siteData(db, c4Index("/var/lib/l2world/c4-items.json")), ReadTimeout: 4 * time.Second, WriteTimeout: 28 * time.Second, IdleTimeout: 15 * time.Second}
+	srv := http.Server{Handler: siteData(db, c4Index("/var/lib/l2world/c4-items.json"), items), ReadTimeout: 4 * time.Second, WriteTimeout: 28 * time.Second, IdleTimeout: 15 * time.Second}
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ln) }()
 	select {
