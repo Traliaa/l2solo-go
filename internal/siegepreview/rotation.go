@@ -59,10 +59,10 @@ func (e *encounter) attackSkill(c, main *combatant) bool {
 func (e *encounter) rawDamage(c, o *combatant, s Skill, q Charge) float64 {
 	if s.blow() {
 		p := c.profile()
-		return 70*(max(1, p.CritDamageMul)*(c.Attack*c.factor("might", "curse_weakness")*q.boost()+float64(s.Power))+6.5*p.CritDamageAdd)/max(1, o.pDef()) + p.Spread*.5
+		return 70*(max(1, p.CritDamageMul)*(c.attackPower()*c.factor("might", "curse_weakness")*q.boost()+float64(s.Power))+6.5*p.CritDamageAdd)/max(1, o.pDef()) + p.Spread*.5
 	}
 	if s.Physical {
-		return float64(e.geo.Damage(c.Attack*c.factor("might", "curse_weakness")*q.boost(), float64(s.Power), o.pDef()))
+		return float64(e.geo.Damage(c.attackPower()*c.factor("might", "curse_weakness")*q.boost(), float64(s.Power), o.pDef()))
 	}
 	if c.MAtk <= 0 || o.mDef() <= 0 || s.Power <= 0 {
 		return 0

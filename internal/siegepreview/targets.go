@@ -17,6 +17,7 @@ type combatant struct {
 	member        p.SiegeMember
 }
 type encounter struct {
+	academy     *Academy
 	world       *World
 	at, elapsed int64
 	geo         Surface

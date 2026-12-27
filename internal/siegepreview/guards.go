@@ -33,10 +33,11 @@ func (w *World) HireGuards(r io.Reader, paid bool) error {
 			Kind       string
 			IsRaidBoss bool
 		}
-		Base   struct{ Dex int }
-		SelfID int64
-		Stats  struct{ PAtk, PDef, MDef, AtkRadius, AtkSpd, Accur, PAtkRnd float64 }
-		Vitals struct {
+		Rewards struct{ Exp, SP float64 }
+		Base    struct{ Dex int }
+		SelfID  int64
+		Stats   struct{ PAtk, PDef, MDef, AtkRadius, AtkSpd, Accur, PAtkRnd float64 }
+		Vitals  struct {
 			MaxHP      float64
 			CorpseTime int64
 		}
@@ -53,7 +54,7 @@ func (w *World) HireGuards(r io.Reader, paid bool) error {
 		}
 		hp := int64(math.Ceil(row.Vitals.MaxHP))
 		templates[row.SelfID] = Fighter{
-			NPCType: row.Template.Kind, CorpseMS: row.Vitals.CorpseTime,
+			RewardXP: row.Rewards.Exp, RewardSP: row.Rewards.SP, NPCType: row.Template.Kind, CorpseMS: row.Vitals.CorpseTime,
 			LethalImmune: row.Template.IsRaidBoss || row.Template.Kind == "Boss" || row.Template.Kind == "Door" || row.Template.Kind == "SiegeFlag",
 			NPCDex:       row.Base.Dex, NPCAccuracy: st.Accur, NPCSpread: st.PAtkRnd,
 			Magic:  Magic{MDef: st.MDef, NPCLevel: row.Template.Level},

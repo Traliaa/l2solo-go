@@ -15,6 +15,9 @@ func (e *encounter) companions() {
 		if c.id < 0 || !c.present() || c.Actor.GolemSkill != 0 || c.Actor.Summoning != 0 {
 			continue
 		}
+		if e.managePet(c) {
+			continue
+		}
 		if !c.Escape.Fleeing {
 			e.maintain(c)
 		}
@@ -117,7 +120,11 @@ func (e *encounter) guardAgainstPet(g, c *combatant) bool {
 	g.ReadyAt = e.at + g.Cooldown
 	e.log("guard_pet", g, c, n)
 	if p.HP == 0 {
-		c.Companion = nil
+		if p.Progress != nil && e.academy != nil {
+			e.academy.petDeath(p, e.at)
+		} else {
+			c.Companion = nil
+		}
 		e.events = append(e.events, CombatEvent{"pet_dead", g.id, c.id, 0})
 	}
 	return true

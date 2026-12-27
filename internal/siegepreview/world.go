@@ -18,16 +18,23 @@ type Surface interface {
 }
 
 type Fighter struct {
-	CursedBones  int        `json:",omitempty"`
-	NPCType      string     `json:",omitempty"`
-	CorpseMS     int64      `json:",omitempty"`
-	Consumed     bool       `json:",omitempty"`
-	Remembered   int64      `json:",omitempty"`
-	RememberedAt int64      `json:",omitempty"`
-	Cubics       []Cubic    `json:",omitempty"`
-	Companion    *Companion `json:",omitempty"`
-	Calls        []call     `json:",omitempty"`
-	PainRank     int        `json:",omitempty"`
+	Wyvern       *Wyvern         `json:",omitempty"`
+	CrystalsB    int             `json:",omitempty"`
+	PetScrolls   int             `json:",omitempty"`
+	MountFood    map[int]int     `json:",omitempty"`
+	RewardXP     float64         `json:",omitempty"`
+	RewardSP     float64         `json:",omitempty"`
+	PetHits      map[int64]int64 `json:",omitempty"`
+	CursedBones  int             `json:",omitempty"`
+	NPCType      string          `json:",omitempty"`
+	CorpseMS     int64           `json:",omitempty"`
+	Consumed     bool            `json:",omitempty"`
+	Remembered   int64           `json:",omitempty"`
+	RememberedAt int64           `json:",omitempty"`
+	Cubics       []Cubic         `json:",omitempty"`
+	Companion    *Companion      `json:",omitempty"`
+	Calls        []call          `json:",omitempty"`
+	PainRank     int             `json:",omitempty"`
 	LethalImmune bool
 	Temperament  *Temperament
 	Escape       Escape
@@ -263,11 +270,23 @@ func (w *World) apply(s *Squad, c p.AssaultCommand, g Surface, at, elapsed int64
 				return true
 			}
 		}
-		q, ok := advance(g, *from, c.To, u.Speed*float64(elapsed)/1000)
+		speed := u.Speed
+		if c.Action != "march_golem" && u.riding() {
+			for _, m := range s.Clan.Members {
+				if m.ID == c.Actor {
+					_, speed = u.rideStats(m.Level)
+					break
+				}
+			}
+		}
+		q, ok := advance(g, *from, c.To, speed*float64(elapsed)/1000)
 		if c.Action != "march_golem" && u.rooted() || !ok || !w.Layout.onField(q) || w.Layout.Inside(q) && !w.Layout.Inside(*from) && !w.breached() {
 			return false
 		}
 		*from = q
+		if u.riding() {
+			u.Companion.Position = u.Actor.Position
+		}
 		if c.Action == "move" {
 			a.Last = &c.To
 			a.RetryAt = c.RetryAt

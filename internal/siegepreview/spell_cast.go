@@ -74,6 +74,10 @@ func (e *encounter) land(c, o *combatant, s Skill, q Charge) {
 		return
 	}
 	switch s.Kind {
+	case "pet_revive":
+		if e.academy != nil && c.Companion != nil && distance(c.Actor.Position, c.Companion.Position) <= 600 && e.geo.Sight(c.Actor.Position, c.Companion.Position, 0) && e.academy.revivePet(c.Companion, e.at, 100) {
+			e.log("pet_revived", c, c, 6387)
+		}
 	case "cubic":
 		e.addCubic(c, s)
 	case "corpse":

@@ -82,6 +82,23 @@ func TestSiegeGludioCompanions(t *testing.T) {
 	if len(s.Units[701].Cubics) != 3 || len(s.Units[704].Cubics) != 1 || len(s.Units[710].Cubics) != 0 {
 		t.Fatalf("mass cubics %v %v %v casts %v", s.Units[701].Cubics, s.Units[704].Cubics, s.Units[710].Cubics, s.Units[701].Reuse)
 	}
+	// Exercise the actual CT0 gear table and keep a quest in progress across a database reload.
+	handler := s.Units[706]
+	pet, err := a.Pet(12311, 55, handler.Actor.Position, start+50000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler.Companion = pet
+	pet.Progress.Inventory = []int{2505, 3912, 3919, 5176}
+	if !a.PetQuest(handler, 55, 7610, 0, 0) || !a.PetQuest(handler, 55, 7747, 0, 0) || !a.PetQuest(handler, 55, 5185, 10, .01) {
+		t.Fatal("quest startup")
+	}
+	if _, err = w.Step(0, start+51000, terrain); err != nil {
+		t.Fatal(err)
+	}
+	if pet.Progress.Weapon != 3919 || pet.Progress.Armor != 3912 || pet.Progress.Exp != 15822648 {
+		t.Fatal(pet.Progress)
+	}
 	t.Run("reload", func(t *testing.T) {
 		dsn := os.Getenv("TEST_SIEGE_DB")
 		if dsn == "" {
@@ -111,6 +128,20 @@ func TestSiegeGludioCompanions(t *testing.T) {
 		saved, _, err := sp.Tick(ctx, db, k, 0, 0, start+54000, terrain)
 		if err != nil {
 			t.Fatal(err)
+		}
+		owner := saved.Squads[7].Units[706]
+		if owner.Companion == nil || owner.Companion.Progress.Trees != 1 || owner.Companion.Progress.Leaves != 3 || owner.Companion.Progress.Weapon != 3919 {
+			t.Fatal("lost pet inventory or quest")
+		}
+		for i := 5186; i <= 5188; i++ {
+			if !a.PetQuest(owner, 55, i, 1, 0) {
+				t.Fatal(i)
+			}
+		}
+		// Return to Mymyu with the same hatchling nearby after the last tree.
+		owner.Companion.Position = owner.Actor.Position
+		if !a.PetQuest(owner, 55, 7747, 0, 0) || owner.Companion.Stats.NPCID != 12526 || owner.Companion.Progress.Weapon != 0 || len(owner.Companion.Progress.Inventory) != 4 || owner.Companion.Progress.Exp != 15822648 {
+			t.Fatal(owner.Companion)
 		}
 		v := saved.Squads[7].Units[701]
 		if len(v.Cubics) != 3 || !saved.Guards[900001].Unit.Consumed || saved.Squads[7].Units[705].Companion == nil {

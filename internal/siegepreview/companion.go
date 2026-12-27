@@ -3,6 +3,7 @@ package siegepreview
 import "math"
 
 type Companion struct {
+	Progress                    *PetProgress `json:",omitempty"`
 	Actions                     []Skill
 	ActionReuse                 map[int]int64
 	Casting                     *SpellCast
@@ -29,7 +30,7 @@ func (p *Companion) transfer(from Point, damage int64) int64 {
 	return n
 }
 
-func (p *Companion) eat() int {
+func (p *Companion) eat(food map[int]int) int {
 	if p.Feed*100 >= 55*p.Stats.MaxFeed {
 		return 0
 	}
@@ -39,16 +40,16 @@ func (p *Companion) eat() int {
 		item = 4038
 	case 12526, 12527, 12528:
 		item, value = 5169, 450
-		if p.Food[item] <= 0 {
+		if food[item] <= 0 {
 			item, value = 5168, 200
 		}
 	case 12780, 12781, 12782:
 		item = 7582
 	}
-	if p.Food[item] <= 0 {
+	if food[item] <= 0 {
 		return 0
 	}
-	p.Food[item]--
+	food[item]--
 	p.Feed = min(p.Stats.MaxFeed, p.Feed+value)
 	return item
 }
@@ -58,6 +59,33 @@ func (e *encounter) upkeep() {
 		p := c.Companion
 		if p == nil {
 			continue
+		}
+		if c.Wyvern != nil {
+			e.feedWyvern(c)
+			continue
+		}
+		// Old snapshots stored level and vitals without experience.
+		if p.Progress == nil && p.Life == 0 && e.academy != nil {
+			if v, ok := e.academy.pets[[2]int{p.Stats.NPCID, p.Stats.Level}]; ok {
+				p.Progress = &PetProgress{Exp: v.Exp}
+				e.academy.refreshPet(p)
+			}
+		}
+		if p.Progress != nil {
+			if p.Progress.DeadUntil > 0 {
+				if e.at >= p.Progress.DeadUntil {
+					c.Companion = nil
+					e.events = append(e.events, CombatEvent{"pet_expired", c.id, c.id, 0})
+				}
+				continue
+			}
+			if !c.Actor.Alive {
+				p.Next = e.at + 10000
+				continue
+			}
+			if e.academy != nil {
+				e.academy.equipPet(p)
+			}
 		}
 		if !c.Actor.Alive || p.HP <= 0 || c.Actor.GolemSkill != 0 || c.Actor.Summoning != 0 {
 			c.Companion = nil
@@ -99,12 +127,20 @@ func (e *encounter) upkeep() {
 		}
 		for p.Next <= e.at {
 			loss := p.Stats.FeedNormal
-			if p.Target != 0 {
+			if p.Target != 0 || c.riding() && c.LastStrike > 0 && p.Next-c.LastStrike <= 10000 {
 				loss = p.Stats.FeedBattle
 			}
 			p.Feed = max(0, p.Feed-loss)
-			if item := p.eat(); item != 0 {
+			food := p.Food
+			if c.riding() {
+				food = c.MountFood
+			}
+			item := p.eat(food)
+			if item != 0 {
 				e.events = append(e.events, CombatEvent{"feed", c.id, c.id, int64(item)})
+			}
+			if p.Feed == 0 && c.riding() {
+				e.dismount(c)
 			}
 			if p.Feed > 0 {
 				p.Starving = 0

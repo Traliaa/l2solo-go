@@ -70,3 +70,5 @@ internal/siegepreview/defense.go, survival.go и связанные измене
 internal/siegepreview/companion*.go и связанные изменения адаптируют части SummonerTactics, ColdSummonProfile, PetHealRule, PetTankRule, ReceivedHit, C4SkillRules, SummonControl, PetRules, PetRuntime, PetInventory и BabyPetAI из pmbstyle/L2Solo a09aef1. [Apache 2.0](../internal/botconfig/LICENSE). [Источники и границы](BOT_SIEGE_COMPANIONS.md).
 
 internal/siegepreview/necromancy.go, cubic.go, servitor.go и связанные изменения адаптируют части SummonerTactics, NpcSkills, CubicControl, C4SkillRules, C4SkillEffects, Attack и Formulas из pmbstyle/L2Solo a09aef1. [Apache 2.0](../internal/botconfig/LICENSE). [Источники и границы](BOT_SIEGE_NECROMANCY.md).
+
+internal/siegepreview/pet_progress.go, pet_ride.go, wyvern.go и связанные изменения адаптируют части PetRules, PetRuntime, PetInventory, PetMount, PetQuest, Q421_LittleWingsBigAdventure, NpcDied и CastleServices из pmbstyle/L2Solo a09aef1. [Apache 2.0](../internal/botconfig/LICENSE). [Источники и границы](BOT_PET_LIFECYCLE.md).

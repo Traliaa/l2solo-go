@@ -131,7 +131,7 @@ func (e *encounter) physical(c, o *combatant, s Skill, q Charge) int64 {
 	if c.Physical == nil && o.Physical == nil && !s.blow() && s.ID != 347 && s.ID != 345 && s.ID != 346 {
 		return int64(e.rawDamage(c, o, s, q))
 	}
-	h := strike{a: c.profile(), d: o.defensiveProfile(), attack: c.Attack * c.factor("might", "curse_weakness"), defence: o.pDef(),
+	h := strike{a: c.profile(), d: o.defensiveProfile(), attack: c.attackPower() * c.factor("might", "curse_weakness"), defence: o.pDef(),
 		angle: angle(c, o), z: c.Actor.Position.Z - o.Actor.Position.Z, bow: c.Weapon.Kind == "Weapon.Bow", night: e.world.Night, skill: s, charge: q}
 	result := h.resolve(e.world.roll)
 	if result.miss {

@@ -7,6 +7,7 @@ import (
 
 // Separate from Book so generic spell selection never casts a pet skill on a party member.
 type companionCatalog struct {
+	gear   map[int]petGear
 	calls  map[[2]int]call
 	pets   map[[2]int]companionStats
 	tricks map[[2]int]Skill
@@ -19,6 +20,8 @@ type call struct {
 	Life, Idle, Active int64
 }
 type companionStats struct {
+	Exp                                               int64
+	MDef, Critical                                    float64
 	NPCID, Level                                      int
 	MaxHP, MaxMP, MaxFeed, FeedNormal, FeedBattle     int64
 	MAtk, PAtk, PDef, Run, AtkSpd, CastSpd, AtkRadius float64
@@ -47,6 +50,7 @@ func (a *Academy) loadCompanions(read func(string, any) error) error {
 		Speed  struct{ Run float64 }
 		Vitals struct{ MaxHP, MaxMP float64 }
 	}
+	var gear struct{ Gear map[int]petGear }
 	var pets struct{ Rows []companionStats }
 	var skills []companionRow
 	var phantom struct {
@@ -58,7 +62,7 @@ func (a *Academy) loadCompanions(read func(string, any) error) error {
 		path string
 		dst  any
 	}{
-		{"Npcs/Skills/c4_phantom_summons.json", &phantom}, {"Npcs/npcs.json", &npcs}, {"Pets/c4-stats.json", &pets}, {"Skills/Active/active.json", &skills}, {"Pets/c4-skills.json", &tricks},
+		{"Pets/c4-gear.json", &gear}, {"Npcs/Skills/c4_phantom_summons.json", &phantom}, {"Npcs/npcs.json", &npcs}, {"Pets/c4-stats.json", &pets}, {"Skills/Active/active.json", &skills}, {"Pets/c4-skills.json", &tricks},
 	} {
 		if err := read(src.path, src.dst); err != nil {
 			return err
@@ -72,7 +76,7 @@ func (a *Academy) loadCompanions(read func(string, any) error) error {
 		v.MaxMP = int64(n.Vitals.MaxMP)
 		stats[n.SelfID] = v
 	}
-	a.companionCatalog = companionCatalog{map[[2]int]call{}, map[[2]int]companionStats{}, map[[2]int]Skill{}}
+	a.companionCatalog = companionCatalog{gear.Gear, map[[2]int]call{}, map[[2]int]companionStats{}, map[[2]int]Skill{}}
 	for _, v := range pets.Rows {
 		a.pets[[2]int{v.NPCID, v.Level}] = v
 	}
@@ -154,10 +158,10 @@ func (a *Academy) loadCompanions(read func(string, any) error) error {
 // Pet restores an owned pet at full vitals for a new scenario. Reloads use the saved Companion.
 func (a *Academy) Pet(npc, level int, pos Point, at int64) (*Companion, error) {
 	v, ok := a.pets[[2]int{npc, level}]
-	if !ok || level < 1 || level > 80 || v.MaxFeed <= 0 {
+	if !ok || npc == 12621 || level < 1 || level > 80 || v.MaxFeed <= 0 {
 		return nil, fmt.Errorf("unknown pet %d level %d", npc, level)
 	}
-	p := &Companion{Stats: v, Position: pos, HP: v.MaxHP, MP: v.MaxMP, Feed: v.MaxFeed, Next: at + 10000}
+	p := &Companion{Progress: &PetProgress{Exp: v.Exp}, Stats: v, Position: pos, HP: v.MaxHP, MP: v.MaxMP, Feed: v.MaxFeed, Next: at + 10000}
 	if npc >= 12780 && npc <= 12782 {
 		rank := max(1, level/10+max(0, (level-65)/10))
 		for i := range p.Tricks {

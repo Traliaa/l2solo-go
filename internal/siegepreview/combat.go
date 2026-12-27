@@ -37,6 +37,9 @@ func (m CastleMap) onField(v Point) bool {
 
 func (w *World) encounter(at int64, terrain Terrain) (*encounter, error) {
 	e := &encounter{world: w, at: at, elapsed: min(1000, at-max(w.At, w.Battle.Start)), geo: terrain.Bind(w.Layout, &w.Battle), byID: map[int64]*combatant{}, used: map[int64]bool{}}
+	if t, ok := terrain.(interface{ petAcademy() *Academy }); ok {
+		e.academy = t.petAcademy()
+	}
 	for _, id := range slices.Sorted(maps.Keys(w.Squads)) {
 		s := w.Squads[id]
 		if s == nil || id <= 0 || s.Clan.ID != id {
@@ -61,6 +64,9 @@ func (w *World) encounter(at int64, terrain Terrain) (*encounter, error) {
 				}
 				if u.Actor.OnField && !w.Layout.onField(u.Actor.Position) {
 					return nil, errors.New("actor outside siege field")
+				}
+				if v := u.Wyvern; v != nil && (!u.riding() || v.Next <= 0 || v.Stats.FeedNormal <= 0 || v.Feed <= 0 || v.Feed > v.Stats.MaxFeed) {
+					return nil, errors.New("invalid wyvern")
 				}
 				if p := u.Companion; p != nil && (!w.Layout.onField(p.Position) || p.HP < 0 || p.HP > p.Stats.MaxHP || p.MP < 0 || p.MP > p.Stats.MaxMP || p.Life < 0 || p.Next <= 0 || p.Feed < 0 || p.Feed > p.Stats.MaxFeed || p.Life == 0 && p.Stats.FeedNormal <= 0) {
 					return nil, errors.New("invalid companion position or vitals")
@@ -93,12 +99,16 @@ func (e *encounter) move(c *combatant, to Point, action string) bool {
 	if c.rooted() {
 		return false
 	}
-	q, ok := advance(e.geo, c.Actor.Position, to, c.Speed*float64(e.elapsed)/1000)
+	_, speed := c.rideStats(c.member.Level)
+	q, ok := advance(e.geo, c.Actor.Position, to, speed*float64(e.elapsed)/1000)
 	if !ok || !e.world.Layout.onField(q) || c.side == "attacker" && e.world.Layout.Inside(q) && !e.world.Layout.Inside(c.Actor.Position) && !e.world.breached() {
 		return false
 	}
 	c.face(q)
 	c.Actor.Position = q
+	if c.riding() {
+		c.Companion.Position = q
+	}
 	c.Actor.Last = nil
 	e.log(action, c, c, 0)
 	return true
@@ -219,6 +229,9 @@ func (e *encounter) restart(c *combatant) {
 	}
 	c.Actor = p.AssaultActor{Position: pos, Alive: true, OnField: true, ReadySummon: c.Actor.ReadySummon, RangedReach: c.Actor.RangedReach, StructureSkill: c.Actor.StructureSkill}
 	c.HP = c.MaxHP
+	if p := c.Companion; p != nil && p.Progress != nil && p.HP > 0 {
+		p.Position = pos
+	}
 	c.ReadyAt = e.at + c.Cooldown
 	c.Aggressor = 0
 	e.log(action, c, c, c.HP)
@@ -232,7 +245,7 @@ type blow struct {
 func (e *encounter) attacks() {
 	var hits []blow
 	for _, c := range e.all {
-		if !c.present() || e.used[c.id] || c.Actor.Busy || c.ReadyAt > e.at || c.Actor.CastingSeal != 0 || c.Attack <= 0 {
+		if !c.present() || e.used[c.id] || c.Actor.Busy || c.ReadyAt > e.at || c.Actor.CastingSeal != 0 || c.attackPower() <= 0 {
 			continue
 		}
 		var o *combatant
@@ -295,6 +308,9 @@ func (e *encounter) damage(h blow, action string) {
 	if p := c.Companion; p != nil && o.id < 0 && p.Target == o.id && action != "pet_hit" {
 		p.OwnerHate += damage
 	}
+	if action == "pet_hit" {
+		e.petDamage(c, o, damage)
+	}
 	o.HP = max(0, o.HP-damage)
 	o.Aggressor = c.id
 	o.HitAt = e.at
@@ -308,9 +324,19 @@ func (e *encounter) damage(h blow, action string) {
 	if o.HP != 0 {
 		return
 	}
+	e.petRewards(c, o)
+	if o.Wyvern != nil {
+		o.stopFlight(e.at)
+	}
 	o.Cubics = nil
 	o.Remembered, o.RememberedAt = 0, 0
-	o.Companion = nil
+	if p := o.Companion; p != nil && p.Progress != nil {
+		p.Progress.Mounted = false
+		p.Target = 0
+		p.HealDue = 0
+	} else {
+		o.Companion = nil
+	}
 	o.Effects = nil
 	o.Combo = Combo{}
 	o.Footwork = Footwork{}
