@@ -35,6 +35,7 @@
 |Обучение и торг|MarketCounters, BoardLook, BuyAdPolicy, BotNegotiationService|[История, пересмотр цен, заявки и торг](BOT_MARKET.md) проверены на 60 наборах и сценариях Go. Чат и хранение ожидают адаптера.|
 |Отношения с игроками|InteractionMemoryPolicy, RelationshipLayers, BotSocialMemory, PlayerPartyRelationship, BotFriendship|[Память, доверие, группа, дружба и цены](BOT_SOCIAL.md) проверены по 49 примерам и тестам Go. Интеграция с миром и хранилищем впереди.|
 |Группы и друзья|BackgroundPartyComposition, PartyRewardMath, SharedHuntMemory, BotFriendship|[Подбор, совместная охота и постоянные напарники](BOT_GROUPS.md) проверены на 48 примерах и в сценариях Go. Серверная интеграция впереди.|
+|Групповая тактика и награды|PartyClassTactics, PartyHealPolicy, PartyBuffLoadout, ColdPartyRevival, PartyAgreement, PartyStay|[Тактика, поддержка, добыча и продолжение охоты](BOT_GROUP_COMBAT.md) проверены на 48 наборах и в тестах Go. Команды в мир не отправляются.|
 
 Автовыкладка игры и панели из main описана в [инструкции](../ops/README.md).
 

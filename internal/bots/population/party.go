@@ -15,6 +15,7 @@ type PartyBond struct {
 }
 type PartyHistory map[int64]PartyBond
 type PartyCandidate struct {
+	JoinFacts   StayFacts // admission reads only bag and bridge facts
 	SocialReady bool
 	LastHunt    map[int64]int64 // directed cooldowns in Unix milliseconds
 	Hunter
@@ -198,7 +199,7 @@ func willing(pool Party) Party {
 	var out Party
 	seen := map[int64]int{}
 	for _, b := range pool {
-		if !b.WantsParty() {
+		if !b.WantsParty() || (StayFacts{BridgeReason: b.JoinFacts.BridgeReason, BagReason: b.JoinFacts.BagReason}).Decide().Answer != "stay" {
 			continue
 		}
 		if i, ok := seen[b.ID]; ok {
