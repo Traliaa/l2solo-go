@@ -33,7 +33,7 @@ func (e *encounter) reserved(c, o *combatant, s Skill) bool {
 			continue
 		}
 		if s.Kind == "damage" && other.Kind == "damage" && cast.Due <= e.at+s.CastMS {
-			incoming += .8 * float64(spellDamage(ally, o, other))
+			incoming += .8 * e.rawDamage(ally, o, other, cast.Charge)
 			if incoming >= float64(o.HP) && incoming > 0 {
 				return true
 			}
@@ -168,26 +168,7 @@ func (e *encounter) hostileSkill(c *combatant) bool {
 			}
 		}
 	}
-	var best Skill
-	score := 0.
-	for _, s := range c.Skills {
-		if s.Kind != "damage" || !c.ready(s, e.at, reserve(c.role(), main.id > 0)) || !e.reaches(c, main, s) || e.reserved(c, main, s) {
-			continue
-		}
-		targets := e.victims(c, main, s)
-		if len(targets) == 0 {
-			continue
-		}
-		value := 0.
-		for _, o := range targets {
-			value += float64(min(o.HP+o.CP, spellDamage(c, o, s)))
-		}
-		if value > score {
-			score = value
-			best = s
-		}
-	}
-	return score > 0 && e.begin(c, main, best)
+	return e.attackSkill(c, main)
 }
 
 // As in BotAssault.fightRivals, area damage is disabled for PvP. In
@@ -217,12 +198,4 @@ func (e *encounter) victims(c, target *combatant, s Skill) []*combatant {
 		list = append(list, o)
 	}
 	return list
-}
-
-func spellDamage(c, o *combatant, s Skill) int64 {
-	if c.MAtk <= 0 || o.MDef <= 0 || s.Power <= 0 {
-		return 0
-	}
-	// Uncharged CT0 magic damage with resolved M.Def, no random critical.
-	return max(1, int64(91*math.Sqrt(c.MAtk*c.factor("empower"))*float64(s.Power)/o.MDef))
 }

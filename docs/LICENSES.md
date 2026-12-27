@@ -58,3 +58,5 @@ internal/siegepreview/castle.go адаптирует правила прегра
 internal/siegepreview/combat.go, guards.go, targets.go адаптируют части BotSiegeTargets, BotAssault, BotDefense, Runtime, CastleSiege и PartyCombatState из pmbstyle/L2Solo a09aef1. [Apache 2.0](../internal/botconfig/LICENSE). [Источники и границы](BOT_SIEGE_FIELD.md).
 
 internal/siegepreview/skills.go и spell_*.go адаптируют правила классов, эффектов и управления MP из pmbstyle/L2Solo a09aef1. [Apache 2.0](../internal/botconfig/LICENSE). [Источники и границы](BOT_SIEGE_MAGIC.md). Данные active.json не распространяются.
+
+internal/siegepreview/training.go, rotation.go, shots.go и расчёт заряженных эффектов адаптируют части ClassProgression, Skillset, BotCombatUtility, ShotStock, Formulas и HitRules из pmbstyle/L2Solo a09aef1. [Apache 2.0](../internal/botconfig/LICENSE). [Источники и границы](BOT_SIEGE_ROTATION.md). Внешние таблицы умений и оружия не распространяются.

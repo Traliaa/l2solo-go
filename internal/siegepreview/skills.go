@@ -1,5 +1,5 @@
-// Selected active C4 skill semantics from L2Solo a09aef1. The caller
-// supplies the actor's actual learned levels, never the whole class tree.
+// Selected active C4 skills from L2Solo a09aef1. Fighters receive only
+// learned ranks, from the class tree or an explicit scenario loadout.
 package siegepreview
 
 import (
@@ -120,7 +120,7 @@ func ReadSkills(r io.Reader) (Book, error) {
 					s.Effect = "dance_of_concentration"
 					s.Factor = 1.30
 				}
-			case 1175, 1230, 1239:
+			case 3, 56, 1177, 1175, 1230, 1239:
 				s.Kind = "damage"
 			case 1171, 1176, 1181, 1295, 1296:
 				s.Kind = "damage"
@@ -166,6 +166,7 @@ func (b Book) Learned(levels ...[2]int) ([]Skill, error) {
 }
 
 type SpellCast struct {
+	Charge                Charge
 	Skill                 Skill
 	Target, Due, Takeover int64
 }
@@ -174,6 +175,7 @@ type Status struct {
 	Until int64
 }
 type Magic struct {
+	Loadout
 	NPCLevel                              int
 	Resist                                map[string]float64
 	BaseClass                             int
@@ -269,6 +271,9 @@ func (c *combatant) needs(s Skill, at int64) bool {
 }
 func (c *combatant) ready(s Skill, at int64, keep float64) bool {
 	if s.ID <= 0 || c.MaxMP <= 0 || s.Cost < 0 || s.HP < 0 || s.HP >= c.HP || c.MP < s.Cost || float64(c.MP-s.Cost)/float64(c.MaxMP) < keep || c.Reuse[s.ID] > at {
+		return false
+	}
+	if s.ID == 3 && c.Weapon.Kind != "Weapon.Sword" && c.Weapon.Kind != "Weapon.Blunt" || s.ID == 56 && c.Weapon.Kind != "Weapon.Bow" {
 		return false
 	}
 	if !s.Physical && c.has("silence") || s.ID == 92 && !c.Shield || (s.ID == 275 || s.ID == 276) && !c.DualSwords {

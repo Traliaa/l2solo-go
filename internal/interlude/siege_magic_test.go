@@ -118,6 +118,9 @@ func TestSiegeGludioSpellReconnect(t *testing.T) {
 	start := time.Now().UnixMilli()
 	k := sp.Key{Castle: 1, Start: start}
 	w, g := magicGludio(t, start)
+	mage := w.Squads[7].Units[701]
+	mage.Weapon = sp.Weapon{Kind: "Weapon.Sword", Rank: "b", Spiritshot: 2}
+	mage.Shots = map[int]int{3950: 4}
 	open := func() *sql.DB {
 		pool, err := sql.Open("pgx", dsn)
 		if err != nil {
@@ -139,7 +142,7 @@ func TestSiegeGludioSpellReconnect(t *testing.T) {
 		t.Fatal(err)
 	}
 	u := saved.Squads[7].Units[701]
-	if u.Casting == nil || u.Casting.Skill.ID != 1230 || u.MP != 266 {
+	if u.Casting == nil || u.Casting.Skill.ID != 1230 || u.MP != 266 || u.Shots[3950] != 2 || !u.Casting.Charge.Blessed {
 		t.Fatal(u.Casting, u.MP)
 	}
 	if err = a.Close(); err != nil {
@@ -151,7 +154,7 @@ func TestSiegeGludioSpellReconnect(t *testing.T) {
 		t.Fatal(v, err)
 	}
 	current := loaded.Squads[7].Units[701]
-	if current.Casting == nil || *current.Casting != *u.Casting || current.Reuse[1230] != u.Reuse[1230] {
+	if current.Shots[3950] != 2 || current.Casting == nil || *current.Casting != *u.Casting || current.Reuse[1230] != u.Reuse[1230] {
 		t.Fatal("lost cast")
 	}
 	var magic int
@@ -161,6 +164,9 @@ func TestSiegeGludioSpellReconnect(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, event := range report.Combat {
+			if event.Action == "shot" && event.Actor == 701 && magic == 0 {
+				t.Fatal("charged twice")
+			}
 			if event.Action == "magic" && event.Actor == 701 {
 				magic++
 			}

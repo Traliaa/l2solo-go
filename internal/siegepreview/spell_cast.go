@@ -12,14 +12,16 @@ func (e *encounter) begin(c, o *combatant, s Skill) bool {
 	if c.Reuse == nil {
 		c.Reuse = map[int]int64{}
 	}
-	duration := s.CastMS
-	if !s.Physical {
-		duration = int64(math.Ceil(float64(duration) / c.factor("acumen", "dance_of_concentration")))
+	var q Charge
+	if !s.Physical || s.Kind == "damage" {
+		q = c.charge(!s.Physical)
 	}
+	e.spend(c, q)
+	duration := int64(math.Ceil(c.castTime(s, q)))
 	c.MP -= s.Cost
 	c.HP -= s.HP
 	c.Reuse[s.ID] = e.at + s.ReuseMS
-	c.Casting = &SpellCast{Skill: s, Target: o.id, Due: e.at + duration, Takeover: e.world.Battle.Takeover}
+	c.Casting = &SpellCast{Charge: q, Skill: s, Target: o.id, Due: e.at + duration, Takeover: e.world.Battle.Takeover}
 	if s.Kind == "control" || s.Kind == "debuff" {
 		if o.ControlClaims == nil {
 			o.ControlClaims = map[string]int64{}
@@ -53,7 +55,7 @@ func (e *encounter) status(c, o *combatant, s Skill) {
 	}
 }
 
-func (e *encounter) land(c, o *combatant, s Skill) {
+func (e *encounter) land(c, o *combatant, s Skill, q Charge) {
 	if !e.reaches(c, o, s) {
 		return
 	}
@@ -91,7 +93,7 @@ func (e *encounter) land(c, o *combatant, s Skill) {
 			} else if a != o {
 				continue
 			}
-			if !e.lands(c, a, s) {
+			if !e.lands(c, a, s, q) {
 				e.log("resist", c, a, int64(s.ID))
 				continue
 			}
@@ -99,9 +101,18 @@ func (e *encounter) land(c, o *combatant, s Skill) {
 		}
 	case "damage":
 		for _, a := range e.victims(c, o, s) {
-			if n := spellDamage(c, a, s); n > 0 {
-				e.damage(blow{c, a, n}, "magic")
+			raw := e.rawDamage(c, a, s, q)
+			if raw <= 0 {
+				continue
 			}
+			action := "magic"
+			if s.Physical {
+				action = "skill_hit"
+			} else if c.critRate() > e.world.roll()*1000 {
+				raw *= 4
+				e.log("magic_crit", c, a, int64(s.ID))
+			}
+			e.damage(blow{c, a, max(1, int64(raw))}, action)
 		}
 	}
 }
@@ -138,7 +149,7 @@ func (e *encounter) magic() {
 		}
 		c.Casting = nil
 		if o := e.byID[cast.Target]; o != nil {
-			e.land(c, o, cast.Skill)
+			e.land(c, o, cast.Skill, cast.Charge)
 		}
 	}
 }

@@ -65,6 +65,11 @@ func (w *World) encounter(at int64, terrain Terrain) (*encounter, error) {
 				if u.MP < 0 || u.MaxMP < 0 || u.MaxMP > 0 && u.MP > u.MaxMP || actor <= 0 || members[actor].ID != actor || e.byID[actor] != nil || u.MaxHP <= 0 || u.HP < 0 || u.HP > u.MaxHP || u.CP < 0 || u.Defence <= 0 || u.Actor.Alive != (u.HP > 0) || u.Cooldown <= 0 || u.HealCost < 0 || u.ReviveCost < 0 {
 					return nil, errors.New("invalid combat roster or vitals")
 				}
+				if trainer, ok := terrain.(interface{ prepare(*Fighter, int) error }); ok && u.Training != nil {
+					if err := trainer.prepare(u, members[actor].Level); err != nil {
+						return nil, err
+					}
+				}
 				c := &combatant{Fighter: u, id: actor, clan: id, group: i, groups: len(order.Parties), member: members[actor], side: w.Battle.Side(id)}
 				e.all = append(e.all, c)
 				e.byID[actor] = c
@@ -160,7 +165,9 @@ func (e *encounter) support(c *combatant) bool {
 			if ratio < .35 {
 				amount = max(amount, c.EmergencyHeal)
 			}
-			amount = min(amount, target.MaxHP-target.HP)
+			q := c.charge(true)
+			e.spend(c, q)
+			amount = min(q.heal(amount), target.MaxHP-target.HP)
 			target.HP += amount
 			c.MP -= c.HealCost
 			c.ReadyAt = e.at + c.Cooldown
@@ -178,6 +185,7 @@ func (e *encounter) support(c *combatant) bool {
 		o.Actor.BeingRaised = true
 		c.Raising = o.id
 		c.RaiseDue = e.at + c.ReviveMS
+		e.spend(c, c.charge(true))
 		c.MP -= c.ReviveCost
 		e.log("raise", c, o, 0)
 		return true
@@ -244,7 +252,7 @@ func (e *encounter) attacks() {
 		if !e.geo.Sight(c.Actor.Position, o.Actor.Position, 0) {
 			continue
 		}
-		damage := e.geo.Damage(c.Attack*c.factor("might", "curse_weakness"), 0, o.Defence*o.factor("shield", "song_of_earth"))
+		damage := int64(e.rawDamage(c, o, Skill{Physical: true}, c.charge(false)))
 		if damage <= 0 {
 			continue
 		}
@@ -261,6 +269,9 @@ func (e *encounter) damage(h blow, action string) {
 	c, o := h.from, h.to
 	if !o.Actor.Alive {
 		return
+	}
+	if action == "hit" {
+		e.spend(c, c.charge(false))
 	}
 	damage := h.damage
 	if c.id > 0 && o.id > 0 {
