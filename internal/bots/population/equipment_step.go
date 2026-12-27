@@ -26,7 +26,7 @@ func (s SupplyView) upgrades(h Hunter) []EquipChange {
 }
 
 func (s SupplyView) protectEquipment(h Hunter, p *EconomyPlan) {
-	if s.Execution == nil || len(p.Sell) == 0 {
+	if s.Execution == nil || len(p.Sell)+len(p.List) == 0 {
 		return
 	}
 	keep := map[int64]bool{}
@@ -38,13 +38,17 @@ func (s SupplyView) protectEquipment(h Hunter, p *EconomyPlan) {
 			keep[w.Instance] = true
 		}
 	}
-	filtered := p.Sell[:0]
-	for _, line := range p.Sell {
-		if !keep[line.Instance] {
-			filtered = append(filtered, line)
+	filter := func(lines []SaleLine) []SaleLine {
+		filtered := lines[:0]
+		for _, line := range lines {
+			if !keep[line.Instance] {
+				filtered = append(filtered, line)
+			}
 		}
+		return filtered
 	}
-	p.Sell = filtered
+	p.Sell = filter(p.Sell)
+	p.List = filter(p.List)
 }
 
 func (v *Visit) sendGear(s SupplyView, c Command) Command {

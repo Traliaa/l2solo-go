@@ -56,10 +56,12 @@ type SupplyView struct {
 }
 
 type Command struct {
-	Version uint64
-	Equip   []EquipChange
-	Craft   *CraftOrder
-	Sell    []SaleLine
+	Purchase *Purchase
+	List     []SaleLine
+	Version  uint64
+	Equip    []EquipChange
+	Craft    *CraftOrder
+	Sell     []SaleLine
 	Intent
 	Token uint64
 	Town  string
@@ -303,8 +305,14 @@ func (v *Visit) Step(now time.Time, h Hunter, s SupplyView) Command {
 	if id := h.RestPotion(s.Hunt.Recovery, p); id != 0 {
 		return v.drink(id)
 	}
+	ready := x != nil && !s.Travel.blocked(now) && !h.NeedsRest(s.Hunt.Recovery) && !s.Hunt.Recovery.Resting
+	if ready {
+		if cmd, ok := s.tradeOrder(h, plan); ok {
+			return v.sendGear(s, cmd)
+		}
+	}
 	if x != nil && plan.Goal.ID != 0 {
-		if plan.Acquisition.Strategy == "craft" && !s.Travel.blocked(now) && !h.NeedsRest(s.Hunt.Recovery) && !s.Hunt.Recovery.Resting {
+		if ready && plan.Acquisition.Strategy == "craft" {
 			if cmd, ok := s.craftOrder(plan.Goal); ok {
 				return v.sendGear(s, cmd)
 			}

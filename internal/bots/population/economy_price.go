@@ -33,8 +33,11 @@ func (l Loot) nominal(actor int64, rate float64) int64 {
 }
 
 func dispositionRoll(actor int64, item int, point string) float64 {
+	return priceRoll(fmt.Sprintf("dispose:%d:%d:%s", actor, item, point))
+}
+func priceRoll(key string) float64 {
 	h := uint32(2166136261)
-	for _, r := range fmt.Sprintf("dispose:%d:%d:%s", actor, item, point) {
+	for _, r := range key {
 		if r > 0xffff {
 			r = 0xd800 + ((r - 0x10000) >> 10)
 		}

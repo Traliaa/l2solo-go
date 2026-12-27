@@ -8,6 +8,7 @@ import (
 )
 
 type GearQuote struct {
+	Purchase         *Purchase
 	Town, SourceType string
 	Price, Count     int64
 	Wish             Wish // optional funding facts for this item and quantity
@@ -44,6 +45,8 @@ type Acquisition struct {
 }
 
 type routePlanner struct {
+	buyer int64
+	trade *TradeView
 	*AcquisitionView
 	recipes map[int]Recipe
 	bag     Inventory
@@ -92,10 +95,31 @@ func (p routePlanner) drop(id int, n int64) gearRoute {
 }
 func (p routePlanner) quote(id int, n int64) gearRoute {
 	q := p.Offers[id]
+	if p.trade != nil {
+		if book, ok := p.trade.Books[id]; ok {
+			order := book.Cheapest(p.buyer, id, n, p.cash)
+			if !order.Whole && p.cash < math.MaxInt32 {
+				// Keep the full future cost as a savings goal if no town fills it now.
+				order = book.Cheapest(p.buyer, id, n, math.MaxInt32)
+			}
+			if !order.Whole {
+				return gearRoute{effort: math.Inf(1)}
+			}
+			// Use the dearest unit as ceiling. Funding uses the exact mixed order.
+			top := order.NPCPrice
+			for _, fill := range order.Lines {
+				top = max(top, fill.Line.Price)
+			}
+			q = GearQuote{Price: top, Count: n, SourceType: "market", Town: order.Town, Purchase: &order, Wish: book.Wish}
+		}
+	}
 	if q.Price <= 0 || q.Price > math.MaxInt32 || n <= 0 || n > math.MaxInt32 || q.SourceType != "npc" && q.Count < n {
 		return gearRoute{effort: math.Inf(1)}
 	}
 	cost := q.Price * n
+	if q.Purchase != nil {
+		cost = q.Purchase.Cost
+	}
 	effort := math.Inf(1)
 	if cost <= p.cash {
 		effort = 4

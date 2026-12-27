@@ -31,6 +31,7 @@
 |Экономика одиночного бота|ItemDisposition, MarketPricing, WishNetwork, GearAcquisitionPlanner|[Оценка и продажа добычи, резерв и цель](BOT_ECONOMY.md) проверены на 48 примерах и сценариях Go. Исполнение ожидает адаптера.|
 |Получение экипировки|GearAcquisitionPlanner|[Покупка, добыча и крафт](BOT_ECONOMY.md) проверены на 120 сценариях планирования. Серверные операции не подключены.|
 |Исполнение плана экипировки|ColdCraftingService, BotEquipmentUpgrade|[Охота, изготовление и замена](BOT_EQUIPMENT.md) проверены на 48 примерах и сценариях Go. Серверные подтверждения имитируются.|
+|Торговля одиночных ботов|PriceBelief, PriceDecision, OfferQuery, ReadyTradeChoice|[Расчёт цен и закупка](BOT_TRADE.md) проверены на 72 наборах и сценариях Go. Проведение сделок в мире ожидает адаптера.|
 
 Автовыкладка игры и панели из main описана в [инструкции](../ops/README.md).
 

@@ -30,3 +30,5 @@ internal/bots/population/equipment*.go и изменения цикла охот
 ### Параметры PA_UP и PA_DOWN
 
 Загрузчик и синтетические примеры написаны на Go для локального пакета Living Worlds 0.1.27. Два файла из data/stats/skills сверены побайтно с предоставленным архивом. Параметры abnormalLevel, abnormalTime, abnormalType и isDebuff сверены с model/skill/Skill.java из 485ebb43 (уведомление L2jMobius в internal/interlude/NOTICE). У Buff.java заголовок GPL-3.0-or-later. Исходники обработчиков и таблицы игрового пакета в это изменение не включены.
+
+internal/bots/population/trade*.go и изменения расчёта экономики адаптируют части PriceBelief, PriceDecision, TendencyRoll, OfferQuery, OfferOrder, ColdMarketService, ReadyTradeChoice и MarketPricing из pmbstyle/L2Solo a09aef1. [Apache 2.0](../internal/botconfig/LICENSE). [Описание и генератор эталонов](BOT_TRADE.md).

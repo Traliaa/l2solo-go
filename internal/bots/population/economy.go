@@ -29,12 +29,14 @@ type SaleLine struct {
 	Amount, Unit  int64
 }
 type Appraisal struct {
+	Ask int64
 	SaleLine
 	Crafted bool
 	Nominal int64
 	Action  string
 }
 type EconomyView struct {
+	Trade                                                *TradeView
 	Routes                                               *AcquisitionView
 	Gear                                                 GearView
 	Wishes                                               []Wish         // other goals, excluding the planner's selected gear
@@ -47,6 +49,8 @@ type EconomyView struct {
 	Retry, Tried                                         bool
 }
 type EconomyPlan struct {
+	Purchase    *Purchase
+	List        []SaleLine
 	Acquisition Acquisition
 	Goal        UpgradeItem
 	Budget      Budget
@@ -136,7 +140,7 @@ func (e EconomyView) appraise(h Hunter, s Supplies, p *EconomyPlan) {
 		if l.Item >= 1458 && l.Item <= 1462 {
 			l.Market.MarketOnly = true
 		}
-		if !l.eligible() || seen[l.Instance] {
+		if !l.eligible() || seen[l.Instance] || e.Trade != nil && e.Trade.Listed[l.Instance] {
 			continue
 		}
 		seen[l.Instance] = true
@@ -161,6 +165,22 @@ func (e EconomyView) appraise(h Hunter, s Supplies, p *EconomyPlan) {
 				stacks[l.Item] = true
 			}
 		} else {
+			if e.Trade != nil {
+				if f, ok := e.Trade.Forecasts[l.Instance]; ok {
+					t := h.trader(s.Rates.HourAdena, p.Budget.MoneyPrice, e.Trade.Horizon)
+					price := f.Ask(t, n, line.Unit, askRoll(h.ID, l.Item, e.DecisionPoint))
+					if b := f.Evidence.Prior(); b.K > 0 {
+						l.Market.Reference = math.Exp(b.Mu)
+					}
+					l.Market.Wait, l.Market.Caution = t.Wait, t.Caution
+					l.Market.AskKnown = price.Known && !price.NPC
+					l.Market.AskPrice, l.Market.AskMoney = float64(price.Price), price.Money
+					l.Market.Sold, l.Market.Residual, l.Market.Delay, l.Market.MarketUnits = price.Sold, price.Residual, f.Delay, float64(n)
+					if l.Market.AskKnown {
+						a.Ask = price.Price
+					}
+				}
+			}
 			a.Action = l.Market.decide(float64(n), float64(line.Unit), p.Budget.MoneyPrice, dispositionRoll(h.ID, l.Item, e.DecisionPoint))
 		}
 		if l.gear() && l.Grade < 2 && l.Base <= 50000 && l.Enchant == 0 {
@@ -181,6 +201,10 @@ func (e EconomyView) appraise(h Hunter, s Supplies, p *EconomyPlan) {
 	for _, a := range p.Lots {
 		if a.Action == "npc" {
 			p.Sell = append(p.Sell, a.SaleLine)
+		} else if e.Trade != nil && a.Action == "list" && a.Ask > 0 && len(p.List) < e.Trade.FreeSlots {
+			line := a.SaleLine
+			line.Unit = a.Ask
+			p.List = append(p.List, line)
 		}
 	}
 	switch {
@@ -211,7 +235,7 @@ func (h Hunter) PlanEconomy(s Supplies, m Market, e EconomyView) EconomyPlan {
 	reserve := k.Reserve
 	if e.Routes != nil {
 		reserve += min(max(0, s.Wallet-reserve), max(0, e.Routes.Escrow))
-		planner := routePlanner{e.Routes, e.Recipes, s.Bag, max(0, s.Wallet-reserve)}
+		planner := routePlanner{buyer: h.ID, trade: e.Trade, AcquisitionView: e.Routes, recipes: e.Recipes, bag: s.Bag, cash: max(0, s.Wallet-reserve)}
 		plans = map[int]Acquisition{}
 		evaluate = func(g UpgradeItem) float64 {
 			a, cost := planner.plan(g)
@@ -233,6 +257,10 @@ func (h Hunter) PlanEconomy(s Supplies, m Market, e EconomyView) EconomyPlan {
 		}
 		if q.Price > 0 && p.Acquisition.Status == "active" {
 			wish.Price = q.Price * p.Acquisition.Next.Amount
+			if q.Purchase != nil {
+				wish.Price = q.Purchase.Cost
+				wish.Reserved = 0
+			}
 		} else {
 			wish = Wish{}
 		}
@@ -242,6 +270,19 @@ func (h Hunter) PlanEconomy(s Supplies, m Market, e EconomyView) EconomyPlan {
 		wishes = append(append([]Wish(nil), wishes...), wish)
 	}
 	p.Budget = moneyQueue(wishes, s.Wallet, reserve, e.Floor)
+	if order := p.Acquisition.Next.Quote.Purchase; order != nil && p.Acquisition.Status == "active" && order.Cost <= max(0, s.Wallet-reserve) {
+		if wish.Key == "" && order.Cost <= s.Wallet-p.Budget.Protected {
+			p.Purchase = order
+			p.Budget.Protected += order.Cost
+			p.Budget.Available -= order.Cost
+		}
+		for _, w := range p.Budget.Queue {
+			if wish.Key != "" && w.Key == wish.Key && w.Price == order.Cost && w.Funded {
+				p.Purchase = order
+				break
+			}
+		}
+	}
 	p.Keep = e.reserves(reserveGoal, s, k)
 	e.appraise(h, s, &p)
 	return p
