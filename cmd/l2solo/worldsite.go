@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -84,13 +85,32 @@ const heroesSQL = `WITH levels AS (SELECT code::int lvl,(props->>'tolevel')::big
  FROM world_observer.heroes h LEFT JOIN world_observer.catalog c ON c.kind='classes' AND c.code=h.class_id::text
  WHERE strpos(lower(h.name),lower($1))>0 ORDER BY h.xp DESC,h.name LIMIT 100) t`
 
-const catalogSQL = `WITH hits AS MATERIALIZED (
- SELECT path,seq,code,name,tag FROM world_observer.catalog
+const itemClassSQL = `CASE
+ WHEN tag='Weapon' THEN 'weapons'
+ WHEN tag='Armor' AND props->>'bodypart' IN ('rfinger;lfinger','rear;lear','neck') THEN 'jewelry'
+ WHEN tag='Armor' THEN 'armor'
+ WHEN props->>'etcitem_type'='RECIPE' THEN 'recipes'
+ WHEN props->>'is_questitem'='true' THEN 'quest'
+ WHEN props->>'etcitem_type'='MATERIAL' THEN 'materials'
+ WHEN props->>'etcitem_type' IN ('POTION','ELIXIR','SCROLL','ARROW','SCRL_ENCHANT_WP','SCRL_ENCHANT_AM',
+ 'BLESS_SCRL_ENCHANT_WP','BLESS_SCRL_ENCHANT_AM') OR props->>'handler' IN
+ ('SoulShots','SpiritShot','BlessedSpiritShot','FishShots','BeastSoulShot','BeastSpiritShot','PetFood') THEN 'consumables'
+ ELSE 'other' END`
+
+const catalogSQL = `WITH candidates AS (
+ SELECT path,seq,code,name,tag,CASE WHEN $5::text<>'' THEN ` + itemClassSQL + ` END AS category,
+ coalesce(props->>'crystal_type','NG') AS grade FROM world_observer.catalog
  WHERE kind=$1 AND ($4::text='' OR (path NOT LIKE 'stats/items/custom/%'
  AND code NOT IN (SELECT jsonb_array_elements_text(NULLIF($4,'')::jsonb))))
  AND ($2='' OR code=$2 OR strpos(lower(name),lower($2))>0 OR strpos(lower(tag),lower($2))>0)),
- page AS (SELECT * FROM hits ORDER BY (code=$2) DESC,name,code,path,seq LIMIT 30 OFFSET $3)
- SELECT jsonb_build_object('total',(SELECT count(*) FROM hits),'items',coalesce(
+ hits AS MATERIALIZED (SELECT * FROM candidates
+ WHERE ($5 IN ('','groups') OR category=$5) AND ($6::text='' OR grade=$6)),
+ page AS (SELECT * FROM hits WHERE $5<>'groups' ORDER BY (code=$2) DESC,name,code,path,seq LIMIT 30 OFFSET $3)
+ SELECT jsonb_build_object('total',(SELECT count(*) FROM hits),
+ 'groups',CASE WHEN $5='groups' THEN (SELECT jsonb_object_agg(category,counts) FROM
+ (SELECT category,jsonb_object_agg(grade,n) counts FROM
+ (SELECT category,grade,count(*) n FROM hits GROUP BY category,grade) g GROUP BY category) totals) END,
+ 'items',coalesce(
  (SELECT jsonb_agg(jsonb_build_object('code',p.code,'name',p.name,'tag',p.tag,'source',p.path,'seq',p.seq,'props',c.props)
  ORDER BY (p.code=$2) DESC,p.name,p.code,p.path,p.seq) FROM page p JOIN world_observer.catalog c USING(path,seq)),'[]'))`
 
@@ -103,6 +123,22 @@ func c4Index(path string) string {
 		return ""
 	}
 	return string(raw)
+}
+
+func validItemFilter(kind, category, grade string) bool {
+	if category == "" {
+		return grade == ""
+	}
+	if kind != "items" {
+		return false
+	}
+	switch category {
+	case "weapons", "armor", "jewelry":
+		return slices.Contains([]string{"", "NG", "D", "C", "B", "A", "S"}, grade)
+	case "groups", "recipes", "quest", "materials", "consumables", "other":
+		return grade == ""
+	}
+	return false
 }
 
 func siteData(db *sql.DB, baseline string) http.Handler {
@@ -147,7 +183,12 @@ func siteData(db *sql.DB, baseline string) http.Handler {
 				}
 				exclude = baseline
 			}
-			args = []any{kind, q, (page - 1) * 30, exclude}
+			category, grade := r.URL.Query().Get("category"), r.URL.Query().Get("grade")
+			if !validItemFilter(kind, category, grade) {
+				w.WriteHeader(400)
+				return
+			}
+			args = []any{kind, q, (page - 1) * 30, exclude, category, grade}
 		default:
 			w.WriteHeader(404)
 			return

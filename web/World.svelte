@@ -19,7 +19,21 @@
  const api=location.origin==='https://l2-world.etk3.xyz'?'https://l2-admin.etk3.xyz':''
  type Hero={name:string,profession:string,level:number,skills:number,equipped:number,xp:number,sp:number}
  type Row={source:string,seq:number,tag:string,code:string,name:string,props:Record<string,unknown>}
- type Result={total:number,items:Row[]}
+ type Result={total:number,items:Row[],groups?:Record<string,Record<string,number>>}
+ const grades=['NG','D','C','B','A','S']
+ const graded=['weapons','armor','jewelry']
+ let sections=$derived([
+  ['weapons',t('Оружие','Weapons'),t('Мечи, луки, магическое и особое оружие','Swords, bows, magic weapons and specialist arms')],
+  ['armor',t('Броня','Armor'),t('Шлемы, доспехи, перчатки, сапоги и щиты','Head, chest, legs, gloves, boots and shields')],
+  ['jewelry',t('Бижутерия','Jewelry'),t('Кольца, серьги и ожерелья','Rings, earrings and necklaces')],
+  ['consumables',t('Расходники','Consumables'),t('Заряды, зелья, свитки и стрелы','Shots, potions, scrolls and arrows')],
+  ['recipes',t('Рецепты','Recipes'),t('Рецепты экипировки и расходников','Crafting recipes for equipment and supplies')],
+  ['materials',t('Материалы','Materials'),t('Компоненты для создания и улучшения предметов','Crafting ingredients and upgrade materials')],
+  ['quest',t('Квестовые предметы','Quest items'),t('Предметы для заданий и событий','Quest and event items')],
+  ['other',t('Прочие предметы','Other items'),t('Остальные предметы сервера','Miscellaneous items from the server datapack')]
+ ])
+ let section=$state(''),grade=$state('')
+ let sectionTitle=$derived(sections.find(row=>row[0]===section)?.[1]??t('Все предметы','All items'))
  let categories=$derived<Record<string,string>>(en?{items:'Items',npcs:'NPCs and monsters',raids:'Raid bosses',skills:'Skills',classes:'Classes',training:'Training',experience:'Experience',recipes:'Recipes',spawns:'Spawns',teleports:'Teleports',shops:'Shops',exchange:'Exchange',zones:'Zones',regions:'Regions',doors:'Doors',other:'Other'}:{items:'Предметы',npcs:'NPC и монстры',raids:'Рейдовые боссы',skills:'Навыки',classes:'Классы',training:'Обучение',experience:'Опыт',recipes:'Рецепты',spawns:'Точки появления',teleports:'Телепорты',shops:'Магазины',exchange:'Обмен',zones:'Зоны',regions:'Регионы',doors:'Двери',other:'Другие справочники'})
  let menu=$derived<Record<string,string>>(en?{overview:'Overview',map:'World map',heroes:'Characters',ranking:'Rankings',database:'Database',raids:'Raid bosses'}:{overview:'Сводка',map:'Карта мира',heroes:'Персонажи',ranking:'Рейтинг',database:'База знаний',raids:'Рейдовые боссы'})
  const labels:Record<string,string>={weapon_type:'Тип оружия',crystal_count:'Кристаллы',soulshots:'Заряды души',spiritshots:'Заряды духа',material:'Материал',bodypart:'Слот',pAtk:'Физ. атака',mAtk:'Маг. атака',pDef:'Физ. защита',mDef:'Маг. защита',pAtkSpd:'Скорость атаки',critRate:'Крит. удар',accCombat:'Точность',randomDamage:'Разброс урона',pAtkRange:'Дальность',name:'Название',level:'Уровень',levels:'Уровней',id:'ID',type:'Тип',price:'Цена',weight:'Вес',crystal_type:'Грейд',icon:'Значок',race:'Раса',sex:'Пол',drop:'Добыча',spoil:'Спойл',stats:'Параметры',skillName:'Навык',skillId:'ID навыка',skillLevel:'Ранг',getLevel:'Требуемый уровень',levelUpSp:'Стоимость SP',count:'Количество',chance:'Шанс',min:'Мин.',max:'Макс.',classId:'Класс',tolevel:'Нужно опыта',ingredient:'Компоненты',production:'Результат',successRate:'Шанс успеха'}
@@ -31,11 +45,16 @@
  let catalog=$derived(page==='database'||page==='raids')
  let stats=$state<{online:number,ground:number,regions:number,at:string,cells:{npcs:number,alive:number}[]}>()
  let compare=$state(false)
+ let itemBase=$derived('#database/items'+(compare?'/interlude':''))
+ let overview=$derived(page==='database'&&kind==='items'&&!section&&!q.trim())
  function route(){
- const [p,k,filter]=location.hash.slice(1).split('/')
+ const [p,k,...parts]=location.hash.slice(1).split('/')
  page=Object.hasOwn(menu,p)?p:'overview'
  kind=p==='raids'?'raids':Object.hasOwn(categories,k)?k:'items'
- compare=p==='database'&&k==='items'&&filter==='interlude'
+ compare=p==='database'&&k==='items'&&parts[0]==='interlude'
+ if(compare)parts.shift()
+ section=p==='database'&&k==='items'&&(parts[0]==='all'||sections.some(row=>row[0]===parts[0]))?parts[0]:''
+ grade=graded.includes(section)&&grades.includes(parts[1])?parts[1]:''
  q='';number=1;selected=0;detail=false;search='';searchOpen=false
  }
  function jump(k:string,code=''){
@@ -59,7 +78,8 @@
   if(!meta||signedOut)return
   void retry
   const stop=new AbortController(),s=stop.signal
-  const mode=page, search=encodeURIComponent(q.trim()),url=catalog?'catalog?kind='+kind+'&page='+number+'&q='+search+(compare?'&compare=c4':''):'heroes?q='+search
+  const mode=page, search=encodeURIComponent(q.trim()),url=catalog?'catalog?kind='+kind+'&page='+number+'&q='+search+(compare?'&compare=c4':'')
+   +(overview?'&category=groups':section&&section!=='all'?'&category='+section+(grade?'&grade='+grade:''):''):'heroes?q='+search
   failure='';loading=true;selected=0;detail=false;result=undefined;heroes=[]
   let timer:number
   async function load(){
@@ -192,6 +212,12 @@
    {#if !detail}
     {#if page==='database'&&kind==='items'}
      <div class="comparison">
+      {#if section}
+       <a href={itemBase}>← {t('Категории','Categories')}</a>
+       <strong>{sectionTitle}{grade?' · '+grade:''}</strong>
+      {:else}
+       <a href={itemBase+'/all'}>{t('Все предметы','All items')}</a>
+      {/if}
       <a href={compare?'#database/items':'#database/items/interlude'}>{compare?t('← Все предметы','← All items'):t('Нет в C4 →','Absent from C4 →')}</a>
       {#if compare}<span>{t('Стандартные предметы Interlude, ID которых нет в справочнике L2Solo C4. Включает дополнения C5.','Standard Interlude items missing by ID from the L2Solo C4 catalog. Includes C5 additions.')}</span>{/if}
      </div>
@@ -245,6 +271,28 @@
       </div>
      </div>
     {:else}
+     {#if overview}
+      {#each sections as [key,title,description],i}
+       {@const counts=result.groups?.[key]??{}}
+       {@const total=Object.values(counts).reduce((a,b)=>a+b,0)}
+       {@const target=itemBase+'/'+key}
+       <div class="item-section">
+        <a class="section-title" href={target}>
+         <code>0{i+1}</code>
+         <span>{title}<small>{description}</small></span>
+         <b>{fmt(total)}<small>{t('позиций','items')}</small></b>
+        </a>
+        <div class="grades">
+         {#each graded.includes(key)?['',...grades]:[''] as rank}
+          {@const count=rank?(counts[rank]??0):total}
+          <a href={target+(rank?'/'+rank:'')} aria-label={title+' · '+(rank||t('Все','All'))+' · '+fmt(count)}>
+           {rank||t('Все','All')}<small>{fmt(count)}</small>
+          </a>
+         {/each}
+        </div>
+       </div>
+      {/each}
+     {:else}
      {#each result.items as row,i}
       <button class="record" onclick={()=>{selected=i;detail=true;window.scrollTo(0,0)}}>
        {#if icon(row)}<img src={icon(row)} alt="" width="34" height="34"/>{/if}
@@ -252,6 +300,7 @@
       </button>
      {:else}<p>{t('Ничего не найдено.','No results.')}</p>{/each}
      <div class="pager"><button disabled={number===1} onclick={()=>number--}>← {t('Назад','Back')}</button>{number} / {Math.max(1,Math.ceil(result.total/30))}<button disabled={number*30>=result.total} onclick={()=>number++}>{t('Далее','Next')} →</button></div>
+     {/if}
     {/if}
    {:else if !catalog&&!loading}
     {#each heroes as h,i}
@@ -266,4 +315,22 @@
 <style>
  .comparison{display:flex;align-items:baseline;gap:1rem;margin-top:1rem;font-size:13px;flex-wrap:wrap}
  .comparison a{color:inherit;text-decoration:underline;text-underline-offset:4px}
+.item-section,.section-title,.grades{display:flex;align-items:center}
+ .item-section{border-top:1px solid var(--line);gap:clamp(16px,2vw,56px);min-height:106px}
+ .item-section:last-child{border-bottom:1px solid var(--line)}
+ .section-title{flex:1;gap:clamp(14px,2vw,56px);color:var(--text);padding:20px 0;font:22px Georgia,serif}
+ .section-title b{margin-left:auto;text-align:right;font:20px Georgia,serif}
+ .section-title small{display:block;color:var(--muted);font:12px/1.5 system-ui;margin-top:5px}
+ .section-title b small{font-size:9px;text-transform:uppercase;letter-spacing:1px}
+ .grades{justify-content:flex-end;gap:6px;flex-basis:390px}
+ .grades a{color:var(--text);text-align:center;font:15px Georgia,serif;padding:9px 0;width:48px;border:1px solid var(--line)}
+ .grades a:first-child{width:58px}
+ .grades small{display:block;color:var(--muted);font:10px system-ui;margin-top:3px}
+ .section-title:hover,.grades a:hover{color:var(--gold);border-color:var(--gold)}
+ .grades a:hover{background:var(--accent-bg)}
+ @media(max-width:1100px){
+  .item-section{display:block;padding-bottom:16px}
+  .grades{justify-content:flex-start;gap:4px}
+  .section-title{font-size:19px;padding:15px 0}
+ }
 </style>

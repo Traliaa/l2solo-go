@@ -33,6 +33,54 @@ func TestWorldSiteCatalog(t *testing.T) {
 	defer func() { _ = db.Close() }()
 	baseline := c4Index(os.Getenv("TEST_C4_INDEX"))
 	h := siteData(db, baseline)
+	for _, suffix := range []string{"", "&compare=c4"} {
+		if suffix != "" && baseline == "" {
+			continue
+		}
+		type response struct {
+			Total  int
+			Groups map[string]map[string]int
+			Items  []struct{ Code string }
+		}
+		query := func(category string) response {
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest("GET", "/world/api/catalog?kind=items&page=1&category="+category+suffix, nil))
+			var r response
+			if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &r) != nil {
+				t.Fatalf("%s %d", category, w.Code)
+			}
+			return r
+		}
+		overview := query("groups")
+		if len(overview.Groups) != 8 || len(overview.Items) != 0 {
+			t.Fatal(overview)
+		}
+		sum := 0
+		for key, grades := range overview.Groups {
+			n := 0
+			for grade, count := range grades {
+				n += count
+				if validItemFilter("items", key, grade) && query(key+"&grade="+grade).Total != count {
+					t.Fatal(key, grade)
+				}
+			}
+			if query(key).Total != n {
+				t.Fatal(key, n)
+			}
+			sum += n
+		}
+		if sum != overview.Total || sum != query("").Total {
+			t.Fatal(sum)
+		}
+		if suffix == "" {
+			for filter, code := range map[string]string{"weapons&grade=S&q=6579": "6579", "recipes&q=Recipe": "", "jewelry&grade=NG": "", "materials": "", "quest": "", "consumables": ""} {
+				r := query(filter)
+				if r.Total == 0 || len(r.Items) == 0 || (code != "" && r.Items[0].Code != code) {
+					t.Fatal(filter)
+				}
+			}
+		}
+	}
 	if os.Getenv("TEST_C4_INDEX") != "" {
 		for query, want := range map[string]int{"": 3134, "&q=Short%20Sword": 0, "&q=9208": 1, "&q=50000": 0, "&q=6579": 0} {
 			w := httptest.NewRecorder()
@@ -115,7 +163,7 @@ func TestWorldSiteComparison(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := siteData(nil, c4Index(f))
-	for query, status := range map[string]int{"items&compare=c4": 503, "items&compare=c5": 400, "skills&compare=c4": 400} {
+	for query, status := range map[string]int{"items&compare=c4": 503, "items&compare=c5": 400, "skills&compare=c4": 400, "items&grade=S": 400, "skills&category=groups": 400, "items&category=recipes&grade=S": 400, "items&category=weapons&grade=X": 400, "items&category=bad": 400} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("GET", "/world/api/catalog?page=1&kind="+query, nil))
 		if w.Code != status {

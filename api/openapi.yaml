@@ -362,6 +362,8 @@ paths:
     get:
       summary: Page of 30 indexed records
       parameters:
+        - {in: query, name: category, description: Item section or counts by section and grade, schema: {type: string, enum: [groups, weapons, armor, jewelry, consumables, recipes, materials, quest, other]}}
+        - {in: query, name: grade, description: Weapons armor and jewelry only, schema: {type: string, enum: [NG, D, C, B, A, S]}}
         - {in: query, name: compare, description: Standard items absent by ID from L2Solo C4 (items only), schema: {type: string, enum: [c4]}}
         - {in: query, name: q, schema: {type: string}}
         - {in: query, name: kind, required: true, schema: {type: string}}
