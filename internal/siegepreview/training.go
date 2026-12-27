@@ -126,6 +126,7 @@ type Training struct {
 	ClassID, WeaponID    int
 	Known                map[int]int
 	LastClass, LastLevel int
+	CompanionRules       bool
 }
 
 func (a *Academy) train(u *Fighter, level int) error {
@@ -143,7 +144,7 @@ func (a *Academy) train(u *Fighter, level int) error {
 		return fmt.Errorf("unknown weapon %d", t.WeaponID)
 	}
 	u.Weapon = weapon
-	if t.LastClass == id && t.LastLevel == level && t.Known != nil && (len(u.Calls) > 0 || t.Known[1127] == 0) {
+	if t.LastClass == id && t.LastLevel == level && t.Known != nil && t.CompanionRules {
 		return nil
 	}
 	u.BaseClass = id
@@ -176,11 +177,14 @@ func (a *Academy) train(u *Fighter, level int) error {
 				t.Known[key] = n
 			}
 		}
+		if x, ok := a.calls[[2]int{key, t.Known[key]}]; ok && x.Spell.Kind == "cubic" {
+			u.Calls = append(u.Calls, x)
+		}
 		if u.BaseClass == 14 || u.BaseClass == 28 || u.BaseClass == 41 || u.BaseClass == 13 {
 			if key == 1262 {
 				u.PainRank = min(5, t.Known[key])
 			}
-			if x, ok := a.calls[[2]int{key, t.Known[key]}]; ok && (u.BaseClass != 13 || key == 1127) {
+			if x, ok := a.calls[[2]int{key, t.Known[key]}]; ok && x.Spell.Kind != "cubic" && (key == 1127 || (u.BaseClass == 13) == (x.Spell.Kind == "corpse")) {
 				u.Calls = append(u.Calls, x)
 			}
 		}
@@ -189,6 +193,7 @@ func (a *Academy) train(u *Fighter, level int) error {
 		}
 	}
 	t.LastClass, t.LastLevel = id, level
+	t.CompanionRules = true
 	return nil
 }
 

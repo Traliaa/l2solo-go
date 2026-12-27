@@ -12,24 +12,31 @@ type companionCatalog struct {
 	tricks map[[2]int]Skill
 }
 type call struct {
+	Actions            []Skill
+	Chance             float64
 	Spell              Skill
 	Stats              companionStats
 	Life, Idle, Active int64
 }
 type companionStats struct {
-	NPCID, Level                                  int
-	MaxHP, MaxMP, MaxFeed, FeedNormal, FeedBattle int64
-	PAtk, PDef, Run, AtkSpd, CastSpd, AtkRadius   float64
+	NPCID, Level                                      int
+	MaxHP, MaxMP, MaxFeed, FeedNormal, FeedBattle     int64
+	MAtk, PAtk, PDef, Run, AtkSpd, CastSpd, AtkRadius float64
 }
 type companionRow struct {
 	SelfID   int
 	Template struct{ Distance float64 }
-	Time     struct{ HitTime, Reuse int64 }
-	Summon   struct{ TotalLifeTime, TimeLostIdle, TimeLostActive int64 }
-	Levels   []struct {
-		Level, NPCID int
-		MP, Reuse    int64
-		Power        float64
+	Time     struct{ HitTime, Reuse, Buff int64 }
+	Summon   struct {
+		TotalLifeTime, TimeLostIdle, TimeLostActive, ActivationTime int64
+		IsCubic                                                     bool
+		ActivationChance                                            float64
+	}
+	Levels []struct {
+		Level, NPCID  int
+		MP, Reuse, HP int64
+		Distance      float64
+		Power         float64
 	}
 }
 
@@ -42,12 +49,16 @@ func (a *Academy) loadCompanions(read func(string, any) error) error {
 	}
 	var pets struct{ Rows []companionStats }
 	var skills []companionRow
+	var phantom struct {
+		Rows      []struct{ NPCID, SkillID, Level int }
+		Templates []companionRow
+	}
 	var tricks struct{ Skills []companionRow }
 	for _, src := range []struct {
 		path string
 		dst  any
 	}{
-		{"Npcs/npcs.json", &npcs}, {"Pets/c4-stats.json", &pets}, {"Skills/Active/active.json", &skills}, {"Pets/c4-skills.json", &tricks},
+		{"Npcs/Skills/c4_phantom_summons.json", &phantom}, {"Npcs/npcs.json", &npcs}, {"Pets/c4-stats.json", &pets}, {"Skills/Active/active.json", &skills}, {"Pets/c4-skills.json", &tricks},
 	} {
 		if err := read(src.path, src.dst); err != nil {
 			return err
@@ -65,9 +76,16 @@ func (a *Academy) loadCompanions(read func(string, any) error) error {
 	for _, v := range pets.Rows {
 		a.pets[[2]int{v.NPCID, v.Level}] = v
 	}
+	actions := actionBook(phantom.Templates)
+	byNPC := map[int][]Skill{}
+	for _, r := range phantom.Rows {
+		if s, ok := actions[[2]int{r.SkillID, r.Level}]; ok {
+			byNPC[r.NPCID] = append(byNPC[r.NPCID], s)
+		}
+	}
 	for _, r := range append(skills, tricks.Skills...) {
 		switch r.SelfID {
-		case 1111, 1128, 1225, 1226, 1227, 1228, 1276, 1277, 1278, 1331, 1332, 1333, 1127, 4717, 4718:
+		case 10, 22, 33, 67, 278, 1279, 1280, 1281, 1328, 1329, 1330, 1129, 1154, 1334, 1111, 1128, 1225, 1226, 1227, 1228, 1276, 1277, 1278, 1331, 1332, 1333, 1127, 4717, 4718:
 		default:
 			continue
 		}
@@ -85,10 +103,19 @@ func (a *Academy) loadCompanions(read func(string, any) error) error {
 				a.calls[k] = call{Spell: s}
 				continue
 			}
+			if r.Summon.IsCubic && l.NPCID >= 1 && l.NPCID <= 8 && r.Summon.TotalLifeTime > 0 {
+				s.Kind = "cubic"
+				s.Aura = s.ID >= 1328 && s.ID <= 1330
+				a.calls[k] = call{Spell: s, Stats: companionStats{NPCID: l.NPCID}, Life: r.Summon.TotalLifeTime, Active: max(1, r.Summon.ActivationTime) * 1000, Chance: r.Summon.ActivationChance}
+				continue
+			}
 			if l.NPCID <= 10 || r.Summon.TotalLifeTime <= 0 {
 				continue
 			}
 			s.Kind = "servitor"
+			if s.ID == 1129 || s.ID == 1154 || s.ID == 1334 {
+				s.Kind = "corpse"
+			}
 			// ColdSummonProfile uses the nearest defined rank, then a family fallback.
 			v := stats[l.NPCID]
 			if v.MaxHP <= 0 {
@@ -101,7 +128,7 @@ func (a *Academy) loadCompanions(read func(string, any) error) error {
 					}
 				}
 			}
-			if v.MaxHP <= 0 && s.ID == 1278 {
+			if v.MaxHP <= 0 && (s.ID == 1278 || s.Kind == "corpse") {
 				for _, id := range []int{12070, 12366, 12071, 12367} {
 					if stats[id].MaxHP > 0 {
 						v = stats[id]
@@ -118,7 +145,7 @@ func (a *Academy) loadCompanions(read func(string, any) error) error {
 			if active <= 0 {
 				active = idle
 			}
-			a.calls[k] = call{s, v, r.Summon.TotalLifeTime, idle, active}
+			a.calls[k] = call{Spell: s, Stats: v, Life: r.Summon.TotalLifeTime, Idle: idle, Active: active, Actions: servitorActions(s.ID, byNPC[l.NPCID], actions)}
 		}
 	}
 	return nil

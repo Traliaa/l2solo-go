@@ -10,7 +10,7 @@ func element(id int) string {
 	switch id {
 	case 1171, 1181, 1230, 1296, 1083, 1191, 306:
 		return "fire"
-	case 1175, 1295, 1071, 1182, 307:
+	case 4137, 1175, 1295, 1071, 1182, 307:
 		return "water"
 	case 1176, 1177, 1239, 1074, 1189, 308:
 		return "wind"
@@ -107,9 +107,11 @@ func (c *combatant) protection(id int, values ...int) float64 {
 	return 0
 }
 func (c *combatant) pDef() float64 {
-	return c.Defence*c.factor("shield", "song_of_earth") + c.protection(110, 1800, 3600)
+	return c.Defence*c.factor("shield", "song_of_earth", "decrease_p_def", "curse_of_shade") + c.protection(110, 1800, 3600)
 }
-func (c *combatant) mDef() float64 { return c.MDef + c.protection(110, 1350, 2700) }
+func (c *combatant) mDef() float64 {
+	return c.MDef*c.shadeDef()*c.factor("curse_gloom") + c.protection(110, 1350, 2700)
+}
 func (c *combatant) reflectRate() float64 {
 	return c.protection(86, 10, 15, 20) + c.protection(1232, 10, 15, 20) + c.protection(1238, 10, 15, 20) + c.protection(305, 20)
 }

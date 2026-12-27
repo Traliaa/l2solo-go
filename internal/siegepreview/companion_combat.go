@@ -34,6 +34,9 @@ func (e *encounter) companions() {
 			p.Target, p.OwnerHate, p.PetHate = id, 0, 0
 			e.events = append(e.events, CombatEvent{"pet_order", c.id, id, 0})
 		}
+		if e.special(c, o, p) {
+			continue
+		}
 		if distance(p.Position, dest) > reach {
 			speed := p.Stats.Run
 			if p.Feed*2 < p.Stats.MaxFeed {
@@ -56,7 +59,14 @@ func (e *encounter) companions() {
 		p.PetHate += n
 		// Credit the owner without consuming its independent turn or weapon cooldown.
 		used := e.used[c.id]
+		before := o.HP
 		e.damage(blow{c, o, n}, "pet_hit")
+		for _, s := range p.Actions {
+			if s.ID == 4233 {
+				p.HP = min(p.Stats.MaxHP, p.HP+(before-o.HP)*15/100)
+				break
+			}
+		}
 		e.used[c.id] = used
 	}
 }
@@ -94,6 +104,15 @@ func (e *encounter) guardAgainstPet(g, c *combatant) bool {
 		return true
 	}
 	n := min(p.HP, max(1, e.geo.Damage(g.Attack, 0, max(1, p.Stats.PDef))))
+	if p.ShieldUntil > e.at {
+		var reflected int64
+		n, reflected = reflectHit(n, 20, p.Stats.MaxHP)
+		if reflected > 0 {
+			used := e.used[c.id]
+			e.damage(blow{c, g, reflected}, "reflect")
+			e.used[c.id] = used
+		}
+	}
 	p.HP -= n
 	g.ReadyAt = e.at + g.Cooldown
 	e.log("guard_pet", g, c, n)

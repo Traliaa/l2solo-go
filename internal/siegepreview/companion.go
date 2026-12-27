@@ -3,6 +3,10 @@ package siegepreview
 import "math"
 
 type Companion struct {
+	Actions                     []Skill
+	ActionReuse                 map[int]int64
+	Casting                     *SpellCast
+	ShieldUntil                 int64
 	Stats                       companionStats
 	Position                    Point
 	HP, MP, Next, Ready, Target int64
@@ -160,7 +164,13 @@ func (e *encounter) landCompanion(c *combatant, s Skill, q Charge) {
 		if v.Run <= 0 {
 			v.Run = c.Speed
 		}
-		c.Companion = &Companion{Stats: v, HP: v.MaxHP, MP: v.MaxMP, Position: c.Actor.Position, Next: e.at + 1000, Life: x.Life, Idle: x.Idle, Active: x.Active}
+		if v.MAtk <= 0 {
+			v.MAtk = max(1, c.MAtk)
+		}
+		if v.MaxMP <= 0 && len(x.Actions) > 0 {
+			v.MaxMP = c.MaxMP
+		}
+		c.Companion = &Companion{Actions: x.Actions, Stats: v, HP: v.MaxHP, MP: v.MaxMP, Position: c.Actor.Position, Next: e.at + 1000, Life: x.Life, Idle: x.Idle, Active: x.Active}
 		e.log("summon", c, c, int64(v.NPCID))
 		return
 	}
@@ -170,6 +180,9 @@ func (e *encounter) maintain(c *combatant) {
 		return
 	}
 	p := c.Companion
+	if c.BaseClass == 13 && p == nil && e.necromancy(c) {
+		return
+	}
 	var best Skill
 	for _, x := range c.Calls {
 		s := x.Spell
@@ -191,8 +204,10 @@ func (e *encounter) maintain(c *combatant) {
 			p.Pain = int64(10 * c.PainRank)
 			p.DrainAt = e.at + 3000
 			e.log("pain_on", c, c, p.Pain)
+			return
 		}
 	}
+	e.planCubic(c)
 }
 
 func wantsHeal(hp, total int64) bool { return hp > 0 && hp*10 < total*7 }

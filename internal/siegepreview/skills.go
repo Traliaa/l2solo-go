@@ -20,7 +20,7 @@ type Skill struct {
 type Book map[[2]int]Skill
 
 // ReadSkills reads only the supported subset of Skills/Active/active.json.
-// Item-consuming and passive skills cannot be admitted by this adapter.
+// Death Spike is the only supported item-consuming attack (one cursed bone).
 func ReadSkills(r io.Reader) (Book, error) {
 	var rows []struct {
 		SelfID   int
@@ -30,9 +30,9 @@ func ReadSkills(r io.Reader) (Book, error) {
 		}
 		Time   struct{ HitTime, Reuse, Buff int64 }
 		Levels []struct {
-			Level             int
-			Power             float64
-			MP, HP, ItemCount int64
+			Level                     int
+			Power                     float64
+			MP, HP, ItemCount, ItemID int64
 		}
 	}
 	if err := json.NewDecoder(r).Decode(&rows); err != nil {
@@ -44,7 +44,8 @@ func ReadSkills(r io.Reader) (Book, error) {
 			continue
 		}
 		for _, l := range row.Levels {
-			if l.ItemCount != 0 || l.Level <= 0 || l.MP < 0 || l.HP < 0 {
+			bone := row.SelfID == 1148 && l.ItemID == 2508 && l.ItemCount == 1
+			if (l.ItemCount != 0 || row.SelfID == 1148) && !bone || l.Level <= 0 || l.MP < 0 || l.HP < 0 {
 				continue
 			}
 			s := Skill{ID: row.SelfID, Level: l.Level, Power: int64(l.Power), Cost: l.MP, HP: l.HP, Range: max(0, row.Template.Distance), Physical: !row.Template.Spell,
@@ -77,6 +78,11 @@ func ReadSkills(r io.Reader) (Book, error) {
 					s.Aura = true
 					s.Radius = 200
 				}
+			case 1148, 1234:
+				s.Kind = "damage"
+			case 1263:
+				s.Kind, s.Effect, s.Factor = "debuff", "curse_gloom", .77
+				s.MagicLevel = skillLevel(s.Level, []int{44, 48, 52, 56, 58, 60, 62, 64, 66, 68, 70, 72, 74})
 			case 1164:
 				s.Kind = "debuff"
 				s.Effect = "curse_weakness"
@@ -193,13 +199,15 @@ func (b Book) Learned(levels ...[2]int) ([]Skill, error) {
 }
 
 type SpellCast struct {
+	CorpseAt              int64
 	Charge                Charge
 	Skill                 Skill
 	Target, Due, Takeover int64
 }
 type Status struct {
-	Skill Skill
-	Until int64
+	Source, Tick, Period int64
+	Skill                Skill
+	Until                int64
 }
 type Magic struct {
 	Loadout
@@ -269,7 +277,7 @@ func (c *combatant) has(key string) bool {
 	}
 	return false
 }
-func (c *combatant) disabled() bool  { return c.has("stun") || c.protected() }
+func (c *combatant) disabled() bool  { return c.has("paralyze") || c.has("stun") || c.protected() }
 func (c *combatant) protected() bool { return c.has("sleep") || c.has("fear") }
 func (c *combatant) factor(keys ...string) float64 {
 	v := 1.
@@ -297,7 +305,7 @@ func (c *combatant) needs(s Skill, at int64) bool {
 	return true
 }
 func (c *combatant) ready(s Skill, at int64, keep float64) bool {
-	if s.ID <= 0 || c.MaxMP <= 0 || s.Cost < 0 || s.HP < 0 || s.HP >= c.HP || c.MP < s.Cost || float64(c.MP-s.Cost)/float64(c.MaxMP) < keep || c.Reuse[s.ID] > at {
+	if s.ID == 1148 && c.CursedBones <= 0 || s.ID <= 0 || c.MaxMP <= 0 || s.Cost < 0 || s.HP < 0 || s.HP >= c.HP || c.MP < s.Cost || float64(c.MP-s.Cost)/float64(c.MaxMP) < keep || c.Reuse[s.ID] > at {
 		return false
 	}
 	if !s.compatible(c.Weapon.Kind) {

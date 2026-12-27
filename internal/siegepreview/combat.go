@@ -266,7 +266,7 @@ func (e *encounter) attacks() {
 		c.face(o.Actor.Position)
 		hits = e.swing(c, o, hits)
 		e.used[c.id] = true
-		c.ReadyAt = e.at + max(1, int64(float64(c.Cooldown)/c.factor("dance_of_fury", "haste")))
+		c.ReadyAt = e.at + max(1, int64(float64(c.Cooldown)/c.factor("dance_of_fury", "haste", "decrease_atk_spd")))
 	}
 	// Resolve all swings selected on the same snapshot, even mutual kills.
 	for _, h := range hits {
@@ -281,6 +281,7 @@ func (e *encounter) damage(h blow, action string) {
 	if action != "reflect" {
 		e.interrupt(c, o, h.damage)
 	}
+	c.remember(o, e.at)
 	damage := h.damage
 	if n := o.Companion.transfer(o.Actor.Position, damage); n > 0 {
 		damage -= n
@@ -307,6 +308,8 @@ func (e *encounter) damage(h blow, action string) {
 	if o.HP != 0 {
 		return
 	}
+	o.Cubics = nil
+	o.Remembered, o.RememberedAt = 0, 0
 	o.Companion = nil
 	o.Effects = nil
 	o.Combo = Combo{}
@@ -343,7 +346,9 @@ func (w *World) round(at int64, terrain Terrain) (Report, error) {
 	w.Combined = true
 	w.At = at
 	e.upkeep()
+	e.periodic()
 	e.magic()
+	e.cubicActions()
 	e.raises()
 	e.survive()
 	e.companions()

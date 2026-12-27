@@ -6,11 +6,15 @@ import (
 )
 
 func (e *encounter) begin(c, o *combatant, s Skill) bool {
-	if s.required() > c.Combo.Count || c.Casting != nil || !c.present() || !c.ready(s, e.at, 0) || !e.reaches(c, o, s) {
+	if s.required() > c.Combo.Count || c.Casting != nil || !c.present() || !c.ready(s, e.at, 0) || !e.spellReach(c, o, s) {
 		return false
 	}
 	if s.Kind == "damage" && o.id < 0 && e.holdStrike(c, o, int64(e.rawDamage(c, o, s, Charge{}))) {
 		return false
+	}
+	if (len(c.Cubics) > 0 || c.BaseClass == 13) && c != o && c.enemy(o) && o.present() {
+		c.Focus, c.FocusUntil = o.id, e.at+4000
+		c.remember(o, e.at)
 	}
 	if c.Reuse == nil {
 		c.Reuse = map[int]int64{}
@@ -22,10 +26,16 @@ func (e *encounter) begin(c, o *combatant, s Skill) bool {
 	}
 	e.spend(c, q)
 	duration := int64(math.Ceil(c.castTime(s, q)))
+	if s.ID == 1148 {
+		c.CursedBones--
+	}
 	c.MP -= s.Cost
 	c.HP -= s.HP
 	c.Reuse[s.ID] = e.at + s.ReuseMS
 	c.Casting = &SpellCast{Charge: q, Skill: s, Target: o.id, Due: e.at + duration, Takeover: e.world.Battle.Takeover}
+	if s.Kind == "corpse" {
+		c.Casting.CorpseAt = o.Actor.DeadAt
+	}
 	if s.Kind == "control" || s.Kind == "debuff" || s.Kind == "dispel" {
 		if o.ControlClaims == nil {
 			o.ControlClaims = map[string]int64{}
@@ -60,10 +70,21 @@ func (e *encounter) status(c, o *combatant, s Skill) {
 }
 
 func (e *encounter) land(c, o *combatant, s Skill, q Charge) {
-	if !e.reaches(c, o, s) {
+	if !e.spellReach(c, o, s) {
 		return
 	}
 	switch s.Kind {
+	case "cubic":
+		e.addCubic(c, s)
+	case "corpse":
+		if c.BaseClass == 13 && c.Companion == nil {
+			e.landCompanion(c, s, q)
+			if c.Companion != nil {
+				c.Companion.Position = o.Actor.Position
+				o.Consumed = true
+				e.log("consume_corpse", c, o, int64(s.ID))
+			}
+		}
 	case "servitor", "pet_heal":
 		e.landCompanion(c, s, q)
 	case "focus":
@@ -146,7 +167,13 @@ func (e *encounter) land(c, o *combatant, s Skill, q Charge) {
 				raw *= 4
 				e.log("magic_crit", c, a, int64(s.ID))
 			}
-			e.damage(blow{c, a, max(1, int64(raw))}, "magic")
+			n := max(1, int64(raw))
+			if s.ID == 1234 {
+				heal := min(c.MaxHP-c.HP, min(a.HP, n)*40/100)
+				c.HP += heal
+				e.log("vampiric_claw", c, a, heal)
+			}
+			e.damage(blow{c, a, n}, "magic")
 		}
 	}
 }
@@ -185,7 +212,7 @@ func (e *encounter) magic() {
 			continue
 		}
 		c.Casting = nil
-		if o := e.byID[cast.Target]; o != nil {
+		if o := e.byID[cast.Target]; o != nil && (cast.Skill.Kind != "corpse" || cast.CorpseAt == o.Actor.DeadAt) {
 			e.land(c, o, cast.Skill, cast.Charge)
 		}
 	}

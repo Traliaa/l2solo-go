@@ -18,6 +18,13 @@ type Surface interface {
 }
 
 type Fighter struct {
+	CursedBones  int        `json:",omitempty"`
+	NPCType      string     `json:",omitempty"`
+	CorpseMS     int64      `json:",omitempty"`
+	Consumed     bool       `json:",omitempty"`
+	Remembered   int64      `json:",omitempty"`
+	RememberedAt int64      `json:",omitempty"`
+	Cubics       []Cubic    `json:",omitempty"`
 	Companion    *Companion `json:",omitempty"`
 	Calls        []call     `json:",omitempty"`
 	PainRank     int        `json:",omitempty"`

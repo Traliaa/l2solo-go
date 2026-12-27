@@ -36,8 +36,11 @@ func (w *World) HireGuards(r io.Reader, paid bool) error {
 		Base   struct{ Dex int }
 		SelfID int64
 		Stats  struct{ PAtk, PDef, MDef, AtkRadius, AtkSpd, Accur, PAtkRnd float64 }
-		Vitals struct{ MaxHP float64 }
-		Speed  struct{ Run float64 }
+		Vitals struct {
+			MaxHP      float64
+			CorpseTime int64
+		}
+		Speed struct{ Run float64 }
 	}
 	if err := json.NewDecoder(r).Decode(&rows); err != nil {
 		return err
@@ -50,6 +53,7 @@ func (w *World) HireGuards(r io.Reader, paid bool) error {
 		}
 		hp := int64(math.Ceil(row.Vitals.MaxHP))
 		templates[row.SelfID] = Fighter{
+			NPCType: row.Template.Kind, CorpseMS: row.Vitals.CorpseTime,
 			LethalImmune: row.Template.IsRaidBoss || row.Template.Kind == "Boss" || row.Template.Kind == "Door" || row.Template.Kind == "SiegeFlag",
 			NPCDex:       row.Base.Dex, NPCAccuracy: st.Accur, NPCSpread: st.PAtkRnd,
 			Magic:  Magic{MDef: st.MDef, NPCLevel: row.Template.Level},
@@ -88,6 +92,7 @@ func (w *World) recoverGuards(at int64) {
 		if g.Unit.Actor.Alive || g.ReturnAt == 0 || g.ReturnAt > at || w.Battle.Towers[g.Tower].HP == 0 {
 			continue
 		}
+		g.Unit.Consumed = false
 		g.Unit.Oriented = false
 		g.Unit.Magic = Magic{MDef: g.Unit.MDef, NPCLevel: g.Unit.NPCLevel}
 		g.Unit.Actor = p.AssaultActor{Position: g.Post.Spawn, Alive: true, OnField: true}
