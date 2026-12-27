@@ -27,6 +27,10 @@ func TestQuest404World(t *testing.T) {
 	}
 	p, err := loadGamePack(root, "")
 	must(err)
+	if p.levian != nil {
+		t.Fatal("live menu enabled")
+	}
+	must(p.loadLevianPreview(root))
 	ctx, open, db, c := quest404Database(t)
 	for id := int32(q404.FirstItem); id <= q404.Proof; id++ {
 		d, ok := p.defs[id]
@@ -111,6 +115,45 @@ func TestQuest404World(t *testing.T) {
 		t.Fatal("no nearby visible position", id)
 		return nil
 	}
+	checkLevian := func(proof bool) {
+		t.Helper()
+		before := load()
+		n := visit(30037)
+		s.target = 0
+		click := packet{4}.ints(n.id, s.selected.PosX, s.selected.PosY, s.selected.PosZ).bytes(0)
+		must(s.process(ctx, click))
+		must(s.process(ctx, click))
+		if s.target != n.id || !strings.Contains(s.page, `"bypass `+levianScript+`"`) {
+			t.Fatal("Levian not opened")
+		}
+		choose := func(cmd string, page int) {
+			t.Helper()
+			must(s.process(ctx, packet{0x21}.text(levianScript+cmd)))
+			if s.page != p.levian[page] || s.page == "" {
+				t.Fatal("wrong Levian page", page)
+			}
+		}
+		choose("", 1)
+		choose(" 30037-02.htm", 2)
+		choose(" 30037-03.htm", 3)
+		choose(" 30037-04.htm", 4)
+		choose(" 30037-03.htm", 3)
+		choose(" 30037-02.htm", 2)
+		if proof {
+			sink := s.Conn.(*packetSink)
+			sink.buf.Reset()
+			must(s.process(ctx, packet{0x21}.text(levianScript+" 11")))
+			if !bytes.Equal(sink.buf.Bytes(), []byte{3, 0, 37}) || s.count(q404.Proof) != 1 {
+				t.Fatal("preview accepted promotion")
+			}
+		} else {
+			choose(" 11", 21)
+		}
+		if s.selected.ClassID != 10 || load() != before {
+			t.Fatal("Levian mutated character")
+		}
+		t.Log("Levian preview, proof present", proof)
+	}
 	var previousSeer int32
 	for i, step := range []struct{ id, stage int32 }{
 		{30391, 1}, {30411, 2}, {20359, 3}, {30411, 4}, {30412, 5}, {30410, 6}, {30412, 7}, {30413, 8},
@@ -175,6 +218,9 @@ func TestQuest404World(t *testing.T) {
 				t.Fatal("reconnect", i)
 			}
 			t.Log("reconnected", after.Stage, "pebbles", s.count(1287), "proof", s.count(q404.Proof))
+			if step.stage == 13 || step.stage == 0 {
+				checkLevian(step.stage == 0)
+			}
 			if step.stage == 8 && s.count(1287) != 1 {
 				t.Fatal("first pebble")
 			}
@@ -182,35 +228,5 @@ func TestQuest404World(t *testing.T) {
 		if step.stage == 0 && (after.xp != before.xp+3200 || after.sp != before.sp+2020 || s.count(q404.Proof) != 1) {
 			t.Fatal("turn-in", after)
 		}
-	}
-	// Observe the first unsupported boundary without attempting a class change.
-	master := visit(30037)
-	must(s.talk(master, 0))
-	const menu = "Script ElfHumanWizardChange1"
-	if s.base().level < 20 || master.data.Type != "VillageMasterPriest" || s.count(q404.Proof) != 1 {
-		t.Fatal("profession prerequisites")
-	}
-	if s.page == "" {
-		t.Log("Levian has no page through the default VillageMasterPriest loader")
-		data, e := os.ReadFile(filepath.Join(root, "data", "html", "villagemaster", "30037.htm"))
-		must(e)
-		must(s.showPage(master, string(data)))
-	}
-	if !strings.Contains(s.page, `"bypass `+menu+`"`) {
-		t.Fatal("missing menu command in operator page")
-	}
-	before := load()
-	old := s.page
-	sink := s.Conn.(*packetSink)
-	sink.buf.Reset()
-	must(s.process(ctx, packet{0x21}.text(menu)))
-	if s.page == old {
-		if !bytes.Equal(sink.buf.Bytes(), []byte{3, 0, 37}) {
-			t.Fatal("unexpected menu response")
-		}
-		t.Log("ElfHumanWizardChange1 rejected with ActionFailed")
-	}
-	if load() != before {
-		t.Fatal("opening menu mutated character")
 	}
 }
