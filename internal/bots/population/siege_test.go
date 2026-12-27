@@ -135,7 +135,7 @@ func TestSiegeGarrison(t *testing.T) {
 		t.Fatal(orders)
 	}
 	f := SiegeField{InnerGate: true, LiveTower: true}
-	if f.post(1, 3, false).Kind != "crystal" || f.post(0, 1, false).Kind != "inner_gate" {
+	if f.DefensePost(1, 3, false).Kind != "crystal" || f.DefensePost(0, 1, false).Kind != "inner_gate" {
 		t.Fatal("posts")
 	}
 	f.OuterOpen = true

@@ -41,6 +41,7 @@
 |Осады кланов|BotSiege, BotSiegeReadiness, BotAttackPlan, BotDefense, CastleFinance|[Подготовка, гарнизон, налоги](BOT_SIEGE.md) проверены на 72 наборах и в Go. Сбор союзных защитников добавлен в Go. Исполнение в мире впереди.|
 |Штурм замков|BotAssault, BotSiegeMovement, CastleSiege, Rules|[Маршруты, големы, урон, печати и переход владения](BOT_ASSAULT.md) проверены на 96 наборах и в Go. Интеграция проверена отдельно в siegepreview.|
 |Осадный мир CT0|Barriers, BotSiegeProfiles, CastleSiege, Repository|[Главный вход Глудио, исполнение команд и PostgreSQL](BOT_SIEGE_WORLD.md) проверены с тегом siegepreview. В живом мире выключено.|
+|Бой кланов в осаде|BotSiegeTargets, BotAssault, CastleSiege, Runtime|[Стражники, защита, PvP и воскрешение](BOT_SIEGE_FIELD.md) проверены на Глудио с 36 персонажами и 384 позициями NPC. 96 наборов для выбора целей.|
 
 Автовыкладка игры и панели из main описана в [инструкции](../ops/README.md).
 

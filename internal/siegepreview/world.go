@@ -18,6 +18,7 @@ type Surface interface {
 }
 
 type Fighter struct {
+	Vitals
 	Actor                                           p.AssaultActor
 	Attack, Reach, Speed, EngineAttack, EngineReach float64
 	Cooldown, ReadyAt                               int64
@@ -34,6 +35,8 @@ type Squad struct {
 	LastTick     int64
 }
 type World struct {
+	Guards                    map[int64]*Guard
+	Combined                  bool
 	Layout                    CastleMap
 	Battle                    p.SiegeBattle
 	Squads                    map[int64]*Squad
@@ -41,6 +44,7 @@ type World struct {
 	TowerDefence, FlagDefence float64
 }
 type Report struct {
+	Combat            []CombatEvent
 	Phase             string
 	Applied, Deferred []p.AssaultCommand
 	Effects           []p.SiegeEffects
@@ -85,6 +89,18 @@ func (w *World) Step(id, at int64, terrain Terrain) (Report, error) {
 		report.Phase = "finished"
 		return report, nil
 	}
+	// Zero advances every admitted clan and NPC in one database version.
+	if id == 0 {
+		return w.round(at, terrain)
+	}
+	if w.Combined {
+		return report, errors.New("combined siege requires a world tick")
+	}
+	return w.assault(id, at, terrain, nil)
+}
+func (w *World) assault(id, at int64, terrain Terrain, used map[int64]bool) (Report, error) {
+	var report Report
+	b := &w.Battle
 	s := w.Squads[id]
 	if s == nil || s.Clan.ID != id || at <= s.LastTick {
 		return report, ErrConflict
@@ -130,7 +146,7 @@ func (w *World) Step(id, at int64, terrain Terrain) (Report, error) {
 	for actor, u := range s.Units {
 		a := u.Actor
 		a.Inside = w.Layout.Inside(a.Position)
-		if u.ReadyAt > at {
+		if used[actor] || u.ReadyAt > at {
 			a.Busy = true
 		}
 		if u.SummonCost <= 0 || u.SummonStock < u.SummonCost {
@@ -154,7 +170,7 @@ func (w *World) Step(id, at int64, terrain Terrain) (Report, error) {
 	}
 	acted := map[int64]bool{}
 	for _, c := range plan.Commands {
-		if c.Action == "wait" || acted[c.Actor] {
+		if c.Action == "wait" || acted[c.Actor] || used[c.Actor] {
 			continue
 		}
 		acted[c.Actor] = true
@@ -174,10 +190,16 @@ func dismiss(s *Squad) {
 	}
 }
 func (w *World) takeover(owner int64) {
+	clear(w.Guards)
 	for id, s := range w.Squads {
 		s.Clan.OwnsCastle = id == owner
 		dismiss(s)
 		for _, u := range s.Units {
+			u.Raising = 0
+			u.RaiseDue = 0
+			u.Focus = 0
+			u.Aggressor = 0
+			u.Actor.BeingRaised = false
 			u.Actor.CastingSeal = 0
 			u.Actor.Last = nil
 			u.Actor.RetryAt = 0
@@ -218,7 +240,7 @@ func (w *World) apply(s *Squad, c p.AssaultCommand, g Surface, at, elapsed int64
 			}
 		}
 		q, ok := advance(g, *from, c.To, u.Speed*float64(elapsed)/1000)
-		if !ok || w.Layout.Inside(q) && !w.Layout.Inside(*from) && !w.breached() {
+		if !ok || !w.Layout.onField(q) || w.Layout.Inside(q) && !w.Layout.Inside(*from) && !w.breached() {
 			return false
 		}
 		*from = q

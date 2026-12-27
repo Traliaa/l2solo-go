@@ -195,7 +195,7 @@ type SiegePost struct {
 	Artifact int64
 }
 
-func (f SiegeField) post(group, count int, ranged bool) SiegePost {
+func (f SiegeField) DefensePost(group, count int, ranged bool) SiegePost {
 	if f.OuterOpen {
 		choices := f.Unsealed
 		if len(choices) == 0 {
@@ -274,7 +274,7 @@ func (o SiegeOrder) Advance(c SiegeCastle, s SiegeClan, f SiegeField, at int64) 
 			}
 			m := s.Members[j]
 			if o.Defense {
-				d.Posts[id] = f.post(i, len(o.Parties), m.Ranged)
+				d.Posts[id] = f.DefensePost(i, len(o.Parties), m.Ranged)
 				continue
 			}
 			if !c.Battle {

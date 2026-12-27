@@ -81,6 +81,9 @@ func (g Barrier) blocks(a, b Point) bool {
 }
 
 type CastleMap struct {
+	Posts   []GuardPost
+	Restart Point
+	Field   []float64
 	ID      int64
 	Grounds []float64
 	Gates   []Barrier
@@ -103,10 +106,13 @@ func (m CastleMap) Blocks(b *p.SiegeBattle, from, to Point, target int64) bool {
 // are bundled. The main approach follows BotSiegeProfiles.standardSteps.
 func ReadGludio(r io.Reader) (CastleMap, p.SiegeBattle, error) {
 	var src struct {
-		ID            int64
-		CastleGrounds []float64
-		Doors         []door
-		Towers        []struct {
+		ID              int64
+		CastleGrounds   []float64
+		Guards          [][]int64
+		DefenderRestart location
+		Battlefield     []float64
+		Doors           []door
+		Towers          []struct {
 			ID       int64
 			Position location
 		}
@@ -123,7 +129,13 @@ func ReadGludio(r io.Reader) (CastleMap, p.SiegeBattle, error) {
 	if src.ID != 1 || len(src.CastleGrounds) != 6 || src.Artifact.NpcID <= 0 {
 		return m, b, errors.New("invalid Gludio profile")
 	}
-	m = CastleMap{ID: src.ID, Grounds: src.CastleGrounds}
+	m = CastleMap{ID: src.ID, Grounds: src.CastleGrounds, Restart: src.DefenderRestart.point(), Field: src.Battlefield}
+	for _, slot := range src.Guards {
+		if len(slot) < 7 || slot[0] <= 0 || slot[1] <= 0 || slot[6] < 0 {
+			return m, b, errors.New("bad guard slot")
+		}
+		m.Posts = append(m.Posts, GuardPost{slot[0], slot[1], Point{X: float64(slot[2]), Y: float64(slot[3]), Z: float64(slot[4])}, slot[6] * 1000})
+	}
 	b.Castle = src.ID
 	b.Finance.Castle = src.ID
 	b.Doors = map[int64]p.SiegeStructure{}

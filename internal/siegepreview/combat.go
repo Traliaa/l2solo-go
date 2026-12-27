@@ -1,0 +1,351 @@
+package siegepreview
+
+import (
+	"errors"
+	p "l2solo/internal/bots/population"
+	"maps"
+	"slices"
+)
+
+// Vitals belong to the isolated world. Support values are resolved learned
+// skills, in HP, MP, world units and milliseconds, not class defaults.
+type Vitals struct {
+	HP, MaxHP, CP, MP                                             int64
+	Defence                                                       float64
+	Heal, EmergencyHeal, HealCost, ReviveHP, ReviveCost, ReviveMS int64
+	SupportRange                                                  float64
+	Focus, FocusUntil, Aggressor, HitAt, LastVictim, LastStrike   int64
+	Raising, RaiseDue                                             int64
+}
+type CombatEvent struct {
+	Action                string
+	Actor, Target, Amount int64
+}
+
+func (e *encounter) log(action string, c, o *combatant, n int64) {
+	e.events = append(e.events, CombatEvent{action, c.id, o.id, n})
+	e.used[c.id] = true
+}
+
+func (m CastleMap) onField(v Point) bool {
+	a := m.Field
+	if len(a) == 0 {
+		return true
+	}
+	return len(a) == 6 && v.X >= a[0] && v.X <= a[3] && v.Y >= a[1] && v.Y <= a[4] && v.Z >= a[2] && v.Z <= a[5]
+}
+
+func (w *World) encounter(at int64, terrain Terrain) (*encounter, error) {
+	e := &encounter{world: w, at: at, elapsed: min(1000, at-max(w.At, w.Battle.Start)), geo: terrain.Bind(w.Layout, &w.Battle), byID: map[int64]*combatant{}, used: map[int64]bool{}}
+	for _, id := range slices.Sorted(maps.Keys(w.Squads)) {
+		s := w.Squads[id]
+		if s == nil || id <= 0 || s.Clan.ID != id {
+			return nil, errors.New("invalid squad")
+		}
+		order, ok := w.Battle.OrderFor(s.Clan, at)
+		if !ok {
+			continue
+		}
+		if s.LastTick >= at {
+			return nil, ErrConflict
+		}
+		members := map[int64]p.SiegeMember{}
+		for _, m := range s.Clan.Members {
+			members[m.ID] = m
+		}
+		for i, group := range order.Parties {
+			for _, actor := range group {
+				u := s.Units[actor]
+				if u == nil {
+					continue
+				}
+				if u.Actor.OnField && !w.Layout.onField(u.Actor.Position) {
+					return nil, errors.New("actor outside siege field")
+				}
+				if actor <= 0 || members[actor].ID != actor || e.byID[actor] != nil || u.MaxHP <= 0 || u.HP < 0 || u.HP > u.MaxHP || u.CP < 0 || u.Defence <= 0 || u.Actor.Alive != (u.HP > 0) || u.Cooldown <= 0 || u.HealCost < 0 || u.ReviveCost < 0 {
+					return nil, errors.New("invalid combat roster or vitals")
+				}
+				c := &combatant{Fighter: u, id: actor, clan: id, group: i, groups: len(order.Parties), member: members[actor], side: w.Battle.Side(id)}
+				e.all = append(e.all, c)
+				e.byID[actor] = c
+			}
+		}
+	}
+	w.recoverGuards(at)
+	for _, id := range slices.Sorted(maps.Keys(w.Guards)) {
+		g := w.Guards[id]
+		c := &combatant{Fighter: &g.Unit, id: -id, side: "defender"}
+		e.all = append(e.all, c)
+		e.byID[c.id] = c
+	}
+	return e, nil
+}
+
+func (e *encounter) move(c *combatant, to Point, action string) bool {
+	q, ok := advance(e.geo, c.Actor.Position, to, c.Speed*float64(e.elapsed)/1000)
+	if !ok || !e.world.Layout.onField(q) || c.side == "attacker" && e.world.Layout.Inside(q) && !e.world.Layout.Inside(c.Actor.Position) && !e.world.breached() {
+		return false
+	}
+	c.Actor.Position = q
+	c.Actor.Last = nil
+	e.log(action, c, c, 0)
+	return true
+}
+
+func (e *encounter) danger(o *combatant) bool {
+	for _, n := range e.all {
+		if n.id < 0 && n.present() && n.Focus == o.id && n.FocusUntil >= e.at && distance(n.Actor.Position, o.Actor.Position) <= 1400 {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *encounter) raises() {
+	for _, o := range e.all {
+		o.Actor.BeingRaised = false
+	}
+	for _, c := range e.all {
+		if c.Raising == 0 {
+			continue
+		}
+		o := e.byID[c.Raising]
+		if o == nil || c.ReviveHP <= 0 || !c.present() || c.Actor.Busy || !c.party(o) || o.Actor.Alive || !o.Actor.OnField || o.Actor.BeingRaised || e.danger(o) || distance(c.Actor.Position, o.Actor.Position) > c.SupportRange || !e.geo.Visible(c.Actor.Position, o.Actor.Position) {
+			c.Raising = 0
+			c.RaiseDue = 0
+			continue
+		}
+		e.used[c.id] = true
+		if e.at < c.RaiseDue {
+			o.Actor.BeingRaised = true
+			continue
+		}
+		o.HP = min(o.MaxHP, c.ReviveHP)
+		o.Actor.Alive = true
+		o.Actor.DeadAt = 0
+		o.Aggressor = 0
+		o.ReadyAt = e.at + o.Cooldown
+		e.used[o.id] = true
+		c.Raising = 0
+		c.RaiseDue = 0
+		c.ReadyAt = e.at + c.Cooldown
+		e.log("revived", c, o, o.HP)
+	}
+}
+func (e *encounter) support(c *combatant) bool {
+	if c.SupportRange <= 0 {
+		return false
+	}
+	if c.Heal > 0 && c.MP >= c.HealCost {
+		var target *combatant
+		ratio := .72
+		for _, o := range e.all {
+			if !o.present() || !c.party(o) || distance(c.Actor.Position, o.Actor.Position) > 1200 {
+				continue
+			}
+			r := float64(o.HP) / float64(o.MaxHP)
+			if r < ratio {
+				target = o
+				ratio = r
+			}
+		}
+		if target != nil {
+			if distance(c.Actor.Position, target.Actor.Position) > c.SupportRange || !e.geo.Visible(c.Actor.Position, target.Actor.Position) {
+				return e.move(c, target.Actor.Position, "approach_heal")
+			}
+			amount := c.Heal
+			if ratio < .35 {
+				amount = max(amount, c.EmergencyHeal)
+			}
+			amount = min(amount, target.MaxHP-target.HP)
+			target.HP += amount
+			c.MP -= c.HealCost
+			c.ReadyAt = e.at + c.Cooldown
+			e.log("heal", c, target, amount)
+			return true
+		}
+	}
+	if c.ReviveHP <= 0 || c.ReviveMS <= 0 || c.MP < c.ReviveCost || c.recent(e.at, 4000) {
+		return false
+	}
+	for _, o := range e.all {
+		if !c.party(o) || o.Actor.Alive || !o.Actor.OnField || o.Actor.BeingRaised || distance(c.Actor.Position, o.Actor.Position) > c.SupportRange || e.danger(o) || !e.geo.Visible(c.Actor.Position, o.Actor.Position) {
+			continue
+		}
+		o.Actor.BeingRaised = true
+		c.Raising = o.id
+		c.RaiseDue = e.at + c.ReviveMS
+		c.MP -= c.ReviveCost
+		e.log("raise", c, o, 0)
+		return true
+	}
+	return false
+}
+
+func (e *encounter) restart(c *combatant) {
+	if c.Actor.Alive || c.Actor.BeingRaised || !c.Actor.OnField || e.at-c.Actor.DeadAt < 12000 {
+		return
+	}
+	w := e.world
+	pos := w.Layout.Restart
+	action := "restart_castle"
+	if c.side == "attacker" {
+		flag := w.Battle.Flags[c.clan]
+		if flag.HP <= 0 {
+			c.Actor.OnField = false
+			e.log("restart_town", c, c, 0)
+			return
+		}
+		pos = flag.Position
+		action = "restart_camp"
+	}
+	if !w.Layout.onField(pos) || !e.geo.Straight(pos, pos) {
+		return
+	}
+	c.Actor = p.AssaultActor{Position: pos, Alive: true, OnField: true, ReadySummon: c.Actor.ReadySummon, RangedReach: c.Actor.RangedReach, StructureSkill: c.Actor.StructureSkill}
+	c.HP = c.MaxHP
+	c.ReadyAt = e.at + c.Cooldown
+	c.Aggressor = 0
+	e.log(action, c, c, c.HP)
+}
+
+type blow struct {
+	from, to *combatant
+	damage   int64
+}
+
+func (e *encounter) attacks() {
+	var hits []blow
+	for _, c := range e.all {
+		if !c.present() || e.used[c.id] || c.Actor.Busy || c.ReadyAt > e.at || c.Actor.CastingSeal != 0 || c.Attack <= 0 {
+			continue
+		}
+		var o *combatant
+		if c.id < 0 {
+			o = e.guardTarget(c)
+		} else {
+			o = e.target(c)
+		}
+		if o == nil {
+			continue
+		}
+		c.Focus = o.id
+		c.FocusUntil = e.at + 4000
+		d := distance(c.Actor.Position, o.Actor.Position)
+		if d > c.Reach {
+			if c.id > 0 || distance(e.world.Guards[-c.id].Post.Spawn, o.Actor.Position) <= 1200 {
+				e.move(c, o.Actor.Position, "pursue")
+			}
+			continue
+		}
+		if !e.geo.Sight(c.Actor.Position, o.Actor.Position, 0) {
+			continue
+		}
+		damage := e.geo.Damage(c.Attack, 0, o.Defence)
+		if damage <= 0 {
+			continue
+		}
+		hits = append(hits, blow{c, o, damage})
+		e.used[c.id] = true
+		c.ReadyAt = e.at + c.Cooldown
+	}
+	// Resolve all swings selected on the same snapshot, even mutual kills.
+	for _, h := range hits {
+		c, o := h.from, h.to
+		if !o.Actor.Alive {
+			continue
+		}
+		damage := h.damage
+		if c.id > 0 && o.id > 0 {
+			cp := min(o.CP, damage)
+			damage -= cp
+			o.CP -= cp
+		}
+		o.HP = max(0, o.HP-damage)
+		o.Aggressor = c.id
+		o.HitAt = e.at
+		c.LastVictim = o.id
+		c.LastStrike = e.at
+		e.log("hit", c, o, h.damage)
+		if o.HP != 0 {
+			continue
+		}
+		o.Actor.Alive = false
+		o.Actor.DeadAt = e.at
+		o.Actor.CastingSeal = 0
+		o.Actor.GolemSkill = 0
+		o.Actor.Summoning = 0
+		o.Raising = 0
+		o.Focus = 0
+		if o.id < 0 {
+			g := e.world.Guards[-o.id]
+			if g.Post.RespawnMS > 0 {
+				g.ReturnAt = e.at + g.Post.RespawnMS
+			}
+		} else if cast, ok := e.world.Battle.PendingSeals[o.clan]; ok && cast.Leader == o.id {
+			delete(e.world.Battle.PendingSeals, o.clan)
+		}
+		e.events = append(e.events, CombatEvent{"death", c.id, o.id, 0})
+	}
+}
+
+func (w *World) round(at int64, terrain Terrain) (Report, error) {
+	var out Report
+	if at <= w.At {
+		return out, ErrConflict
+	}
+	e, err := w.encounter(at, terrain)
+	if err != nil {
+		return out, err
+	}
+	w.Combined = true
+	w.At = at
+	e.raises()
+	for _, c := range e.all {
+		if c.id > 0 && c.present() && !e.used[c.id] && !c.Actor.Busy && c.Actor.CastingSeal == 0 && at >= c.ReadyAt {
+			e.support(c)
+		}
+	}
+	e.attacks()
+	for _, c := range e.all {
+		if c.id < 0 {
+			continue
+		}
+		if !c.Actor.Alive {
+			e.restart(c)
+			e.used[c.id] = true
+			continue
+		}
+		if c.side == "defender" && c.present() && !e.used[c.id] && !c.Actor.Busy && c.ReadyAt <= at {
+			goal := w.post(c)
+			if distance(c.Actor.Position, goal) > 90 {
+				e.move(c, goal, "defend")
+			}
+		}
+	}
+	out.Phase = "battle"
+	out.Combat = e.events
+	for _, id := range slices.Sorted(maps.Keys(w.Squads)) {
+		s := w.Squads[id]
+		order, ok := w.Battle.OrderFor(s.Clan, at)
+		if !ok {
+			continue
+		}
+		if order.Defense {
+			s.LastTick = at
+			continue
+		}
+		report, err := w.assault(id, at, terrain, e.used)
+		if err != nil {
+			return Report{}, err
+		}
+		out.Applied = append(out.Applied, report.Applied...)
+		out.Deferred = append(out.Deferred, report.Deferred...)
+		out.Effects = append(out.Effects, report.Effects...)
+		if report.Phase == "captured" {
+			out.Phase = "captured"
+			break
+		}
+	}
+	return out, nil
+}
