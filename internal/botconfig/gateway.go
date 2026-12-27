@@ -90,7 +90,11 @@ func (v Values) Body(r Request) ([]byte, error) {
 		}
 	}
 	model := v["AI.model"]
-	if (r.Model == "party" || r.Model != "dialogue" && r.Model == v["AI.partyRouterModel"]) && v["AI.partyRouterModel"] != "" {
+	if r.Model == "npc" {
+		if v["AI.npcModel"] != "" {
+			model = v["AI.npcModel"]
+		}
+	} else if (r.Model == "party" || r.Model != "dialogue" && r.Model == v["AI.partyRouterModel"]) && v["AI.partyRouterModel"] != "" {
 		model = v["AI.partyRouterModel"]
 	}
 	n := v.Int("maxTokens")

@@ -65,9 +65,17 @@ func testBots(t *testing.T, db *sql.DB) {
 		}
 		return w.Body.String()
 	}
+	for _, tag := range []string{"lineage2-user:latest", "lineage2-user:fast", "lineage2-npc:latest"} {
+		if !strings.Contains(call(200, "GET", "", "owner"), tag) {
+			t.Fatal("missing local model", tag)
+		}
+	}
 	call(401, "GET", "", "guest")
 	call(403, "GET", "", "observer")
 	call(403, "PUT", "", "csrf")
+	c.NPC = true
+	call(400, "POST", "/test", "owner")
+	c.NPC = false
 	call(200, "PUT", "", "owner")
 	call(409, "PUT", "", "owner")
 	row, err := q.BotSettings(t.Context())

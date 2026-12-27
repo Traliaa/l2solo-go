@@ -101,7 +101,7 @@ func (v Values) Invalid() string {
 			if s == "" {
 				continue
 			}
-		case "AI.partyRouterModel", "GameServer.advertisedHostname", "AI.providerOrder":
+		case "AI.npcModel", "AI.partyRouterModel", "GameServer.advertisedHostname", "AI.providerOrder":
 			continue
 		case "AI.model", "Database.path", "AuthServer.hostname", "GameServer.hostname", "WorldObserver.hostname":
 			if s == "" {
@@ -179,7 +179,7 @@ func (v Values) INI() string {
 				value = strconv.FormatFloat(v.num(x.ID)/24, 'f', -1, 64)
 			case "Sieges.registrationLeadMinutes":
 				value = strconv.FormatFloat(v.num(x.ID)*60, 'f', -1, 64)
-			case "AI.requestsPerMinute", "AI.timeoutMs", "AI.maxTokens":
+			case "AI.npcModel", "AI.requestsPerMinute", "AI.timeoutMs", "AI.maxTokens":
 				continue
 			}
 			fmt.Fprintf(&b, "%s = %s\n", key, value)

@@ -1,6 +1,7 @@
 package botconfig
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -53,5 +54,42 @@ func TestRouting(t *testing.T) {
 	v["AI.apiUrl"] = "https://removed.invalid"
 	if _, e = g.Chat(t.Context(), v, "", Request{}); e != ErrInvalid {
 		t.Fatal(e)
+	}
+}
+
+func TestLocalModelRoles(t *testing.T) {
+	v, err := Decode([]byte(`{"AI.model":"lineage2-user:latest","AI.partyRouterModel":"lineage2-user:fast"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe := func(role, want string) {
+		t.Helper()
+		b, err := v.Body(Request{Model: role, Messages: []Message{{"user", "test"}}})
+		if err != nil || !strings.Contains(string(b), `"model":"`+want+`"`) {
+			t.Fatal(role, err)
+		}
+	}
+	v["AI.apiUrl"] = Local
+	probe("npc", "lineage2-user:latest")
+	v["AI.npcModel"] = "lineage2-npc:latest"
+	probe("dialogue", "lineage2-user:latest")
+	probe("party", "lineage2-user:fast")
+	probe("npc", "lineage2-npc:latest")
+	if v.Invalid() != "" || strings.Contains(v.INI(), "npcModel") {
+		t.Fatal("invalid profile or leaked Go option")
+	}
+}
+
+func TestCatalogHelp(t *testing.T) {
+	var entries []struct{ ID, Ru, Description string }
+	if err := json.Unmarshal(Catalog, &entries); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, f := range entries {
+		if seen[f.ID] || strings.TrimSpace(f.Ru) == "" || strings.TrimSpace(f.Description) == "" {
+			t.Fatal(f.ID)
+		}
+		seen[f.ID] = true
 	}
 }

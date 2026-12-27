@@ -21,6 +21,7 @@ type change struct {
 	Values   bc.Values `json:"values"`
 	Key      string    `json:"key"`
 	Clear    bool      `json:"clear"`
+	NPC      bool      `json:"npc"`
 	Party    bool      `json:"party"`
 }
 
@@ -49,6 +50,14 @@ func (a *console) bots(ctx context.Context, w http.ResponseWriter, r *http.Reque
 	if e != nil {
 		w.WriteHeader(503)
 		return
+	}
+	if string(row.Settings) == "{}" && len(row.Credential) == 0 {
+		v["AI.apiUrl"] = bc.Local
+		v["AI.model"] = "lineage2-user:latest"
+		v["AI.partyRouterModel"] = "lineage2-user:fast"
+		v["AI.npcModel"] = "lineage2-npc:latest"
+		v["AI.reasoningEffort"] = "off"
+		v["AI.maxConcurrentRequests"] = "1"
 	}
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		if r.URL.Path == "/api/bots/local.ini" {
@@ -104,7 +113,13 @@ func (a *console) bots(ctx context.Context, w http.ResponseWriter, r *http.Reque
 			return
 		}
 		query := bc.Request{Model: "dialogue", Tokens: 128, Messages: []bc.Message{{Role: "user", Content: "Reply only with the JSON object {\"ok\":true}."}}, Format: json.RawMessage(`{"type":"json_schema","json_schema":{"name":"check","schema":{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"],"additionalProperties":false}}}`)}
-		if c.Party {
+		if c.NPC && c.Party {
+			invalid(w, "profile")
+			return
+		}
+		if c.NPC {
+			query.Model = "npc"
+		} else if c.Party {
 			query.Model = "party"
 		}
 		start := time.Now()
