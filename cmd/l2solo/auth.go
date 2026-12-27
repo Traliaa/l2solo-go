@@ -22,7 +22,7 @@ const flowName = "solo_login"
 type ticket struct {
 	expires                         time.Time
 	subject, state, nonce, verifier string
-	admin                           bool
+	admin, world                    bool
 }
 type auth struct {
 	issuer, client, origin string
@@ -156,7 +156,7 @@ func (a *auth) routes(mux *http.ServeMux) {
 			return
 		}
 		a.lookup(r, flowName, true)
-		f := ticket{expires: time.Now().Add(5 * time.Minute), state: rand.Text(), nonce: rand.Text(), verifier: oauth2.GenerateVerifier()}
+		f := ticket{world: r.URL.Query().Get("next") == "world", expires: time.Now().Add(5 * time.Minute), state: rand.Text(), nonce: rand.Text(), verifier: oauth2.GenerateVerifier()}
 		if !a.issue(w, flowName, f) {
 			w.WriteHeader(429)
 			return
@@ -215,6 +215,14 @@ func (a *auth) callback(w http.ResponseWriter, r *http.Request) {
 	a.lookup(r, sessionName, true)
 	if !a.issue(w, sessionName, ticket{subject: id.Subject, admin: admin, expires: expiry}) {
 		fail()
+		return
+	}
+	if f.world {
+		target := "/world/"
+		if a.origin == panelOrigin {
+			target = worldOrigin + "/"
+		}
+		http.Redirect(w, r, target, http.StatusSeeOther)
 		return
 	}
 	http.Redirect(w, r, "/", http.StatusSeeOther)

@@ -1,6 +1,6 @@
 <script lang="ts">
  import {onMount} from 'svelte'
- let {en}:{en:boolean}=$props()
+ let {en,endpoint='/observer/api/snapshot'}:{en:boolean,endpoint?:string}=$props()
  const t=(ru:string,eng:string)=>en?eng:ru
  type Cell={x:number,y:number,players:number,npcs:number,alive:number,dead:number}
  type Snapshot={at:string,server:number,minutes:number,online:number,ground:number,regions:number,rates:number[],cells:Cell[]}
@@ -30,7 +30,7 @@
   if(loading||document.hidden)return
   loading=true
   try{
-   const r=await fetch('/observer/api/snapshot',{signal:abort.signal,cache:'no-store'})
+   const r=await fetch(endpoint,{credentials:'include',signal:abort.signal,cache:'no-store'})
    if(!r.ok)throw Error()
    data=await r.json();failed=false
   }catch{failed=true;data=undefined}finally{loading=false}

@@ -1,0 +1,74 @@
+package main
+
+import (
+	"database/sql"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+)
+
+func TestWorldSiteBoundary(t *testing.T) {
+	h := (&console{}).handler(testAuth())
+	for path, want := range map[string]int{"/world/": 200, "/world/api/catalog": 401, "/world/api/heroes": 401, "/world/api/snapshot": 401, "/world/api/meta": 401} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "http://example.com"+path, nil))
+		if w.Code != want || want == 200 && !strings.Contains(w.Body.String(), "World Observer") {
+			t.Fatal(path, w.Code)
+		}
+	}
+}
+
+func TestWorldSiteCatalog(t *testing.T) {
+	dsn := os.Getenv("TEST_OBSERVER_CATALOG")
+	if dsn == "" {
+		t.Skip("requires temporary catalog")
+	}
+	db, e := sql.Open("pgx", dsn)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer func() { _ = db.Close() }()
+	h := siteData(db)
+	for path, want := range map[string]string{"meta": "items", "catalog?kind=items&page=1&q=Short%20Sword": "Short Sword", "catalog?kind=raids&page=1&q=29001": "Queen Ant", "heroes": "[", "catalog?kind=classes&page=1&q=HumanFighter": "HumanFighter", "catalog?kind=items&page=1&q=%27%3B": "\"total\": 0", "catalog?kind=items&page=0": "", "catalog?kind=items&page=-1": ""} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/world/api/"+path, nil))
+		if want == "" {
+			if w.Code != 400 {
+				t.Fatal(path, w.Code)
+			}
+			continue
+		}
+		if w.Code != 200 || !json.Valid(w.Body.Bytes()) || !strings.Contains(w.Body.String(), want) {
+			t.Errorf("%s %d %.100s", path, w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestWorldHost(t *testing.T) {
+	a := testAuth()
+	a.origin = panelOrigin
+	h := (&console{}).handler(a)
+	for _, tc := range []struct {
+		url, origin string
+		status      int
+		allowed     bool
+	}{
+		{worldOrigin + "/", "", 200, false},
+		{worldOrigin + "/api/settings", "", 404, false},
+		{worldOrigin + "/auth/login", "", 404, false},
+		{panelOrigin + "/world/api/meta", worldOrigin, 401, true},
+		{panelOrigin + "/world/api/meta", worldOrigin + ".invalid", 401, false},
+		{panelOrigin + "/api/status", worldOrigin, 401, false},
+	} {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("GET", tc.url, nil)
+		r.Header.Set("Origin", tc.origin)
+		h.ServeHTTP(w, r)
+		if w.Code != tc.status || (w.Header().Get("Access-Control-Allow-Origin") != "") != tc.allowed {
+			t.Fatal(tc, w.Code)
+		}
+	}
+}

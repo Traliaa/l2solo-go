@@ -1,0 +1,144 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
+	"l2solo"
+	"net"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const panelOrigin = "https://l2-admin.etk3.xyz"
+const worldOrigin = "https://l2-world.etk3.xyz"
+const worldSocket = "/run/l2world/observer.sock"
+
+var siteClient = &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
+	MaxConnsPerHost: 8, IdleConnTimeout: 15 * time.Second,
+	DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", worldSocket)
+	},
+}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+// Forward only catalog reads. Session cookies and forwarded headers stay at the OIDC boundary.
+func siteProxy(w http.ResponseWriter, r *http.Request) {
+	path := r.URL.Path
+	switch path {
+	case "/world/api/meta", "/world/api/heroes", "/world/api/catalog", "/world/api/snapshot":
+	default:
+		w.WriteHeader(404)
+		return
+	}
+	req, err := http.NewRequestWithContext(r.Context(), "GET", "http://observer"+path+"?"+r.URL.Query().Encode(), nil)
+	if err != nil {
+		w.WriteHeader(400)
+		return
+	}
+	resp, err := siteClient.Do(req)
+	if err != nil {
+		w.WriteHeader(503)
+		return
+	}
+	defer func() { _ = resp.Body.Close() }()
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(resp.StatusCode)
+	_, _ = io.Copy(w, resp.Body)
+}
+
+func siteIndex(w http.ResponseWriter, r *http.Request) {
+	http.ServeFileFS(w, r, l2solo.Assets, "web/dist/world.html")
+}
+
+const metaSQL = `SELECT jsonb_object_agg(kind,n) FROM (SELECT kind,count(*) n FROM world_observer.catalog GROUP BY kind) t`
+const heroesSQL = `WITH levels AS (SELECT code::int lvl,(props->>'tolevel')::bigint xp FROM world_observer.catalog WHERE kind='experience' AND code IN (SELECT generate_series(1,78)::text))
+ SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY t.xp DESC,t.name),'[]') FROM (
+ SELECT h.name,h.xp,h.sp,h.skills,h.equipped,coalesce(c.name,h.class_id::text) as profession,
+ coalesce((SELECT max(lvl) FROM levels WHERE xp<=h.xp),1) AS level
+ FROM world_observer.heroes h LEFT JOIN world_observer.catalog c ON c.kind='classes' AND c.code=h.class_id::text
+ WHERE strpos(lower(h.name),lower($1))>0 ORDER BY h.xp DESC,h.name LIMIT 100) t`
+
+const catalogSQL = `WITH hits AS MATERIALIZED (
+ SELECT path,seq,code,name,tag FROM world_observer.catalog
+ WHERE kind=$1 AND ($2='' OR code=$2 OR strpos(lower(name),lower($2))>0 OR strpos(lower(tag),lower($2))>0)),
+ page AS (SELECT * FROM hits ORDER BY (code=$2) DESC,name,code,path,seq LIMIT 30 OFFSET $3)
+ SELECT jsonb_build_object('total',(SELECT count(*) FROM hits),'items',coalesce(
+ (SELECT jsonb_agg(jsonb_build_object('code',p.code,'name',p.name,'tag',p.tag,'source',p.path,'seq',p.seq,'props',c.props)
+ ORDER BY (p.code=$2) DESC,p.name,p.code,p.path,p.seq) FROM page p JOIN world_observer.catalog c USING(path,seq)),'[]'))`
+
+func siteData(db *sql.DB) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /world/api/snapshot", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		serveWorldSnapshot(w, r, worldClient)
+	})
+	mux.HandleFunc("GET /world/api/{name}", func(w http.ResponseWriter, r *http.Request) {
+		q := strings.TrimSpace(r.URL.Query().Get("q"))
+		if len(q) > 256 || strings.ContainsRune(q, 0) {
+			w.WriteHeader(400)
+			return
+		}
+		var statement string
+		var args []any
+		switch r.PathValue("name") {
+		case "meta":
+			statement = metaSQL
+		case "heroes":
+			statement = heroesSQL
+			args = []any{q}
+		case "catalog":
+			kind := r.URL.Query().Get("kind")
+			page, e := strconv.ParseUint(r.URL.Query().Get("page"), 10, 16)
+			if e != nil || page < 1 || kind == "" || len(kind) > 32 || strings.ContainsRune(kind, 0) {
+				w.WriteHeader(400)
+				return
+			}
+			statement = catalogSQL
+			args = []any{kind, q, (page - 1) * 30}
+		default:
+			w.WriteHeader(404)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		defer cancel()
+		var body json.RawMessage
+		if e := db.QueryRowContext(ctx, statement, args...).Scan(&body); e != nil || len(body) == 0 {
+			w.WriteHeader(503)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(body)
+	})
+	return mux
+}
+
+func runWorldSite(ctx context.Context, db *sql.DB) error {
+	var ready bool
+	if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM world_observer.catalog WHERE kind='classes')").Scan(&ready); err != nil || !ready {
+		return errors.New("observer catalog unavailable")
+	}
+	ln, err := net.Listen("unix", worldSocket)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = ln.Close() }()
+	if err = os.Chmod(worldSocket, 0600); err != nil {
+		return err
+	}
+	srv := http.Server{Handler: siteData(db), ReadTimeout: 4 * time.Second, WriteTimeout: 6 * time.Second, IdleTimeout: 15 * time.Second}
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(ln) }()
+	select {
+	case err = <-done:
+		return err
+	case <-ctx.Done():
+		stop, cancel := context.WithTimeout(context.Background(), 7*time.Second)
+		defer cancel()
+		return srv.Shutdown(stop)
+	}
+}

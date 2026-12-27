@@ -111,6 +111,7 @@ type State = {
    {#if page==='settings' && data.admin}
     <Settings {en} bind:edited/>
    {:else if page==='world'}
+    <a class="open-world" href={location.origin==='https://l2-admin.etk3.xyz'?'https://l2-world.etk3.xyz/':'/world/'} target="_blank" rel="noopener">{t('Открыть World Observer ↗','Open World Observer ↗')}</a>
     <Observer {en}/>
    {:else if page==='players'}
     <Directory admin={data.admin} {en}/>
@@ -155,3 +156,5 @@ type State = {
   {/if}
  </div>
 </main>
+
+<style>.open-world{display:inline-block;margin-bottom:16px;color:var(--text)}</style>

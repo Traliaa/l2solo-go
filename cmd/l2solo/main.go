@@ -33,7 +33,7 @@ func main() {
 	root.AddCommand(&cobra.Command{Use: "login-server", Short: "Serve Interlude login and directory", Args: cobra.NoArgs, RunE: execute})
 	root.AddCommand(loginCommands(), &cobra.Command{Use: "game", Short: "Run the local sandbox world", Args: cobra.NoArgs, RunE: execute})
 	root.AddCommand(&cobra.Command{Use: "benchmark", Args: cobra.NoArgs, Run: benchmark})
-	for _, name := range []string{"admin", "all", "migrate", "bot-gateway"} {
+	for _, name := range []string{"admin", "all", "migrate", "bot-gateway", "observer"} {
 		root.AddCommand(&cobra.Command{Use: name, Args: cobra.NoArgs, RunE: execute})
 	}
 	if err := root.Execute(); err != nil {
@@ -49,6 +49,9 @@ func execute(cmd *cobra.Command, args []string) error {
 	cfg, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		return errors.New("invalid DATABASE_URL")
+	}
+	if cmd.Name() == "observer" {
+		cfg.RuntimeParams["default_transaction_read_only"] = "on"
 	}
 	cfg.ConnectTimeout = 3 * time.Second
 	db := stdlib.OpenDB(*cfg)
@@ -70,6 +73,9 @@ func execute(cmd *cobra.Command, args []string) error {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	if cmd.Name() == "observer" {
+		return runWorldSite(ctx, db)
+	}
 	if cmd.Name() == "login-server" {
 		return runInterlude(ctx, db)
 	}

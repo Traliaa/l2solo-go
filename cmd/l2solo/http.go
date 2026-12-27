@@ -52,6 +52,10 @@ func (a *console) handler(login *auth) http.Handler {
 	if err != nil {
 		panic(err)
 	}
+	world := http.NewServeMux()
+	world.HandleFunc("GET /{$}", siteIndex)
+	world.HandleFunc("GET /world/{$}", siteIndex)
+	world.Handle("GET /assets/", http.FileServerFS(files))
 	mux.Handle("GET /", http.FileServerFS(files))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
@@ -75,6 +79,10 @@ func (a *console) handler(login *auth) http.Handler {
 		user, ok := login.lookup(r, sessionName, false)
 		if !ok {
 			w.WriteHeader(401)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/world/api/") {
+			siteProxy(w, r)
 			return
 		}
 		if r.URL.Path == "/observer/api/snapshot" {
@@ -134,6 +142,8 @@ func (a *console) handler(login *auth) http.Handler {
 			return
 		}
 	}
+	mux.HandleFunc("GET /world/{$}", siteIndex)
+	mux.HandleFunc("GET /world/api/", private)
 	mux.HandleFunc("GET /observer/api/snapshot", private)
 	mux.HandleFunc("GET /observer/{$}", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/#observer", http.StatusFound) })
 	mux.HandleFunc("GET /api/bots", private)
@@ -152,6 +162,20 @@ func (a *console) handler(login *auth) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
+		if login.origin == panelOrigin {
+			if "https://"+r.Host == worldOrigin {
+				w.Header().Set("Content-Security-Policy", "default-src 'self'; connect-src 'self' "+panelOrigin+"; frame-ancestors 'none'; object-src 'none'; base-uri 'none'")
+				world.ServeHTTP(w, r)
+				return
+			}
+			if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/world/api/") {
+				w.Header().Add("Vary", "Origin")
+				if r.Header.Get("Origin") == worldOrigin {
+					w.Header().Set("Access-Control-Allow-Origin", worldOrigin)
+					w.Header().Set("Access-Control-Allow-Credentials", "true")
+				}
+			}
+		}
 		if r.URL.Path != "/healthz" && r.URL.Path != "/readyz" && !strings.HasSuffix(login.origin, "://"+r.Host) {
 			w.WriteHeader(403)
 			return

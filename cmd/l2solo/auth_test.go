@@ -93,7 +93,11 @@ func TestOIDC(t *testing.T) {
 				h.ServeHTTP(w, r)
 				return w
 			}
-			w := call("GET", "/auth/login", "", nil)
+			loginPath := "/auth/login"
+			if test == "reader" {
+				loginPath += "?next=world"
+			}
+			w := call("GET", loginPath, "", nil)
 			location, err := url.Parse(w.Header().Get("Location"))
 			if err != nil {
 				t.Fatal(err)
@@ -112,8 +116,10 @@ func TestOIDC(t *testing.T) {
 			w = call("GET", path, "", flow)
 			want := "/?login=failed"
 			switch test {
-			case "owner", "reader":
+			case "owner":
 				want = "/"
+			case "reader":
+				want = "/world/"
 			case "outsider":
 				want = "/?login=denied"
 			}
@@ -123,7 +129,7 @@ func TestOIDC(t *testing.T) {
 			if call("GET", path, "", flow).Header().Get("Location") != "/?login=failed" {
 				t.Fatal("replayed callback")
 			}
-			if want != "/" {
+			if want != "/" && want != "/world/" {
 				if len(a.sessions) != 0 {
 					t.Fatal("unexpected session")
 				}
