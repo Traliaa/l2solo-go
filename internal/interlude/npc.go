@@ -197,6 +197,21 @@ func (p *gamePack) loadNPCs(root string) error {
 	for _, name := range []string{"TalkingIsland/TalkingIslandMonsters.xml", "ElvenTerritory/ElvenStarting.xml", "DarkElfTerritory/DarkElfStarting.xml", "OrcTerritory/OrcStarting.xml", "DwarvenTerritory/DwarvenStarting.xml", "Others/17_25.xml"} {
 		files = append(files, filepath.Join(dir, "spawns", name))
 	}
+	// Append only the fixed spawns used by quest 404, after all starter IDs.
+	first404 := len(files)
+	for _, tile := range []string{"17_20", "17_21", "18_20", "18_21", "18_22", "18_23", "19_21", "19_22"} {
+		file := filepath.Join(dir, "spawns", "Others", tile+".xml")
+		if _, err := os.Stat(file); errors.Is(err, os.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		files = append(files, file)
+	}
+	water, err := loadSpawnWater(dir)
+	if err != nil {
+		return err
+	}
 	money, err := readItem(root, 57)
 	if err != nil {
 		return err
@@ -208,7 +223,8 @@ func (p *gamePack) loadNPCs(root string) error {
 	p.defs[57] = money
 	data := map[int32]*npcData{}
 	p.npcs = cells{}
-	for _, file := range files {
+	for index, file := range files {
+		extra := index >= first404
 		parent := filepath.Base(filepath.Dir(file))
 		if parent == "SevenSigns" || parent == "Others" && strings.HasSuffix(file, "NPCs.xml") {
 			continue
@@ -223,7 +239,7 @@ func (p *gamePack) loadNPCs(root string) error {
 		}
 		for _, group := range doc.Groups {
 			for _, row := range group.NPCs {
-				if row.Period != "" {
+				if row.Period != "" || extra && !quest404Spawn(row.ID) {
 					continue
 				}
 				if data[row.ID] == nil {
@@ -242,14 +258,17 @@ func (p *gamePack) loadNPCs(root string) error {
 				if d == nil {
 					return fmt.Errorf("unknown npc %d", row.ID)
 				}
-				if field && (d.Type != "Monster" || d.Level > 4 || d.AI.Aggressive) {
+				if extra && (row.X == nil || row.Y == nil || row.Z == nil || row.Count > 1 || row.Delay <= 0 || !quest404Type(d)) {
+					return fmt.Errorf("%s: invalid quest 404 spawn %d", file, d.ID)
+				}
+				if field && !extra && (d.Type != "Monster" || d.Level > 4 || d.AI.Aggressive) {
 					continue
 				}
 				if err := d.loadPages(dir); err != nil {
 					return err
 				}
 				if d.Type == "Monster" {
-					if !d.validStarter() || p.mods == nil {
+					if !d.validMonster() || p.mods == nil {
 						return fmt.Errorf("unsupported monster %d", d.ID)
 					}
 					for _, g := range d.Groups {
@@ -272,7 +291,11 @@ func (p *gamePack) loadNPCs(root string) error {
 					n := &npc{id: 0x20000000 + int32(p.report.NPCs), data: d, heading: row.Heading, respawn: time.Duration(row.Delay) * time.Second}
 					if row.X != nil && row.Y != nil && row.Z != nil {
 						n.point = point{*row.X, *row.Y, *row.Z}
-						if _, ok := p.geo.nearest(n.point); !ok {
+						if extra {
+							if !n.place404(p.geo, water) {
+								return fmt.Errorf("%s: no open geodata for NPC %d at %v", file, d.ID, n.point)
+							}
+						} else if _, ok := p.geo.nearest(n.point); !ok {
 							continue
 						}
 					} else if len(group.Zone.Nodes) > 0 {

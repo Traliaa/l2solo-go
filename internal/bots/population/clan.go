@@ -56,7 +56,8 @@ func (b ClanBot) traits(fallback float64) Traits {
 }
 func (b ClanBot) LeaderScore() float64 {
 	t := b.traits(0)
-	return boundedTrait(t.Assertiveness)*.6 + boundedTrait(t.Sociability)*.4
+	// Match separate JS multiply and add rounding on FMA-capable CPUs.
+	return float64(boundedTrait(t.Assertiveness)*.6) + float64(boundedTrait(t.Sociability)*.4)
 }
 func (b ClanBot) runs() int {
 	total := 0

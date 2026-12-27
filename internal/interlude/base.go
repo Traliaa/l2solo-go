@@ -69,20 +69,28 @@ func (p *gamePack) applyBonuses(root string) error {
 	p.mods = m
 	for _, base := range starters {
 		t := r[base.class]
-		t.mods = m
-		if t.con < 0 || t.con >= 100 || t.men < 0 || t.men >= 100 || con[t.con] == 0 || men[t.men] == 0 {
-			return fmt.Errorf("%s: missing CON or MEN bonus for class %d", path, t.class)
+		if err := t.applyStatMods(m); err != nil {
+			return fmt.Errorf("%s: %w", path, err)
 		}
-		t.hp = math.Trunc(t.hp * con[t.con])
-		t.mp = math.Trunc(t.mp * men[t.men])
-		t.cp = math.Trunc(t.cp * con[t.con])
-		load := math.Floor(69000 * con[t.con])
-		if !finitePositive(t.hp) || !finitePositive(t.mp) || t.cp > math.MaxInt32 || !finitePositive(load) {
-			return fmt.Errorf("%s: invalid attributes for class %d", path, t.class)
-		}
-		t.maxLoad = int32(load)
 		r[t.class] = t
 	}
+	return nil
+}
+
+func (t *template) applyStatMods(m *statMods) error {
+	con, men := &m.con, &m.men
+	t.mods = m
+	if t.con < 0 || t.con >= 100 || t.men < 0 || t.men >= 100 || con[t.con] == 0 || men[t.men] == 0 {
+		return fmt.Errorf("missing CON or MEN bonus for class %d", t.class)
+	}
+	t.hp = math.Trunc(t.hp * con[t.con])
+	t.mp = math.Trunc(t.mp * men[t.men])
+	t.cp = math.Trunc(t.cp * con[t.con])
+	load := math.Floor(69000 * con[t.con])
+	if !finitePositive(t.hp) || !finitePositive(t.mp) || t.cp > math.MaxInt32 || !finitePositive(load) {
+		return fmt.Errorf("invalid attributes for class %d", t.class)
+	}
+	t.maxLoad = int32(load)
 	return nil
 }
 

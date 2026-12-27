@@ -22,7 +22,7 @@ type dropEntry struct {
 	Chance float64 `xml:"chance,attr"`
 }
 
-func (d *npcData) validStarter() bool {
+func (d *npcData) validMonster() bool {
 	a := d.Stats.Attack
 	for _, v := range []float64{d.Stats.HP.Value, d.Stats.Defence.Magic, d.Stats.Defence.Physical, a.Power} {
 		if !finitePositive(v) || v < 1 {
@@ -39,7 +39,12 @@ func (d *npcData) validStarter() bool {
 			}
 		}
 	}
-	return len(d.Groups) > 0 && d.Level >= 1 && d.Reward.XP > 0 && d.Reward.SP >= 0 && !d.AI.Aggressive && a.Power > 0 && a.Speed > 0 && a.Spread >= 0 && a.Spread <= 100
+	rewards := len(d.Groups) > 0 && d.Reward.XP > 0 && d.Reward.SP >= 0
+	if d.ID == 27030 {
+		// CT0 Water Seer has no ordinary acquisition or drop table.
+		rewards = len(d.Groups) == 0 && d.Reward.XP == 0 && d.Reward.SP == 0
+	}
+	return rewards && d.Level >= 1 && !d.AI.Aggressive && a.Power > 0 && a.Speed > 0 && a.Spread >= 0 && a.Spread <= 100
 }
 
 // Default CT0 Rates.ini, independent item rolls and ordinary player rates.

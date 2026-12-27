@@ -35,7 +35,8 @@ func (p Party) Agreement(affinity, roll float64) LootAgreement {
 		commit = min(1, max(0, t.Commitment))
 	}
 	need := 1 + empathy + max(0, affinity)
-	remaining := min(.999999, max(0, roll))*(need+(1+(1-commit))+(1+commit)) - need
+	// Round the weighted draw before subtraction, as in JS (avoid fused multiply-add).
+	remaining := float64(min(.999999, max(0, roll))*(need+(1+(1-commit))+(1+commit))) - need
 	mode := "turn"
 	if remaining < 0 {
 		mode = "need"
