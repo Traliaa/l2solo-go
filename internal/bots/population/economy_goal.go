@@ -171,6 +171,10 @@ type GearView struct {
 }
 
 func (h Hunter) upgrade(v GearView, bag Inventory) UpgradeItem {
+	return h.selectUpgrade(v, bag, nil)
+}
+
+func (h Hunter) selectUpgrade(v GearView, bag Inventory, evaluate func(UpgradeItem) float64) UpgradeItem {
 	v.Caster = v.Caster || h.Role == "mage" || h.Role == "healer" || h.Role == "buffer" && (h.ClassID == 0 || h.ClassID == 17 || h.ClassID == 49 || h.ClassID == 98)
 	rank := grade(h.Level)
 	if v.RequiredGrade != nil {
@@ -228,7 +232,13 @@ func (h Hunter) upgrade(v GearView, bag Inventory) UpgradeItem {
 	for _, g := range all {
 		batch := counts[g.slot()] / 3
 		counts[g.slot()]++
-		if batch > first || !(g.Effort > 0) || math.IsInf(g.Effort, 0) {
+		if batch > first {
+			continue
+		}
+		if evaluate != nil {
+			g.Effort = evaluate(g)
+		}
+		if !(g.Effort > 0) || math.IsInf(g.Effort, 0) {
 			continue
 		}
 		if batch < first {

@@ -109,9 +109,15 @@ func (s SupplyView) plan(h Hunter) (Order, EconomyPlan) {
 	var p EconomyPlan
 	if s.Economy != nil {
 		p = h.PlanEconomy(s.Supplies, m, *s.Economy)
+		protected := p.Budget.Protected
+		if r := s.Economy.Routes; r != nil {
+			escrow := min(max(0, s.Supplies.Wallet), max(0, r.Escrow))
+			s.Supplies.Wallet -= escrow
+			protected = max(0, protected-escrow)
+		}
 		m.Offers = append([]Offer(nil), m.Offers...)
 		for i := range m.Offers {
-			m.Offers[i].Protected = max(m.Offers[i].Protected, p.Budget.Protected)
+			m.Offers[i].Protected = max(m.Offers[i].Protected, protected)
 		}
 	}
 	return s.Supplies.Order(h.Level, m), p

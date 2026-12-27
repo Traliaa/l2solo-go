@@ -35,6 +35,7 @@ type Appraisal struct {
 	Action  string
 }
 type EconomyView struct {
+	Routes                                               *AcquisitionView
 	Gear                                                 GearView
 	Wishes                                               []Wish         // other goals, excluding the planner's selected gear
 	Recipes                                              map[int]Recipe // approved active recipe for each product
@@ -46,12 +47,13 @@ type EconomyView struct {
 	Retry, Tried                                         bool
 }
 type EconomyPlan struct {
-	Goal    UpgradeItem
-	Budget  Budget
-	Keep    Inventory
-	Lots    []Appraisal
-	Sell    []SaleLine
-	Cleanup string
+	Acquisition Acquisition
+	Goal        UpgradeItem
+	Budget      Budget
+	Keep        Inventory
+	Lots        []Appraisal
+	Sell        []SaleLine
+	Cleanup     string
 }
 
 func (e EconomyView) craftReserve(product int, bag Inventory) Inventory {
@@ -203,13 +205,44 @@ func (h Hunter) PlanEconomy(s Supplies, m Market, e EconomyView) EconomyPlan {
 	}
 	_, prices := m.quotes()
 	k := s.Kit(h.Level, prices)
-	p := EconomyPlan{Goal: h.upgrade(e.Gear, s.Bag)}
-	wishes := e.Wishes
-	if p.Goal.ID != 0 && p.Goal.Wish.Key != "" {
-		wishes = append(append([]Wish(nil), wishes...), p.Goal.Wish)
+	p := EconomyPlan{}
+	var evaluate func(UpgradeItem) float64
+	var plans map[int]Acquisition
+	reserve := k.Reserve
+	if e.Routes != nil {
+		reserve += min(max(0, s.Wallet-reserve), max(0, e.Routes.Escrow))
+		planner := routePlanner{e.Routes, e.Recipes, s.Bag, max(0, s.Wallet-reserve)}
+		plans = map[int]Acquisition{}
+		evaluate = func(g UpgradeItem) float64 {
+			a, cost := planner.plan(g)
+			plans[g.ID] = a
+			return cost
+		}
 	}
-	p.Budget = moneyQueue(wishes, s.Wallet, k.Reserve, e.Floor)
-	p.Keep = e.reserves(p.Goal.ID, s, k)
+	p.Goal = h.selectUpgrade(e.Gear, s.Bag, evaluate)
+	reserveGoal := p.Goal.ID
+	wish := p.Goal.Wish
+	if e.Routes != nil {
+		p.Acquisition = plans[p.Goal.ID]
+		if p.Acquisition.Strategy != "craft" {
+			reserveGoal = 0
+		}
+		q := p.Acquisition.Next.Quote
+		if p.Acquisition.Strategy != "market" || q.Wish.Key != "" {
+			wish = q.Wish
+		}
+		if q.Price > 0 && p.Acquisition.Status == "active" {
+			wish.Price = q.Price * p.Acquisition.Next.Amount
+		} else {
+			wish = Wish{}
+		}
+	}
+	wishes := e.Wishes
+	if p.Goal.ID != 0 && wish.Key != "" {
+		wishes = append(append([]Wish(nil), wishes...), wish)
+	}
+	p.Budget = moneyQueue(wishes, s.Wallet, reserve, e.Floor)
+	p.Keep = e.reserves(reserveGoal, s, k)
 	e.appraise(h, s, &p)
 	return p
 }
