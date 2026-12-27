@@ -50,3 +50,5 @@ internal/bots/population/clan*.go адаптируют части ClanSimulation
 internal/bots/population/clan_social.go, clan_war.go, clan_contest.go и части clan_diplomacy.go адаптируют ClanSocialPolicy, ClanWarRules, ClanWarPolicy, ClanWarView, ClanWarConfig, ClanWarDirector, ClanPartyHelp, SpotContest, VisibleStrength, PvpAggression и ResourceCompetitionPolicy из pmbstyle/L2Solo a09aef1. [Apache 2.0](../internal/botconfig/LICENSE). [Происхождение и границы расширения](BOT_DIPLOMACY.md).
 
 internal/bots/population/siege*.go адаптируют BotSiege, BotSiegeReadiness, BotAttackPlan, BotDefense, Rules, CastleFinance и Repository из pmbstyle/L2Solo a09aef1. [Apache 2.0](../internal/botconfig/LICENSE). [Источники и границы](BOT_SIEGE.md).
+
+internal/bots/population/siege_assault.go, siege_route.go и siege_battle.go адаптируют части BotAssault, BotAttackPlan, BotSiegeMovement, Rules и CastleSiege из pmbstyle/L2Solo a09aef1. [Apache 2.0](../internal/botconfig/LICENSE). [Источники и границы](BOT_ASSAULT.md).
