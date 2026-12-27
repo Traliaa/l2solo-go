@@ -18,7 +18,7 @@ func (e *encounter) reaches(c, o *combatant, s Skill) bool {
 	if s.Aura {
 		reach = s.Radius
 	}
-	return distance(c.Actor.Position, o.Actor.Position) <= reach && e.geo.Visible(c.Actor.Position, o.Actor.Position)
+	return distance(c.Actor.Position, o.Actor.Position) <= reach && e.visible(c, o)
 }
 
 func (e *encounter) reserved(c, o *combatant, s Skill) bool {
@@ -220,7 +220,7 @@ func (e *encounter) victims(c, target *combatant, s Skill) []*combatant {
 	}
 	var list []*combatant
 	for _, o := range e.all {
-		if !o.present() || o.id > 0 || !c.enemy(o) || distance(center.Actor.Position, o.Actor.Position) > s.Radius || !e.geo.Visible(c.Actor.Position, o.Actor.Position) {
+		if !o.present() || o.id > 0 || !c.enemy(o) || distance(center.Actor.Position, o.Actor.Position) > s.Radius || !e.visible(c, o) {
 			continue
 		}
 		if (s.ID == 9 || s.ID == 17) && o != target {

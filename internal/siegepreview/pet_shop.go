@@ -121,7 +121,7 @@ func (e *encounter) shopPet(c *combatant) bool {
 		}
 		e.dismount(c)
 	}
-	if !e.visitPetNPC(c, seller) {
+	if !e.visitWithReserve(c, seller, e.academy.purchase(c.Fighter, seller).cost) {
 		return true
 	}
 	buy := e.academy.purchase(c.Fighter, seller)

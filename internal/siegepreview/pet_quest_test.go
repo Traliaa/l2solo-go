@@ -167,6 +167,7 @@ func TestWyvernRoute(t *testing.T) {
 	c.Fighter = &saved
 	for range 6 {
 		e.at += 1000
+		clear(e.used)
 		e.flights()
 	}
 	if c.Wyvern != nil || c.Actor.Position != (Point{X: 300}) || c.Companion.Position != c.Actor.Position {

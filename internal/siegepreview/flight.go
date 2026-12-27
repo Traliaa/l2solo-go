@@ -39,8 +39,9 @@ func (e *encounter) flights() {
 		if w == nil || !c.present() {
 			continue
 		}
+		busy := e.used[c.id]
 		e.used[c.id] = true
-		if c.Actor.Busy || c.disabled() || c.rooted() || c.Casting != nil || c.Actor.CastingSeal != 0 {
+		if busy || c.Actor.Busy || c.disabled() || c.rooted() || c.Casting != nil || c.Actor.CastingSeal != 0 {
 			continue
 		}
 		from := c.Actor.Position
@@ -54,6 +55,7 @@ func (e *encounter) flights() {
 			}
 			dest = floor
 		} else {
+			e.airCombat(c)
 			continue
 		}
 		if !validAir(dest) || !e.world.Layout.onField(dest) {

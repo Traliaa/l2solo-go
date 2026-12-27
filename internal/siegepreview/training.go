@@ -119,6 +119,9 @@ func ReadAcademy(data fs.FS) (*Academy, error) {
 	if err := a.loadCompanions(read); err != nil {
 		return nil, err
 	}
+	if err := a.loadMaterials(read); err != nil {
+		return nil, err
+	}
 	if err := a.loadPetRoutes(read); err != nil {
 		return nil, err
 	}

@@ -103,7 +103,7 @@ func (e *encounter) target(c *combatant) *combatant {
 			continue
 		}
 		d := distance(c.Actor.Position, o.Actor.Position)
-		if d > 950 || !e.geo.Visible(c.Actor.Position, o.Actor.Position) {
+		if d > 950 || !e.visible(c, o) {
 			continue
 		}
 		v := candidate{id: o.id, health: o.HP + o.CP, distance: d, count: counts[o.id], priority: o.priority(), focused: c.Focus == o.id, attacked: recent[o.id],
@@ -140,7 +140,7 @@ func (e *encounter) guardTarget(c *combatant) *combatant {
 			continue
 		}
 		d := distance(c.Actor.Position, o.Actor.Position)
-		if d > max(950, c.Reach) || !e.geo.Visible(c.Actor.Position, o.Actor.Position) {
+		if d > max(950, c.Reach) || !e.visible(c, o) {
 			continue
 		}
 		if c.Aggressor == o.id && c.recent(e.at, 10000) {

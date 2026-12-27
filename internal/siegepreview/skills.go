@@ -305,6 +305,9 @@ func (c *combatant) needs(s Skill, at int64) bool {
 	return true
 }
 func (c *combatant) ready(s Skill, at int64, keep float64) bool {
+	if c.Wyvern != nil && s.Physical && s.ID != 325 {
+		return false
+	}
 	if s.ID == 1148 && c.CursedBones <= 0 || s.ID <= 0 || c.MaxMP <= 0 || s.Cost < 0 || s.HP < 0 || s.HP >= c.HP || c.MP < s.Cost || float64(c.MP-s.Cost)/float64(c.MaxMP) < keep || c.Reuse[s.ID] > at {
 		return false
 	}

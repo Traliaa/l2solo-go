@@ -264,12 +264,15 @@ func (e *encounter) attacks() {
 		c.FocusUntil = e.at + 4000
 		d := distance(c.Actor.Position, o.Actor.Position)
 		if d > c.Reach {
+			if o.Wyvern != nil {
+				continue
+			}
 			if c.id > 0 || distance(e.world.Guards[-c.id].Post.Spawn, o.Actor.Position) <= 1200 {
 				e.move(c, o.Actor.Position, "pursue")
 			}
 			continue
 		}
-		if !e.geo.Sight(c.Actor.Position, o.Actor.Position, 0) {
+		if o.Wyvern != nil && !e.visible(c, o) || o.Wyvern == nil && !e.geo.Sight(c.Actor.Position, o.Actor.Position, 0) {
 			continue
 		}
 		if c.id > 0 && o.id < 0 && e.holdStrike(c, o, e.geo.Damage(c.Attack, 0, o.pDef())) {
@@ -327,6 +330,7 @@ func (e *encounter) damage(h blow, action string) {
 	e.questKill(c, o)
 	e.petRewards(c, o)
 	if o.Wyvern != nil {
+		o.Actor.Position = o.Wyvern.LastGround
 		o.stopFlight(e.at)
 	}
 	o.Cubics = nil
@@ -373,9 +377,9 @@ func (w *World) round(at int64, terrain Terrain) (Report, error) {
 	w.Combined = true
 	w.At = at
 	e.upkeep()
-	e.flights()
 	e.periodic()
 	e.magic()
+	e.flights()
 	e.cubicActions()
 	e.raises()
 	e.survive()

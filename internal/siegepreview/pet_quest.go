@@ -7,6 +7,7 @@ import (
 
 // PetPlan is opt-in. Goal 0 only maintains supplies. Progress and money belong to the scenario.
 type PetPlan struct {
+	Karma                            int
 	Goal, Race, Stage, Count, Dragon int
 	Deluxe, Upgrade, Done            bool
 	Adena, Reserve                   int64
@@ -15,8 +16,9 @@ type PetPlan struct {
 	Quiz                             []int
 }
 type petRoutes struct {
-	stops map[int]Point
-	quiz  []int
+	materials map[int][]dropGroup
+	stops     map[int]Point
+	quiz      []int
 }
 
 func (a *Academy) loadPetRoutes(read func(string, any) error) error {
@@ -48,6 +50,13 @@ func (a *Academy) loadPetRoutes(read func(string, any) error) error {
 			a.stops[s.SelfID] = Point{X: v.LocX, Y: v.LocY, Z: v.LocZ}
 		}
 	}
+	// Late town gatekeepers coincide with TownRespawn in C4LateTownGatekeepers.
+	// For Innadril use the town point as a preview stand-in only when the spawn is absent.
+	for _, v := range network.Towns {
+		if _, found := a.stops[v.Gate]; !found && (v.Gate == 8275 || v.Gate == 8320 || v.Gate == 7899) {
+			a.stops[v.Gate] = v.Point
+		}
+	}
 	for _, q := range quiz.Questions {
 		for i, r := range q.Answers {
 			if r.Correct {
@@ -65,13 +74,16 @@ func (e *encounter) petStop(id int) (Point, bool) {
 	}
 	return pos, ok && e.world.Layout.onField(pos)
 }
-func (e *encounter) visitPetNPC(c *combatant, id int) bool {
+func (e *encounter) visitPetNPC(c *combatant, id int) bool { return e.visitWithReserve(c, id, 0) }
+func (e *encounter) visitWithReserve(c *combatant, id int, keep int64) bool {
 	pos, ok := e.petStop(id)
 	if !ok {
 		return false
 	}
 	if distance(c.Actor.Position, pos) > 120 || !e.geo.Sight(c.Actor.Position, pos, 0) {
-		e.move(c, pos, "pet_travel")
+		if !e.travel(c, pos, keep) {
+			e.move(c, pos, "pet_travel")
+		}
 		return false
 	}
 	e.log("pet_talk", c, c, int64(id))
@@ -125,6 +137,7 @@ func (e *encounter) questKill(c, o *combatant) {
 		return
 	}
 	id := int(g.Post.Template)
+	e.materialLoot(c, id)
 	if q.Goal == 420 && q.Deluxe && q.Stage >= 3 && q.Stage <= 5 && id >= 589 && id <= 599 {
 		q.Stage, q.Count = 1, 0
 		return
@@ -164,6 +177,9 @@ func (e *encounter) questHunt(c *combatant, ids []int, tree bool) {
 		return
 	}
 	if d > max(40, c.Reach) || tree && d > 60 || !e.geo.Sight(c.Actor.Position, best.Actor.Position, 0) {
+		if e.travel(c, best.Actor.Position, 0) {
+			return
+		}
 		e.move(c, best.Actor.Position, "pet_hunt")
 		if tree {
 			e.followQuest(c, c.Actor.Position)
@@ -253,6 +269,9 @@ func (e *encounter) petJobs(c *combatant) bool {
 		e.questHunt(c, ids, false)
 		return true
 	}
+	if e.gather(c) {
+		return true
+	}
 	return e.questTalk(c, q)
 }
 func (e *encounter) finishPet(c *combatant, q *PetPlan, id, level int) {
@@ -339,10 +358,7 @@ func (e *encounter) questTalk(c *combatant, q *PetPlan) bool {
 			return true
 		}
 		if q.Stage == 2 {
-			needs := map[int]int{1870: 10, 1871: 10, 2130: 1, 1873: 3}
-			if q.Deluxe {
-				needs = map[int]int{1870: 10, 1871: 10, 2131: 1, 1873: 5, 1875: 1}
-			}
+			needs := q.requirements()
 			for id, count := range needs {
 				if q.Items[id] < count {
 					return false

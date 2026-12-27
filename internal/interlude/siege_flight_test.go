@@ -45,16 +45,29 @@ func TestGludioWyvernFlight(t *testing.T) {
 	top.Z += 350
 	end := top
 	end.X += 120
-	if !u.FlyTo([]sp.Point{top, end}, true) {
+	if !u.FlyTo([]sp.Point{top, end}, false) {
 		t.Fatal("no route")
 	}
+	hit := false
 	for i := int64(1); i < 16 && u.Wyvern != nil; i++ {
-		if _, err := w.Step(0, 1+i*1000, terrain); err != nil {
+		report, err := w.Step(0, 1+i*1000, terrain)
+		if err != nil {
 			t.Fatal(err)
+		}
+		for _, event := range report.Combat {
+			if event.Actor == 801 && event.Action == "hit" && event.Amount > 0 && u.Actor.Position == end && u.Wyvern != nil {
+				hit = true
+				if !u.FlyTo(nil, true) {
+					t.Fatal("descent")
+				}
+			}
 		}
 		if i == 1 && u.Actor.Position.Z <= floor.Z+64 {
 			t.Fatal("ground clamp", u.Actor.Position)
 		}
+	}
+	if !hit {
+		t.Fatal("no airborne attack", u.Actor.Position, u.Focus)
 	}
 	if u.Wyvern != nil || u.Actor.Position.X != end.X || u.Companion.Position != u.Actor.Position {
 		t.Fatal("landing", floor, u.Actor.Position, u.Wyvern)

@@ -78,3 +78,5 @@ internal/siegepreview/pet_progress.go, pet_ride.go, wyvern.go и связанн�
 Из предоставленного L2Solo (pmbstyle/L2Solo a09aef1, Apache-2.0) взяты web/world-icons.svg и начальные стили application.css для web/world.css. Изменены интеграция Svelte, сетки, адаптивность, темы и навигация. [Текст лицензии](../internal/botconfig/LICENSE). Логотип, карты, изображения предметов и данные игры загружаются из частных архивов оператора вне Git и не входят в лицензию кода.
 
 internal/siegepreview/pet_quest.go, pet_shop.go, flight.go и связанные изменения адаптируют части PetTicketQuest, Q042–044, Q419–421, PetExchangeData, NpcShopBuyLists, PlayerMoveDestination и PetMount из pmbstyle/L2Solo a09aef1. [Apache 2.0](../internal/botconfig/LICENSE). [Источники и границы](BOT_PET_JOURNEYS.md).
+
+internal/siegepreview/travel.go, travel.json, materials.go, air_combat.go и testdata/travel.* адаптируют правила и таблицы TravelRoutes, TownRespawn, C4GatekeeperTeleports, C4LateTownGatekeepers, NpcShopBuyLists, ItemAcquisitionCatalog, ProgressionRates и Actor/Attack из pmbstyle/L2Solo a09aef1. [Apache 2.0](../internal/botconfig/LICENSE). [Описание изменений](BOT_TRAVEL_AIR.md).
