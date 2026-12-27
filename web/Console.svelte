@@ -1,10 +1,13 @@
 <script lang="ts">
  import Directory from './Directory.svelte'
  import Settings from './Settings.svelte'
- let page=$state('home')
+ import Observer from './Observer.svelte'
+ let page=$state(location.hash==='#observer'||sessionStorage.getItem('returnWorld')?'world':'home')
+ sessionStorage.removeItem('returnWorld')
  let edited=$state(false)
  function leave(){return !edited||confirm(t('Отменить несохранённые изменения?','Discard unsaved changes?'))}
- function openPage(next:string){if(next!==page&&leave()){edited=false;page=next}}
+ function openPage(next:string){if(next!==page&&leave()){edited=false;page=next
+ history.replaceState(null,'',location.pathname+(next==='world'?'#observer':''))}}
 type Config = { agents: number; paused: boolean; revision: number };
 type State = {
   admin: boolean;
@@ -48,7 +51,7 @@ type State = {
      try{
        const r=await fetch('/api/status',{signal:abort.signal})
        if(abort.signal.aborted)return
-       if(r.status===401){edited=false;page="home";signedOut=true;data=undefined;draft=undefined;error=0;return}
+       if(r.status===401){if(page==='world')sessionStorage.setItem('returnWorld','1');edited=false;page="home";signedOut=true;data=undefined;draft=undefined;error=0;return}
        if(!r.ok)error=r.status
        else {
          const result=await r.json()
@@ -101,11 +104,14 @@ type State = {
    <small>V{data.version}　 /　 {data.admin?'ADMIN':'OBSERVER'}　 /　 POSTGRESQL</small>
    <nav>
     <button aria-pressed={page==='home'} onclick={()=>openPage('home')}>{t('Обзор','Overview')}</button>
+    <button aria-pressed={page==='world'} onclick={()=>openPage('world')}>{t('Обзор мира','World observer')}</button>
     <button aria-pressed={page==='players'} onclick={()=>openPage('players')}>{t('Игроки и серверы','Players and servers')}</button>
     {#if data.admin}<button aria-pressed={page==='settings'} onclick={()=>openPage('settings')}>{t('Настройки сервера','Server settings')}</button>{/if}
    </nav>
    {#if page==='settings' && data.admin}
     <Settings {en} bind:edited/>
+   {:else if page==='world'}
+    <Observer {en}/>
    {:else if page==='players'}
     <Directory admin={data.admin} {en}/>
    {:else}

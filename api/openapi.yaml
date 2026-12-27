@@ -283,3 +283,36 @@ paths:
         '409': {description: Stale revision}
         '429': {description: Limit reached or circuit open}
         '502': {description: No valid provider response}
+  /observer/api/snapshot:
+    get:
+      summary: Current Interlude world counts by 2048-unit sector for signed-in administrators and observers
+      responses:
+        '200':
+          description: Anonymous live snapshot. Rates are XP, SP, adena and item chance, in order.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [at, server, minutes, online, regions, ground, rates, cells]
+                properties:
+                  at: {type: string, format: date-time}
+                  server: {type: integer}
+                  minutes: {type: integer}
+                  online: {type: integer}
+                  regions: {type: integer}
+                  ground: {type: integer}
+                  rates: {type: array, minItems: 4, maxItems: 4, items: {type: number}}
+                  cells:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        x: {type: integer}
+                        y: {type: integer}
+                        players: {type: integer}
+                        npcs: {type: integer}
+                        alive: {type: integer}
+                        dead: {type: integer}
+        '401': {description: Session required}
+        '429': {description: Panel request limit exceeded}
+        '503': {description: Unavailable or stale game snapshot}

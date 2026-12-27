@@ -77,6 +77,11 @@ func (a *console) handler(login *auth) http.Handler {
 			w.WriteHeader(401)
 			return
 		}
+		if r.URL.Path == "/observer/api/snapshot" {
+			w.Header().Set("Content-Type", "application/json")
+			serveWorldSnapshot(w, r, worldClient)
+			return
+		}
 		admin := user.admin
 		if r.PathValue("archive") != "" {
 			if !admin {
@@ -129,6 +134,8 @@ func (a *console) handler(login *auth) http.Handler {
 			return
 		}
 	}
+	mux.HandleFunc("GET /observer/api/snapshot", private)
+	mux.HandleFunc("GET /observer/{$}", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/#observer", http.StatusFound) })
 	mux.HandleFunc("GET /api/bots", private)
 	mux.HandleFunc("PUT /api/bots", private)
 	mux.HandleFunc("POST /api/bots/test", private)
