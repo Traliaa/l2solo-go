@@ -56,7 +56,7 @@ func (e *encounter) roster(clan int64, id int) []int64 {
 				bands[0] = append(bands[0], c)
 			}
 		case "healer", "buffer":
-			if c.Heal > 0 && c.SupportRange > 0 && c.MP >= c.HealCost {
+			if c.Heal > 0 && c.SupportRange > 0 && c.MP >= c.jewels().cost(c.HealCost) {
 				bands[1] = append(bands[1], c)
 			}
 		default:
@@ -149,6 +149,7 @@ func (e *encounter) recruit(clan int64, p *RaidPlan) {
 		if _, epic := e.regions.boss.hours[selected]; epic {
 			if w := e.world.Squads[clan].RaidStore; w != nil {
 				e.equipStored(p, w)
+				p.Review = e.review(p.Members, selected)
 			}
 		}
 		p.Next = 0

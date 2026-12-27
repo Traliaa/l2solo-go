@@ -133,17 +133,18 @@ func (e *encounter) review(ids []int64, id int) RaidReview {
 			if _, per := raidAmmo(c); i >= raidPartySize && per <= 0 {
 				factor = 1
 			}
-			hit := float64(e.geo.Damage(c.Attack*factor, 0, max(1, u.Defence)))
+			hit := float64(e.geo.Damage(c.attackPower()*factor, 0, max(1, u.Defence)))
 			chance := hitChance(profile.Accuracy, (&combatant{Fighter: &u}).profile().Evasion, 0, 0, false)
 			chance = math.Round(chance*20) / 20
+			hit *= profile.expectedCrit()
 			if c.caster() && c.MAtk > 0 && u.MDef > 0 {
 				for _, s := range c.Skills {
-					if s.Kind == "damage" && !s.Physical && s.Cost <= c.MP {
-						hit = max(hit, 91*math.Sqrt(c.MAtk*factor)*float64(s.Power)/u.MDef)
+					if s.Kind == "damage" && !s.Physical && c.jewels().cost(s.Cost) <= c.MP {
+						hit = max(hit, 91*math.Sqrt(c.magicAttack()*factor)*float64(s.Power)/u.MDef)
 					}
 				}
 			}
-			sum += hit * chance * (1 + min(1, profile.Critical/1000)) * 1000 / float64(max(1, c.Cooldown))
+			sum += hit * chance * c.jewels().speed() * 1000 / float64(max(1, c.Cooldown))
 		}
 		return sum
 	}
@@ -220,17 +221,17 @@ func (e *encounter) review(ids []int64, id int) RaidReview {
 			mana := c.MP
 			for _, s := range c.Skills {
 				if s.Kind == "buff" && (s.Effect == "might" || s.Effect == "shield") {
-					mana -= s.Cost
+					mana -= c.jewels().cost(s.Cost)
 				}
 			}
 			if mana < 0 {
 				return fail("raid_preparation_mana")
 			}
 			casts := math.Ceil(r.Seconds * 1000 / float64(c.Cooldown))
-			if c.HealCost > 0 {
-				casts = min(casts, math.Floor((float64(mana)+r.Seconds*float64(c.RegenPerSecond))/float64(c.HealCost)))
+			if healCost := c.jewels().cost(c.HealCost); healCost > 0 {
+				casts = min(casts, math.Floor((float64(mana)+r.Seconds*float64(c.RegenPerSecond))/float64(healCost)))
 			}
-			r.Healing += casts * float64(c.Heal)
+			r.Healing += casts * float64(tank.jewels().heal(c.Heal))
 			continue
 		}
 		item, per := raidAmmo(c)
@@ -240,7 +241,7 @@ func (e *encounter) review(ids []int64, id int) RaidReview {
 		if per <= 0 {
 			return fail("raid_shot_reserve")
 		}
-		r.Stock = append(r.Stock, RaidStock{key, item, int(math.Ceil(1.3 * r.Seconds * 1000 * float64(per) / float64(c.Cooldown)))})
+		r.Stock = append(r.Stock, RaidStock{key, item, int(math.Ceil(1.3 * r.Seconds * 1000 * c.jewels().speed() * float64(per) / float64(c.Cooldown)))})
 	}
 	if r.Healing < r.RequiredHealing {
 		return fail("raid_healing_mana")

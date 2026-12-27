@@ -57,11 +57,8 @@ func (e *encounter) lands(c, o *combatant, s Skill, q Charge) bool {
 	if s.BaseChance <= 0 {
 		return true
 	} // pre-resolved effects in unit scenarios
-	resist, ok := o.Resist[s.Effect]
-	if !ok {
-		resist = 1
-	}
-	chance := chargedChance(s, c.MAtk*c.factor("empower"), o.mDef(), c.member.Level, max(o.member.Level, o.NPCLevel), resist, q)
+	resist := o.vulnerability(s.Effect)
+	chance := chargedChance(s, c.magicAttack()*c.factor("empower"), o.mDef(), c.member.Level, max(o.member.Level, o.NPCLevel), resist, q)
 	// Keep the preview reproducible across retries and database reconnects.
 	return e.world.roll()*100 < chance
 }

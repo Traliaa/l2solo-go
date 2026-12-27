@@ -18,7 +18,7 @@ func (c *combatant) comboScore(s Skill, n int) float64 {
 }
 
 func (c *combatant) damageRate(o *combatant, s Skill, raw float64) float64 {
-	rest := c.restCost(s.Cost)
+	rest := c.restCost(c.jewels().cost(s.Cost))
 	return min(float64(o.HP), raw) / max(1, c.castTime(s, Charge{})+rest)
 }
 
@@ -28,7 +28,7 @@ func (e *encounter) attackSkill(c, main *combatant) bool {
 	priced := main.id < 0 && c.Attack > 0 && main.MDef > 0 && main.Defence > 0
 	baseline := 0.
 	if priced && c.role() != "mage" && c.role() != "healer" && c.BaseClass != 17 {
-		baseline = min(float64(main.HP), e.rawDamage(c, main, Skill{Physical: true}, Charge{})) / float64(max(1, c.Cooldown))
+		baseline = c.meleeValue(main, e.rawDamage(c, main, Skill{Physical: true}, Charge{})) / float64(max(1, c.Cooldown))
 	}
 	for _, s := range c.Skills {
 		if s.required() > c.Combo.Count || s.Kind != "damage" || s.Physical && c.role() == "mage" || !c.ready(s, e.at, reserve(c.role(), main.id > 0)) || !e.reaches(c, main, s) || e.reserved(c, main, s) {
@@ -67,5 +67,5 @@ func (e *encounter) rawDamage(c, o *combatant, s Skill, q Charge) float64 {
 	if c.MAtk <= 0 || o.mDef() <= 0 || s.Power <= 0 {
 		return 0
 	}
-	return 91 * math.Sqrt(c.MAtk*c.factor("empower")*q.boost()) * float64(s.Power) / o.mDef() * o.modifier(s.ID)
+	return 91 * math.Sqrt(c.magicAttack()*c.factor("empower")*q.boost()) * float64(s.Power) / o.mDef() * o.modifier(s.ID)
 }

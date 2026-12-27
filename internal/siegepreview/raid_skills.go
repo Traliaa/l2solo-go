@@ -231,7 +231,7 @@ func (e *encounter) raidImpact(c, o *combatant, s Skill) {
 		if !v.present() || s.Effect == "" || v.has(s.Effect) {
 			continue
 		}
-		if !a.friendly() && e.world.wildRoll()*100 >= s.BaseChance {
+		if !a.friendly() && e.world.wildRoll()*100 >= s.BaseChance*v.vulnerability(s.Effect) {
 			continue
 		}
 		effect := s

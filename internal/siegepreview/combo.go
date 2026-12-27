@@ -74,8 +74,8 @@ func (e *encounter) prepareCombo(c, o *combatant, readyScore, baseline float64, 
 			if casts <= 0 || need > min(7, prep.Level) || !c.ready(s, e.at, keep) || !e.reaches(c, o, s) || e.reserved(c, o, s) || len(e.victims(c, o, s)) == 0 {
 				continue
 			}
-			cost := int64(casts) * prep.Cost
-			total := s.Cost + cost
+			cost := int64(casts) * c.jewels().cost(prep.Cost)
+			total := c.jewels().cost(s.Cost) + cost
 			if total > c.MP || float64(c.MP-total)/float64(c.MaxMP) < keep {
 				continue
 			}

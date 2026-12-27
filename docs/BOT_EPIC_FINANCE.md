@@ -42,6 +42,6 @@ w.Raids = map[int64]*sp.RaidPlan{7: {Calendar: &sp.EpicCalendar{}}}
 
 ## Источники и границы
 
-Основа переноса — [L2Solo a09aef1](https://github.com/pmbstyle/L2Solo/tree/a09aef1a989f8f2cf1bd07b27a980dcf048d7b5e/src/GameServer), в частности ClanRaidSupply, RaidSupplyPolicy, ClanWarehousePolicy, ClanWarehouseEquipmentPolicy, ClanEquipmentPolicy, GearGradeRule и BotEquipmentUpgrade. Прямое софинансирование из казны и автоматическая выдача эпиков в рейде добавлены в симуляторе. Склад хранит количества по ID шаблона. Индивидуальные зачарования, особые эффекты украшений и банковские операции живого сервера здесь не моделируются.
+Основа переноса — [L2Solo a09aef1](https://github.com/pmbstyle/L2Solo/tree/a09aef1a989f8f2cf1bd07b27a980dcf048d7b5e/src/GameServer), в частности ClanRaidSupply, RaidSupplyPolicy, ClanWarehousePolicy, ClanWarehouseEquipmentPolicy, ClanEquipmentPolicy, GearGradeRule и BotEquipmentUpgrade. Прямое софинансирование из казны и автоматическая выдача эпиков в рейде добавлены в симуляторе. Склад хранит количества по ID шаблона. [Пассивные эффекты украшений](BOT_EPIC_EFFECTS.md) учитываются в бою. Индивидуальные зачарования и банковские операции живого сервера здесь не моделируются.
 
 Проверка выполняется командой `go test ./internal/siegepreview -run 'TestRaid(Finance|Warehouse|Dues|Coverage)'`. Для сверки характеристик украшений задайте SIEGE_DATA.

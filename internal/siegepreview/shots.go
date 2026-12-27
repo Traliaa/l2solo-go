@@ -117,6 +117,7 @@ func (c *combatant) castTime(s Skill, q Charge) float64 {
 	} else {
 		speed *= c.factor("dance_of_fury", "haste")
 	}
+	speed *= c.jewels().speed()
 	ms := float64(s.CastMS) / speed * 333
 	if !s.Physical && q.Count > 0 {
 		ms = math.Floor(ms * .7)

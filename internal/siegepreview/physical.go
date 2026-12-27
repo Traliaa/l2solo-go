@@ -117,7 +117,7 @@ func (h strike) resolve(roll func() float64) physicalHit {
 }
 func (c *combatant) profile() Physical {
 	if c.Physical != nil {
-		return *c.Physical
+		return c.jewels().physical(*c.Physical)
 	}
 	level := max(c.member.Level, c.NPCLevel)
 	dex := c.NPCDex
@@ -125,7 +125,7 @@ func (c *combatant) profile() Physical {
 		dex = 30
 	}
 	base := float64(level) + 6*math.Sqrt(float64(dex))
-	return Physical{DEX: dex, Accuracy: base + c.NPCAccuracy, Evasion: base, Spread: c.NPCSpread}
+	return c.jewels().physical(Physical{DEX: dex, Accuracy: base + c.NPCAccuracy, Evasion: base, Spread: c.NPCSpread})
 }
 func (e *encounter) physical(c, o *combatant, s Skill, q Charge) int64 {
 	n := e.weaponDamage(c, o, s, q)

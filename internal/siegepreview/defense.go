@@ -10,6 +10,8 @@ func element(id int) string {
 	switch id {
 	case 1171, 1181, 1230, 1296, 1083, 1191, 306:
 		return "fire"
+	case 309, 1223, 1233:
+		return "earth"
 	case 4137, 1175, 1295, 1071, 1182, 307:
 		return "water"
 	case 1176, 1177, 1239, 1074, 1189, 308:
@@ -98,7 +100,7 @@ func (c *combatant) modifier(id int) float64 {
 			}
 		}
 	}
-	return result
+	return result * c.jewels().vulnerability(trait)
 }
 
 func (c *combatant) protection(id int, values ...int) float64 {
@@ -121,9 +123,12 @@ func (c *combatant) mDef() float64 {
 }
 func (c *combatant) reflectRate() float64 {
 	var reflect float64
+	if c.jewels().has(valakas) {
+		reflect += 5
+	}
 	for _, a := range c.Effects {
 		if a.Skill.Effect == "boss_reflect_damage" {
-			reflect = a.Skill.Factor
+			reflect += a.Skill.Factor
 		}
 	}
 	return reflect + c.protection(86, 10, 15, 20) + c.protection(1232, 10, 15, 20) + c.protection(1238, 10, 15, 20) + c.protection(305, 20)
@@ -159,7 +164,7 @@ func (e *encounter) melee(h blow) {
 	if !c.Actor.Alive {
 		return
 	}
-	n := absorbHP(c.protection(1268, 6, 7, 8, 9)+c.protection(310, 8), before-o.HP, c.HP, c.MaxHP)
+	n := absorbHP(c.lifeSteal(), before-o.HP, c.HP, c.MaxHP)
 	if n > 0 {
 		c.HP += n
 		e.log("vampire", c, c, n)

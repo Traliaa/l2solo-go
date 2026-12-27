@@ -165,7 +165,7 @@ func (e *encounter) hostileSkill(c *combatant) bool {
 				continue
 			}
 		}
-		for _, s := range c.Skills {
+		for _, s := range c.controlOrder(o) {
 			if s.Kind != "control" && s.Kind != "debuff" {
 				continue
 			}

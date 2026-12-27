@@ -11,6 +11,7 @@ import (
 // Vitals belong to the isolated world. Support values are resolved learned
 // skills, in HP, MP, world units and milliseconds, not class defaults.
 type Vitals struct {
+	EpicHP                                                        int64 `json:",omitempty"`
 	HP, MaxHP, CP, MP                                             int64
 	Defence                                                       float64
 	Heal, EmergencyHeal, HealCost, ReviveHP, ReviveCost, ReviveMS int64
@@ -80,6 +81,7 @@ func (w *World) encounter(at int64, terrain Terrain) (*encounter, error) {
 						return nil, err
 					}
 				}
+				u.syncEpicHP()
 				if u.MP < 0 || u.MaxMP < 0 || u.MaxMP > 0 && u.MP > u.MaxMP || actor <= 0 || members[actor].ID != actor || e.byID[actor] != nil || u.MaxHP <= 0 || u.HP < 0 || u.HP > u.MaxHP || u.CP < 0 || u.Defence <= 0 || u.Actor.Alive != (u.HP > 0) || u.Cooldown <= 0 || u.HealCost < 0 || u.ReviveCost < 0 {
 					return nil, errors.New("invalid combat roster or vitals")
 				}
@@ -169,7 +171,8 @@ func (e *encounter) support(c *combatant) bool {
 	if c.SupportRange <= 0 {
 		return false
 	}
-	if c.Heal > 0 && c.MP >= c.HealCost {
+	healCost := c.jewels().cost(c.HealCost)
+	if c.Heal > 0 && c.MP >= healCost {
 		var target *combatant
 		ratio := .72
 		for _, o := range e.all {
@@ -193,9 +196,9 @@ func (e *encounter) support(c *combatant) bool {
 			}
 			q := c.charge(true)
 			e.spend(c, q)
-			amount = min(q.heal(amount), target.MaxHP-target.HP)
+			amount = min(target.jewels().heal(q.heal(amount)), target.MaxHP-target.HP)
 			target.HP += amount
-			c.MP -= c.HealCost
+			c.MP -= healCost
 			c.ReadyAt = e.at + c.Cooldown
 			e.log("heal", c, target, amount)
 			return true
@@ -297,7 +300,7 @@ func (e *encounter) attacks() {
 		}
 		hits = e.swing(c, o, hits)
 		e.used[c.id] = true
-		c.ReadyAt = e.at + max(1, int64(float64(c.Cooldown)/c.factor("dance_of_fury", "haste", "decrease_atk_spd")))
+		c.ReadyAt = e.at + max(1, int64(float64(c.Cooldown)/c.jewels().speed()/c.factor("dance_of_fury", "haste", "decrease_atk_spd")))
 	}
 	// Resolve all swings selected on the same snapshot, even mutual kills.
 	for _, h := range hits {

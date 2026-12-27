@@ -117,7 +117,7 @@ func (e *encounter) raidHit(o, c *combatant, dealt int64) {
 	}
 }
 func (e *encounter) raidControl(c, o *combatant, s Skill) {
-	if o.has(s.Effect) || e.world.wildRoll()*100 >= float64(s.Power) {
+	if o.has(s.Effect) || e.world.wildRoll()*100 >= float64(s.Power)*o.vulnerability(s.Effect) {
 		return
 	}
 	o.Effects = append(o.Effects, Status{Source: c.id, Skill: s, Until: e.at + max(3000, s.Duration)})

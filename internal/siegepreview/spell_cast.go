@@ -32,9 +32,9 @@ func (e *encounter) begin(c, o *combatant, s Skill) bool {
 	if s.ID == 1148 {
 		c.CursedBones--
 	}
-	c.MP -= s.Cost
+	c.MP -= c.jewels().cost(s.Cost)
 	c.HP -= s.HP
-	c.Reuse[s.ID] = e.at + s.ReuseMS
+	c.Reuse[s.ID] = e.at + c.jewels().reuse(s.ReuseMS)
 	c.Casting = &SpellCast{Charge: q, Skill: s, Target: o.id, Due: e.at + duration, Takeover: e.world.Battle.Takeover}
 	if s.Kind == "corpse" {
 		c.Casting.CorpseAt = o.Actor.DeadAt

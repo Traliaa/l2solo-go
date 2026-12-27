@@ -26,7 +26,13 @@ func (u *Fighter) rideStats(level int) (float64, float64) {
 	}
 	return attack, speed
 }
-func (c *combatant) attackPower() float64 { a, _ := c.rideStats(c.member.Level); return a }
+func (c *combatant) attackPower() float64 {
+	a, _ := c.rideStats(c.member.Level)
+	if c.jewels().has(valakas) {
+		a *= 1.04
+	}
+	return a
+}
 func (e *encounter) dismount(c *combatant) {
 	p := c.Companion
 	p.Position = c.Actor.Position
