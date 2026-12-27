@@ -98,3 +98,29 @@ func (p *gamePack) previewHumanWizard(root string) (*template, error) {
 	}
 	return &w, nil
 }
+
+// loadWizardPack is the isolated reader for schema 016. ListenGame continues
+// to use loadGamePack. Loading existing Wizards alone does not enable Levian.
+func loadWizardPack(root, dir string) (gamePack, error) {
+	p, err := loadGamePack(root, dir)
+	if err != nil {
+		return gamePack{}, err
+	}
+	w, err := p.previewHumanWizard(root)
+	if err != nil {
+		return gamePack{}, err
+	}
+	if w == nil || p.defs == nil || p.kits == nil {
+		return gamePack{}, errors.New("missing Wizard template or inventory")
+	}
+	coupon, err := readItem(root, 8869)
+	if err != nil {
+		return gamePack{}, err
+	}
+	if coupon.kind != 4 || !coupon.stackable || coupon.slot != -1 {
+		return gamePack{}, errors.New("invalid Wizard coupon")
+	}
+	p.defs[8869] = coupon
+	p.classes[11] = *w
+	return p, nil
+}

@@ -16,6 +16,7 @@ if target.exists() or target.is_symlink():
 allowed = re.compile(
     r"(?:[\w .-]+/)*dist/game/(data/(?:"
     r"html/(?:noquest|alreadycompleted)\.htm|scripts/quests/(?:Q00001_LettersOfLove|Q00002_WhatWomenWant)/\d{5}-\d{2}\.htm|"
+    r"scripts/village_master/ElfHumanWizardChange1/30037-(?:0[1-4]|15|18|19|20|21)\.htm|"
     r"SkillLearn\.xml|MerchantPriceConfig\.xml|zones/(?:custom_town|water|custom_water)\.xml|buylists/\d+\.xml|teleporters/town/\d+\.xml|html/teleporter/teleports\.htm|html/trainer/\d+-noteach\.htm|"
     r"scripts/quests/(?:Q00999_T0Tutorial/\d{5}-\d{2}a?|Q00255_Tutorial/tutorial_(?:09|11|15))\.htm|"
     r"html/(?:default|teleporter|merchant|warehouse|trainer|villagemaster|guard)/[0-9]+(?:-[0-9]+)?\.htm|"

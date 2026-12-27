@@ -14,7 +14,18 @@ import (
 // TEST_QUEST404_PAGES is the operator's Q00404_PathOfTheHumanWizard directory.
 // No production registration. Travel is replaced by placement beside each
 // loaded spawn, and successful kill rolls are deterministic.
-func TestQuest404World(t *testing.T) {
+func TestQuest404World(t *testing.T) { runQuest404(t, false) }
+
+func TestWizardTransfer(t *testing.T) {
+	dsn := os.Getenv("TEST_WIZARD_DB")
+	if dsn == "" {
+		t.Skip("requires disposable PostgreSQL through 016")
+	}
+	t.Setenv("TEST_QUEST404_DB", dsn)
+	runQuest404(t, true)
+}
+
+func runQuest404(t *testing.T, transfer bool) {
 	root, pages := os.Getenv("TEST_CT0_0127"), os.Getenv("TEST_QUEST404_PAGES")
 	if root == "" || pages == "" {
 		t.Skip("requires operator pack and local quest pages")
@@ -25,8 +36,20 @@ func TestQuest404World(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	p, err := loadGamePack(root, "")
+	loader := loadGamePack
+	if transfer {
+		loader = loadWizardPack
+	}
+	p, err := loader(root, "")
 	must(err)
+	if p.levian != nil {
+		t.Fatal("live menu enabled")
+	}
+	if transfer {
+		must(p.loadLevianPreview(root))
+	} else if _, ok := p.classes[11]; ok {
+		t.Fatal("Wizard enabled by default")
+	}
 	ctx, open, db, c := quest404Database(t)
 	for id := int32(q404.FirstItem); id <= q404.Proof; id++ {
 		d, ok := p.defs[id]
@@ -37,6 +60,10 @@ func TestQuest404World(t *testing.T) {
 	_, err = db.ExecContext(ctx, "UPDATE interlude_characters SET xp=$2 WHERE object_id=$1", c.id, p.experience.ToLevel[20])
 	must(err)
 
+	if transfer {
+		_, err = db.ExecContext(ctx, "INSERT INTO interlude_training(character_id,skill_id,skill_level) VALUES ($1,1068,1)", c.id)
+		must(err)
+	}
 	var s *play
 	var r *route404
 	load := func() savedQuest {
@@ -57,22 +84,23 @@ func TestQuest404World(t *testing.T) {
 		}
 		db = open()
 		g := &Game{gamePack: p, db: db, q: storage.New(db)}
-		chars, e := g.q.InterludeCharacters(ctx, c.owner)
-		must(e)
-		if len(chars) != 1 || chars[0].ObjectID != c.id {
+		s = &play{game: g, ctx: ctx, user: c.owner, stream: &stream{Conn: &packetSink{}}, visible: map[int32]*npc{}}
+		must(s.list(ctx))
+		if len(s.chars) != 1 || s.chars[0].ObjectID != c.id {
 			t.Fatal("missing character")
 		}
-		s = &play{game: g, ctx: ctx, inside: true, user: c.owner, chars: chars, selected: &chars[0], stream: &stream{Conn: &packetSink{}}, visible: map[int32]*npc{}}
-		must(s.loadBags(ctx))
-		s.enter()
-		must(s.resumeStories(ctx))
+		must(s.process(ctx, packet{13}.ints(0)))
+		must(s.process(ctx, packet{3}))
+		if !s.inside || s.base().class != s.selected.ClassID {
+			t.Fatal("world entry")
+		}
 		saved := load()
 		for i, n := range saved.Items {
 			if s.count(int32(q404.FirstItem+i)) != n {
 				t.Fatal("quest bag mismatch", i, n)
 			}
 		}
-		if s.selected.Xp != saved.xp || s.selected.Sp != saved.sp || s.selected.ClassID != 10 || s.count(57) != 123 {
+		if s.selected.Xp != saved.xp || s.selected.Sp != saved.sp || s.selected.ClassID != saved.class || s.count(57) != 123 {
 			t.Fatal("character changed")
 		}
 		r = &route404{session: s, owner: c, draw: func() int { return 0 }}
@@ -110,6 +138,97 @@ func TestQuest404World(t *testing.T) {
 		}
 		t.Fatal("no nearby visible position", id)
 		return nil
+	}
+	checkLevian := func(proof bool) {
+		t.Helper()
+		before := load()
+		n := visit(30037)
+		s.target = 0
+		click := packet{4}.ints(n.id, s.selected.PosX, s.selected.PosY, s.selected.PosZ).bytes(0)
+		must(s.process(ctx, click))
+		must(s.process(ctx, click))
+		if s.target != n.id || !strings.Contains(s.page, `"bypass `+levianScript+`"`) {
+			t.Fatal("Levian not opened")
+		}
+		choose := func(cmd string, page int) {
+			t.Helper()
+			must(s.process(ctx, packet{0x21}.text(levianScript+cmd)))
+			if s.page != p.levian[page] || s.page == "" {
+				t.Fatal("wrong Levian page", page)
+			}
+		}
+		choose("", 1)
+		choose(" 30037-02.htm", 2)
+		choose(" 30037-03.htm", 3)
+		choose(" 30037-04.htm", 4)
+		choose(" 30037-03.htm", 3)
+		choose(" 30037-02.htm", 2)
+		if !proof {
+			choose(" 11", 21)
+			if s.selected.ClassID != 10 || load() != before || s.count(8869) != 0 {
+				t.Fatal("promotion without proof")
+			}
+			return
+		}
+		reject := func() {
+			t.Helper()
+			sink := s.Conn.(*packetSink)
+			sink.buf.Reset()
+			must(s.process(ctx, packet{0x21}.text(levianScript+" 11")))
+			if !bytes.Equal(sink.buf.Bytes(), []byte{3, 0, 37}) {
+				t.Fatal("expected rejection")
+			}
+		}
+		// The session still has level 20 while the authoritative row does not.
+		_, e := db.ExecContext(ctx, "UPDATE interlude_characters SET xp=0 WHERE object_id=$1", c.id)
+		must(e)
+		reject()
+		_, e = db.ExecContext(ctx, "UPDATE interlude_characters SET xp=$2 WHERE object_id=$1", c.id, before.xp)
+		must(e)
+		if load() != before {
+			t.Fatal("stale level accepted")
+		}
+		// A stale bag cannot substitute for the proof in PostgreSQL.
+		_, e = db.ExecContext(ctx, "DELETE FROM interlude_items WHERE character_id=$1 AND item_id=1292", c.id)
+		must(e)
+		reject()
+		if load().class != 10 {
+			t.Fatal("stale proof accepted")
+		}
+		_, e = db.ExecContext(ctx, "INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,1292,1)", c.id)
+		must(e)
+		// Force the reward operation to fail after debiting the proof.
+		_, e = db.ExecContext(ctx, "INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,8869,2147483647)", c.id)
+		must(e)
+		must(s.loadBags(ctx))
+		reject()
+		if load() != before || s.selected.ClassID != 10 || s.count(8869) != 2147483647 {
+			t.Fatal("partial promotion")
+		}
+		_, e = db.ExecContext(ctx, "DELETE FROM interlude_items WHERE character_id=$1 AND item_id=8869", c.id)
+		must(e)
+		must(s.loadBags(ctx))
+		choose(" 11", 20)
+		want := before
+		want.class = 11
+		want.Items[q404.Proof-q404.FirstItem] = 0
+		check := func() {
+			t.Helper()
+			if len(s.learned) != 1 || s.learned[0].ID != 1068 {
+				t.Fatal("lost Might")
+			}
+			if load() != want || s.selected.ClassID != 11 || s.base().class != 11 || s.count(q404.Proof) != 0 || s.count(8869) != 15 || len(s.bag()) != 2 {
+				t.Fatal("wrong transfer result", load(), s.count(8869))
+			}
+		}
+		check()
+		reject()
+		check()
+		reconnect()
+		check()
+		reject()
+		check()
+		t.Log("Wizard reconnected with 15 coupons and no proof")
 	}
 	var previousSeer int32
 	for i, step := range []struct{ id, stage int32 }{
@@ -175,6 +294,9 @@ func TestQuest404World(t *testing.T) {
 				t.Fatal("reconnect", i)
 			}
 			t.Log("reconnected", after.Stage, "pebbles", s.count(1287), "proof", s.count(q404.Proof))
+			if transfer && step.stage == 13 {
+				checkLevian(false)
+			}
 			if step.stage == 8 && s.count(1287) != 1 {
 				t.Fatal("first pebble")
 			}
@@ -183,34 +305,7 @@ func TestQuest404World(t *testing.T) {
 			t.Fatal("turn-in", after)
 		}
 	}
-	// Observe the first unsupported boundary without attempting a class change.
-	master := visit(30037)
-	must(s.talk(master, 0))
-	const menu = "Script ElfHumanWizardChange1"
-	if s.base().level < 20 || master.data.Type != "VillageMasterPriest" || s.count(q404.Proof) != 1 {
-		t.Fatal("profession prerequisites")
-	}
-	if s.page == "" {
-		t.Log("Levian has no page through the default VillageMasterPriest loader")
-		data, e := os.ReadFile(filepath.Join(root, "data", "html", "villagemaster", "30037.htm"))
-		must(e)
-		must(s.showPage(master, string(data)))
-	}
-	if !strings.Contains(s.page, `"bypass `+menu+`"`) {
-		t.Fatal("missing menu command in operator page")
-	}
-	before := load()
-	old := s.page
-	sink := s.Conn.(*packetSink)
-	sink.buf.Reset()
-	must(s.process(ctx, packet{0x21}.text(menu)))
-	if s.page == old {
-		if !bytes.Equal(sink.buf.Bytes(), []byte{3, 0, 37}) {
-			t.Fatal("unexpected menu response")
-		}
-		t.Log("ElfHumanWizardChange1 rejected with ActionFailed")
-	}
-	if load() != before {
-		t.Fatal("opening menu mutated character")
+	if transfer {
+		checkLevian(true)
 	}
 }
