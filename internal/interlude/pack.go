@@ -66,6 +66,7 @@ func loadExperience(root string) (*experienceData, error) {
 }
 
 type PackReport struct {
+	AttackModifierRanks      int
 	NPCs, Monsters           int
 	Classes, Spawns, Regions int
 	GainRows                 int
@@ -121,6 +122,10 @@ func loadGamePack(root, dir string) (gamePack, error) {
 		return p, err
 	}
 	if err := p.classes.loadSkills(root); err != nil {
+		return p, err
+	}
+	p.report.AttackModifierRanks, err = p.classes.checkAttackModifiers()
+	if err != nil {
 		return p, err
 	}
 	if err := p.loadEquipment(root); err != nil {

@@ -33,6 +33,13 @@ func (s skillLearn) initial() bool {
 }
 
 type skillDefinition struct {
+	Modifier *attackModifier `xml:"-"`
+	Ranks    string          `xml:"levels,attr"`
+	Group    string          `xml:"abnormalType"`
+	Priority string          `xml:"abnormalLevel"`
+	Lifetime string          `xml:"abnormalTime"`
+	Debuff   string          `xml:"isDebuff"`
+
 	ArmorCasting, ArmorSpeed, ArmorRegen float64 `xml:"-"`
 	RawMagic                             string  `xml:"magicLevel"`
 	RawPower                             string  `xml:"power"`
@@ -164,6 +171,10 @@ func (r roster) loadSkills(root string) error {
 			d, found := defs[s.ID]
 			if !found || d.Mode == "" {
 				return fmt.Errorf("missing skill definition %d", s.ID)
+			}
+			d.Modifier, err = d.attackModifier(s.Level)
+			if err != nil {
+				return err
 			}
 			if d.DisplayID == 0 {
 				d.DisplayID = s.ID

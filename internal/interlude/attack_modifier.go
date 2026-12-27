@@ -1,0 +1,98 @@
+package interlude
+
+import (
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Base ranks only. No enchanted variants or operator duration overrides.
+// This describes the effect, not whether a cast lands or replaces another one.
+type attackModifier struct {
+	group    string
+	priority int32
+	duration time.Duration
+	factor   float64
+}
+
+func (d skillDefinition) attackModifier(rank int32) (*attackModifier, error) {
+	kind, group := "Buff", "PA_UP"
+	switch d.ID {
+	case 1068:
+	case 1164:
+		kind, group = "Debuff", "PA_DOWN"
+	default:
+		return nil, nil
+	}
+	invalid := func(field string) error { return fmt.Errorf("skill %d rank %d: invalid %s", d.ID, rank, field) }
+	levels, err := strconv.ParseInt(d.Ranks, 10, 32)
+	if err != nil || rank < 1 || int64(rank) > levels {
+		return nil, invalid("rank")
+	}
+	seen := make(map[string]bool, len(d.Tables))
+	for _, table := range d.Tables {
+		if table.Name == "" || seen[table.Name] {
+			return nil, invalid("table name")
+		}
+		seen[table.Name] = true
+	}
+	debuff := strings.TrimSpace(d.Debuff)
+	if debuff == "" {
+		debuff = "false"
+	}
+	if d.Mode != "A2" || strings.TrimSpace(d.Group) != group || debuff != strconv.FormatBool(kind == "Debuff") {
+		return nil, invalid("abnormal type")
+	}
+	if len(d.Effects) != 1 || d.Effects[0].Name != kind || len(d.Effects[0].Mul) != 1 || d.Effects[0].Add.Stat != "" {
+		return nil, invalid("effect")
+	}
+	m := d.Effects[0].Mul[0]
+	if m.Stat != "pAtk" {
+		return nil, invalid("stat")
+	}
+	// scalar uses DisplayLevel as the table index. Use a copy so display aliases
+	// cannot change the gameplay rank or mutate the shared definition.
+	d.DisplayLevel = rank
+	factor, err := d.scalar(strings.TrimSpace(m.Raw))
+	if err != nil {
+		return nil, invalid("pAtk multiplier")
+	}
+	priority, err := d.scalar(strings.TrimSpace(d.Priority))
+	if err != nil || math.Trunc(priority) != priority {
+		return nil, invalid("abnormal level")
+	}
+	seconds, err := d.scalar(strings.TrimSpace(d.Lifetime))
+	if err != nil || math.Trunc(seconds) != seconds {
+		return nil, invalid("abnormal time")
+	}
+	return &attackModifier{group: group, priority: int32(priority), duration: time.Duration(seconds) * time.Second, factor: factor}, nil
+}
+
+// Several starting classes can reference the same skill. Check its full rank
+// table once, including ranks beyond the starting class.
+func (r roster) checkAttackModifiers() (int, error) {
+	seen := map[int32]bool{}
+	count := 0
+	for _, cls := range r {
+		for _, s := range cls.training {
+			d := s.Def
+			if d.Modifier == nil || seen[d.ID] {
+				continue
+			}
+			seen[d.ID] = true
+			n, err := strconv.ParseUint(d.Ranks, 10, 8)
+			if err != nil || n == 0 {
+				return 0, fmt.Errorf("skill %d: invalid rank count", d.ID)
+			}
+			for rank := int32(1); rank <= int32(n); rank++ {
+				if _, err := d.attackModifier(rank); err != nil {
+					return 0, err
+				}
+				count++
+			}
+		}
+	}
+	return count, nil
+}

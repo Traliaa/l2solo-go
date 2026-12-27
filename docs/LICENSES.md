@@ -26,3 +26,7 @@ internal/bots/population/economy*.go и изменения supply_visit.go ад�
 internal/bots/population/acquisition.go адаптирует выбор обычных маршрутов GearAcquisitionPlanner и оценку доступных денег PurchaseFunding из pmbstyle/L2Solo a09aef1. testdata/acquisition.cjs строит примеры из локальной копии. [Apache 2.0](../internal/botconfig/LICENSE). [Описание](BOT_ECONOMY.md).
 
 internal/bots/population/equipment*.go и изменения цикла охоты и снабжения адаптируют части GearAcquisitionPlanner, PartyHuntingTarget, ColdCraftingService, CraftProfitPolicy, BotEquipmentUpgrade, BotEquipmentCompatibility и BotWeaponCompatibility из pmbstyle/L2Solo a09aef1. [Apache 2.0](../internal/botconfig/LICENSE). [Описание и генератор эталонов](BOT_EQUIPMENT.md).
+
+### Параметры PA_UP и PA_DOWN
+
+Загрузчик и синтетические примеры написаны на Go для локального пакета Living Worlds 0.1.27. Два файла из data/stats/skills сверены побайтно с предоставленным архивом. Параметры abnormalLevel, abnormalTime, abnormalType и isDebuff сверены с model/skill/Skill.java из 485ebb43 (уведомление L2jMobius в internal/interlude/NOTICE). У Buff.java заголовок GPL-3.0-or-later. Исходники обработчиков и таблицы игрового пакета в это изменение не включены.
