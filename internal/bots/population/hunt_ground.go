@@ -180,6 +180,10 @@ func (h Hunter) routeFor(level int, gap float64, tags []string) (string, float64
 }
 
 func (h Hunter) BestGround(grounds []Ground) (RankedGround, bool) {
+	return h.bestGroundFor(grounds, "")
+}
+
+func (h Hunter) bestGroundFor(grounds []Ground, planned string) (RankedGround, bool) {
 	level := max(1, h.Level-h.LevelPenalty)
 	var best RankedGround
 	for _, g := range grounds {
@@ -207,6 +211,9 @@ func (h Hunter) BestGround(grounds []Ground) (RankedGround, bool) {
 		score += bonus
 		score += variation(g.ID, h.ID)
 		score += g.ValueHours * 100
+		if g.ID == planned {
+			score += 100000
+		} // GearAcquisitionPlanner.scoreSpot
 		if g.foreign(h.Region, level, tags) {
 			score -= 10000
 		}

@@ -24,3 +24,5 @@ internal/bots/population/suppl*.go адаптируют части HealingPotion
 internal/bots/population/economy*.go и изменения supply_visit.go адаптируют части ItemDisposition, BotMarketPricing, BotEconomyPricing, NpcSellRules, MarketListingPolicy, MarketPricing, PriceDecision, EconomicValuation, TendencyRoll, SellJunk, WishNetwork, BotWeaponCompatibility и GearAcquisitionPlanner из pmbstyle/L2Solo a09aef1. [Apache 2.0](../internal/botconfig/LICENSE). [Эталонные данные и границы переноса](BOT_ECONOMY.md).
 
 internal/bots/population/acquisition.go адаптирует выбор обычных маршрутов GearAcquisitionPlanner и оценку доступных денег PurchaseFunding из pmbstyle/L2Solo a09aef1. testdata/acquisition.cjs строит примеры из локальной копии. [Apache 2.0](../internal/botconfig/LICENSE). [Описание](BOT_ECONOMY.md).
+
+internal/bots/population/equipment*.go и изменения цикла охоты и снабжения адаптируют части GearAcquisitionPlanner, PartyHuntingTarget, ColdCraftingService, CraftProfitPolicy, BotEquipmentUpgrade, BotEquipmentCompatibility и BotWeaponCompatibility из pmbstyle/L2Solo a09aef1. [Apache 2.0](../internal/botconfig/LICENSE). [Описание и генератор эталонов](BOT_EQUIPMENT.md).

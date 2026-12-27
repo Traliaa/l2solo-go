@@ -175,7 +175,7 @@ func (h Hunter) upgrade(v GearView, bag Inventory) UpgradeItem {
 }
 
 func (h Hunter) selectUpgrade(v GearView, bag Inventory, evaluate func(UpgradeItem) float64) UpgradeItem {
-	v.Caster = v.Caster || h.Role == "mage" || h.Role == "healer" || h.Role == "buffer" && (h.ClassID == 0 || h.ClassID == 17 || h.ClassID == 49 || h.ClassID == 98)
+	v.Caster = h.caster(v.Caster)
 	rank := grade(h.Level)
 	if v.RequiredGrade != nil {
 		rank = *v.RequiredGrade

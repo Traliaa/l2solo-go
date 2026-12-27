@@ -38,7 +38,8 @@ func (t Travel) method(now time.Time, s Supplies) string {
 }
 
 type SupplyView struct {
-	Economy *EconomyView
+	Execution *ExecutionView
+	Economy   *EconomyView
 	// A positive, monotonically increasing revision of the economic decision.
 	Revision              uint64
 	Supplies              Supplies
@@ -55,7 +56,10 @@ type SupplyView struct {
 }
 
 type Command struct {
-	Sell []SaleLine
+	Version uint64
+	Equip   []EquipChange
+	Craft   *CraftOrder
+	Sell    []SaleLine
 	Intent
 	Token uint64
 	Town  string
@@ -67,6 +71,7 @@ type Command struct {
 }
 
 type Visit struct {
+	execution                 executionState
 	actor                     int64
 	revision, serial, pending uint64
 	town, phase               string
@@ -99,7 +104,7 @@ func (v *Visit) finish(failed bool) Command {
 	if failed {
 		event = "goal_failed:visit"
 	}
-	*v = Visit{actor: v.actor, revision: v.revision, serial: v.serial}
+	*v = Visit{execution: v.execution, actor: v.actor, revision: v.revision, serial: v.serial}
 	// Hunting picks the next field from a new snapshot, never a saved position.
 	return Command{Intent: Intent{Action: "resume_hunt", Replan: true}, Event: event}
 }
@@ -109,6 +114,7 @@ func (s SupplyView) plan(h Hunter) (Order, EconomyPlan) {
 	var p EconomyPlan
 	if s.Economy != nil {
 		p = h.PlanEconomy(s.Supplies, m, *s.Economy)
+		s.protectEquipment(h, &p)
 		protected := p.Budget.Protected
 		if r := s.Economy.Routes; r != nil {
 			escrow := min(max(0, s.Supplies.Wallet), max(0, r.Escrow))
@@ -174,6 +180,17 @@ func (v *Visit) Step(now time.Time, h Hunter, s SupplyView) Command {
 		return wait
 	}
 	v.actor = h.ID
+	if v.phase == "equipment" {
+		if s.Ack != v.pending {
+			return wait
+		}
+		v.phase, v.pending = "", 0
+		event := "equipment_ack"
+		if s.Failed || s.Interrupted {
+			event = "equipment_failed"
+		}
+		return Command{Intent: Intent{Action: "replan", Replan: true}, Event: event}
+	}
 	if h.Level <= 0 || s.Hunt.Recovery.HP <= 0 {
 		if v.phase != "" {
 			return v.finish(true)
@@ -199,7 +216,7 @@ func (v *Visit) Step(now time.Time, h Hunter, s SupplyView) Command {
 		}
 		if v.phase == "trip" {
 			if s.Interrupted {
-				*v = Visit{actor: v.actor, serial: v.serial, revision: v.revision - 1}
+				*v = Visit{execution: v.execution, actor: v.actor, serial: v.serial, revision: v.revision - 1}
 				return Command{Intent: Intent{Action: "deferred"}}
 			}
 			if s.Failed || !s.Travel.AtTown || s.Market.Town != v.town {
@@ -243,26 +260,41 @@ func (v *Visit) Step(now time.Time, h Hunter, s SupplyView) Command {
 		}
 		return wait
 	}
-	if s.Revision > v.revision {
-		order, plan := s.plan(h)
-		cleanup := plan.Cleanup != "" && len(plan.Sell) > 0 && s.Market.Town != "" && s.Travel.Road.Known && s.Travel.Road.Fee >= 0
-		if cleanup || order.Pays(s.Travel.Road) {
-			method := s.Travel.method(now, s.Supplies)
-			if method == "deferred" || method == "unpaid" {
-				return Command{Intent: Intent{Action: method}}
+	x := s.Execution
+	if v.execution.awaitingSnapshot && x == nil || x != nil && x.Version <= v.execution.version {
+		return wait
+	}
+	v.execution.awaitingSnapshot = false
+	if x != nil && !s.Travel.Casting && !s.Travel.ArrivalPending && (v.execution.lastCheck.IsZero() || now.Sub(v.execution.lastCheck) >= 5*time.Second) {
+		v.execution.lastCheck = now
+		if changes := s.upgrades(h); len(changes) > 0 {
+			return v.sendGear(s, Command{Intent: Intent{Action: "equip"}, Equip: changes})
+		}
+	}
+	var plan EconomyPlan
+	if s.Revision > v.revision || x != nil {
+		var order Order
+		order, plan = s.plan(h)
+		if s.Revision > v.revision {
+			cleanup := plan.Cleanup != "" && len(plan.Sell) > 0 && s.Market.Town != "" && s.Travel.Road.Known && s.Travel.Road.Fee >= 0
+			if cleanup || order.Pays(s.Travel.Road) {
+				method := s.Travel.method(now, s.Supplies)
+				if method == "deferred" || method == "unpaid" {
+					return Command{Intent: Intent{Action: method}}
+				}
+				v.town, v.revision = s.Market.Town, s.Revision
+				if s.Travel.AtTown && s.Travel.AtCounter {
+					return v.atCounter(now, plan)
+				}
+				v.phase = "trip"
+				cmd := v.issue(method)
+				if method == "escape" {
+					cmd.Cast = 20 * time.Second
+					cmd.Item = EscapeScroll
+					cmd.Fee = s.Travel.Road.Fee
+				}
+				return cmd
 			}
-			v.town, v.revision = s.Market.Town, s.Revision
-			if s.Travel.AtTown && s.Travel.AtCounter {
-				return v.atCounter(now, plan)
-			}
-			v.phase = "trip"
-			cmd := v.issue(method)
-			if method == "escape" {
-				cmd.Cast = 20 * time.Second
-				cmd.Item = EscapeScroll
-				cmd.Fee = s.Travel.Road.Fee
-			}
-			return cmd
 		}
 	}
 	if s.Travel.Casting || s.Travel.ArrivalPending {
@@ -270,6 +302,14 @@ func (v *Visit) Step(now time.Time, h Hunter, s SupplyView) Command {
 	}
 	if id := h.RestPotion(s.Hunt.Recovery, p); id != 0 {
 		return v.drink(id)
+	}
+	if x != nil && plan.Goal.ID != 0 {
+		if plan.Acquisition.Strategy == "craft" && !s.Travel.blocked(now) && !h.NeedsRest(s.Hunt.Recovery) && !s.Hunt.Recovery.Resting {
+			if cmd, ok := s.craftOrder(plan.Goal); ok {
+				return v.sendGear(s, cmd)
+			}
+		}
+		return Command{Intent: s.gearHunt(h, plan.Acquisition)}
 	}
 	return Command{Intent: h.DecideHunt(s.Hunt)}
 }

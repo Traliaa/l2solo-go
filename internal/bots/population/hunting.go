@@ -91,6 +91,10 @@ type Intent struct {
 // DecideHunt handles only a free solo turn after emergency and consumable
 // handling. The caller passes legal, visible targets and reachable grounds.
 func (h Hunter) DecideHunt(view HuntView) Intent {
+	return h.huntFor(view, "")
+}
+
+func (h Hunter) huntFor(view HuntView, planned string) Intent {
 	v := view.Recovery
 	if h.ID <= 0 || h.Level < 1 || v.HP <= 0 || v.MaxHP <= 0 {
 		return Intent{Action: "wait"}
@@ -114,7 +118,7 @@ func (h Hunter) DecideHunt(view HuntView) Intent {
 	if view.Stay != nil && h.CurrentSpot != "" && view.Survey.Selected {
 		return h.emptyScan(view.Stay, view.Survey, v)
 	}
-	if best, ok := h.BestGround(view.Grounds); ok {
+	if best, ok := h.bestGroundFor(view.Grounds, planned); ok {
 		action := "travel"
 		if h.CurrentSpot == best.ID {
 			action = "search"
