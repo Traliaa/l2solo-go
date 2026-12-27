@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"l2solo/internal/storage"
 	"os"
+	"slices"
 	"testing"
 	"time"
 )
@@ -169,6 +170,51 @@ func checkServices(t *testing.T, p gamePack, db *sql.DB, class int32) {
 	if distance2(position(s.selected), point{-80749, 149834, -3043}) > 72 || money != s.count(57) {
 		t.Fatal("gate", position(s.selected), s.page)
 	}
+	// Human Mystic, skill tree and Talking Island spellbook shop from CT0.
+	award := func(level int, sp int32) {
+		t.Helper()
+		_, e := q.AwardInterlude(ctx, storage.AwardInterludeParams{ObjectID: id, OwnerName: user, GainXp: p.experience.ToLevel[level] - s.selected.Xp, GainSp: sp})
+		must(e)
+		login()
+	}
+	train := func(npcID, skill int32) {
+		t.Helper()
+		talk(npcID)
+		click("SkillList")
+		send(packet{0x6c}.ints(skill, 1, 0))
+		login()
+	}
+	check := func(skill, book, sp, count int32, learned bool) {
+		t.Helper()
+		known := slices.ContainsFunc(s.learned, func(d skillDefinition) bool {
+			return d.ID == skill && d.DisplayLevel == 1 && d.Attack != nil && d.Modifier != nil
+		})
+		if known != learned || s.selected.Sp != sp || s.count(book) != count {
+			t.Fatalf("skill %d after login: learned=%t SP=%d books=%d", skill, known, s.selected.Sp, s.count(book))
+		}
+	}
+	award(7, 470-s.selected.Sp)
+	train(30033, 1068)
+	check(1068, 1048, 470, 0, false)
+	talk(30003)
+	click("Buy 3000301")
+	send(packet{0x1f}.ints(3000301, 2, 1048, 1, 1056, 1))
+	login()
+	check(1068, 1048, 470, 1, false)
+	train(30010, 1068)
+	check(1068, 1048, 470, 1, false)
+	train(30033, 1068)
+	check(1068, 1048, 0, 0, true)
+	award(13, 2099)
+	train(30033, 1164)
+	check(1164, 1056, 2099, 1, false)
+	award(14, 0)
+	train(30033, 1164) // one SP short, restore the book and roll back the skill
+	check(1164, 1056, 2099, 1, false)
+	award(14, 1)
+	train(30033, 1164)
+	train(30033, 1164)
+	check(1164, 1056, 0, 0, true)
 }
 func TestGatePrice(t *testing.T) {
 	d := destination{Fee: 101}
@@ -215,5 +261,40 @@ func TestSightObstacle(t *testing.T) {
 		if r.canSeeTarget(from, to) != (h == 48) {
 			t.Fatal("height", h)
 		}
+	}
+}
+
+func TestModifierTrainingPack(t *testing.T) {
+	root := os.Getenv("TEST_CT0_0127")
+	if root == "" {
+		t.Skip("requires operator datapack")
+	}
+	p, err := loadGamePack(root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ class, skill, level, cost, book int32 }{
+		{10, 1068, 7, 470, 1048}, {25, 1068, 7, 520, 1048}, {38, 1068, 7, 470, 1048},
+		{10, 1164, 14, 2100, 1056}, {25, 1164, 14, 2100, 1056},
+		{38, 1164, 14, 0, 0}, {0, 1068, 7, 0, 0},
+	} {
+		s := testFighter(p, tc.class, &npc{})
+		for _, level := range []int32{tc.level - 1, tc.level} {
+			s.selected.Xp = p.experience.ToLevel[level]
+			matches := 0
+			for _, v := range s.available() {
+				if v.ID != tc.skill {
+					continue
+				}
+				matches++
+				if v.Level != 1 || v.Cost != tc.cost || len(v.Books) != 1 || v.Books[0].ID != tc.book || v.Books[0].Count != 1 {
+					t.Fatalf("unexpected rank or price for %+v", tc)
+				}
+			}
+			if matches > 1 || (matches == 1) != (level == tc.level && tc.cost > 0) {
+				t.Fatalf("%+v at level %d: %d offers", tc, level, matches)
+			}
+		}
+		s.leave()
 	}
 }
