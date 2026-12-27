@@ -82,3 +82,5 @@ internal/siegepreview/pet_quest.go, pet_shop.go, flight.go и связанные
 internal/siegepreview/travel.go, travel.json, materials.go, air_combat.go и testdata/travel.* адаптируют правила и таблицы TravelRoutes, TownRespawn, C4GatekeeperTeleports, C4LateTownGatekeepers, NpcShopBuyLists, ItemAcquisitionCatalog, ProgressionRates и Actor/Attack из pmbstyle/L2Solo a09aef1. [Apache 2.0](../internal/botconfig/LICENSE). [Описание изменений](BOT_TRAVEL_AIR.md).
 
 internal/siegepreview/regions.go адаптирует часть правил DataCache, Knowledge/SpawnCatalog, World/World и World/WorldConstants из pmbstyle/L2Solo a09aef1. [Apache 2.0](../internal/botconfig/LICENSE). [Границы переноса](BOT_REGIONS.md). Координаты спавнов и геоданные читаются из частного пакета оператора.
+
+internal/siegepreview/wildlife.go, wild_ai.go и изменения регионального симулятора адаптируют правила DataCache, SpawnNpcs, RaidBossMinionManager, NpcAggro, NpcAggroRange, NpcWander и SocialAggro из pmbstyle/L2Solo a09aef1. [Apache 2.0](../internal/botconfig/LICENSE). [Источники и отличия](BOT_WILDLIFE.md).

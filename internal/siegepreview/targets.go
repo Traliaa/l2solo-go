@@ -137,6 +137,9 @@ func (e *encounter) target(c *combatant) *combatant {
 }
 
 func (e *encounter) guardTarget(c *combatant) *combatant {
+	if c.side == "wild" && e.regions != nil {
+		return e.wildTarget(c)
+	}
 	var best *combatant
 	nearest := math.Inf(1)
 	for _, o := range e.all {

@@ -4,6 +4,7 @@ import (
 	"errors"
 	p "l2solo/internal/bots/population"
 	"maps"
+	"math"
 	"slices"
 )
 
@@ -326,6 +327,9 @@ func (e *encounter) damage(h blow, action string) {
 	o.HP = max(0, o.HP-damage)
 	o.Aggressor = c.id
 	o.HitAt = e.at
+	if o.side == "wild" && e.regions != nil && damage > 0 {
+		e.alert(o, c)
+	}
 	if action == "reflect" {
 		e.events = append(e.events, CombatEvent{action, c.id, o.id, h.damage})
 	} else {
@@ -368,6 +372,9 @@ func (e *encounter) damage(h blow, action string) {
 		g := e.world.Guards[-o.id]
 		if g.Post.RespawnMS > 0 {
 			g.ReturnAt = e.at + g.Post.RespawnMS
+			if g.Wild && e.regions != nil {
+				g.ReturnAt += int64(math.Round((2*e.world.wildRoll() - 1) * e.regions.rules[g.Post.Slot].bias * 1000))
+			}
 		}
 	} else if cast, ok := e.world.Battle.PendingSeals[o.clan]; ok && cast.Leader == o.id {
 		delete(e.world.Battle.PendingSeals, o.clan)
@@ -403,6 +410,9 @@ func (w *World) round(at int64, terrain Terrain) (Report, error) {
 	e.reposition()
 	e.planMagic()
 	e.attacks()
+	if e.regions != nil {
+		e.wander()
+	}
 	for _, c := range e.all {
 		if c.id < 0 {
 			continue

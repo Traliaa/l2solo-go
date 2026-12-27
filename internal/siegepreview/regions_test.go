@@ -93,7 +93,14 @@ func TestRegionCatalogue(t *testing.T) {
 			t.Error(id, v, ok, r.templates[int64(id)].NPCType)
 		}
 	}
-	t.Log(len(r.byID), len(r.cells))
+	for id, pack := range r.packs {
+		for _, rule := range pack {
+			if r.templates[int64(rule.MinionID)].NPCType != "Monster" {
+				t.Errorf("missing escort %d of %d", rule.MinionID, id)
+			}
+		}
+	}
+	t.Log(len(r.byID), len(r.cells), len(r.rules), len(r.packs))
 }
 
 type gapTerrain struct{ ground }

@@ -16,7 +16,8 @@ type GuardPost struct {
 	RespawnMS      int64
 }
 type Guard struct {
-	Wild            bool `json:",omitempty"`
+	Roam            *Roaming `json:",omitempty"`
+	Wild            bool     `json:",omitempty"`
 	Post            GuardPost
 	Tower, ReturnAt int64
 	Unit            Fighter
@@ -61,7 +62,7 @@ func (w *World) HireGuards(r io.Reader, paid bool) error {
 
 func (w *World) recoverGuards(at int64) {
 	for _, g := range w.Guards {
-		if g.Unit.Actor.Alive || g.ReturnAt == 0 || g.ReturnAt > at || !g.Wild && w.Battle.Towers[g.Tower].HP == 0 {
+		if g.Wild || g.Unit.Actor.Alive || g.ReturnAt == 0 || g.ReturnAt > at || w.Battle.Towers[g.Tower].HP == 0 {
 			continue
 		}
 		g.Unit.Consumed = false
@@ -144,9 +145,11 @@ func (w *World) post(c *combatant) Point {
 
 type npcTemplate struct {
 	Template struct {
-		Level      int
-		Kind       string
-		IsRaidBoss bool
+		Level             int
+		Kind              string
+		IsRaidBoss        bool
+		Hostile, RaidBoss bool
+		Title             string
 	}
 	Rewards struct{ Exp, SP float64 }
 	Base    struct{ Dex int }
@@ -156,7 +159,11 @@ type npcTemplate struct {
 		MaxHP      float64
 		CorpseTime int64
 	}
-	Speed struct{ Run float64 }
+	Speed struct{ Walk, Run float64 }
+	Clan  struct {
+		ClanName   string
+		HelpRadius float64
+	}
 }
 
 func npcFighters(rows []npcTemplate) map[int64]Fighter {

@@ -47,6 +47,7 @@
 |Физический бой в осаде|CalculateStats, C4SkillRules, Attack, HitRules|[Пассивные эффекты, криты, уклонение, блок и приёмы](BOT_SIEGE_PHYSICAL.md) проверены в симуляции на 144 примерах. 35 активных умений с учётом предыдущих этапов.|
 |Тактика осадных групп|BotPvpPositioning, BotRetreatPlanner, BotCombatUtility, ChargeLifecycle, Attack|[Обход, кайтинг лучников, комбо, копья и прерывания](BOT_SIEGE_TACTICS.md) проверены в симуляторе. 100 сравнений отдельных правил. Маршрут обхода адаптирован для Go.|
 |Защита в осаде|HitRules, C4SkillEffects, BotPvpDefense, PvpAggression|[Защита, отражение, вампиризм, стихии, снятие бафов, летальные удары и отход](BOT_SIEGE_DEFENSE.md) в симуляторе. 150 сравнений отдельных правил.|
+|Группы обычных монстров|SpawnNpcs, RaidBossMinionManager, NpcWander, NpcAggro, SocialAggro|[Группы в симуляторе](BOT_WILDLIFE.md), полигоны, периоды суток, свита, движение, взаимопомощь и возрождение.|
 |Динамическая загрузка регионов|DataCache, SpawnCatalog, World, WorldConstants|[Региональные маршруты](BOT_REGIONS.md) в симуляторе. Кэш L2J, поиск NPC и добычи, активация монстров, таймеры возрождения.|
 |Телепорты и снабжение питомцев, воздушный бой|TravelRoutes, TownRespawn, ProgressionRates, Actor/Attack|[Симулятор](BOT_TRAVEL_AIR.md) сверяет 256 маршрутов, обрабатывает добычу и покупки, поддерживает бой при зависании.|
 |Квесты и транспорт питомцев|Q042–044, Q419–421, NpcShopBuyLists, PlayerMoveDestination|[Шесть маршрутов, закупки и полёт](BOT_PET_JOURNEYS.md) в симуляторе. Сверены 84 цены.|

@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"math"
 	"slices"
+	"strings"
 )
 
 // RegionalTerrain adds the global spawn catalogue to a training scenario.
@@ -21,7 +22,8 @@ type spawnZone struct {
 	Bounds []spawnPoint
 	Spawns []struct {
 		SelfID, Total int
-		Respawn       float64
+		Respawn, Bias float64
+		Period        string
 		Coords        []spawnPoint
 	}
 }
@@ -32,6 +34,9 @@ type site struct {
 	delay int64
 }
 type RegionIndex struct {
+	rules     map[int64]spawnRule
+	profiles  map[int]behavior
+	packs     map[int][]minionRule
 	byID      map[int][]site
 	cells     map[[2]int][]site
 	templates map[int64]Fighter
@@ -43,6 +48,9 @@ func gridCell(v Point) [2]int {
 	return [2]int{int(math.Floor(v.X / view)), int(math.Floor(v.Y / view))}
 }
 func (r *RegionIndex) index(zones []spawnZone, slot *int64) {
+	if r.rules == nil {
+		r.rules = map[int64]spawnRule{}
+	}
 	for _, z := range zones {
 		var center spawnPoint
 		for _, p := range z.Bounds {
@@ -55,6 +63,7 @@ func (r *RegionIndex) index(zones []spawnZone, slot *int64) {
 			center.LocY /= n
 			center.LocZ /= n
 		}
+		area := territory(z.Bounds)
 		for _, s := range z.Spawns {
 			if s.SelfID <= 0 || s.Total <= 0 {
 				continue
@@ -70,10 +79,22 @@ func (r *RegionIndex) index(zones []spawnZone, slot *int64) {
 				}
 				*slot++
 				x := site{s.SelfID, *slot, pos, int64(s.Respawn * 1000)}
-				r.byID[x.id] = append(r.byID[x.id], x)
-				if r.templates[int64(x.id)].NPCType == "Monster" {
+				if r.templates[int64(x.id)].NPCType != "Monster" || r.profiles[x.id].raid {
+					r.byID[x.id] = append(r.byID[x.id], x)
+					continue
+				}
+				rule := spawnRule{period: s.Period, bias: s.Bias}
+				if len(s.Coords) == 0 {
+					rule.area = area
+				}
+				for n := range s.Total {
+					y := x
+					// Keep the original first slot and reserve a separate lane per copy.
+					y.slot += int64(n) << 32
+					r.rules[y.slot] = rule
+					r.byID[x.id] = append(r.byID[x.id], y)
 					cell := gridCell(pos)
-					r.cells[cell] = append(r.cells[cell], x)
+					r.cells[cell] = append(r.cells[cell], y)
 				}
 			}
 		}
@@ -97,14 +118,30 @@ func ReadRegions(data fs.FS) (*RegionIndex, error) {
 		return nil, err
 	}
 	var rows []npcTemplate
-	for _, name := range []string{"npcs", "c4_mobius_monsters", "c4_quest_content"} {
+	// Legacy replacements follow the base templates. Shop and provenance
+	// files in the same directory are not NPC templates.
+	files, err := fs.Glob(data, "Npcs/c4_*.json")
+	if err != nil {
+		return nil, err
+	}
+	for _, file := range append([]string{"Npcs/npcs.json"}, files...) {
+		if strings.HasSuffix(file, "_shops.json") || strings.HasSuffix(file, "_source.json") {
+			continue
+		}
+		name := strings.TrimSuffix(file, ".json")
 		var group []npcTemplate
-		if err := read("Npcs/"+name, &group); err != nil {
+		if err := read(name, &group); err != nil {
 			return nil, err
+		}
+		if name == "Npcs/npcs" {
+			group = slices.DeleteFunc(group, func(n npcTemplate) bool { return n.SelfID == 135 })
 		}
 		rows = append(rows, group...)
 	}
 	r := &RegionIndex{byID: map[int][]site{}, cells: map[[2]int][]site{}, templates: npcFighters(append(rows, pets.NPCs...))}
+	if err := r.loadBehavior(read, append(rows, pets.NPCs...)); err != nil {
+		return nil, err
+	}
 	slot := int64(1 << 40)
 	for _, name := range []string{"spawns", "c4_mobius_monsters", "c4_low_level_raid_bosses", "c4_raid_bosses", "c4_quest_content", "c4_heine", "c4_goddard_rune", "c4_symbol_makers"} {
 		var zones []spawnZone
@@ -188,59 +225,19 @@ func (e *encounter) stream() {
 		if !c.present() || c.PetPlan == nil {
 			continue
 		}
-		ids := slices.Clone(e.wanted(c))
-		slices.Sort(ids)
-		if len(ids) == 0 {
-			continue
-		}
 		p := c.Actor.Position
 		key := gridCell(p)
 		for i := key[0] - 1; i <= key[0]+1; i++ {
 			for j := key[1] - 1; j <= key[1]+1; j++ {
 				for _, x := range e.regions.cells[[2]int{i, j}] {
-					if _, found := slices.BinarySearch(ids, x.id); found && math.Hypot(p.X-x.pos.X, p.Y-x.pos.Y) < view {
+					if e.regions.rules[x.slot].enabled(w.Night) && planar(p, x.pos) < view {
 						active[x.slot] = x
 					}
 				}
 			}
 		}
 	}
-	for slot, g := range w.Guards {
-		if !g.Wild {
-			continue
-		}
-		if _, ok := active[slot]; ok {
-			continue
-		}
-		if !g.Unit.Actor.Alive || g.Unit.HP < g.Unit.MaxHP {
-			if w.Sleeping == nil {
-				w.Sleeping = map[int64]*Guard{}
-			}
-			w.Sleeping[slot] = g
-		}
-		delete(w.Guards, slot)
-	}
-	for slot, x := range active {
-		if w.Guards[slot] != nil {
-			continue
-		}
-		pos, ok := e.regionalFloor(x.pos)
-		if !ok {
-			continue
-		}
-		if w.Guards == nil {
-			w.Guards = map[int64]*Guard{}
-		}
-		if g := w.Sleeping[slot]; g != nil {
-			w.Guards[slot] = g
-			delete(w.Sleeping, slot)
-			continue
-		}
-		u := e.regions.templates[int64(x.id)]
-		u.Actor.Position = pos
-		u.Actor.Alive, u.Actor.OnField = true, true
-		w.Guards[slot] = &Guard{Wild: true, Post: GuardPost{slot, int64(x.id), pos, x.delay}, Unit: u}
-	}
+	e.activate(active)
 }
 
 func (e *encounter) seek(c *combatant, ids []int, tree bool) bool {
@@ -252,7 +249,7 @@ func (e *encounter) seek(c *combatant, ids []int, tree bool) bool {
 	var target site
 	needs := c.PetPlan.requirements()
 	for _, id := range ids {
-		if e.regions.templates[int64(id)].NPCType != "Monster" {
+		if e.regions.templates[int64(id)].NPCType != "Monster" || e.regions.profiles[id].raid {
 			continue
 		}
 		weight := 1.
@@ -263,7 +260,7 @@ func (e *encounter) seek(c *combatant, ids []int, tree bool) bool {
 			}
 		}
 		for _, x := range e.regions.byID[id] {
-			if c.PetPlan.RetrySpawn[x.slot] > e.at || e.world.Guards[x.slot] != nil || math.Hypot(p.X-x.pos.X, p.Y-x.pos.Y) < view {
+			if !e.regions.rules[x.slot].enabled(e.world.Night) || c.PetPlan.RetrySpawn[x.slot] > e.at || e.world.Guards[x.slot] != nil || math.Hypot(p.X-x.pos.X, p.Y-x.pos.Y) < view {
 				continue
 			}
 			if g := e.world.Sleeping[x.slot]; g != nil && !g.Unit.Actor.Alive && (g.ReturnAt == 0 || g.ReturnAt > e.at) {
