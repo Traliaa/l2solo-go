@@ -74,7 +74,6 @@ type PackReport struct {
 	PlayerCap, PetCap        int
 }
 type gamePack struct {
-	levian map[int]string
 	stories
 	services
 	tutorial   map[string]string
