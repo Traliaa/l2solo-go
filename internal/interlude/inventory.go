@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"time"
 
+	"l2solo/internal/interlude/quest404"
 	"l2solo/internal/storage"
 )
 
@@ -260,6 +261,41 @@ func (p *gamePack) loadEquipment(root string) error {
 	}
 	if len(p.kits) != len(p.classes) {
 		return errors.New("missing initial equipment group")
+	}
+	// Saved bags are decoded before NPCs or quest interactions are needed.
+	var batch itemBatch
+	if err := readDataXML(filepath.Join(root, "data", "stats", "items", "01200-01299.xml"), &batch); err != nil {
+		return err
+	}
+	return p.defs.addQuest404Items(root, batch)
+}
+
+func (defs itemDefs) addQuest404Items(root string, batch itemBatch) error {
+	var found [quest404.Proof - quest404.FirstItem + 1]bool
+	for _, row := range batch.Items {
+		if row.ID < quest404.FirstItem || row.ID > quest404.Proof {
+			continue
+		}
+		idx := row.ID - quest404.FirstItem
+		if found[idx] {
+			return fmt.Errorf("duplicate quest 404 item %d", row.ID)
+		}
+		found[idx] = true
+	}
+	var items [len(found)]itemDef
+	for i := range items {
+		id := int32(quest404.FirstItem + i)
+		d, err := batch.lookup(root, id)
+		if err != nil {
+			return fmt.Errorf("quest 404 item %d: %w", id, err)
+		}
+		if d.kind != 4 || d.category != 3 || !d.stackable || !d.noSale || d.slot != -1 {
+			return fmt.Errorf("invalid quest 404 item %d", id)
+		}
+		items[i] = d
+	}
+	for i, d := range items {
+		defs[int32(quest404.FirstItem+i)] = d
 	}
 	return nil
 }

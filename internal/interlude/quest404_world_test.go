@@ -2,7 +2,6 @@ package interlude
 
 import (
 	"bytes"
-	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,17 +28,12 @@ func TestQuest404World(t *testing.T) {
 	p, err := loadGamePack(root, "")
 	must(err)
 	ctx, open, db, c := quest404Database(t)
-	original := p
-	p.defs = maps.Clone(original.defs)
-	missing := 0
 	for id := int32(q404.FirstItem); id <= q404.Proof; id++ {
-		if _, ok := p.defs[id]; !ok {
-			missing++
-			p.defs[id], err = readItem(root, id)
-			must(err)
+		d, ok := p.defs[id]
+		if !ok || d.category != 3 || !d.stackable || !d.noSale || d.slot != -1 {
+			t.Fatal("invalid quest item", id)
 		}
 	}
-	t.Log("quest item definitions supplied only in test", missing)
 	_, err = db.ExecContext(ctx, "UPDATE interlude_characters SET xp=$2 WHERE object_id=$1", c.id, p.experience.ToLevel[20])
 	must(err)
 
@@ -69,16 +63,6 @@ func TestQuest404World(t *testing.T) {
 			t.Fatal("missing character")
 		}
 		s = &play{game: g, ctx: ctx, inside: true, user: c.owner, chars: chars, selected: &chars[0], stream: &stream{Conn: &packetSink{}}, visible: map[int32]*npc{}}
-		if _, known := original.defs[q404.Proof]; !known && load().Items[q404.Proof-q404.FirstItem] > 0 {
-			// Confirm the current loader cannot decode the proof on a fresh login.
-			g.gamePack = original
-			err := s.loadBags(ctx)
-			if err == nil || err.Error() != "unknown or invalid stored equipment" {
-				t.Fatal("unexpected baseline bag result", err)
-			}
-			t.Log("baseline reconnect with proof:", err)
-			g.gamePack = p
-		}
 		must(s.loadBags(ctx))
 		s.enter()
 		must(s.resumeStories(ctx))
