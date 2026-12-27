@@ -23,3 +23,8 @@
 |Мониторинг|Perf|Prometheus, readiness, uptime, goroutines|
 |Дистрибутивы|Не проверено|Администратор скачивает ZIP из отдельного каталога. Поддерживаются HEAD и докачка одним диапазоном. Исходники Windows находятся в windows746.|
 |Установка|Node.js, launcher|Бинарник Go в LXC проверен, Compose подготовлен|
+|Групповой чат ботов|PartyLLMRouter.normalizeData, C4 a09aef1|[Выбор адресата](BOT_PARTY.md) проверен на семи примерах. Доставка в Interlude не подключена.|
+|Популяция одиночных ботов|PopulationService, HotActivation, Cooldown C4 a09aef1|[Смена режима](BOT_POPULATION.md) проверена изолированно. Девять эталонных сценариев. Подключение к миру ожидает адаптера.|
+|Начальная популяция|PopulationSeedPlanner, PopulationIntakePolicy, BotPersonaTypes|[План волн](BOT_POPULATION.md) проверен по 18 эталонам, включая 1700 записей. Создание персонажей ожидает согласования с сервером.|
+|Одиночная охота|RestPolicy, BotTargetScorer, LevelingRoutes, groundLook|[Решения между боями](BOT_HUNTING.md) проверены по 51 сценарию. Сетевой проверки нет.|
+|Снабжение одиночного бота|KitRule, BotTownTravel, NpcRestockPlan, ShoppingState|[Расчёт запасов и поездка](BOT_SUPPLIES.md) проверены по 53 примерам и отдельным сценариям Go. Исполнение в мире не подключено.|

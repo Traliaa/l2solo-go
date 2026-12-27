@@ -10,3 +10,13 @@
 Для переноса физических атак и квестов Q00001 и Q00002 использованы отдельные файлы версии Living Worlds 485ebb43 с уведомлением Copyright (c) 2013 L2jMobius. Уведомление и условия MIT сохранены в [internal/interlude/NOTICE](../internal/interlude/NOTICE). Проверенные файлы включают Creature.java, Formulas.java, PhysicalDamage.java, Attackable.java, QuestState.java, QuestList.java, RequestQuestAbort.java, Inventory.java, BodyPart.java, GameTimeTaskManager.java, Q00001_LettersOfLove.java и Q00002_WhatWomenWant.java.
 
 Это указание относится к названным файлам. В корне Living Worlds находится GPLv3. В Heal.java указана GPL-3.0-or-later. Новые изменения лечения из локального этапа 60fc697 исключены. Исходные Java, XML, HTML-диалоги и геоданные для этого этапа не распространяются. Скрипты читают предоставленные пользователем файлы локально.
+
+internal/bots/party.go адаптирует PartyLLMRouter.js проекта pmbstyle/L2Solo a09aef1 на Go для первого сообщения группы. См. [Apache 2.0](../internal/botconfig/LICENSE) и [описание изменений](BOT_PARTY.md).
+
+internal/bots/population/lifecycle.go адаптирует одиночные переходы PopulationService.js, PopulationConfig.js, HotActivation.js и Cooldown.js из pmbstyle/L2Solo a09aef1. [Apache 2.0](../internal/botconfig/LICENSE). [Изменения и границы переноса](BOT_POPULATION.md).
+
+internal/bots/population/seed.go и intake.go адаптируют PopulationSeedPlanner, GeneratedColdSeeder, PopulationIntakePolicy и BotPersonaTypes из pmbstyle/L2Solo a09aef1. seed_tables.go содержит преобразованные таблицы из этих модулей и ClassProgression. Скрипт testdata/seed.cjs воспроизводит таблицы и тестовые примеры. [Apache 2.0](../internal/botconfig/LICENSE).
+
+internal/bots/population/hunt*.go адаптируют RestPolicy, BotRoles, HuntingState, RestingState, BotTargetScorer, BotHuntingTargetPolicy, LevelingRoutes, SpotService, BotHuntingGroundPolicy, GearGradeRule и BotDecisionService из pmbstyle/L2Solo a09aef1. testdata/hunt.cjs извлекает правила одиночных маршрутов и тегов для hunt_tables.go. [Apache 2.0](../internal/botconfig/LICENSE). [Объём переноса](BOT_HUNTING.md).
+
+internal/bots/population/suppl*.go адаптируют части HealingPotionStock, RestPotion, ColdRest, ShotStock, C4BeginnerShots, ConsumableTarget, KitRule, EconomicValuation, PurchaseFunding, TownShotLoad, NpcRestockPlan, BotTownTravel, TripPayment, HuntingState и ShoppingState из pmbstyle/L2Solo a09aef1. [Apache 2.0](../internal/botconfig/LICENSE). [Границы переноса](BOT_SUPPLIES.md).

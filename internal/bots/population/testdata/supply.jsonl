@@ -1,0 +1,53 @@
+{"kind":"potion","name":"quick","hp":120,"role":"dps","bag":{"1061":1,"1540":1},"dangerMoment":false,"want":1540}
+{"kind":"potion","name":"save quick","hp":121,"role":"dps","bag":{"1540":1},"dangerMoment":false,"want":0}
+{"kind":"potion","name":"melee edge","hp":350,"role":"dps","bag":{"1060":1,"1061":1},"dangerMoment":false,"want":1061}
+{"kind":"potion","name":"ranged","hp":350,"role":"mage","bag":{"1061":1},"dangerMoment":false,"want":0}
+{"kind":"potion","name":"small","hp":250,"role":"mage","bag":{"1060":1},"dangerMoment":false,"want":1060}
+{"kind":"potion","name":"strong","hp":200,"role":"healer","bag":{"727":2,"1539":1},"dangerMoment":false,"want":1539}
+{"kind":"potion","name":"danger","hp":600,"role":"dps","bag":{"1060":1},"dangerMoment":true,"want":1060}
+{"kind":"potion","name":"same strength","hp":330,"role":"dps","bag":{"727":1,"1061":1},"dangerMoment":false,"want":727}
+{"kind":"potion","name":"empty","hp":110,"role":"dps","bag":{},"dangerMoment":false,"want":0}
+{"kind":"charge","name":"normal","grade":0,"bag":{"2509":2},"prefer":true,"want":2509}
+{"kind":"charge","name":"tutorial","grade":0,"bag":{"5790":2},"prefer":true,"want":2509}
+{"kind":"charge","name":"blessed","grade":0,"bag":{"3947":2,"5790":4},"prefer":false,"want":3947}
+{"kind":"charge","name":"c grade","grade":2,"bag":{},"prefer":true,"want":3949}
+{"kind":"charge","name":"regular","grade":5,"bag":{"3952":1},"prefer":false,"want":2514}
+{"kind":"kit","name":"basic","bag":{},"wallet":10000,"rates":{"shotUse":40,"potionUse":2,"restUse":0,"freeLoad":1000,"slotHours":2,"dropLoadPerHour":50,"restockShots":true,"shotsPay":true,"scrollHours":0.2,"hourAdena":1000},"hours":2,"reserve":954,"targets":[5,1,88],"count":0}
+{"kind":"kit","name":"stronger","bag":{"727":1,"1060":10,"1539":2,"1540":1,"5789":50},"wallet":500,"rates":{"shotUse":40,"potionUse":2,"restUse":0,"freeLoad":1000,"slotHours":2,"dropLoadPerHour":50,"restockShots":true,"shotsPay":true,"scrollHours":0.2,"hourAdena":1000},"hours":2,"reserve":954,"targets":[5,1,88],"count":3}
+{"kind":"kit","name":"load","bag":{},"wallet":10000,"rates":{"shotUse":40,"potionUse":2,"restUse":0,"freeLoad":50,"slotHours":2,"dropLoadPerHour":50,"restockShots":true,"shotsPay":true,"scrollHours":0.2,"hourAdena":1000},"hours":0.2375,"reserve":420,"targets":[2,1,40],"count":0}
+{"kind":"kit","name":"no slots","bag":{},"wallet":500,"rates":{"shotUse":40,"potionUse":2,"restUse":0,"freeLoad":1000,"slotHours":0,"dropLoadPerHour":50,"restockShots":true,"shotsPay":true,"scrollHours":0.2,"hourAdena":1000},"hours":0,"reserve":420,"targets":[2,1,40],"count":0}
+{"kind":"kit","name":"no shots","bag":{"1835":5},"wallet":500,"rates":{"shotUse":40,"potionUse":2,"restUse":0,"freeLoad":1000,"slotHours":2,"dropLoadPerHour":50,"restockShots":false,"shotsPay":false,"scrollHours":0.2,"hourAdena":1000},"hours":2,"reserve":250,"targets":[5,1,0],"count":0}
+{"kind":"kit","name":"closed","bag":{"736":1},"wallet":400,"rates":{"shotUse":40,"potionUse":2,"restUse":0,"freeLoad":1000,"slotHours":2,"dropLoadPerHour":50,"restockShots":true,"shotsPay":true,"scrollHours":0.2,"hourAdena":1000,"closed":true},"hours":2,"reserve":954,"targets":[5,0,88],"count":0}
+{"kind":"kit","name":"cheap walk","bag":{},"wallet":400,"rates":{"shotUse":40,"potionUse":2,"restUse":0,"freeLoad":1000,"slotHours":2,"dropLoadPerHour":50,"restockShots":true,"shotsPay":true,"scrollHours":0.01,"hourAdena":1000},"hours":2,"reserve":954,"targets":[5,0,88],"count":0}
+{"kind":"kit","name":"extra rest","bag":{},"wallet":1200,"rates":{"shotUse":40,"potionUse":2,"restUse":4,"freeLoad":1000,"slotHours":2,"dropLoadPerHour":50,"restockShots":true,"shotsPay":true,"scrollHours":0.2,"hourAdena":1000},"hours":2,"reserve":954,"targets":[5,1,88],"count":0}
+{"kind":"kit","name":"low cash","bag":{},"wallet":200,"rates":{"shotUse":40,"potionUse":2,"restUse":4,"freeLoad":1000,"slotHours":2,"dropLoadPerHour":50,"restockShots":true,"shotsPay":true,"scrollHours":0.2,"hourAdena":1000},"hours":2,"reserve":954,"targets":[5,1,88],"count":0}
+{"kind":"trip","name":"worth","required":false,"amount":10,"road":{"known":true,"hours":0.2,"fees":0,"moneyPrice":0.001},"benefit":1,"ok":true}
+{"kind":"trip","name":"loss","required":false,"amount":10,"road":{"known":true,"hours":1,"fees":0,"moneyPrice":0.001},"benefit":0.1,"ok":false}
+{"kind":"trip","name":"required","required":true,"amount":10,"road":{"known":true,"hours":0.05,"fees":0,"moneyPrice":0.001},"benefit":0,"ok":true}
+{"kind":"trip","name":"partial","required":true,"amount":2,"road":{"known":true,"hours":0.01,"fees":0,"moneyPrice":0.001},"benefit":0,"ok":false}
+{"kind":"trip","name":"partial worth","required":true,"amount":2,"road":{"known":true,"hours":0.01,"fees":0,"moneyPrice":0.001},"benefit":0.02,"ok":true}
+{"kind":"trip","name":"unknown","required":true,"amount":10,"road":{"known":false,"hours":0,"fees":0,"moneyPrice":0.001},"benefit":5,"ok":false}
+{"kind":"trip","name":"free","required":false,"amount":1,"road":{"known":true,"hours":0,"fees":0,"moneyPrice":0.001},"benefit":0,"ok":true}
+{"kind":"travel","name":"boundary","distance":2500,"scroll":true,"cash":50,"result":"walk"}
+{"kind":"travel","name":"cast","distance":2501,"scroll":true,"cash":30,"result":"escape"}
+{"kind":"travel","name":"no scroll","distance":9000,"scroll":false,"cash":80,"result":"walk"}
+{"kind":"travel","name":"poor","distance":9000,"scroll":true,"cash":29,"result":"walk"}
+{"kind":"travel","name":"forced","distance":1,"scroll":false,"cash":30,"forceScroll":true,"result":"unpaid"}
+{"kind":"travel","name":"combat","distance":5000,"scroll":true,"cash":60,"combat":true,"result":"deferred"}
+{"kind":"travel","name":"incoming","distance":5000,"scroll":true,"cash":60,"ago":5000,"result":"deferred"}
+{"kind":"travel","name":"clear","distance":5000,"scroll":true,"cash":60,"ago":5001,"result":"escape"}
+{"kind":"travel","name":"pending","distance":4000,"scroll":true,"cash":50,"arrivalPending":true,"result":"deferred"}
+{"kind":"travel","name":"held","distance":4000,"scroll":false,"cash":20,"walkHeld":true,"result":"deferred"}
+{"kind":"travel","name":"town","distance":4000,"scroll":true,"cash":50,"atTown":true,"result":"walk"}
+{"kind":"rest","name":"profitable","bag":{"1060":1,"1061":2},"hp":450,"mp":100,"hour":10000,"line":1,"mana":false,"want":1061}
+{"kind":"rest","name":"keep last","bag":{"1060":1,"1061":2},"hp":450,"mp":100,"hour":10000,"line":3,"mana":false,"want":0}
+{"kind":"rest","name":"mana slower","bag":{"1060":1,"1061":2},"hp":450,"mp":1,"hour":10000,"line":1,"mana":true,"want":0}
+{"kind":"rest","name":"too dear","bag":{"1060":1,"1061":2},"hp":450,"mp":90,"hour":1,"line":1,"mana":false,"want":0}
+{"kind":"rest","name":"minor wound","bag":{"1060":1,"1061":2},"hp":870,"mp":100,"hour":10000,"line":1,"mana":false,"want":0}
+{"kind":"rest","name":"small","bag":{"1060":1,"1061":2},"hp":750,"mp":90,"hour":10000,"line":1,"mana":false,"want":1060}
+{"kind":"basket","name":"0","wallet":0,"offers":[[1061,1,60],[1061,2,50],[736,1,100],[1835,2,8]],"lines":[]}
+{"kind":"basket","name":"49","wallet":49,"offers":[[1061,1,60],[1061,2,50],[736,1,100],[1835,2,8]],"lines":[[2,1835,6,8]]}
+{"kind":"basket","name":"100","wallet":100,"offers":[[1061,1,60],[1061,2,50],[736,1,100],[1835,2,8]],"lines":[[2,1061,2,50]]}
+{"kind":"basket","name":"300","wallet":300,"offers":[[1061,1,60],[1061,2,50],[736,1,100],[1835,2,8]],"lines":[[2,1061,5,50],[2,1835,6,8]]}
+{"kind":"basket","name":"400","wallet":400,"offers":[[1061,1,60],[1061,2,50],[736,1,100],[1835,2,8]],"lines":[[2,1061,5,50],[2,1835,6,8],[1,736,1,100]]}
+{"kind":"basket","name":"2000","wallet":2000,"offers":[[1061,1,60],[1061,2,50],[736,1,100],[1835,2,8]],"lines":[[2,1061,5,50],[2,1835,88,8],[1,736,1,100]]}

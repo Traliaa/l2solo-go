@@ -1,0 +1,149 @@
+[
+  {
+    "ids": [
+      7,
+      12
+    ],
+    "data": {
+      "route": "bot",
+      "botId": 12,
+      "reason": "addressed",
+      "intent": "conversation",
+      "confidence": 0.8
+    },
+    "want": {
+      "ok": true,
+      "route": "bot",
+      "botId": 12,
+      "intent": "conversation",
+      "confidence": 0.8,
+      "reason": "addressed"
+    }
+  },
+  {
+    "ids": [
+      7,
+      12
+    ],
+    "data": {
+      "route": "bot",
+      "botId": 55,
+      "reason": "unknown",
+      "intent": "conversation",
+      "confidence": 0.8
+    },
+    "want": {
+      "ok": false,
+      "route": "clarify",
+      "botId": 0,
+      "intent": "unknown",
+      "confidence": 0,
+      "reason": "invalid_bot_id"
+    }
+  },
+  {
+    "ids": [
+      7,
+      12
+    ],
+    "data": {
+      "route": "party",
+      "botId": null,
+      "reason": "everyone",
+      "intent": "conversation",
+      "confidence": 0.8
+    },
+    "want": {
+      "ok": true,
+      "route": "party",
+      "botId": 0,
+      "intent": "conversation",
+      "confidence": 0.8,
+      "reason": "everyone"
+    }
+  },
+  {
+    "ids": [
+      7,
+      12
+    ],
+    "data": {
+      "route": "none",
+      "botId": null,
+      "reason": "ambiguous addressee",
+      "intent": "conversation",
+      "confidence": 0.8
+    },
+    "want": {
+      "ok": true,
+      "route": "clarify",
+      "botId": 0,
+      "intent": "conversation",
+      "confidence": 0.8,
+      "reason": "ambiguous addressee"
+    }
+  },
+  {
+    "ids": [
+      7,
+      12
+    ],
+    "data": {
+      "route": "none",
+      "botId": null,
+      "reason": "not ambiguous",
+      "intent": "conversation",
+      "confidence": 0.8
+    },
+    "want": {
+      "ok": true,
+      "route": "none",
+      "botId": 0,
+      "intent": "conversation",
+      "confidence": 0.8,
+      "reason": "not ambiguous"
+    }
+  },
+  {
+    "ids": [
+      7,
+      12
+    ],
+    "data": {
+      "route": "clarify",
+      "botId": null,
+      "reason": "which bot",
+      "intent": "conversation",
+      "confidence": 0.8
+    },
+    "want": {
+      "ok": true,
+      "route": "clarify",
+      "botId": 0,
+      "intent": "conversation",
+      "confidence": 0.8,
+      "reason": "which bot"
+    }
+  },
+  {
+    "ids": [
+      7,
+      12
+    ],
+    "data": {
+      "route": "none",
+      "botId": null,
+      "reason": "no reply",
+      "intent": "conversation",
+      "confidence": 0.8
+    },
+    "want": {
+      "ok": true,
+      "route": "none",
+      "botId": 0,
+      "intent": "conversation",
+      "confidence": 0.8,
+      "reason": "no reply"
+    }
+  }
+]
