@@ -39,7 +39,8 @@
 |Автономные кланы|ClanSimulationPolicy, ClanContributionPolicy, ClanStrategyPolicy, ClanGoalPolicy|[Создание, лидер, набор, экономика и развитие](BOT_CLANS.md) проверены на 48 наборах и в тестах Go. Исполнение в мире впереди.|
 |Дипломатия и война|ClanSocialPolicy, ClanPartyHelp, SpotContest, ClanWarPolicy, ClanWarDirector|[Отношения, помощь, конкуренция и войны](BOT_DIPLOMACY.md) проверены по 64 наборам и сценариям Go. Создание союза двух кланов добавлено в Go. Интеграция с миром впереди.|
 |Осады кланов|BotSiege, BotSiegeReadiness, BotAttackPlan, BotDefense, CastleFinance|[Подготовка, гарнизон, налоги](BOT_SIEGE.md) проверены на 72 наборах и в Go. Сбор союзных защитников добавлен в Go. Исполнение в мире впереди.|
-|Штурм замков|BotAssault, BotSiegeMovement, CastleSiege, Rules|[Маршруты, големы, урон, печати и переход владения](BOT_ASSAULT.md) проверены на 96 наборах и в Go. Команды ещё не подключены к миру.|
+|Штурм замков|BotAssault, BotSiegeMovement, CastleSiege, Rules|[Маршруты, големы, урон, печати и переход владения](BOT_ASSAULT.md) проверены на 96 наборах и в Go. Интеграция проверена отдельно в siegepreview.|
+|Осадный мир CT0|Barriers, BotSiegeProfiles, CastleSiege, Repository|[Главный вход Глудио, исполнение команд и PostgreSQL](BOT_SIEGE_WORLD.md) проверены с тегом siegepreview. В живом мире выключено.|
 
 Автовыкладка игры и панели из main описана в [инструкции](../ops/README.md).
 

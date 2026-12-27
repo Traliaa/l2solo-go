@@ -8,8 +8,8 @@ import (
 // SiegeBattle is a single-writer projection. The world supplies validated clans,
 // terrain, skill completion and actual damage. IDs are scoped by structure type.
 type SiegeBattle struct {
-	pending                                            map[int64]SealCast
-	castSequence                                       uint64
+	PendingSeals                                       map[int64]SealCast
+	CastSequence                                       uint64
 	Castle, Start, End, Owner, OriginalOwner, Takeover int64
 	Revision                                           uint64
 	Finished                                           bool
@@ -200,20 +200,20 @@ func (b *SiegeBattle) BeginSeal(s SiegeClan, actor, id int64, pos SiegePoint, vi
 	if !ok || !b.active(at) || duration <= 0 || duration >= b.End-at || !b.canSeal(s, actor, a, pos, visible) {
 		return SealCast{}, false
 	}
-	if b.pending == nil {
-		b.pending = map[int64]SealCast{}
+	if b.PendingSeals == nil {
+		b.PendingSeals = map[int64]SealCast{}
 	}
-	b.castSequence++
-	cast := SealCast{b.Castle, b.Start, b.Takeover, s.ID, actor, id, at + duration, b.castSequence}
-	b.pending[s.ID] = cast
+	b.CastSequence++
+	cast := SealCast{b.Castle, b.Start, b.Takeover, s.ID, actor, id, at + duration, b.CastSequence}
+	b.PendingSeals[s.ID] = cast
 	return cast, true
 }
 
 func (b *SiegeBattle) CompleteSeal(c SealCast, s SiegeClan, pos SiegePoint, visible, completed bool, at int64) SiegeEffects {
-	if pending, ok := b.pending[c.Clan]; !ok || pending != c || completed && at < c.Due {
+	if pending, ok := b.PendingSeals[c.Clan]; !ok || pending != c || completed && at < c.Due {
 		return SiegeEffects{}
 	}
-	delete(b.pending, c.Clan)
+	delete(b.PendingSeals, c.Clan)
 	a, ok := b.artifact(c.Artifact)
 	if !ok || !completed || !b.active(at) || c.Castle != b.Castle || c.Start != b.Start || c.Takeover != b.Takeover || c.Clan != s.ID || !b.canSeal(s, c.Leader, a, pos, visible) {
 		return SiegeEffects{}
@@ -245,7 +245,7 @@ func (b *SiegeBattle) capture(winner, at int64) SiegeEffects {
 	b.Finance.ManagedBy = 0
 	b.Finance.SettleAt = 0
 	b.Finance.Battle = true
-	clear(b.pending)
+	clear(b.PendingSeals)
 	clear(b.Seals)
 	delete(b.Flags, winner)
 	b.LastFallenFlag = 0
@@ -286,7 +286,7 @@ func (b *SiegeBattle) finish(at int64) {
 	}
 	clear(b.Registrations)
 	clear(b.Flags)
-	clear(b.pending)
+	clear(b.PendingSeals)
 	clear(b.Seals)
 	clear(b.Former)
 	for id := range b.Orders {
