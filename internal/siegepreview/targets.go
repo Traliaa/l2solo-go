@@ -10,6 +10,7 @@ import (
 
 type combatant struct {
 	raid        *RaidPlan
+	raidGroup   int
 	landed      bool
 	questTarget *combatant
 	dangers     map[string]bool
@@ -34,7 +35,7 @@ type encounter struct {
 func (c *combatant) present() bool { return c.Actor.Alive && c.Actor.OnField }
 func (c *combatant) party(o *combatant) bool {
 	if c.raid != nil || o.raid != nil {
-		return c.raid != nil && c.raid == o.raid
+		return c.raid != nil && c.raid == o.raid && c.raidGroup == o.raidGroup
 	}
 	return c.clan != 0 && c.clan == o.clan && c.group == o.group
 }

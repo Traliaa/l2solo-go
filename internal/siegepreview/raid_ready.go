@@ -99,13 +99,21 @@ func (e *encounter) review(ids []int64, id int) RaidReview {
 	b := e.regions.boss
 	r := RaidReview{Regen: b.regen[id]}
 	fail := func(reason string) RaidReview { r.Reason = reason; return r }
-	if len(ids) != 9 {
+	if len(ids) < raidPartySize || len(ids) > raidMaxMembers {
 		return fail("raid_composition")
 	}
-	for _, key := range ids {
+	seen := map[int64]bool{}
+	for i, key := range ids {
+		if seen[key] {
+			return fail("raid_composition")
+		}
+		seen[key] = true
 		c := e.byID[key]
 		if c == nil || !c.present() {
 			return fail("raid_composition")
+		}
+		if i >= raidPartySize {
+			continue
 		}
 		if reason := e.gearReady(c); reason != "" {
 			return fail(reason)
@@ -116,18 +124,22 @@ func (e *encounter) review(ids []int64, id int) RaidReview {
 	dps := func(u Fighter) float64 {
 		var sum float64
 		for i, key := range ids {
-			if i == 1 || i == 2 {
+			c := e.byID[key]
+			if i == 1 || i == 2 || i >= raidPartySize && c.Heal > 0 && (c.role() == "healer" || c.role() == "buffer") {
 				continue
 			}
-			c := e.byID[key]
 			profile := c.profile()
-			hit := float64(e.geo.Damage(c.Attack*2, 0, max(1, u.Defence)))
+			factor := 2.
+			if _, per := raidAmmo(c); i >= raidPartySize && per <= 0 {
+				factor = 1
+			}
+			hit := float64(e.geo.Damage(c.Attack*factor, 0, max(1, u.Defence)))
 			chance := hitChance(profile.Accuracy, (&combatant{Fighter: &u}).profile().Evasion, 0, 0, false)
 			chance = math.Round(chance*20) / 20
 			if c.caster() && c.MAtk > 0 && u.MDef > 0 {
 				for _, s := range c.Skills {
 					if s.Kind == "damage" && !s.Physical && s.Cost <= c.MP {
-						hit = max(hit, 91*math.Sqrt(c.MAtk*2)*float64(s.Power)/u.MDef)
+						hit = max(hit, 91*math.Sqrt(c.MAtk*factor)*float64(s.Power)/u.MDef)
 					}
 				}
 			}
@@ -204,7 +216,7 @@ func (e *encounter) review(ids []int64, id int) RaidReview {
 	r.RequiredHealing = 1.25 * (max(pressure, skillPressure)*r.Seconds + adds*addSeconds*max(1, math.Ceil(r.Seconds/300)))
 	for i, key := range ids {
 		c := e.byID[key]
-		if i == 1 || i == 2 {
+		if i == 1 || i == 2 || i >= raidPartySize && c.Heal > 0 && (c.role() == "healer" || c.role() == "buffer") {
 			mana := c.MP
 			for _, s := range c.Skills {
 				if s.Kind == "buff" && (s.Effect == "might" || s.Effect == "shield") {
@@ -222,6 +234,9 @@ func (e *encounter) review(ids []int64, id int) RaidReview {
 			continue
 		}
 		item, per := raidAmmo(c)
+		if i >= raidPartySize && per <= 0 {
+			continue
+		}
 		if per <= 0 {
 			return fail("raid_shot_reserve")
 		}

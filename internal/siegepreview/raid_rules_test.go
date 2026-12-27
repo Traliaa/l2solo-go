@@ -175,6 +175,7 @@ func TestRaidEffects(t *testing.T) {
 	}
 	boss := e.byID[-bossSlot(10001)]
 	o := e.byID[7]
+	e.raidOrders()
 	boss.HP = 200
 	e.raidImpact(boss, boss, Skill{ID: 4784, Level: 5, Effect: "boss_chant_of_life", Duration: 15000})
 	e.at += 1000

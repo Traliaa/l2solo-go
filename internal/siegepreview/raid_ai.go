@@ -205,6 +205,9 @@ func (e *encounter) raidBlocked(c, o *combatant, spell bool) bool {
 	if c.id <= 0 || o.id >= 0 || e.regions == nil {
 		return false
 	}
+	if !e.zoneAccess(c, o) {
+		return true
+	}
 	g := e.world.Guards[-o.id]
 	if g == nil || g.Raid == nil || g.Roam.Leader != 0 || c.member.Level <= o.NPCLevel+8 {
 		return false

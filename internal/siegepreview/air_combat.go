@@ -4,6 +4,9 @@ import "math"
 
 // Ground rays use the walk layer. Air rays keep both endpoints at their actual Z.
 func (e *encounter) visible(c, o *combatant) bool {
+	if !e.zoneAccess(c, o) {
+		return false
+	}
 	a, b := c.Actor.Position, o.Actor.Position
 	if c.Wyvern == nil && o.Wyvern == nil {
 		return e.geo.Visible(a, b)

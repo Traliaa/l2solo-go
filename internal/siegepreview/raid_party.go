@@ -1,14 +1,16 @@
 package siegepreview
 
 import (
+	"cmp"
 	"maps"
 	"math"
 	"slices"
 )
 
 // Raids are opt-in by squad. Boss zero lets the group select a compatible site.
-// Members are ordered tank, two healers, six damage dealers.
+// Members start with a tank, two healers and six damage dealers, then helper parties.
 type RaidPlan struct {
+	Channel      RaidChannel
 	Review       RaidReview
 	PrepareUntil int64
 	Drops        []RaidDrop
@@ -91,7 +93,17 @@ func (e *encounter) recruit(clan int64, p *RaidPlan) {
 	if p.Stage == "won" || p.Stage == "failed" {
 		return
 	}
-	if len(p.Members) != 9 {
+	seen := map[int64]bool{}
+	for _, key := range p.Members {
+		if key <= 0 || seen[key] || len(p.Members) > raidMaxMembers || e.byID[key] != nil && e.byID[key].clan != clan {
+			p.Stage = "failed"
+			p.Review.Reason = "raid_composition"
+			return
+		}
+		seen[key] = true
+	}
+	if len(p.Members) < raidPartySize {
+		p.Members = nil
 		p.Stage = "recruit"
 		p.Review = RaidReview{Reason: "raid_composition"}
 		best := math.Inf(1)
@@ -107,7 +119,7 @@ func (e *encounter) recruit(clan int64, p *RaidPlan) {
 			if len(roster) != 9 {
 				continue
 			}
-			review := e.review(roster, id)
+			roster, review := e.reinforce(clan, id, roster, e.review(roster, id))
 			if review.Reason != "" {
 				if selected == 0 {
 					p.Review = review
@@ -118,6 +130,7 @@ func (e *encounter) recruit(clan int64, p *RaidPlan) {
 			for _, member := range roster {
 				d += distance(e.byID[member].Actor.Position, e.regions.boss.sites[id][0])
 			}
+			d /= float64(len(roster))
 			if d < best {
 				best, p.Members = d, roster
 				p.Review = review
@@ -125,39 +138,71 @@ func (e *encounter) recruit(clan int64, p *RaidPlan) {
 				selected = id
 			}
 		}
-		if len(p.Members) != 9 {
+		if len(p.Members) < raidPartySize {
 			return
 		}
+		p.Channel = RaidChannel{Leader: p.Members[0], Order: "auto"}
 		p.Boss = selected
 		p.Next = 0
-		e.events = append(e.events, CombatEvent{"raid_formed", p.Members[0], -bossSlot(p.Boss), 9})
+		e.events = append(e.events, CombatEvent{"raid_formed", p.Members[0], -bossSlot(p.Boss), int64(len(p.Members))})
 	}
-	for _, id := range p.Members {
+	if p.Channel.Leader == 0 {
+		p.Channel = RaidChannel{Leader: p.Members[0], Order: "auto"}
+	}
+	for i, id := range p.Members {
 		if c := e.byID[id]; c != nil && c.clan == clan {
 			c.raid = p
+			c.raidGroup = i / raidPartySize
 		}
 	}
 }
 
 func (e *encounter) raidOrders() {
-	for _, clan := range slices.Sorted(maps.Keys(e.world.Raids)) {
+	e.releaseZones()
+	clans := slices.Sorted(maps.Keys(e.world.Raids))
+	slices.SortStableFunc(clans, func(a, b int64) int { return cmp.Compare(e.raidArrival(a), e.raidArrival(b)) })
+	for _, clan := range clans {
 		p := e.world.Raids[clan]
-		if p == nil || len(p.Members) != 9 || p.Stage == "won" || p.Stage == "failed" {
+		if p == nil || len(p.Members) < raidPartySize || len(p.Members) > raidMaxMembers || p.Stage == "won" || p.Stage == "failed" {
 			continue
 		}
 		boss := e.byID[-bossSlot(p.Boss)]
 		if boss == nil || !boss.present() {
 			continue
 		}
+		z := &e.world.Guards[-boss.id].Raid.Zone
+		if p.Stage == "fight" && z.Clan == 0 {
+			p.Stage = "gather"
+		}
+		if p.Stage == "waiting" && z.Clan == 0 {
+			p.Stage = "gather"
+		}
+		if z.Clan != 0 && z.Clan != clan && p.Stage != "withdraw" {
+			if p.Stage != "waiting" {
+				e.events = append(e.events, CombatEvent{"raid_contested", clan, boss.id, z.Clan})
+			}
+			p.Stage = "waiting"
+			p.PrepareUntil = 0
+			for _, id := range p.Members {
+				e.used[id] = true
+			}
+			continue
+		}
 		if (p.Stage == "supply" || p.Stage == "gather") && !e.supply(p) {
 			continue
 		}
 		before := p.Stage
+		if p.Channel.Order == "withdraw" {
+			p.Stage = "withdraw"
+		}
 		dead := 0
 		gathered := true
 		for i, id := range p.Members {
 			c := e.byID[id]
 			if c == nil || c.raid != p || !c.present() {
+				if i >= raidPartySize {
+					continue
+				}
 				if i < 3 {
 					p.Stage = "withdraw"
 				} else {
@@ -176,6 +221,8 @@ func (e *encounter) raidOrders() {
 			p.Next = e.at + 15000
 		}
 		if p.Stage == "gather" && gathered {
+			z.Clan = clan
+			z.Until = e.at + 15000
 			p.Stage = "fight"
 			e.events = append(e.events, CombatEvent{"raid_engage", p.Members[0], boss.id, 0})
 		}
@@ -219,6 +266,15 @@ func (e *encounter) raidTarget(c *combatant) *combatant {
 	boss := e.byID[-slot]
 	if boss == nil || !boss.present() {
 		return nil
+	}
+	if p.Channel.Order == "focus" {
+		id := p.Channel.Target
+		if t := e.byID[id]; t != nil && t.present() && (t == boss || slices.Contains(e.world.Guards[slot].Roam.Children, -id)) && !t.protected() && !t.has("paralyze") && e.world.Guards[-id].Post.Template != 12002 {
+			return t
+		}
+		p.Channel.Order = "auto"
+		p.Channel.Target = 0
+		p.Channel.Revision++
 	}
 	var target *combatant
 	heal := false

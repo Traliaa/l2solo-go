@@ -305,7 +305,7 @@ func (e *encounter) attacks() {
 }
 func (e *encounter) damage(h blow, action string) {
 	c, o := h.from, h.to
-	if !o.Actor.Alive {
+	if !o.Actor.Alive || !e.zoneAccess(c, o) {
 		return
 	}
 	if action != "reflect" {
