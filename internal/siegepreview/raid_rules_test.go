@@ -36,7 +36,7 @@ func TestRaidCoverage(t *testing.T) {
 			ranks[[2]int{s.ID, s.Level}] = true
 		}
 	}
-	if len(ids) != 103 || len(ranks) != 344 {
+	if len(ids) != 120 || len(ranks) != 361 {
 		t.Fatal(len(ids), len(ranks))
 	}
 	for npc, item := range map[int]int{12001: 6660, 12052: 6662, 12169: 6661} {

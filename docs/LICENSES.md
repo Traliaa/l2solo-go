@@ -98,3 +98,5 @@ internal/siegepreview/raid_calendar.go и связанные изменения 
 internal/siegepreview/raid_finance.go, raid_warehouse.go и связанные изменения адаптируют ClanRaidSupply, RaidSupplyPolicy, ClanWarehousePolicy, ClanWarehouseEquipmentPolicy, ClanEquipmentPolicy, GearGradeRule и BotEquipmentUpgrade из pmbstyle/L2Solo a09aef1. [Apache 2.0](../internal/botconfig/LICENSE). [Описание переноса](BOT_EPIC_FINANCE.md).
 
 internal/siegepreview/epic_effects.go и связанные изменения адаптируют параметры C4EquipmentItemSkills и формулы HitRules, Actor/Attack и C4SkillEffects из pmbstyle/L2Solo a09aef1. [Apache 2.0](../internal/botconfig/LICENSE). [Описание изменений и отличий симулятора](BOT_EPIC_EFFECTS.md).
+
+Для [четырёх дополнительных эпических рейдов](BOT_HIGH_EPICS.md) сверены числовые параметры и правила доступа с [Lisvus fdc7e33](https://gitlab.com/TheDnR/l2j-lisvus/-/tree/fdc7e33af5d69067b41a6ee7cc7c07fe7aa35975), закреплённым в генераторе L2Solo. Реализация Go написана для симулятора. Дамп SQL, сценарии Java, XML, ресурсы клиента и геоданные в репозиторий не добавлялись.

@@ -136,7 +136,7 @@ func TestRaidCT0(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(r.boss.sites) != 182 || r.templates[10001].MaxHP != 17784 {
+	if len(r.boss.sites) != 186 || r.templates[10001].MaxHP != 17784 {
 		t.Fatal("catalog", len(r.boss.sites), r.templates[10001].MaxHP)
 	}
 	for _, v := range [][4]int{{12001, 19, 53, 42}, {12052, 37, 83, 19}, {12169, 28, 68, 11}} {

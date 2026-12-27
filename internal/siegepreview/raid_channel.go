@@ -62,7 +62,7 @@ func (e *encounter) reinforce(clan int64, id int, core []int64, r RaidReview) ([
 	}
 	var helpers []*combatant
 	for _, c := range e.all {
-		if c.clan != clan || !c.member.Bot || !c.present() || c.member.Level < level-5 || c.member.Level > top || c.Actor.Busy || c.Wyvern != nil || c.PetPlan != nil && c.PetPlan.Karma > 0 || slices.Contains(core, c.id) {
+		if c.clan != clan || !c.member.Bot || !c.present() || !hasPass(c, id) || c.member.Level < min(top, level-5) || c.member.Level > top || c.Actor.Busy || c.Wyvern != nil || c.PetPlan != nil && c.PetPlan.Karma > 0 || slices.Contains(core, c.id) {
 			continue
 		}
 		helpers = append(helpers, c)
@@ -112,6 +112,9 @@ func (e *encounter) releaseZones() {
 			z.Until = e.at + 15000
 			continue
 		}
+		if p != nil && p.Boss == g.Raid.Boss && p.Stage == "awakening" && p.Admitted {
+			continue
+		}
 		if e.at >= z.Until {
 			e.events = append(e.events, CombatEvent{"raid_release", z.Clan, -g.Post.Slot, 0})
 			*z = RaidZone{}
@@ -146,6 +149,9 @@ func (e *encounter) zoneAccess(a, b *combatant) bool {
 	}
 	leader := e.world.Guards[bossSlot(g.Raid.Boss)]
 	if leader == nil || leader.Raid == nil || !leader.Unit.Actor.Alive {
+		return false
+	}
+	if _, ok := highEpics[g.Raid.Boss]; ok && (a.raid == nil || !a.raid.Admitted) {
 		return false
 	}
 	z := leader.Raid.Zone

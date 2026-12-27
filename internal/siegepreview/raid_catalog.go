@@ -85,6 +85,10 @@ func (r *RegionIndex) loadRaids(read func(string, any) error, rows []npcTemplate
 		}
 		return max(1, math.Round(.75*v))
 	}
+	for _, id := range []int{12373, 12376, 12377, 12544, 12545} {
+		ids[id] = true
+	}
+	grand.NPCs = append(grand.NPCs, highTemplates()...)
 	for _, row := range append(rows, grand.NPCs...) {
 		id := int(row.SelfID)
 		boss := row.Template.RaidBoss || row.Template.IsRaidBoss
@@ -140,6 +144,7 @@ func (r *RegionIndex) loadRaids(read func(string, any) error, rows []npcTemplate
 	if err := b.loadLoot(read, grand.Items, grand.EpicDrops); err != nil {
 		return err
 	}
+	r.addHighEpics(&b)
 	r.boss = b
 	return nil
 }

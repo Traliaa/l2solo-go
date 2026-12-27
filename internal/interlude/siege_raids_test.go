@@ -67,7 +67,7 @@ func TestRegionalRaidCT0(t *testing.T) {
 		t.Fatal(w.Raids[7], pos, len(w.Guards))
 	}
 	t.Log(w.At, w.Raids[7])
-	for i, id := range []int{12001, 12052, 12169} {
+	for i, id := range []int{12001, 12052, 12169, 12211, 12372, 12374, 12899} {
 		w.Raids[7] = &sp.RaidPlan{Boss: id}
 		if _, err := w.Step(0, w.At+1000, tr); err != nil {
 			t.Fatal(err)
@@ -78,7 +78,7 @@ func TestRegionalRaidCT0(t *testing.T) {
 				n++
 			}
 		}
-		if n != []int{43, 20, 12}[i] {
+		if n != []int{43, 20, 12, 1, 6, 5, 1}[i] {
 			t.Error("missing encounter", id, n)
 		}
 		t.Log(id, n)

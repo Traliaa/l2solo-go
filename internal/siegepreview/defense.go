@@ -8,7 +8,7 @@ import (
 // C4SkillRules. An empty element has no elemental modifier.
 func element(id int) string {
 	switch id {
-	case 1171, 1181, 1230, 1296, 1083, 1191, 306:
+	case 4683, 4690, 1171, 1181, 1230, 1296, 1083, 1191, 306:
 		return "fire"
 	case 309, 1223, 1233:
 		return "earth"

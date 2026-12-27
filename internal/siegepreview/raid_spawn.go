@@ -8,13 +8,14 @@ import (
 
 // RaidUnit stays in the world snapshot with its own timer and template slot.
 type RaidUnit struct {
-	Zone          RaidZone
-	Cursor        int
-	Damage        map[int64]int64 `json:",omitempty"`
-	Boss          int
-	Pack, Index   int
-	Lair, Engaged bool
-	Check, Next   int64
+	PulseAt, WarpAt int64
+	Zone            RaidZone
+	Cursor          int
+	Damage          map[int64]int64 `json:",omitempty"`
+	Boss            int
+	Pack, Index     int
+	Lair, Engaged   bool
+	Check, Next     int64
 }
 
 func (e *encounter) raidSites(active map[int64]site) {
@@ -166,7 +167,7 @@ func (e *encounter) raidDeath(g *Guard) {
 	e.raidLoot(g, winner)
 	r.Zone = RaidZone{}
 	for _, p := range e.world.Raids {
-		if p != nil && p.Boss == r.Boss && (p.Stage == "scout" || p.Stage == "fight" || p.Stage == "withdraw" || p.Stage == "waiting" || p.Stage == "gather" || p.Stage == "supply") {
+		if p != nil && p.Boss == r.Boss && (p.Stage == "approach" || p.Stage == "awakening" || p.Stage == "scout" || p.Stage == "fight" || p.Stage == "withdraw" || p.Stage == "waiting" || p.Stage == "gather" || p.Stage == "supply") {
 			p.Patrol = nil
 			if p.Calendar != nil {
 				p.Review.Reason = ""

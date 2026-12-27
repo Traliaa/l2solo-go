@@ -10,17 +10,18 @@ import (
 // Raids are opt-in by squad. Boss zero lets the group select a compatible site.
 // Members start with a tank, two healers and six damage dealers, then helper parties.
 type RaidPlan struct {
-	Finance      RaidFinance
-	Calendar     *EpicCalendar `json:",omitempty"`
-	Patrol       *RaidPatrol   `json:",omitempty"`
-	Channel      RaidChannel
-	Review       RaidReview
-	PrepareUntil int64
-	Drops        []RaidDrop
-	Boss         int
-	Members      []int64
-	Stage        string
-	Next         int64
+	Admitted, Gift bool
+	Finance        RaidFinance
+	Calendar       *EpicCalendar `json:",omitempty"`
+	Patrol         *RaidPatrol   `json:",omitempty"`
+	Channel        RaidChannel
+	Review         RaidReview
+	PrepareUntil   int64
+	Drops          []RaidDrop
+	Boss           int
+	Members        []int64
+	Stage          string
+	Next           int64
 }
 
 func raidBuffs(c *combatant) int {
@@ -40,6 +41,15 @@ func raidBuffs(c *combatant) int {
 }
 
 func (e *encounter) roster(clan int64, id int) []int64 {
+	return e.selectRoster(clan, id, true)
+}
+func (e *encounter) rosterFailure(clan int64, id int) string {
+	if highEpics[id].pass != 0 && len(e.selectRoster(clan, id, false)) == raidPartySize {
+		return "raid_access_item"
+	}
+	return "raid_composition"
+}
+func (e *encounter) selectRoster(clan int64, id int, requirePass bool) []int64 {
 	level := e.regions.templates[int64(id)].NPCLevel
 	top := level + 7
 	if _, ok := e.regions.boss.hours[id]; ok {
@@ -47,7 +57,7 @@ func (e *encounter) roster(clan int64, id int) []int64 {
 	}
 	var bands [3][]*combatant
 	for _, c := range e.all {
-		if c.clan != clan || !c.member.Bot || !c.present() || c.member.Level < max(20, level-2) || c.member.Level > top || c.Actor.Busy || c.Wyvern != nil || c.PetPlan != nil && c.PetPlan.Karma > 0 {
+		if c.clan != clan || !c.member.Bot || !c.present() || requirePass && !hasPass(c, id) || c.member.Level < min(top, max(20, level-2)) || c.member.Level > top || c.Actor.Busy || c.Wyvern != nil || c.PetPlan != nil && c.PetPlan.Karma > 0 {
 			continue
 		}
 		switch c.role() {
@@ -120,6 +130,9 @@ func (e *encounter) recruit(clan int64, p *RaidPlan) {
 			}
 			roster := e.roster(clan, id)
 			if len(roster) != 9 {
+				if p.Boss == id {
+					p.Review.Reason = e.rosterFailure(clan, id)
+				}
 				continue
 			}
 			roster, review := e.reinforce(clan, id, roster, e.review(roster, id))
@@ -183,7 +196,11 @@ func (e *encounter) raidOrders() {
 			continue
 		}
 		boss := e.byID[-bossSlot(p.Boss)]
-		if p.Calendar != nil && e.survey(p, boss) {
+		if h, ok := highEpics[p.Boss]; ok {
+			if e.highEntry(clan, p, boss, h) {
+				continue
+			}
+		} else if p.Calendar != nil && e.survey(p, boss) {
 			continue
 		}
 		if boss == nil || !boss.present() {

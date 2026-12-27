@@ -105,12 +105,18 @@ func (e *encounter) schedule(clan int64, p *RaidPlan, sites map[int]bool) bool {
 		if g := e.world.Guards[bossSlot(id)]; g != nil && !g.Unit.Actor.Alive {
 			due = g.ReturnAt
 		}
+		if id == 12374 {
+			now := max(e.at, due)
+			if offset := now % gameDayMS; offset >= 300000 {
+				due = now + gameDayMS - offset
+			}
+		}
 		if chosen != 0 && (due > earliest || due == earliest && id >= chosen) {
 			continue
 		}
 		roster := e.roster(clan, id)
 		if len(roster) != raidPartySize {
-			reason = "raid_composition"
+			reason = e.rosterFailure(clan, id)
 			continue
 		}
 		_, review := e.reinforce(clan, id, roster, e.review(roster, id))

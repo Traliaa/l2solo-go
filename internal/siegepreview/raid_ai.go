@@ -180,6 +180,9 @@ func (e *encounter) raidActions() {
 		}
 		if g.Roam.Leader == 0 {
 			e.epicHome(c, g)
+			if _, ok := highEpics[g.Raid.Boss]; ok {
+				e.highPulse(c, g)
+			}
 		}
 		if e.used[c.id] || c.disabled() || c.has("silence") || c.ReadyAt > e.at || c.Casting != nil || g.Raid.Next > e.at {
 			continue

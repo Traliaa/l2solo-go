@@ -312,7 +312,7 @@ func (e *encounter) damage(h blow, action string) {
 	if c.id > 0 && o.id > 0 && c != o && (c.epic != nil || o.epic != nil) && !c.epicEnemy(o) {
 		return
 	}
-	if !o.Actor.Alive || !e.zoneAccess(c, o) {
+	if !o.Actor.Alive || action != "baium_gift" && !e.zoneAccess(c, o) {
 		return
 	}
 	if action != "reflect" {

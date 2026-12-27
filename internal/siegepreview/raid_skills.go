@@ -28,6 +28,16 @@ var raidRules = func() map[[2]int]raidRule {
 	for _, row := range rows {
 		out[[2]int{row.ID, row.Level}] = row
 	}
+	for _, spells := range highSpells {
+		for _, a := range spells {
+			k := [2]int{a.ID, 1}
+			if _, exists := out[k]; exists {
+				panic("duplicate epic ability")
+			}
+			a.Level = 1
+			out[k] = a
+		}
+	}
 	return out
 }()
 
@@ -157,6 +167,9 @@ func (e *encounter) chooseRaidSkill(c, o, boss *combatant, g *Guard) {
 	for i := range skills {
 		n := (g.Raid.Cursor + i) % len(skills)
 		s := skills[n]
+		if (s.ID == 4689 || s.ID == 4690) && c.HP*2 > c.MaxHP {
+			continue
+		}
 		a := raidRules[[2]int{s.ID, s.Level}]
 		target := o
 		if a.friendly() {
@@ -211,7 +224,7 @@ func (e *encounter) raidImpact(c, o *combatant, s Skill) {
 				if r == nil || r.Boss != e.world.Guards[-c.id].Raid.Boss {
 					continue
 				}
-			} else if v.id < 0 || !c.enemy(v) {
+			} else if v.id < 0 || !c.enemy(v) || !e.zoneAccess(c, v) {
 				continue
 			}
 			targets = append(targets, v)
@@ -223,7 +236,7 @@ func (e *encounter) raidImpact(c, o *combatant, s Skill) {
 			if n > 0 {
 				before := v.HP
 				e.damage(blow{c, v, n}, "raid_skill")
-				if s.ID == 4192 || s.ID == 4193 || s.ID == 4316 {
+				if s.ID == 4218 || s.ID == 4192 || s.ID == 4193 || s.ID == 4316 {
 					c.HP = min(c.MaxHP, c.HP+(before-v.HP)/2)
 				}
 			}

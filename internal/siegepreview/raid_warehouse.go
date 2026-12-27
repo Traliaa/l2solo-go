@@ -6,7 +6,7 @@ import (
 	"slices"
 )
 
-func epicJewel(id int) bool { return id >= 6660 && id <= 6662 }
+func epicJewel(id int) bool { return id >= 6656 && id <= 6662 }
 
 func (e *encounter) depositRaid(w *RaidStore, c *combatant, g *Guard, d RaidDrop) int {
 	id := d.Item
@@ -50,7 +50,7 @@ func (e *encounter) depositRaid(w *RaidStore, c *combatant, g *Guard, d RaidDrop
 }
 
 func (e *encounter) equipStored(p *RaidPlan, w *RaidStore) {
-	for _, id := range []int{6660, 6661, 6662} {
+	for _, id := range []int{6660, 6661, 6662, 6656, 6657, 6658, 6659} {
 		for w.free(id) > 0 {
 			if e.issueJewel(p, w, id, nil) == nil {
 				break
@@ -111,10 +111,14 @@ func (b bossData) jewelPriority(a *combatant, id int) (int, int) {
 			}
 		}
 	}
-	if count > 2 || count == 2 && weakest >= item.Stats.MDef {
+	capacity := 2
+	if item.Slot == 3 {
+		capacity = 1
+	}
+	if count > capacity || count == capacity && weakest >= item.Stats.MDef {
 		return -1, -1
 	}
-	if count < 2 {
+	if count < capacity {
 		replace = -1
 	}
 	if !weapon {
