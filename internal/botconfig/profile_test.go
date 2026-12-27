@@ -25,6 +25,8 @@ func TestProfile(t *testing.T) {
 
 func TestRouting(t *testing.T) {
 	v := Defaults()
+	v["AI.apiUrl"] = Router
+	v["AI.reasoningEffort"] = "low"
 	v["AI.partyRouterModel"] = "group"
 	v["AI.temperature"] = "0.25"
 	v["AI.maxTokens"] = "90"
@@ -69,7 +71,10 @@ func TestLocalModelRoles(t *testing.T) {
 			t.Fatal(role, err)
 		}
 	}
-	v["AI.apiUrl"] = Local
+	if v["AI.apiUrl"] != Local || v["AI.npcModel"] != "lineage2-npc:latest" {
+		t.Fatal("wrong local defaults")
+	}
+	v["AI.npcModel"] = ""
 	probe("npc", "lineage2-user:latest")
 	v["AI.npcModel"] = "lineage2-npc:latest"
 	probe("dialogue", "lineage2-user:latest")

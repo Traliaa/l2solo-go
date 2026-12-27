@@ -40,7 +40,10 @@ type share struct {
 }
 
 func (n *npc) split() ([]share, int32) { return n.splitKill(nil, 0) }
-func (n *npc) splitKill(finisher *participant, excess int32) (shares []share, owner int32) {
+func (n *npc) splitKill(finisher *participant, excess int32) ([]share, int32) {
+	return n.splitRated(finisher, excess, rewardRates{1, 1, 1, 1})
+}
+func (n *npc) splitRated(finisher *participant, excess int32, rates rewardRates) (shares []share, owner int32) {
 	var total, highest int64
 	for a, damage := range n.damage {
 		p := a.here.Load()
@@ -63,8 +66,8 @@ func (n *npc) splitKill(finisher *participant, excess int32) (shares []share, ow
 		if v.a == finisher && excess > 0 && n.maxHP > 0 {
 			xp += xp * min(0.25, float64(excess)/float64(n.maxHP))
 		}
-		v.xp = int64(math.Round(xp))
-		v.sp = int32(float64(int64(n.data.Reward.SP)*damage/total) * rate)
+		v.xp = int64(min(float64(1<<63-1024), math.Round(xp*rates.xp)))
+		v.sp = int32(min(math.MaxInt32, float64(int64(n.data.Reward.SP)*damage/total)*rate*rates.sp))
 	}
 	slices.SortFunc(shares, func(a, b share) int { return int(a.a.id) - int(b.a.id) })
 	return
@@ -128,15 +131,15 @@ type lootStore struct {
 	items map[int32]*pile
 }
 
-func (g *lootStore) drop(n *npc, owner int32, now time.Time, level int32, pack *gamePack) {
+func (g *lootStore) drop(n *npc, owner int32, now time.Time, level int32, pack *gamePack, rates rewardRates) {
 	g.Lock()
 	defer g.Unlock()
 	if g.items == nil {
 		g.items = map[int32]*pile{}
 		g.next = 0x30000000
 	}
-	for _, item := range n.data.roll(level, rand.Float64) {
-		g.place(n, owner, now, item.ID, item.Min+rand.Int32N(item.Max-item.Min+1), pack)
+	for _, item := range n.data.rollRated(level, rand.Float64, rates.drop) {
+		g.place(n, owner, now, item.ID, rates.amount(item.ID, item.Min+rand.Int32N(item.Max-item.Min+1)), pack)
 	}
 }
 

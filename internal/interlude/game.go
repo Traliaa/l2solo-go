@@ -25,6 +25,7 @@ type pass struct {
 }
 
 type Game struct {
+	rates  liveRates
 	chat   map[*participant]chan packet
 	ground lootStore
 	db     *sql.DB

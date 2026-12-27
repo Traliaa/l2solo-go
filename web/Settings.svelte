@@ -5,7 +5,7 @@
  type Field={tab:string,id:string,type:string,label?:string,group:string,ru?:string,description?:string,options?:string[],featured:boolean,value:string}
  type Profile={revision:number,values:Values,hasKey:boolean,vault:boolean,endpoints:string[],fields:Field[]}
  const t=(ru:string,eng:string)=>en?eng:ru
- const names:Values={Quick:'Быстрая настройка',General:'Рейты и игровой процесс',Enchant:'Заточка',BotPopulation:'Население ботов',ClanSimulation:'Симуляция кланов',ClanWars:'Войны кланов',Sieges:'Осады замков',SeasonalEvents:'Сезонные события',AI:'ИИ и модели',GameServer:'Игровой сервер',AuthServer:'Сервер входа',WorldObserver:'Обзор мира',Database:'База данных'}
+ const names:Values={Quick:'Быстрая настройка',General:'Награды за монстров',Enchant:'Заточка',BotPopulation:'Население ботов',ClanSimulation:'Симуляция кланов',ClanWars:'Войны кланов',Sieges:'Осады замков',SeasonalEvents:'Сезонные события',AI:'ИИ и модели',GameServer:'Игровой сервер',AuthServer:'Сервер входа',WorldObserver:'Обзор мира',Database:'База данных'}
  const labels:Values={npcModel:"Модель NPC",completionLimitParam:'Параметр лимита токенов',enabled:'Включено',maxLevel:'Максимальный уровень',progressionPreset:'Пресет прогрессии',expRate:'Множитель опыта',spRate:'Множитель SP',adenaRate:'Множитель адены',dropChanceRate:'Шанс выпадения',spoilRate:'Спойл',maxPlayingPopulation:'Максимум активных ботов',starterBotsPerRace:'Стартовых ботов на расу',pvpAggression:'Агрессия в PvP',speechLanguage:'Язык общения',knowledgeErrorsEnabled:'Ошибки в знаниях',apiUrl:'Адрес провайдера',model:'Модель диалогов',partyRouterModel:'Модель группы',temperature:'Температура',reasoningEffort:'Глубина рассуждений',strictSchema:'Строгая схема ответа',maxConcurrentRequests:'Одновременных запросов',requestsPerMinute:'Запросов в минуту',maxTokens:'Лимит токенов',timeoutMs:'Тайм-аут, мс',intervalDays:'Интервал осад, ч',registrationLeadMinutes:'До конца регистрации, ч',durationMinutes:'Длительность осады, мин',hostname:'Адрес',port:'Порт',path:'Путь SQLite',autoCreate:'Автоматическая регистрация',activationRadius:'Радиус активации'}
  const groups:Values={
   "Progression": "Прогрессия",
@@ -125,11 +125,13 @@
 })
  const words=(s:string)=>s.replace(/([a-z])([A-Z])/g,'$1 $2').replace(/^./,x=>x.toUpperCase())
  const title=(f:Field)=>{const k=f.id.split('.')[1];return (!en&&labels[k])||f.label||words(k)}
+ const active=new Set(['General.expRate','General.spRate','General.adenaRate','General.dropChanceRate','AI.apiUrl','AI.model','AI.partyRouterModel','AI.npcModel','AI.temperature','AI.reasoningEffort','AI.strictSchema','AI.maxConcurrentRequests','AI.timeoutMs','AI.requestsPerMinute','AI.maxTokens'])
+ const options:Values={off:'Отключено',low:'Низкая',medium:'Средняя',high:'Высокая'}
  const category=(id:string)=>en?(id==='Quick'?'Quick setup':words(id)):names[id]
- let p=$state<Profile>(),v=$state<Values>({}),tab=$state('Quick'),search=$state(''),key=$state(''),clear=$state(false),busy=$state(false),error=$state(''),notice=$state(''),bad=$state('')
+ let p=$state<Profile>(),v=$state<Values>({}),tab=$state('AI'),search=$state(''),key=$state(''),clear=$state(false),busy=$state(false),error=$state(''),notice=$state(''),bad=$state('')
  let changed=$derived(p?Object.keys(v).filter(k=>p!.values[k]!==v[k]).length+Number(!!key||clear):0)
  $effect(()=>{edited=changed>0})
- let rows=$derived((p?.fields??[]).filter(f=>search.trim()?[f.id,f.id===endpoint?"API key ключ":"",title(f),category(f.tab),f.ru,f.description,f.group,groups[f.group]].join(' ').toLowerCase().includes(search.trim().toLowerCase()):tab==='Quick'?f.featured:tab===f.tab))
+ let rows=$derived((p?.fields??[]).filter(f=>active.has(f.id)).filter(f=>search.trim()?[f.id,f.id===endpoint?"API key ключ":"",title(f),category(f.tab),f.ru,f.description,f.group,groups[f.group]].join(' ').toLowerCase().includes(search.trim().toLowerCase()):tab===f.tab))
  const profiles=['lineage2-user:latest','lineage2-user:fast','lineage2-npc:latest']
  const modelKeys=['AI.model','AI.partyRouterModel','AI.npcModel']
  const endpoint='AI.apiUrl'
@@ -138,8 +140,10 @@
  function reset(){results={};v={...p?.values};key='';clear=false;error='';notice='';bad=''}
  async function load(){
  busy=true
- try{const r=await fetch('/api/bots',{signal:controller.signal});if(!r.ok)throw Error();p=await r.json();reset()}
- catch{error=t('Не удалось загрузить профиль. Проверьте миграцию 010.','Cannot load profile. Check migration 010.')}
+ try{const r=await fetch('/api/bots',{cache:'no-store',signal:controller.signal});if(!r.ok)throw Error();const data:Profile=await r.json()
+ if(data.fields.some(f=>active.has(f.id)&&(!f.ru||!groups[f.group]||!labels[f.id.split('.')[1]])))throw Error()
+ p=data;reset()}
+ catch{error=t('Не удалось получить актуальные настройки. Обновите страницу и повторите попытку.','Cannot load profile. Check migration 010.')}
  finally{busy=false;checking=''}
  }
  function set(k:string,s:string){results={};v[k]=s;error='';notice='';bad='';if(k===endpoint){key='';clear=false}}
@@ -160,7 +164,7 @@
  if(test){checking=role;delete results[role]}
  try{
  const r=await fetch(test?'/api/bots/test':'/api/bots',{method:test?'POST':'PUT',headers:{'Content-Type':'application/json'},signal:controller.signal,body:JSON.stringify({revision:p.revision,values:v,key,clear,party,npc})})
- if(r.status===400){bad=(await r.json()).field;tab=p.fields.find(f=>f.id===bad)?.tab??'AI';search='';error=t('Проверьте значение','Check value')+' · '+bad;return}
+ if(r.status===400){bad=(await r.json()).field;tab=p.fields.find(f=>f.id===bad)?.tab??'AI';search='';error=t('Проверьте значение','Check value')+' · '+(p.fields.find(f=>f.id===bad)?title(p.fields.find(f=>f.id===bad)!):bad);return}
  if(!r.ok){error=({409:t('Профиль изменён другим администратором. Перезагрузите его.','Profile changed. Reload it.'),429:t('Лимит запросов. Повторите позже.','Rate limit. Retry later.'),502:t('Модель не подтвердила JSON. Проверьте адрес, ключ, модель и тайм-аут.','No valid JSON response. Check model, endpoint, key and timeout.')} as Record<number,string>)[r.status]??t('Ошибка запроса','Request failed')+' · '+r.status;return}
  const a=await r.json()
  if(test){results[role]=(v[role]||v['AI.model'])+' · '+a.ms+' '+t('мс','ms')+' · '+a.tokens+' '+t('токенов','tokens');notice=t('Ответ получен','Response received')+' · '+results[role]}
@@ -180,16 +184,15 @@
 <div class="layout">
  <aside>
   <input type="search" placeholder={t('Найти настройку…','Find a setting…')} bind:value={search}/>
-  {#each Object.keys(names) as id}
+  {#each ['AI','General'] as id}
    <button class:active={!search&&tab===id} onclick={()=>{search='';tab=id}}>{category(id)}</button>
   {/each}
-  {#if p.revision&&!changed}<a href="/api/bots/local.ini" download>↓ local.ini · #{p.revision}</a>{/if}
  </aside>
  <fieldset disabled={busy}>
  {#if rows.some(f=>f.id===endpoint)}
  <article class="checks">
  <header><strong>{t('Домашние модели','Home models')}</strong><button onclick={local}>Ollama · 501</button></header>
- <p>{t('Нажмите Ollama, чтобы выбрать три профиля. Проверка отправляет короткий запрос без сохранения. Внешний провайдер может списать средства.','Select Ollama to load three profiles. Tests send short requests without saving. External providers may charge.')}</p>
+ <p>{t('Кнопка «Ollama · 501» восстанавливает домашние модели. Проверка отправляет короткий запрос с текущими значениями без сохранения.','Select Ollama to load three profiles. Tests send short requests without saving. External providers may charge.')}</p>
  {#each modelKeys as k,i}
  <div class="role">
  <span><strong>{[t('Диалоги','Dialogue'),t('Группы','Party'),'NPC'][i]}</strong>
@@ -200,24 +203,31 @@
  {/each}
  </article>
  {/if}
- <p class="hint">{t('Проверки используют текущие поля. Сохранение профиля не запускает ботов в игре. Рейты, кланы, осады, сеть и SQLite сохраняются для экспорта в L2Solo C4. Они не меняют мир Interlude и Patroni.','Tests use current values. Saving the profile does not spawn bots. Rates, clans, sieges, network and SQLite are exported to L2Solo C4 and do not change Interlude or Patroni.')}</p>
+ {#if rows.some(f=>f.tab==='General')}
+ <p class="hint">{t('Сервер читает сохранённые множители каждые 5 секунд. Они действуют со следующего убийства после обновления. Значение 1 сохраняет обычную награду. Диапазон от 0.01 до 10000.','Kill rates refresh every 5 seconds. Use 1 for normal rewards. Range 0.01 to 10000.')}</p>
+ {/if}
+ {#if rows.some(f=>f.tab==='AI')}
+ <p class="hint">{t('Настройки используются при проверке моделей в панели. Боты и игровой чат отключены.','Settings apply to panel probes. In-game bots and chat integration are off.')}</p>
+ {/if}
  <datalist id="home-models">{#each profiles as name}<option value={name}></option>{/each}</datalist>
  <article>
  {#each rows as f,i (f.id)}
- {#if !i||rows[i-1].tab!==f.tab||rows[i-1].group!==f.group}<h3>{category(f.tab)}　/　{en?f.group:groups[f.group]||f.group}</h3>{/if}
+ {#if !i||rows[i-1].tab!==f.tab||rows[i-1].group!==f.group}<h3>{category(f.tab)}　/　{en?f.group:groups[f.group]}</h3>{/if}
  <label class:bad={bad===f.id} class:dirty={v[f.id]!==p.values[f.id]}>
- <span>{title(f)}<em>{(!en&&f.ru)||f.description||f.id}</em></span>
+ <span>{title(f)}<em>{en?f.description:f.ru}</em></span>
  {#if f.type==='boolean'}
  <input type="checkbox" checked={v[f.id]==='true'} onchange={e=>set(f.id,String(e.currentTarget.checked))}/>
- {:else if f.options||f.id===endpoint}
- <select value={v[f.id]} onchange={e=>set(f.id,e.currentTarget.value)}>{#if f.id===endpoint&&!p.endpoints.includes(v[endpoint])}<option disabled value={v[endpoint]}>{t('Выберите разрешённый адрес','Select an allowed URL')}</option>{/if}{#each f.options??p.endpoints as opt}<option value={opt}>{opt||'—'}</option>{/each}</select>
+ {:else if f.id===endpoint}
+ <strong>{v[endpoint]==='http://127.0.0.1:11435/v1/chat/completions'?'Ollama · 501':v[endpoint]}</strong>
+ {:else if f.options}
+ <select value={v[f.id]} onchange={e=>set(f.id,e.currentTarget.value)}>{#each f.options as opt}<option value={opt}>{(!en&&options[opt])||opt||'—'}</option>{/each}</select>
  {:else}
  <input list={modelKeys.includes(f.id)&&v[endpoint]==='http://127.0.0.1:11435/v1/chat/completions'?"home-models":undefined} value={v[f.id]} oninput={e=>set(f.id,e.currentTarget.value)} maxlength="512"/>
  {/if}
  </label>
  {#if f.id===endpoint}
  {#if v[endpoint].startsWith('https:')}
- <label class:bad={bad==='AI.apiKey'}><span>API key<em>{p.vault?t('Секрет для доступа к API провайдера. Оставьте пустым, чтобы сохранить текущий ключ.','Provider API credential. Leave blank to keep the current key.'):'SOLO_AI_MASTER_KEY '+t('не настроен','not configured')}</em></span><input type="password" autocomplete="new-password" disabled={!p.vault||clear} bind:value={key} placeholder={p.hasKey&&p.values[endpoint]===v[endpoint]?'••••••••':''}/></label>
+ <label class:bad={bad==='AI.apiKey'}><span>{t('Ключ доступа','API key')}<em>{p.vault?t('Секрет для доступа к API провайдера. Оставьте пустым, чтобы сохранить текущий ключ.','Provider API credential. Leave blank to keep the current key.'):t('Хранилище ключей не настроено','Key storage not configured')}</em></span><input type="password" autocomplete="new-password" disabled={!p.vault||clear} bind:value={key} placeholder={p.hasKey&&p.values[endpoint]===v[endpoint]?'••••••••':''}/></label>
  {/if}
  {#if p.hasKey}
  {#if v[endpoint]!==p.values[endpoint]}<p role="alert">{t('Смена адреса удалит прежний ключ при сохранении.','Changing endpoint clears the saved key on save.')}</p>
@@ -239,7 +249,6 @@ aside button{text-align:left;background:transparent;border:none;font-size:14px;f
 aside input{margin-bottom:12px}
 aside button.active,aside button:hover,h3,.hint{background:color-mix(in srgb,var(--accent) 12%,var(--card))}
 .active{box-shadow:inset 3px 0 var(--accent)}
-a{color:inherit;margin:16px 10px}
 fieldset,input,select{min-width:0}
 article{padding:0;overflow:hidden}
 .hint,.checks,[role=status]{padding:16px;margin:0 0 16px;border-radius:12px;line-height:1.55;font-size:14px}

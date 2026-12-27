@@ -41,6 +41,9 @@ func runInterlude(ctx context.Context, db *sql.DB) error {
 			return err
 		}
 		defer game.Close()
+		ratesCtx, stopRates := context.WithCancel(ctx)
+		defer stopRates()
+		game.WatchRates(ratesCtx, db)
 		state = "ONLINE · character preview"
 	}
 	ln, err := net.Listen("tcp4", addr)

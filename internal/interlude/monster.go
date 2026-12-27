@@ -74,7 +74,8 @@ func (s *play) landSkill(n *npc, now time.Time, damage int32, overHit bool) erro
 	if overHit {
 		finisher = s.actor
 	}
-	shares, owner := n.splitKill(finisher, damage-n.hp)
+	rates := s.game.rates.current()
+	shares, owner := n.splitRated(finisher, damage-n.hp, rates)
 	n.resolving = true
 	n.mu.Unlock()
 	firstKill := (n.data.ID == 18342 || n.data.ID == 20001) && s.quest.Stage == 1
@@ -105,7 +106,7 @@ func (s *play) landSkill(n *npc, now time.Time, damage int32, overHit bool) erro
 			}
 		}
 	}
-	s.game.ground.drop(n, owner, now, level, &s.game.gamePack)
+	s.game.ground.drop(n, owner, now, level, &s.game.gamePack, rates)
 	if overHit {
 		if e := s.send(packet{0x64}.ints(361, 0)); e != nil {
 			return e

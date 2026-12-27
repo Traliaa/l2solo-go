@@ -51,14 +51,6 @@ func (a *console) bots(ctx context.Context, w http.ResponseWriter, r *http.Reque
 		w.WriteHeader(503)
 		return
 	}
-	if string(row.Settings) == "{}" && len(row.Credential) == 0 {
-		v["AI.apiUrl"] = bc.Local
-		v["AI.model"] = "lineage2-user:latest"
-		v["AI.partyRouterModel"] = "lineage2-user:fast"
-		v["AI.npcModel"] = "lineage2-npc:latest"
-		v["AI.reasoningEffort"] = "off"
-		v["AI.maxConcurrentRequests"] = "1"
-	}
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		if r.URL.Path == "/api/bots/local.ini" {
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
