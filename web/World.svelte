@@ -100,7 +100,7 @@
      <div class="categories">{#each Object.entries(categories) as [k,name]}<a href={'#database/'+k} class:current={k===kind}>{name}</a>{/each}</div>
     {/if}
     <div class="find"><input type="search" maxlength="64" placeholder={catalog?'Название, тип или ID':'Имя персонажа'} value={q} oninput={e=>{q=e.currentTarget.value;number=1}}/>
-    <span>{loading?'Поиск…':catalog?fmt(result?.total??0)+' записей':'Топ 100 по опыту'}</span></div>
+    <span>{loading?'Поиск…':catalog?'Найдено '+fmt(result?.total??0):'Топ 100 по опыту'}</span></div>
     {#if result}
      <div class="split">
       <div>
