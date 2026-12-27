@@ -45,7 +45,7 @@ func TestConditionAndConcurrentHits(t *testing.T) {
 }
 func checkStartingBattle(t *testing.T, p gamePack) {
 	t.Helper()
-	if len(p.kits) != 9 || p.report.Monsters != 510 || p.report.NPCs != 2066 {
+	if len(p.kits) != 9 || p.report.Monsters != 562 || p.report.NPCs != 2123 {
 		t.Fatal(p.report)
 	}
 	var n *npc

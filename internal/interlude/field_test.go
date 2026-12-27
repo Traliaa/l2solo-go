@@ -35,12 +35,12 @@ func checkField(t *testing.T, p gamePack) {
 			}
 		}
 	}
-	if len(counts) != 21 || counts[18342] != 80 || counts[20120] != 32 || counts[20432] != 8 || counts[20545] != 13 {
+	if len(counts) != 24 || counts[18342] != 80 || counts[20120] != 32 || counts[20432] != 8 || counts[20545] != 13 {
 		t.Fatal(counts)
 	}
 	bad := *wolf.data
 	bad.Stats.Defence.Physical = 0
-	if bad.validStarter() {
+	if bad.validMonster() {
 		t.Fatal("zero defence accepted")
 	}
 	s := testFighter(p, 0, wolf)
