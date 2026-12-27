@@ -100,7 +100,7 @@ func TestRegionCatalogue(t *testing.T) {
 			}
 		}
 	}
-	t.Log(len(r.byID), len(r.cells), len(r.rules), len(r.packs))
+	t.Log(len(r.byID), len(r.cells), len(r.rules), len(r.packs), len(r.boss.sites), len(r.boss.packs))
 }
 
 type gapTerrain struct{ ground }

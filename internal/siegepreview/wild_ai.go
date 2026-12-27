@@ -4,6 +4,9 @@ import "math"
 
 func (e *encounter) wildTarget(c *combatant) *combatant {
 	g := e.world.Guards[-c.id]
+	if g.Raid != nil {
+		return e.bossTarget(c, g)
+	}
 	if g.Roam == nil || c.disabled() {
 		return nil
 	}

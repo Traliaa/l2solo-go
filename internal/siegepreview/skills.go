@@ -51,6 +51,8 @@ func ReadSkills(r io.Reader) (Book, error) {
 			s := Skill{ID: row.SelfID, Level: l.Level, Power: int64(l.Power), Cost: l.MP, HP: l.HP, Range: max(0, row.Template.Distance), Physical: !row.Template.Spell,
 				CastMS: row.Time.HitTime, ReuseMS: row.Time.Reuse, Duration: row.Time.Buff}
 			switch s.ID {
+			case 28:
+				s.Kind = "taunt"
 			case 18:
 				s.Kind = "taunt"
 				s.Radius = 200

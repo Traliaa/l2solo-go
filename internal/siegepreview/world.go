@@ -64,8 +64,9 @@ type Squad struct {
 	LastTick     int64
 }
 type World struct {
-	WildlifeSeed              uint32           `json:",omitempty"`
-	Sleeping                  map[int64]*Guard `json:",omitempty"`
+	Raids                     map[int64]*RaidPlan `json:",omitempty"`
+	WildlifeSeed              uint32              `json:",omitempty"`
+	Sleeping                  map[int64]*Guard    `json:",omitempty"`
 	PetStops                  map[int]Point
 	Night                     bool
 	SpellSeed                 uint32

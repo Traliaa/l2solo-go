@@ -1,0 +1,83 @@
+//go:build siegepreview
+
+package interlude
+
+import (
+	sp "l2solo/internal/siegepreview"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestRegionalRaidCT0(t *testing.T) {
+	root := os.Getenv("SIEGE_DATA")
+	if root == "" {
+		t.Skip("requires CT0")
+	}
+	tr, err := OpenRegionalTerrain(os.DirFS(root), filepath.Join(root, "Geodata"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, _ := fieldGludio(t, 1)
+	w.Guards = nil
+	for _, s := range w.Squads {
+		for _, u := range s.Units {
+			u.Actor.OnField = false
+		}
+	}
+	s := w.Squads[7]
+	pos, ok := tr.Nearest(10001, sp.Point{})
+	if !ok {
+		t.Fatal("missing Kutus")
+	}
+	pos, ok = tr.Bind(w.Layout, &w.Battle).(sp.FlightSurface).AirGround(pos)
+	if !ok {
+		t.Fatal("missing ground")
+	}
+	for i := range 9 {
+		m := &s.Clan.Members[i]
+		m.Level = 23
+		m.Healer = i == 1 || i == 3
+		m.Tank = i == 2
+		u := s.Units[m.ID]
+		u.Actor.OnField = true
+		u.Actor.Position = pos
+		u.MaxMP = 300
+		u.Attack = 12000
+		if m.Tank {
+			u.Skills = []sp.Skill{{ID: 28, Kind: "taunt", Physical: true, Cost: 20, Range: 400, CastMS: 1000}}
+		}
+		if m.Healer {
+			u.Heal = 700
+			u.SupportRange = 1000
+			u.Skills = []sp.Skill{{ID: 1040, Kind: "buff", Effect: "shield", Range: 400, Factor: 1.1, Duration: 60000}, {ID: 1068, Kind: "buff", Effect: "might", Range: 400, Factor: 1.1, Duration: 60000}}
+		}
+	}
+	w.Raids = map[int64]*sp.RaidPlan{7: {Boss: 10001}}
+	for i := int64(1); i <= 40 && w.Raids[7].Stage != "won"; i++ {
+		_, err := w.Step(0, 1+i*1000, tr)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if w.Raids[7].Stage != "won" {
+		t.Error(w.Raids[7], pos, len(w.Guards))
+	}
+	t.Log(w.At, w.Raids[7])
+	for i, id := range []int{12001, 12052, 12169} {
+		w.Raids[7] = &sp.RaidPlan{Boss: id}
+		if _, err := w.Step(0, w.At+1000, tr); err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, g := range w.Guards {
+			if g.Raid != nil && g.Raid.Boss == id {
+				n++
+			}
+		}
+		if n != []int{43, 20, 12}[i] {
+			t.Error("missing encounter", id, n)
+		}
+		t.Log(id, n)
+	}
+}

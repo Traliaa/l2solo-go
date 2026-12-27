@@ -9,6 +9,7 @@ import (
 )
 
 type combatant struct {
+	raid        *RaidPlan
 	landed      bool
 	questTarget *combatant
 	dangers     map[string]bool
@@ -32,6 +33,9 @@ type encounter struct {
 
 func (c *combatant) present() bool { return c.Actor.Alive && c.Actor.OnField }
 func (c *combatant) party(o *combatant) bool {
+	if c.raid != nil || o.raid != nil {
+		return c.raid != nil && c.raid == o.raid
+	}
 	return c.clan != 0 && c.clan == o.clan && c.group == o.group
 }
 func (c *combatant) enemy(o *combatant) bool {
@@ -84,6 +88,9 @@ func rankRival(a, b candidate) int {
 }
 
 func (e *encounter) target(c *combatant) *combatant {
+	if c.raid != nil {
+		return e.raidTarget(c)
+	}
 	if c.questTarget != nil && c.questTarget.present() {
 		return c.questTarget
 	}
@@ -103,6 +110,9 @@ func (e *encounter) target(c *combatant) *combatant {
 	}
 	var guards, rivals []candidate
 	for _, o := range e.all {
+		if o.id < 0 && e.world.Guards[-o.id] != nil && e.world.Guards[-o.id].Raid != nil && c.Aggressor != o.id {
+			continue
+		}
 		if !o.present() || !c.enemy(o) || o.protected() {
 			continue
 		}

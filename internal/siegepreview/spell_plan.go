@@ -150,7 +150,7 @@ func (e *encounter) hostileSkill(c *combatant) bool {
 				n++
 			}
 		}
-		if n >= 2 {
+		if s.Aura && n >= 2 {
 			return e.begin(c, c, s)
 		}
 	}

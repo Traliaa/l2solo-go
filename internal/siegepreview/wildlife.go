@@ -134,6 +134,10 @@ func (e *encounter) createWild(x site, pos Point, leader int64) *Guard {
 	return g
 }
 func (e *encounter) spawnPack(x site, pos Point) {
+	if x.slot == bossSlot(x.id) {
+		e.spawnRaid(x, pos)
+		return
+	}
 	e.attachEscorts(e.createWild(x, pos, 0), x, pos)
 }
 func (e *encounter) attachEscorts(leader *Guard, x site, pos Point) {

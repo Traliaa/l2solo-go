@@ -16,8 +16,9 @@ type GuardPost struct {
 	RespawnMS      int64
 }
 type Guard struct {
-	Roam            *Roaming `json:",omitempty"`
-	Wild            bool     `json:",omitempty"`
+	Raid            *RaidUnit `json:",omitempty"`
+	Roam            *Roaming  `json:",omitempty"`
+	Wild            bool      `json:",omitempty"`
 	Post            GuardPost
 	Tower, ReturnAt int64
 	Unit            Fighter
@@ -152,12 +153,12 @@ type npcTemplate struct {
 		Title             string
 	}
 	Rewards struct{ Exp, SP float64 }
-	Base    struct{ Dex int }
+	Base    struct{ Dex float64 }
 	SelfID  int64
-	Stats   struct{ PAtk, PDef, MDef, AtkRadius, AtkSpd, Accur, PAtkRnd float64 }
+	Stats   struct{ PAtk, MAtk, PDef, MDef, AtkRadius, AtkSpd, Accur, PAtkRnd float64 }
 	Vitals  struct {
-		MaxHP      float64
-		CorpseTime int64
+		MaxHP, MaxMP float64
+		CorpseTime   int64
 	}
 	Speed struct{ Walk, Run float64 }
 	Clan  struct {
@@ -177,7 +178,7 @@ func npcFighters(rows []npcTemplate) map[int64]Fighter {
 		templates[row.SelfID] = Fighter{
 			RewardXP: row.Rewards.Exp, RewardSP: row.Rewards.SP, NPCType: row.Template.Kind, CorpseMS: row.Vitals.CorpseTime,
 			LethalImmune: row.Template.IsRaidBoss || row.Template.Kind == "Boss" || row.Template.Kind == "Door" || row.Template.Kind == "SiegeFlag",
-			NPCDex:       row.Base.Dex, NPCAccuracy: st.Accur, NPCSpread: st.PAtkRnd,
+			NPCDex:       int(row.Base.Dex), NPCAccuracy: st.Accur, NPCSpread: st.PAtkRnd,
 			Magic:  Magic{MDef: st.MDef, NPCLevel: row.Template.Level},
 			Vitals: Vitals{HP: hp, MaxHP: hp, Defence: st.PDef},
 			Attack: st.PAtk, Reach: st.AtkRadius, Speed: row.Speed.Run, Cooldown: max(1, int64(500000/st.AtkSpd)),

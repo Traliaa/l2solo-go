@@ -34,6 +34,7 @@ type site struct {
 	delay int64
 }
 type RegionIndex struct {
+	boss      bossData
 	rules     map[int64]spawnRule
 	profiles  map[int]behavior
 	packs     map[int][]minionRule
@@ -151,6 +152,9 @@ func ReadRegions(data fs.FS) (*RegionIndex, error) {
 		r.index(zones, &slot)
 	}
 	r.index(pets.Spawns, &slot)
+	if err := r.loadRaids(read, rows); err != nil {
+		return nil, err
+	}
 	return r, nil
 }
 
@@ -237,7 +241,9 @@ func (e *encounter) stream() {
 			}
 		}
 	}
+	e.raidSites(active)
 	e.activate(active)
+	e.refillRaids()
 }
 
 func (e *encounter) seek(c *combatant, ids []int, tree bool) bool {

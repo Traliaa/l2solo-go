@@ -9,6 +9,9 @@ func (e *encounter) begin(c, o *combatant, s Skill) bool {
 	if s.required() > c.Combo.Count || c.Casting != nil || !c.present() || !c.ready(s, e.at, 0) || !e.spellReach(c, o, s) {
 		return false
 	}
+	if e.raidBlocked(c, o, true) {
+		return false
+	}
 	if s.Kind == "damage" && o.id < 0 && e.holdStrike(c, o, int64(e.rawDamage(c, o, s, Charge{}))) {
 		return false
 	}
@@ -74,6 +77,10 @@ func (e *encounter) land(c, o *combatant, s Skill, q Charge) {
 		return
 	}
 	switch s.Kind {
+	case "raid_heal":
+		e.applyRaidHeal(c, o, s.Power, s.ID)
+	case "raid_control":
+		e.raidControl(c, o, s)
 	case "recall":
 		e.recall(c)
 	case "pet_revive":
@@ -117,7 +124,10 @@ func (e *encounter) land(c, o *combatant, s Skill, q Charge) {
 		}
 	case "taunt":
 		for _, a := range e.all {
-			if a.id < 0 && c.enemy(a) && e.reaches(c, a, s) {
+			if a.id < 0 && (s.Aura || o == a) && c.enemy(a) && e.reaches(c, a, s) {
+				if e.regions != nil && e.world.Guards[-a.id].Raid != nil {
+					e.world.Guards[bossSlot(e.world.Guards[-a.id].Raid.Boss)].Raid.Engaged = true
+				}
 				a.Aggressor = c.id
 				a.HitAt = e.at
 				e.log("taunt", c, a, int64(s.ID))

@@ -66,13 +66,13 @@ func (w *World) encounter(at int64, terrain Terrain) (*encounter, error) {
 				if u == nil {
 					continue
 				}
-				if u.Actor.OnField && !e.inBounds(u.Actor.Position, u.PetPlan != nil) {
+				if u.Actor.OnField && !e.inBounds(u.Actor.Position, u.PetPlan != nil || w.Raids[id] != nil) {
 					return nil, errors.New("actor outside siege field")
 				}
 				if v := u.Wyvern; v != nil && (!u.riding() || v.Next <= 0 || v.Stats.FeedNormal <= 0 || v.Feed <= 0 || v.Feed > v.Stats.MaxFeed) {
 					return nil, errors.New("invalid wyvern")
 				}
-				if p := u.Companion; p != nil && (!e.inBounds(p.Position, u.PetPlan != nil) || p.HP < 0 || p.HP > p.Stats.MaxHP || p.MP < 0 || p.MP > p.Stats.MaxMP || p.Life < 0 || p.Next <= 0 || p.Feed < 0 || p.Feed > p.Stats.MaxFeed || p.Life == 0 && p.Stats.FeedNormal <= 0) {
+				if p := u.Companion; p != nil && (!e.inBounds(p.Position, u.PetPlan != nil || w.Raids[id] != nil) || p.HP < 0 || p.HP > p.Stats.MaxHP || p.MP < 0 || p.MP > p.Stats.MaxMP || p.Life < 0 || p.Next <= 0 || p.Feed < 0 || p.Feed > p.Stats.MaxFeed || p.Life == 0 && p.Stats.FeedNormal <= 0) {
 					return nil, errors.New("invalid companion position or vitals")
 				}
 				if trainer, ok := terrain.(interface{ prepare(*Fighter, int) error }); ok && u.Training != nil {
@@ -111,7 +111,7 @@ func (e *encounter) move(c *combatant, to Point, action string) bool {
 	}
 	_, speed := c.rideStats(c.member.Level)
 	q, ok := advance(e.geo, c.Actor.Position, to, speed*float64(e.elapsed)/1000)
-	if !ok || !e.inBounds(q, c.PetPlan != nil || c.side == "wild") || c.side == "attacker" && e.world.Layout.Inside(q) && !e.world.Layout.Inside(c.Actor.Position) && !e.world.breached() {
+	if !ok || !e.inBounds(q, c.PetPlan != nil || c.raid != nil || c.side == "wild") || c.side == "attacker" && e.world.Layout.Inside(q) && !e.world.Layout.Inside(c.Actor.Position) && !e.world.breached() {
 		return false
 	}
 	c.face(q)
@@ -277,7 +277,7 @@ func (e *encounter) attacks() {
 			if o.Wyvern != nil {
 				continue
 			}
-			if c.id > 0 || distance(e.world.Guards[-c.id].Post.Spawn, o.Actor.Position) <= 1200 {
+			if c.id > 0 || e.world.Guards[-c.id].Raid != nil || distance(e.world.Guards[-c.id].Post.Spawn, o.Actor.Position) <= 1200 {
 				e.move(c, o.Actor.Position, "pursue")
 			}
 			continue
@@ -290,6 +290,9 @@ func (e *encounter) attacks() {
 			continue
 		}
 		c.face(o.Actor.Position)
+		if e.raidBlocked(c, o, false) {
+			continue
+		}
 		hits = e.swing(c, o, hits)
 		e.used[c.id] = true
 		c.ReadyAt = e.at + max(1, int64(float64(c.Cooldown)/c.factor("dance_of_fury", "haste", "decrease_atk_spd")))
@@ -324,10 +327,13 @@ func (e *encounter) damage(h blow, action string) {
 	if action == "pet_hit" {
 		e.petDamage(c, o, damage)
 	}
+	dealt := min(o.HP, damage)
 	o.HP = max(0, o.HP-damage)
 	o.Aggressor = c.id
 	o.HitAt = e.at
-	if o.side == "wild" && e.regions != nil && damage > 0 {
+	if o.side == "wild" && e.regions != nil && e.world.Guards[-o.id].Raid != nil && damage > 0 {
+		e.raidHit(o, c, dealt)
+	} else if o.side == "wild" && e.regions != nil && damage > 0 {
 		e.alert(o, c)
 	}
 	if action == "reflect" {
@@ -370,7 +376,9 @@ func (e *encounter) damage(h blow, action string) {
 	o.Focus = 0
 	if o.id < 0 {
 		g := e.world.Guards[-o.id]
-		if g.Post.RespawnMS > 0 {
+		if g.Raid != nil && e.regions != nil {
+			e.raidDeath(g)
+		} else if g.Post.RespawnMS > 0 {
 			g.ReturnAt = e.at + g.Post.RespawnMS
 			if g.Wild && e.regions != nil {
 				g.ReturnAt += int64(math.Round((2*e.world.wildRoll() - 1) * e.regions.rules[g.Post.Slot].bias * 1000))
@@ -399,6 +407,10 @@ func (w *World) round(at int64, terrain Terrain) (Report, error) {
 	e.cubicActions()
 	e.raises()
 	e.survive()
+	if e.regions != nil {
+		e.raidOrders()
+		e.raidActions()
+	}
 	e.companions()
 	for _, c := range e.all {
 		if c.id > 0 && c.present() && !e.used[c.id] && !c.Actor.Busy && c.Actor.CastingSeal == 0 && at >= c.ReadyAt {
@@ -421,6 +433,9 @@ func (w *World) round(at int64, terrain Terrain) (Report, error) {
 			e.restart(c)
 			e.used[c.id] = true
 			continue
+		}
+		if c.raid != nil {
+			e.used[c.id] = true
 		}
 		if c.side == "defender" && c.present() && !e.used[c.id] && !c.Actor.Busy && c.ReadyAt <= at {
 			goal := w.post(c)

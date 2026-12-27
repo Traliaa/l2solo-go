@@ -15,7 +15,7 @@ func (e *encounter) companions() {
 		if c.landed || c.id < 0 || !c.present() || c.Actor.GolemSkill != 0 || c.Actor.Summoning != 0 {
 			continue
 		}
-		if e.petJobs(c) || e.managePet(c) {
+		if c.raid == nil && (e.petJobs(c) || e.managePet(c)) {
 			continue
 		}
 		if !c.Escape.Fleeing {
@@ -48,7 +48,7 @@ func (e *encounter) companions() {
 			q, ok := advance(e.geo, p.Position, dest, speed*float64(e.elapsed)/1000)
 			m := e.world.Layout
 			blocked := c.side == "attacker" && m.Inside(q) && !m.Inside(p.Position) && !e.world.breached()
-			if ok && e.inBounds(q, c.PetPlan != nil) && !blocked {
+			if ok && e.inBounds(q, c.PetPlan != nil || c.raid != nil) && !blocked {
 				p.Position = q
 				e.events = append(e.events, CombatEvent{"pet_move", c.id, id, 0})
 			}
