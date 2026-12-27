@@ -1,4 +1,4 @@
-package quest404
+package interlude
 
 // PostgreSQL prototype only. No live quest handler or schema changes.
 import (
@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 
+	q404 "l2solo/internal/interlude/quest404"
 	"l2solo/internal/storage"
 )
 
@@ -20,7 +21,7 @@ type characterKey struct {
 }
 
 type savedQuest struct {
-	State
+	q404.State
 	class int32
 	xp    int64
 	sp    int32
@@ -41,7 +42,7 @@ func (c characterKey) read(ctx context.Context, tx *sql.Tx) (savedQuest, error) 
 		return s, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT item_id,quantity,equipped_slot FROM interlude_items
- WHERE character_id=$1 AND item_id BETWEEN $2 AND $3 ORDER BY object_id FOR UPDATE`, c.id, FirstItem, Proof)
+ WHERE character_id=$1 AND item_id BETWEEN $2 AND $3 ORDER BY object_id FOR UPDATE`, c.id, q404.FirstItem, q404.Proof)
 	if err != nil {
 		return s, err
 	}
@@ -51,15 +52,15 @@ func (c characterKey) read(ctx context.Context, tx *sql.Tx) (savedQuest, error) 
 		if err := rows.Scan(&id, &n, &slot); err != nil {
 			return s, err
 		}
-		if slot != -1 || s.Items[id-FirstItem] != 0 {
+		if slot != -1 || s.Items[id-q404.FirstItem] != 0 {
 			return s, fmt.Errorf("unexpected quest item stack %d", id)
 		}
-		s.Items[id-FirstItem] = n
+		s.Items[id-q404.FirstItem] = n
 	}
 	return s, rows.Err()
 }
 
-func (c characterKey) apply(ctx context.Context, db *sql.DB, expected State, event Event) (bool, error) {
+func (c characterKey) apply(ctx context.Context, db *sql.DB, expected q404.State, event q404.Event) (bool, error) {
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return false, err
@@ -99,7 +100,7 @@ func (c characterKey) apply(ctx context.Context, db *sql.DB, expected State, eve
 		if n == old {
 			continue
 		}
-		id := int32(FirstItem + i)
+		id := int32(q404.FirstItem + i)
 		if old == 0 {
 			_, err = q.StoreInterludeLoot(ctx, storage.StoreInterludeLootParams{ObjectID: c.id, OwnerName: c.owner, TemplateID: id, Amount: n})
 			if err != nil {
@@ -125,7 +126,7 @@ func (c characterKey) apply(ctx context.Context, db *sql.DB, expected State, eve
 			return false, fmt.Errorf("stale quest item %d", id)
 		}
 	}
-	if reward != (Reward{}) {
+	if reward != (q404.Reward{}) {
 		_, err = q.AwardInterlude(ctx, storage.AwardInterludeParams{ObjectID: c.id, OwnerName: c.owner, GainXp: reward.XP, GainSp: reward.SP})
 		if err != nil {
 			return false, fmt.Errorf("quest payout: %w", err)
