@@ -30,10 +30,12 @@
  let entry=$derived(result?.items[selected])
  let catalog=$derived(page==='database'||page==='raids')
  let stats=$state<{online:number,ground:number,regions:number,at:string,cells:{npcs:number,alive:number}[]}>()
+ let compare=$state(false)
  function route(){
- const [p,k]=location.hash.slice(1).split('/')
+ const [p,k,filter]=location.hash.slice(1).split('/')
  page=Object.hasOwn(menu,p)?p:'overview'
  kind=p==='raids'?'raids':Object.hasOwn(categories,k)?k:'items'
+ compare=p==='database'&&k==='items'&&filter==='interlude'
  q='';number=1;selected=0;detail=false;search='';searchOpen=false
  }
  function jump(k:string,code=''){
@@ -57,7 +59,7 @@
   if(!meta||signedOut)return
   void retry
   const stop=new AbortController(),s=stop.signal
-  const mode=page, search=encodeURIComponent(q.trim()),url=catalog?'catalog?kind='+kind+'&page='+number+'&q='+search:'heroes?q='+search
+  const mode=page, search=encodeURIComponent(q.trim()),url=catalog?'catalog?kind='+kind+'&page='+number+'&q='+search+(compare?'&compare=c4':''):'heroes?q='+search
   failure='';loading=true;selected=0;detail=false;result=undefined;heroes=[]
   let timer:number
   async function load(){
@@ -188,6 +190,12 @@
     {/if}
    {:else}<h1>{menu[page]}</h1>{/if}
    {#if !detail}
+    {#if page==='database'&&kind==='items'}
+     <div class="comparison">
+      <a href={compare?'#database/items':'#database/items/interlude'}>{compare?t('← Все предметы','← All items'):t('Нет в C4 →','Absent from C4 →')}</a>
+      {#if compare}<span>{t('Стандартные предметы Interlude, ID которых нет в справочнике L2Solo C4. Включает дополнения C5.','Standard Interlude items missing by ID from the L2Solo C4 catalog. Includes C5 additions.')}</span>{/if}
+     </div>
+    {/if}
     <div class="find"><input type="search" maxlength="64" placeholder={catalog?t('Название, тип или ID','Name, type or ID'):t('Имя персонажа','Character name')} value={q} oninput={e=>{q=e.currentTarget.value;number=1}}/>
      <span>{loading?t('Поиск…','Searching…'):catalog?t('Найдено ','Found ')+fmt(result?.total??0):t('Топ 100 по опыту','Top 100 by XP')}</span></div>
    {/if}
@@ -254,3 +262,8 @@
   {/if}
  {/if}
 </main>
+
+<style>
+ .comparison{display:flex;align-items:baseline;gap:1rem;margin-top:1rem;font-size:13px;flex-wrap:wrap}
+ .comparison a{color:inherit;text-decoration:underline;text-underline-offset:4px}
+</style>

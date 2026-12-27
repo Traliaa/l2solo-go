@@ -31,7 +31,21 @@ func TestWorldSiteCatalog(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer func() { _ = db.Close() }()
-	h := siteData(db)
+	baseline := c4Index(os.Getenv("TEST_C4_INDEX"))
+	h := siteData(db, baseline)
+	if os.Getenv("TEST_C4_INDEX") != "" {
+		for query, want := range map[string]int{"": 3134, "&q=Short%20Sword": 0, "&q=9208": 1, "&q=50000": 0, "&q=6579": 0} {
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest("GET", "/world/api/catalog?kind=items&page=1&compare=c4"+query, nil))
+			var result struct {
+				Total int
+				Items []struct{ Code string }
+			}
+			if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil || result.Total != want || (query == "" && len(result.Items) != 30) {
+				t.Fatalf("%s %d %d", query, w.Code, result.Total)
+			}
+		}
+	}
 	for path, want := range map[string]string{"meta": "items", "catalog?kind=items&page=1&q=Short%20Sword": "Short Sword", "catalog?kind=raids&page=1&q=29001": "Queen Ant", "heroes": "[", "catalog?kind=classes&page=1&q=HumanFighter": "HumanFighter", "catalog?kind=items&page=1&q=%27%3B": "\"total\": 0", "catalog?kind=items&page=0": "", "catalog?kind=items&page=-1": ""} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/world/api/"+path, nil))
@@ -91,6 +105,21 @@ func TestAtlasEndpoints(t *testing.T) {
 		atlasMedia(dir)(w, httptest.NewRequest("GET", "/world/api/media?file="+path, nil))
 		if w.Code != status {
 			t.Fatal(path, w.Code)
+		}
+	}
+}
+
+func TestWorldSiteComparison(t *testing.T) {
+	f := t.TempDir() + "/index"
+	if err := os.WriteFile(f, []byte("[1]"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	h := siteData(nil, c4Index(f))
+	for query, status := range map[string]int{"items&compare=c4": 503, "items&compare=c5": 400, "skills&compare=c4": 400} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "/world/api/catalog?page=1&kind="+query, nil))
+		if w.Code != status {
+			t.Fatal(query, w.Code)
 		}
 	}
 }

@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -84,13 +86,26 @@ const heroesSQL = `WITH levels AS (SELECT code::int lvl,(props->>'tolevel')::big
 
 const catalogSQL = `WITH hits AS MATERIALIZED (
  SELECT path,seq,code,name,tag FROM world_observer.catalog
- WHERE kind=$1 AND ($2='' OR code=$2 OR strpos(lower(name),lower($2))>0 OR strpos(lower(tag),lower($2))>0)),
+ WHERE kind=$1 AND ($4::text='' OR (path NOT LIKE 'stats/items/custom/%'
+ AND code NOT IN (SELECT jsonb_array_elements_text(NULLIF($4,'')::jsonb))))
+ AND ($2='' OR code=$2 OR strpos(lower(name),lower($2))>0 OR strpos(lower(tag),lower($2))>0)),
  page AS (SELECT * FROM hits ORDER BY (code=$2) DESC,name,code,path,seq LIMIT 30 OFFSET $3)
  SELECT jsonb_build_object('total',(SELECT count(*) FROM hits),'items',coalesce(
  (SELECT jsonb_agg(jsonb_build_object('code',p.code,'name',p.name,'tag',p.tag,'source',p.path,'seq',p.seq,'props',c.props)
  ORDER BY (p.code=$2) DESC,p.name,p.code,p.path,p.seq) FROM page p JOIN world_observer.catalog c USING(path,seq)),'[]'))`
 
-func siteData(db *sql.DB) http.Handler {
+// Pin the comparison to a complete L2Solo C4 snapshot. A partial list would
+// incorrectly mark existing items as new.
+func c4Index(path string) string {
+	raw, err := os.ReadFile(path)
+	sum := sha256.Sum256(raw)
+	if err != nil || hex.EncodeToString(sum[:]) != "f7a0c5f42052f350791683e0187636b7bb5e4730fa38ea724097f98c5c51f377" {
+		return ""
+	}
+	return string(raw)
+}
+
+func siteData(db *sql.DB, baseline string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /world/api/actors", liveAtlas)
 	mux.HandleFunc("GET /world/api/media", atlasMedia("/var/lib/l2world/media"))
@@ -120,7 +135,19 @@ func siteData(db *sql.DB) http.Handler {
 				return
 			}
 			statement = catalogSQL
-			args = []any{kind, q, (page - 1) * 30}
+			exclude := ""
+			if compare := r.URL.Query().Get("compare"); compare != "" {
+				if compare != "c4" || kind != "items" {
+					w.WriteHeader(400)
+					return
+				}
+				if baseline == "" {
+					w.WriteHeader(503)
+					return
+				}
+				exclude = baseline
+			}
+			args = []any{kind, q, (page - 1) * 30, exclude}
 		default:
 			w.WriteHeader(404)
 			return
@@ -151,7 +178,7 @@ func runWorldSite(ctx context.Context, db *sql.DB) error {
 	if err = os.Chmod(worldSocket, 0600); err != nil {
 		return err
 	}
-	srv := http.Server{Handler: siteData(db), ReadTimeout: 4 * time.Second, WriteTimeout: 28 * time.Second, IdleTimeout: 15 * time.Second}
+	srv := http.Server{Handler: siteData(db, c4Index("/var/lib/l2world/c4-items.json")), ReadTimeout: 4 * time.Second, WriteTimeout: 28 * time.Second, IdleTimeout: 15 * time.Second}
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ln) }()
 	select {
