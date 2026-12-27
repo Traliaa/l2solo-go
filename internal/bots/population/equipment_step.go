@@ -6,6 +6,8 @@ import "time"
 // a coherent inventory, wallet, equipment and station snapshot. Refresh it
 // after every accepted or rejected command, including physical arrival.
 type ExecutionView struct {
+	Negotiation *Negotiation // current session, read-only snapshot
+
 	Version  uint64
 	Items    []Wearable
 	Stacks   []CraftStack

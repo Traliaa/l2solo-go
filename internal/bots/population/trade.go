@@ -30,6 +30,7 @@ type Book struct {
 	Wish     Wish
 }
 type TradeView struct {
+	Board       *BoardView
 	Books       map[int]Book
 	Forecasts   map[int64]Forecast // by physical stack
 	Horizon     float64
@@ -196,6 +197,9 @@ func (s SupplyView) tradeOrder(h Hunter, p EconomyPlan) (Command, bool) {
 		return Command{}, false
 	}
 	market := s.Economy.Trade
+	if len(p.Changes) > 0 {
+		return Command{Intent: Intent{Action: "market_review"}, Changes: p.Changes}, true
+	}
 	if order := p.Purchase; order != nil {
 		cmd := Command{Intent: Intent{Action: "travel_market"}, Town: order.Town, Item: order.Item}
 		if !s.Travel.AtTown || s.Market.Town != order.Town {
@@ -213,8 +217,14 @@ func (s SupplyView) tradeOrder(h Hunter, p EconomyPlan) (Command, bool) {
 			return cmd, true
 		}
 	}
+	if b := p.Bid; b != nil {
+		if !s.Travel.AtTown || s.Market.Town != b.Town {
+			return Command{Intent: Intent{Action: "travel_market"}, Town: b.Town, Item: b.Item}, true
+		}
+		return Command{Intent: Intent{Action: "market_bid"}, Town: b.Town, Item: b.Item, Bid: b}, true
+	}
 	if len(p.List) > 0 && s.Travel.AtTown && s.Market.Town != "" && s.Market.Town == market.ListingTown {
-		return Command{Intent: Intent{Action: "market_list"}, Town: market.ListingTown, List: p.List}, true
+		return Command{Intent: Intent{Action: "market_list"}, Town: market.ListingTown, List: p.List, AskStamps: p.AskStamps}, true
 	}
 	return Command{}, false
 }

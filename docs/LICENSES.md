@@ -36,3 +36,5 @@ internal/bots/population/trade*.go и изменения расчёта экон
 ### Боевые эффекты 1068 и 1164
 
 Основание для расчёта шанса и приоритета повторных эффектов в modifier_combat.go — Formulas.java, EffectList.java, Skill.java и PlayerConfig.java из предоставленного архива Living Worlds 485ebb43. Эти файлы содержат уведомление L2jMobius, сохранённое в internal/interlude/NOTICE. Использованы существующие Go-обработчики сервера и параметры загружаемого пакета. Исходные Java-обработчики и XML в поставку не входят.
+
+internal/bots/population/market*.go, negotiation.go и изменения торговых решений адаптируют части KnowledgeLearning, TendencyRoll, MarketCounters, PriceLearning, PriceBelief, BoardLook, MarketPricing, BuyAdPolicy, BidPurchaseAlternative и BotNegotiationService из pmbstyle/L2Solo a09aef1. [Apache 2.0](../internal/botconfig/LICENSE). [Описание и генератор эталонов](BOT_MARKET.md).

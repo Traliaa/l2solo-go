@@ -49,6 +49,9 @@ type EconomyView struct {
 	Retry, Tried                                         bool
 }
 type EconomyPlan struct {
+	Changes     []LineChange
+	Bid         *BidOrder
+	AskStamps   map[int64]PriceStamp
 	Purchase    *Purchase
 	List        []SaleLine
 	Acquisition Acquisition
@@ -168,8 +171,13 @@ func (e EconomyView) appraise(h Hunter, s Supplies, p *EconomyPlan) {
 			if e.Trade != nil {
 				if f, ok := e.Trade.Forecasts[l.Instance]; ok {
 					t := h.trader(s.Rates.HourAdena, p.Budget.MoneyPrice, e.Trade.Horizon)
-					price := f.Ask(t, n, line.Unit, askRoll(h.ID, l.Item, e.DecisionPoint))
-					if b := f.Evidence.Prior(); b.K > 0 {
+					var counter int64
+					if board := e.Trade.Board; board != nil {
+						f.Evidence, counter = board.Knowledge.evidence(h.ID, l.Item, f.Evidence)
+					}
+					b := f.Evidence.Prior()
+					price := f.askWith(b, t, n, line.Unit, askRoll(h.ID, l.Item, e.DecisionPoint))
+					if b.K > 0 {
 						l.Market.Reference = math.Exp(b.Mu)
 					}
 					l.Market.Wait, l.Market.Caution = t.Wait, t.Caution
@@ -178,6 +186,12 @@ func (e EconomyView) appraise(h Hunter, s Supplies, p *EconomyPlan) {
 					l.Market.Sold, l.Market.Residual, l.Market.Delay, l.Market.MarketUnits = price.Sold, price.Residual, f.Delay, float64(n)
 					if l.Market.AskKnown {
 						a.Ask = price.Price
+						if e.Trade.Board != nil {
+							if p.AskStamps == nil {
+								p.AskStamps = map[int64]PriceStamp{}
+							}
+							p.AskStamps[l.Instance] = PriceStamp{Price: price.Price, Counter: counter, Count: n, Sigma: b.width(), Rival: int64(f.Evidence.Ask)}
+						}
 					}
 				}
 			}
@@ -285,5 +299,8 @@ func (h Hunter) PlanEconomy(s Supplies, m Market, e EconomyView) EconomyPlan {
 	}
 	p.Keep = e.reserves(reserveGoal, s, k)
 	e.appraise(h, s, &p)
+	if e.Trade != nil {
+		e.Trade.boardPlan(h, s, &p)
+	}
 	return p
 }

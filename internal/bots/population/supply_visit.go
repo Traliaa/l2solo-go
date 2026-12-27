@@ -56,12 +56,15 @@ type SupplyView struct {
 }
 
 type Command struct {
-	Purchase *Purchase
-	List     []SaleLine
-	Version  uint64
-	Equip    []EquipChange
-	Craft    *CraftOrder
-	Sell     []SaleLine
+	Changes   []LineChange
+	Bid       *BidOrder
+	AskStamps map[int64]PriceStamp
+	Purchase  *Purchase
+	List      []SaleLine
+	Version   uint64
+	Equip     []EquipChange
+	Craft     *CraftOrder
+	Sell      []SaleLine
 	Intent
 	Token uint64
 	Town  string
@@ -263,6 +266,9 @@ func (v *Visit) Step(now time.Time, h Hunter, s SupplyView) Command {
 		return wait
 	}
 	x := s.Execution
+	if x != nil && x.Negotiation != nil && x.Negotiation.Bot == h.ID && x.Negotiation.active(now) {
+		return wait
+	}
 	if v.execution.awaitingSnapshot && x == nil || x != nil && x.Version <= v.execution.version {
 		return wait
 	}

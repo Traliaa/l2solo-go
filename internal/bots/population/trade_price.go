@@ -130,7 +130,9 @@ func choosePrice(rows []PriceChoice, standing PriceChoice, base, roll float64) P
 }
 
 func (f Forecast) Ask(t Trader, units, buyback int64, roll float64) PriceChoice {
-	b := f.Evidence.Prior()
+	return f.askWith(f.Evidence.Prior(), t, units, buyback, roll)
+}
+func (f Forecast) askWith(b Belief, t Trader, units, buyback int64, roll float64) PriceChoice {
 	if b.K == 0 || !f.Known || units < 1 || f.Demand < 0 || f.Delay < 0 || f.OwnTrip < 0 || t.Wait < 0 {
 		return PriceChoice{Price: max(f.Current, buyback), NPC: f.Current <= buyback}
 	}
