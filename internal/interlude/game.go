@@ -339,6 +339,10 @@ func (s *play) process(ctx context.Context, b []byte) error {
 			return s.send(packet{37})
 		}
 		switch b[0] {
+		case 0x63:
+			return s.send(s.journal.list())
+		case 0x64:
+			return s.abortStory(b)
 		case 0xd0:
 			return s.toggleShot(b)
 		case 0x1e, 0x1f:
@@ -419,6 +423,9 @@ func (s *play) process(ctx context.Context, b []byte) error {
 		}
 		s.inside = true
 		s.enter()
+		if err := s.resumeStories(ctx); err != nil {
+			return err
+		}
 		if err := s.resumeTraining(ctx); err != nil {
 			return err
 		}
@@ -426,7 +433,7 @@ func (s *play) process(ctx context.Context, b []byte) error {
 			return err
 		}
 		slog.Info("Interlude EnterWorld", "object_id", s.selected.ObjectID)
-		return s.send(s.info(), s.bag().list(0), packet{0x45}.ints(0), s.base().skillList(), packet{0x80, 0, 0}, location(*s.selected))
+		return s.send(s.info(), s.bag().list(0), packet{0x45}.ints(0), s.base().skillList(), s.journal.list(), location(*s.selected))
 	}
 	switch b[0] {
 	case 14:

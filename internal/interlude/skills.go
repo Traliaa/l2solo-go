@@ -33,6 +33,20 @@ func (s skillLearn) initial() bool {
 }
 
 type skillDefinition struct {
+	ArmorCasting, ArmorSpeed, ArmorRegen float64 `xml:"-"`
+	RawMagic                             string  `xml:"magicLevel"`
+	RawPower                             string  `xml:"power"`
+	RawRange                             string  `xml:"castRange"`
+	RawCool                              string  `xml:"coolTime"`
+	RawEffectRange                       string  `xml:"effectRange"`
+	OverHit                              string  `xml:"overHit"`
+	NextAttack                           string  `xml:"nextActionAttack"`
+	Conditions                           struct {
+		Using struct {
+			Kind string `xml:"kind,attr"`
+		} `xml:"using"`
+	} `xml:"conditions"`
+
 	MagicFactor, MagicBonus, PoleSpeed, PolePenalty float64       `xml:"-"`
 	Bonus, Drain, Factor, Evasion                   float64       `xml:"-"`
 	Period                                          time.Duration `xml:"-"`
@@ -50,8 +64,9 @@ type skillDefinition struct {
 		Ticks int    `xml:"ticks,attr"`
 		Power string `xml:"power"`
 		Add   struct {
-			Stat  string `xml:"stat,attr"`
-			Value string `xml:",chardata"`
+			Stat   string `xml:"stat,attr"`
+			Nested string `xml:"value"`
+			Value  string `xml:",chardata"`
 		} `xml:"add"`
 		Sub struct {
 			Value float64 `xml:"value"`
@@ -66,7 +81,7 @@ type skillDefinition struct {
 	ID           int32 `xml:"id,attr"`
 	DisplayID    int32 `xml:"displayId"`
 	DisplayLevel int32 `xml:"displayLevel"`
-	Wind         *windStrike
+	Attack       *attackSkill
 	Mode         string `xml:"operateType"`
 }
 
@@ -156,12 +171,12 @@ func (r roster) loadSkills(root string) error {
 			if d.DisplayLevel == 0 {
 				d.DisplayLevel = s.Level
 			}
-			if d.ID == 1177 {
-				w, err := loadWind(dir, s.Level)
+			if d.ID == 1177 || d.ID == 3 || d.ID == 29 {
+				w, err := d.resolveAttack(s.Level)
 				if err != nil {
 					return err
 				}
-				d.Wind = w
+				d.Attack = w
 			}
 			if err := d.resolve(); err != nil {
 				return err
@@ -219,56 +234,51 @@ func (t template) skillList() packet {
 	return p
 }
 
-// Resolve the requested level of Wind Strike from SkillData tables.
-type windStrike struct{ rank, magicLevel, power, initial, cost, reach, hit, reuse int32 }
+type attackSkill struct {
+	id, rank, magicLevel, power, initial, cost, reach, hit, cool, reuse, escape int32
+	weapons                                                                     []string
+	overHit, follow                                                             bool
+}
 
-func loadWind(dir string, rank int32) (*windStrike, error) {
-	var list struct {
-		Skills []struct {
-			ID     int32 `xml:"id,attr"`
-			Tables []struct {
-				Name   string `xml:"name,attr"`
-				Values string `xml:",chardata"`
-			} `xml:"table"`
-			MagicLevel string `xml:"magicLevel"`
-			Power      string `xml:"power"`
-			Initial    string `xml:"mpInitialConsume"`
-			Cost       string `xml:"mpConsume"`
-			Reach      string `xml:"castRange"`
-			Hit        string `xml:"hitTime"`
-			Reuse      string `xml:"reuseDelay"`
-			Effect     struct {
-				Name string `xml:"name,attr"`
-			} `xml:"effects>effect"`
-		} `xml:"skill"`
-	}
-	if err := readDataXML(filepath.Join(dir, "skills", "01100-01199.xml"), &list); err != nil {
-		return nil, err
-	}
-	for _, d := range list.Skills {
-		if d.ID != 1177 || d.Effect.Name != "MagicalDamage" {
-			continue
+func (d skillDefinition) resolveAttack(rank int32) (*attackSkill, error) {
+	w := &attackSkill{id: d.ID, rank: rank}
+	params := map[*int32]string{&w.magicLevel: d.RawMagic, &w.power: d.RawPower, &w.cost: d.RawCost, &w.reach: d.RawRange, &w.hit: d.RawHit, &w.reuse: d.RawDelay}
+	effect := "MagicalDamage"
+	if d.ID == 1177 {
+		params[&w.initial] = d.RawInitial
+	} else {
+		effect = "PhysicalDamage"
+		params[&w.cool] = d.RawCool
+		params[&w.escape] = d.RawEffectRange
+		w.overHit = d.OverHit == "true"
+		w.follow = d.NextAttack == "true"
+		if d.Conditions.Using.Kind == "" {
+			return nil, fmt.Errorf("missing weapon condition for %d", d.ID)
 		}
-		w := &windStrike{rank: rank}
-		for dst, key := range map[*int32]string{&w.magicLevel: d.MagicLevel, &w.power: d.Power, &w.initial: d.Initial, &w.cost: d.Cost, &w.reach: d.Reach, &w.hit: d.Hit, &w.reuse: d.Reuse} {
-			for _, tbl := range d.Tables {
-				if tbl.Name == key && len(strings.Fields(tbl.Values)) > 0 {
-					if rank < 1 || int(rank) > len(strings.Fields(tbl.Values)) {
-						return nil, errors.New("invalid Wind Strike rank")
-					}
-					key = strings.Fields(tbl.Values)[rank-1]
-					break
-				}
-			}
-			n, err := strconv.ParseInt(key, 10, 32)
-			if err != nil || n <= 0 {
-				return nil, fmt.Errorf("invalid Wind Strike parameter %q", key)
-			}
-			*dst = int32(n)
-		}
-		return w, nil
+		w.weapons = strings.Split(d.Conditions.Using.Kind, ",")
 	}
-	return nil, errors.New("missing Wind Strike effect")
+	if len(d.Effects) != 1 || d.Effects[0].Name != effect {
+		return nil, fmt.Errorf("invalid effect for skill %d", d.ID)
+	}
+	for dst, key := range params {
+		for _, tbl := range d.Tables {
+			if tbl.Name != key {
+				continue
+			}
+			values := strings.Fields(tbl.Values)
+			if rank < 1 || int(rank) > len(values) {
+				return nil, fmt.Errorf("invalid skill %d rank %d", d.ID, rank)
+			}
+			key = values[rank-1]
+			break
+		}
+		n, err := strconv.ParseInt(key, 10, 32)
+		if err != nil || n <= 0 {
+			return nil, fmt.Errorf("invalid skill %d parameter %q", d.ID, key)
+		}
+		*dst = int32(n)
+	}
+	return w, nil
 }
 
 // Resolve only the CT0 starting levels. Unrelated skills can have nonnumeric
@@ -352,6 +362,40 @@ func (d *skillDefinition) resolve() error {
 				return errors.New("invalid mastery bonus")
 			}
 			return nil
+		case 146, 150, 251, 252, 253, 294:
+			if e.Name != "Buff" {
+				continue
+			}
+			ref := strings.TrimSpace(e.Add.Value)
+			if ref == "" {
+				ref = e.Add.Nested
+			}
+			if d.ID == 150 && len(e.Mul) == 1 {
+				ref = e.Mul[0].Raw
+			}
+			val, err := d.scalar(ref)
+			if err != nil {
+				return err
+			}
+			d.Bonus = val
+			d.ArmorCasting, d.ArmorSpeed, d.ArmorRegen = 1, 1, 1
+			if d.ID == 252 || d.ID == 253 {
+				for _, m := range e.Mul {
+					v, err := d.scalar(m.Value)
+					if err != nil {
+						return err
+					}
+					switch m.Stat {
+					case "pAtkSpd":
+						d.ArmorSpeed = v
+					case "mAtkSpd":
+						d.ArmorCasting = v
+					case "regMp":
+						d.ArmorRegen = v
+					}
+				}
+			}
+			return nil
 		case 1216:
 			if e.Name != "Heal" {
 				continue
@@ -401,8 +445,27 @@ func (d *skillDefinition) resolve() error {
 		}
 	}
 	switch d.ID {
-	case 141, 142, 244, 249, 250, 1216, 1001, 214, 118, 163:
+	case 146, 150, 251, 252, 253, 294, 141, 142, 244, 249, 250, 1216, 1001, 214, 118, 163:
 		return fmt.Errorf("missing effect for %d", d.ID)
 	}
 	return nil
+}
+
+func (d skillDefinition) scalar(ref string) (float64, error) {
+	for _, tbl := range d.Tables {
+		if tbl.Name != ref {
+			continue
+		}
+		values := strings.Fields(tbl.Values)
+		if d.DisplayLevel < 1 || int(d.DisplayLevel) > len(values) {
+			return 0, fmt.Errorf("skill %d rank %d missing", d.ID, d.DisplayLevel)
+		}
+		ref = values[d.DisplayLevel-1]
+		break
+	}
+	n, err := strconv.ParseFloat(ref, 64)
+	if err != nil || !finitePositive(n) {
+		return 0, fmt.Errorf("skill %d invalid value %q", d.ID, ref)
+	}
+	return n, nil
 }

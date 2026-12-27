@@ -135,10 +135,23 @@ func (t *template) calculate(hit float64, baseSpeed int32) {
 	casting := 1.0
 	physical := 1.0
 	weaponFactor, magicFactor := 1.0, 1.0
-	var magicBonus float64
+	var magicBonus, magicDefBonus float64
 	var attackBonus, armorBonus, evasionBonus float64
 	for _, s := range t.skills {
 		switch s.ID {
+		case 146:
+			magicDefBonus = s.Bonus
+		case 294:
+			if t.night {
+				hit += s.Bonus
+			}
+		case 251, 252, 253:
+			if s.ID == 251 && t.magicArmor || s.ID == 252 && t.lightArmor || s.ID == 253 && t.heavyArmor {
+				armorBonus += s.Bonus
+				casting *= s.ArmorCasting
+				physical *= s.ArmorSpeed
+				t.mpFactor *= s.ArmorRegen
+			}
 		case 249, 250:
 			magicFactor, magicBonus = s.MagicFactor, s.MagicBonus
 			if t.pole {
@@ -149,7 +162,7 @@ func (t *template) calculate(hit float64, baseSpeed int32) {
 		case 141:
 			weaponFactor, attackBonus = s.Factor, s.Bonus
 		case 142, 244:
-			armorBonus = s.Bonus
+			armorBonus += s.Bonus
 			if t.lightArmor {
 				evasionBonus = s.Evasion
 			}
@@ -159,11 +172,11 @@ func (t *template) calculate(hit float64, baseSpeed int32) {
 			}
 		case 118:
 			if !t.magicArmor {
-				physical = s.Bonus
+				physical *= s.Bonus
 			}
 		case 163:
 			if !t.magicArmor {
-				casting = s.Bonus
+				casting *= s.Bonus
 			}
 		}
 	}
@@ -199,5 +212,5 @@ func (t *template) calculate(hit float64, baseSpeed int32) {
 	t.evasion += int32(evasionBonus)
 	t.defence = float64(t.pDef)*levelMod + armorBonus
 	t.pDef = int32(t.defence)
-	t.mDef = int32(float64(t.mDef) * factor(&m.men, t.men) * levelMod)
+	t.mDef = int32(float64(t.mDef)*factor(&m.men, t.men)*levelMod + magicDefBonus)
 }

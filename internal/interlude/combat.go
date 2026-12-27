@@ -21,13 +21,15 @@ type hitBonus struct {
 	Low   bonusValue `xml:"low"`
 }
 type impact struct {
-	charged bool
-	heal    *skillDefinition
-	at      time.Time
-	target  *npc
-	damage  int32
-	flags   byte
-	spell   *windStrike
+	launch     bool
+	checkSight bool
+	charged    bool
+	heal       *skillDefinition
+	at         time.Time
+	target     *npc
+	damage     int32
+	flags      byte
+	spell      *attackSkill
 }
 
 func (n *npc) health(now time.Time, damage int32) int32 {
@@ -90,6 +92,12 @@ func (s *play) tick(now time.Time) error {
 		}
 		n := h.target
 		if n != s.visible[s.target] || n.health(now, 0) == 0 {
+			continue
+		}
+		if h.spell != nil && h.spell.physical() {
+			if err := s.physicalImpact(now, h, n); err != nil {
+				return err
+			}
 			continue
 		}
 		if h.spell != nil {
@@ -267,7 +275,7 @@ func (s *play) strike(now time.Time, n *npc, t template, dual bool) error {
 	}
 	return nil
 }
-func (s *play) cast(now time.Time, n *npc, t template, w *windStrike, armed bool) error {
+func (s *play) cast(now time.Time, n *npc, t template, w *attackSkill, armed bool) error {
 	if s.mp < w.initial+w.cost || now.Before(s.reuse) || t.mSpeed <= 0 {
 		return s.send(packet{0x25})
 	}
@@ -327,7 +335,7 @@ func (s *play) action(b []byte, now time.Time) error {
 	}
 	t, _, weapon := s.attributes()
 	n := s.visible[s.target]
-	var w *windStrike
+	var w *attackSkill
 	if b[0] == 0x2f {
 		if len(b) != 10 {
 			return errPacket
@@ -340,11 +348,11 @@ func (s *play) action(b []byte, now time.Time) error {
 				if d.ID == 1216 || d.ID == 1001 {
 					return s.self(now, &d, t)
 				}
-				w = d.Wind
+				w = d.Attack
 				break
 			}
 		}
-		if w == nil {
+		if w == nil || w.physical() && !s.canUsePhysical(now, w) {
 			return fail()
 		}
 	} else {
@@ -395,7 +403,7 @@ func (s *play) action(b []byte, now time.Time) error {
 	}
 	return s.attackOrFollow(now, n, t, weapon, w)
 }
-func (s *play) begin(now time.Time, n *npc, t template, weapon int32, w *windStrike) error {
+func (s *play) begin(now time.Time, n *npc, t template, weapon int32, w *attackSkill) error {
 	c := s.selected
 	fail := func() error { return s.send(packet{0x25}) }
 	if n == nil || !n.monster() || n.health(now, 0) == 0 || now.Before(s.ready) || len(s.pending) > 0 || len(s.move.path) > 0 {
@@ -420,6 +428,9 @@ func (s *play) begin(now time.Time, n *npc, t template, weapon int32, w *windStr
 	if w != nil {
 		if err := s.stopAttack(); err != nil {
 			return err
+		}
+		if w.physical() {
+			return s.castPhysical(now, n, t, w)
 		}
 		return s.cast(now, n, t, w, weapon != 20)
 	}

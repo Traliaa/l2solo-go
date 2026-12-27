@@ -1,0 +1,91 @@
+// Living Worlds Creature.doCast, PhysicalDamage, Formulas.calcPhysDam and
+// Attackable.calculateOverhitExp for Power Strike and Iron Punch.
+package interlude
+
+import (
+	"math"
+	"slices"
+	"time"
+)
+
+func (w *attackSkill) physical() bool { return w.id == 3 || w.id == 29 }
+
+func (s *play) canUsePhysical(now time.Time, w *attackSkill) bool {
+	if s.mp < w.cost || now.Before(s.skillReuse[w.id]) {
+		return false
+	}
+	for _, v := range s.bag() {
+		if v.EquippedSlot == 7 {
+			return slices.Contains(w.weapons, v.def.weaponType)
+		}
+	}
+	return false
+}
+func (s *play) castPhysical(now time.Time, n *npc, t template, w *attackSkill) error {
+	if !s.canUsePhysical(now, w) || t.pSpeed <= 0 {
+		return s.send(packet{37})
+	}
+	duration := max(500, int32(float64(w.hit+w.cool)/float64(t.pSpeed)*300))
+	reuse := int32(float32(w.reuse) * (333 / float32(t.pSpeed)))
+	s.startReuse(w.id, now, reuse)
+	s.ready = now.Add(time.Duration(duration) * time.Millisecond)
+	s.pending = []impact{{target: n, spell: w, launch: true, checkSight: duration > 550, at: s.ready.Add(-400 * time.Millisecond)}}
+	c := s.selected
+	to := n.location()
+	return s.send(packet{0x48}.ints(c.ObjectID, n.id, w.id, w.rank, duration, reuse, c.PosX, c.PosY, c.PosZ, 0, to.x, to.y, to.z))
+}
+
+func physicalSkillDamage(attack, power, proximity, defence, spread float64, charged bool) int32 {
+	if defence <= 0 {
+		return 0
+	}
+	d := attack + power
+	// Both skills are in SOULSHOT_DOUBLED_POWER_SKILLS.
+	if charged {
+		d *= 2
+	}
+	d = 76 * d * proximity / defence * spread
+	if d > 0 && d < 1 {
+		return 1
+	}
+	return int32(d)
+}
+
+func (s *play) physicalImpact(now time.Time, h impact, n *npc) error {
+	w := h.spell
+	t, _, weapon := s.attributes()
+	if s.health <= 0 || s.mp < w.cost {
+		return s.send(packet{0x49}.ints(s.selected.ObjectID))
+	}
+	if h.launch {
+		from, to := position(s.selected), n.location()
+		if distance3(from, to) > float64(w.escape)+t.radius[s.selected.Sex] || h.checkSight && (s.game.geo == nil || !s.game.geo.canSeeTarget(from, to)) {
+			return s.send(packet{0x49}.ints(s.selected.ObjectID))
+		}
+		h.launch = false
+		h.at = h.at.Add(400 * time.Millisecond)
+		s.pending = append(s.pending, h)
+		return s.send(packet{0x76}.ints(s.selected.ObjectID, w.id, w.rank, 1, n.id))
+	}
+	s.mp -= w.cost
+	_, pos := s.game.bonus.condition(position(s.selected), n, gameMinutes(s.game.reference, now) < 360)
+	def := math.Trunc(n.data.Stats.Defence.Physical) * (float64(n.data.Level+89) / 100)
+	charged := s.shots.loaded[1] != 0
+	damage := physicalSkillDamage(t.attack, float64(w.power), pos, def, randomFactor(t.spread), charged)
+	if err := s.landSkill(n, now, damage, w.overHit); err != nil {
+		return err
+	}
+	if charged {
+		if err := s.reload(1); err != nil {
+			return err
+		}
+	}
+	if err := s.send(s.mana()); err != nil {
+		return err
+	}
+	// The target can walk out of melee range during the cast.
+	if w.follow && n.health(now, 0) > 0 {
+		return s.attackOrFollow(now, n, t, weapon, nil)
+	}
+	return nil
+}

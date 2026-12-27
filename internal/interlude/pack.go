@@ -72,6 +72,7 @@ type PackReport struct {
 	PlayerCap, PetCap        int
 }
 type gamePack struct {
+	stories
 	services
 	tutorial   map[string]string
 	restart    restartMap
@@ -161,6 +162,9 @@ func loadGamePack(root, dir string) (gamePack, error) {
 		return p, err
 	}
 	if err = p.loadNPCs(root); err != nil {
+		return p, err
+	}
+	if err = p.loadStories(root); err != nil {
 		return p, err
 	}
 	if err = p.loadServices(root); err != nil {

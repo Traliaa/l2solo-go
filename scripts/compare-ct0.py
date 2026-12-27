@@ -166,16 +166,76 @@ public class GeoEngine {
                 dx,dy=rng.randrange(640)-x,rng.randrange(640)-y
             z=rng.choice([-4000,-3992,-3952,-2400,-5100])
             print(x-81920,y+245760,z,x+dx-81920,y+dy+245760,rng.choice([z,-4000,-2400]),i%2,(i//2)%2,file=f)
+    # Exercise unmodified onTalk/onEvent methods against a recording Quest API.
+    for q in ('Q00001_LettersOfLove','Q00002_WhatWomenWant'):
+        path = base+'dist/game/data/scripts/quests/'+q+'/'+q+'.java'
+        text = archive.read(path).decode('utf-8-sig')
+        write(q+'.java',text[text.index('public class '+q):])
+    write('Story.java','''
+enum Race { HUMAN, ELF, DARK_ELF }
+enum State { CREATED, STARTED, COMPLETED }
+record Player(int getLevel, Race getRace) {}
+record Npc(int getId) {}
+class QuestState {
+    int cond, next, take, give, count, item;
+    State getState(){ return cond<0?State.COMPLETED:cond>0?State.STARTED:State.CREATED; }
+    int getCond(){return cond;}
+    void startQuest(){next=1;}
+    void setCond(int v,boolean sound){next=v;}
+    void exitQuest(boolean repeat,boolean sound){next=-1;}
+}
+abstract class Quest {
+    QuestState st;
+    Quest(int id,String name){}
+    void registerQuestItems(int... ids){}
+    void addStartNpc(int id){}
+    void addTalkId(int... ids){}
+    QuestState getQuestState(Player p,boolean create){return st;}
+    boolean hasQuestItems(Player p,int id){return st.item==id;}
+    void takeItems(Player p,int id,int count){st.take=id;}
+    void giveItems(Player p,int id,int count){st.give=id;st.count=count;}
+    void giveAdena(Player p,int amount,boolean notify){giveItems(p,57,amount);}
+    String getNoQuestMsg(Player p){return "noquest";}
+    String getAlreadyCompletedMsg(Player p){return "alreadycompleted";}
+    abstract String onTalk(Npc n,Player p);
+    abstract String onEvent(String e,Npc n,Player p);
+}
+class Story {
+    static void run(int id,int npc,int stage,int level,int race,String event) {
+        Quest q=id==1?new Q00001_LettersOfLove():new Q00002_WhatWomenWant();
+        QuestState st=q.st=new QuestState();
+        st.cond=stage;
+        if(stage>0 && id==2)st.item=new int[]{0,1092,1093,1094,689,693}[stage];
+        Npc n=new Npc(npc);
+        Player p=new Player(level,Race.values()[race]);
+        String page=event.equals("-")?q.onTalk(n,p):q.onEvent(event+".htm",n,p);
+        System.out.printf("%d %d %d %d %d %s %s %d %d %d %d%n",id,npc,stage,level,race,event,page.replace(".htm",""),st.next,st.take,st.give,st.count);
+    }
+    public static void main(String[] args) {
+        for(int id=1;id<=2;id++){
+            int start=id==1?30048:30223;
+            for(int race=0;race<3;race++)for(int lvl=1;lvl<=2;lvl++)run(id,start,0,lvl,race,"-");
+            run(id,start,-1,2,0,"-");
+            for(int npc:id==1?new int[]{30048,30006,30033}:new int[]{30223,30146,30150,30157})
+                for(int stage=1;stage<=id+3;stage++)run(id,npc,stage,2,0,"-");
+        }
+        for(int i=3;i<=6;i++)run(1,30048,0,2,0,"30048-0"+i);
+        for(int i:new int[]{3,4,8,9})run(2,30223,i<8?0:3,2,1,"30223-0"+i);
+    }
+}
+''')
     subprocess.run(['javac','-proc:none','-sourcepath','none','-d','.',*sorted(f.name for f in tmp.glob('*.java'))],check=True,cwd=tmp)
+    with (tmp/'story').open('w') as out:
+        subprocess.run(['java','-cp','.','Story'],cwd=tmp,check=True,stdout=out)
     with (tmp/'expected').open('w') as out:
         subprocess.run(['java','-cp','.','org.l2jmobius.gameserver.geoengine.GeoEngine'],cwd=tmp,check=True,stdout=out)
     with (tmp/'population').open('w') as out:
         subprocess.run(['java','-cp','.','org.l2jmobius.gameserver.livingpop.Population'],cwd=tmp,check=True,stdout=out)
-    result = subprocess.run(['go','test','-count=1','-run','^TestLivingWorlds(Geo|Population)$','-v','./internal/interlude','./internal/livingpop'],
+    result = subprocess.run(['go','test','-count=1','-run','^TestLivingWorlds(Geo|Population|Story)$','-v','./internal/interlude','./internal/livingpop'],
                    cwd=ROOT,env={**os.environ,'CT0_REFERENCE':str(tmp)},stdout=subprocess.PIPE,text=True)
     print(result.stdout)
     result.check_returncode()
-    if any('--- PASS: TestLivingWorlds'+case not in result.stdout for case in ('Geo','Population')):
+    if any('--- PASS: TestLivingWorlds'+case not in result.stdout for case in ('Geo','Population','Story')):
         sys.exit('Go parity test did not run')
 
 with tempfile.TemporaryDirectory() as work:

@@ -73,6 +73,34 @@ func (q *Queries) AddServer(ctx context.Context, arg AddServerParams) error {
 	return err
 }
 
+const advanceCharacterQuest = `-- name: AdvanceCharacterQuest :execrows
+UPDATE interlude_quests q SET stage=$4::integer
+FROM interlude_characters c WHERE c.object_id=q.character_id AND c.owner_name=$1 AND c.object_id=$2
+AND q.quest_id=$3 AND q.stage=$5::integer AND q.stage>0
+`
+
+type AdvanceCharacterQuestParams struct {
+	OwnerName     string `json:"owner_name"`
+	ObjectID      int32  `json:"object_id"`
+	QuestID       int32  `json:"quest_id"`
+	NextStage     int32  `json:"next_stage"`
+	PreviousStage int32  `json:"previous_stage"`
+}
+
+func (q *Queries) AdvanceCharacterQuest(ctx context.Context, arg AdvanceCharacterQuestParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, advanceCharacterQuest,
+		arg.OwnerName,
+		arg.ObjectID,
+		arg.QuestID,
+		arg.NextStage,
+		arg.PreviousStage,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const advanceTutorial = `-- name: AdvanceTutorial :execrows
 UPDATE interlude_tutorial t SET stage=$3,guide_reward=$4
 FROM interlude_characters c WHERE t.character_id=c.object_id AND c.object_id=$1 AND c.owner_name=$2
@@ -176,6 +204,27 @@ func (q *Queries) AwardInterlude(ctx context.Context, arg AwardInterludeParams) 
 	return i, err
 }
 
+const beginCharacterQuest = `-- name: BeginCharacterQuest :execrows
+INSERT INTO interlude_quests(character_id,quest_id,stage)
+SELECT c.object_id,$3::integer,1 FROM interlude_characters c
+WHERE c.owner_name=$1 AND c.object_id=$2
+ON CONFLICT(character_id,quest_id) DO UPDATE SET stage=1 WHERE interlude_quests.stage=0
+`
+
+type BeginCharacterQuestParams struct {
+	OwnerName string `json:"owner_name"`
+	ObjectID  int32  `json:"object_id"`
+	QuestID   int32  `json:"quest_id"`
+}
+
+func (q *Queries) BeginCharacterQuest(ctx context.Context, arg BeginCharacterQuestParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, beginCharacterQuest, arg.OwnerName, arg.ObjectID, arg.QuestID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const botSettings = `-- name: BotSettings :one
 SELECT revision, settings, credential FROM bot_profile WHERE singleton
 `
@@ -222,6 +271,39 @@ func (q *Queries) ChangeBlock(ctx context.Context, arg ChangeBlockParams) (int64
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const characterQuests = `-- name: CharacterQuests :many
+SELECT q.character_id, q.quest_id, q.stage FROM interlude_quests q JOIN interlude_characters c ON c.object_id=q.character_id
+WHERE c.owner_name=$1 AND c.object_id=$2 ORDER BY q.quest_id
+`
+
+type CharacterQuestsParams struct {
+	OwnerName string `json:"owner_name"`
+	ObjectID  int32  `json:"object_id"`
+}
+
+func (q *Queries) CharacterQuests(ctx context.Context, arg CharacterQuestsParams) ([]InterludeQuest, error) {
+	rows, err := q.db.QueryContext(ctx, characterQuests, arg.OwnerName, arg.ObjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []InterludeQuest{}
+	for rows.Next() {
+		var i InterludeQuest
+		if err := rows.Scan(&i.CharacterID, &i.QuestID, &i.Stage); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const clearInterludeSlot = `-- name: ClearInterludeSlot :execrows

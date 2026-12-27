@@ -95,6 +95,12 @@ type InterludeItem struct {
 	EquippedSlot int32 `json:"equipped_slot"`
 }
 
+type InterludeQuest struct {
+	CharacterID int32 `json:"character_id"`
+	QuestID     int32 `json:"quest_id"`
+	Stage       int32 `json:"stage"`
+}
+
 type InterludeTraining struct {
 	CharacterID int32 `json:"character_id"`
 	SkillID     int32 `json:"skill_id"`

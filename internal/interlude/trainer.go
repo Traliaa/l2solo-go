@@ -15,6 +15,9 @@ func (s *play) withTraining(t template) template {
 	}
 	t.skills = slices.Clone(t.skills)
 	for _, d := range s.learned {
+		if d.ID == 150 {
+			t.maxLoad = int32(float64(t.maxLoad) * d.Bonus)
+		}
 		i := slices.IndexFunc(t.skills, func(k skillDefinition) bool { return k.ID == d.ID })
 		if i >= 0 {
 			t.skills[i] = d
@@ -55,7 +58,7 @@ func (s *play) available() []skillLearn {
 	for _, v := range t.training {
 		// Only offer ranks whose effects are executable. Never charge for a placeholder.
 		switch v.ID {
-		case 141, 142, 244, 249, 250, 1001, 1177:
+		case 3, 29, 146, 150, 251, 252, 253, 294, 141, 142, 244, 249, 250, 1001, 1177:
 		default:
 			continue
 		}

@@ -38,6 +38,9 @@ func (n *npc) regenerate(now time.Time) {
 	}
 }
 func (s *play) land(n *npc, now time.Time, damage int32) error {
+	return s.landSkill(n, now, damage, false)
+}
+func (s *play) landSkill(n *npc, now time.Time, damage int32, overHit bool) error {
 	if s.actor == nil {
 		n.health(now, damage)
 		return nil
@@ -65,7 +68,11 @@ func (s *play) land(n *npc, now time.Time, damage int32) error {
 		n.mu.Unlock()
 		return nil
 	}
-	shares, owner := n.split()
+	var finisher *participant
+	if overHit {
+		finisher = s.actor
+	}
+	shares, owner := n.splitKill(finisher, damage-n.hp)
 	n.resolving = true
 	n.mu.Unlock()
 	firstKill := (n.data.ID == 18342 || n.data.ID == 20001) && s.quest.Stage == 1
@@ -97,6 +104,11 @@ func (s *play) land(n *npc, now time.Time, damage int32) error {
 		}
 	}
 	s.game.ground.drop(n, owner, now, level, &s.game.gamePack)
+	if overHit {
+		if e := s.send(packet{0x64}.ints(361, 0)); e != nil {
+			return e
+		}
+	}
 	return s.tutorialKill(n, now)
 }
 func (n *npc) enemy() *participant {

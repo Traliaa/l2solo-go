@@ -279,3 +279,18 @@ WHERE interlude_training.skill_level=excluded.skill_level-1;
 UPDATE interlude_characters SET sp=sp-sqlc.arg(cost)::integer
 WHERE owner_name=$1 AND object_id=$2 AND sp>=sqlc.arg(cost)::integer AND sqlc.arg(cost)::integer>=0
 RETURNING xp,sp;
+
+-- name: CharacterQuests :many
+SELECT q.* FROM interlude_quests q JOIN interlude_characters c ON c.object_id=q.character_id
+WHERE c.owner_name=$1 AND c.object_id=$2 ORDER BY q.quest_id;
+
+-- name: BeginCharacterQuest :execrows
+INSERT INTO interlude_quests(character_id,quest_id,stage)
+SELECT c.object_id,sqlc.arg(quest_id)::integer,1 FROM interlude_characters c
+WHERE c.owner_name=$1 AND c.object_id=$2
+ON CONFLICT(character_id,quest_id) DO UPDATE SET stage=1 WHERE interlude_quests.stage=0;
+
+-- name: AdvanceCharacterQuest :execrows
+UPDATE interlude_quests q SET stage=sqlc.arg(next_stage)::integer
+FROM interlude_characters c WHERE c.object_id=q.character_id AND c.owner_name=$1 AND c.object_id=$2
+AND q.quest_id=$3 AND q.stage=sqlc.arg(previous_stage)::integer AND q.stage>0;

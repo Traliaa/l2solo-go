@@ -25,23 +25,24 @@ type levelGain struct {
 	CPRegen float64 `xml:"cpRegen"`
 }
 type template struct {
-	training                         []skillLearn
-	head, gloves, feet               int32
-	boosts                           map[int32]herbEffect
-	unlocks                          []unlock
-	defence                          float64
-	curve                            *experienceData
-	level                            int32
-	soul                             float64
-	magicArmor, lightArmor, pole     bool
-	mpFactor                         float64
-	mods                             *statMods
-	accuracy, evasion, reach, spread int32
-	attack, magic, atkSpeedRatio     float64
-	chest, legs                      int32
-	skills                           []skillDefinition
-	gains                            map[int]levelGain
-	maxLoad                          int32
+	jewelry                                         [4]int32
+	training                                        []skillLearn
+	head, gloves, feet                              int32
+	boosts                                          map[int32]herbEffect
+	unlocks                                         []unlock
+	defence                                         float64
+	curve                                           *experienceData
+	level                                           int32
+	soul                                            float64
+	magicArmor, lightArmor, heavyArmor, night, pole bool
+	mpFactor                                        float64
+	mods                                            *statMods
+	accuracy, evasion, reach, spread                int32
+	attack, magic, atkSpeedRatio                    float64
+	chest, legs                                     int32
+	skills                                          []skillDefinition
+	gains                                           map[int]levelGain
+	maxLoad                                         int32
 
 	race, class, str, dex, con, intel, wit, men  int32
 	run, walk, swimRun, swimWalk                 int32
@@ -175,6 +176,7 @@ func (doc templateXML) build(t template, limit int) (template, error) {
 	for _, part := range []string{"chest", "legs", "head", "feet", "gloves", "underwear", "cloak"} {
 		t.pDef += num("basePDef"+part, 0)
 	}
+	t.jewelry = [4]int32{0, num("baseMDeflear", 0), num("baseMDefrear", 0), num("baseMDefneck", 0)}
 	// The supplied Java sums rfinger twice, even if lfinger differs.
 	for _, part := range []string{"rear", "lear", "rfinger", "rfinger", "neck"} {
 		t.mDef += num("baseMDef"+part, 0)

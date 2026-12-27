@@ -10,13 +10,15 @@ import (
 const regenPeriod = 3 * time.Second
 
 type life struct {
-	learned []skillDefinition
+	journal
+	skillReuse map[int32]time.Time
+	learned    []skillDefinition
 	npcMenu
 	shots        shots
 	followCheck  time.Time
 	destination  point
 	closingOn    *npc
-	closingSpell *windStrike
+	closingSpell *attackSkill
 	tutorialState
 	potion                             potionEffect
 	boosts                             map[int32]herbEffect
@@ -49,6 +51,7 @@ func (s *play) base() template {
 }
 func (s *play) attributes() (template, int32, int32) {
 	t := s.base()
+	t.night = gameMinutes(s.game.reference, time.Now()) < 360
 	t.boosts = s.boosts
 	if s.cry != nil {
 		t.soul = s.cry.Bonus
@@ -187,4 +190,11 @@ func (s *play) self(now time.Time, d *skillDefinition, t template) error {
 		return s.send(msg, packet{0x76}.ints(c.ObjectID, d.ID, d.DisplayLevel, 1, c.ObjectID), s.info())
 	}
 	return s.send(msg, s.mana())
+}
+
+func (s *play) startReuse(id int32, now time.Time, ms int32) {
+	if s.skillReuse == nil {
+		s.skillReuse = make(map[int32]time.Time)
+	}
+	s.skillReuse[id] = now.Add(time.Duration(ms) * time.Millisecond)
 }

@@ -1,0 +1,300 @@
+// Living Worlds CT0 Q00001_LettersOfLove and Q00002_WhatWomenWant.
+// Pages and player choices are the script's original HTML. See NOTICE.
+package interlude
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"l2solo/internal/storage"
+)
+
+const letters = "Q00001_LettersOfLove"
+const women = "Q00002_WhatWomenWant"
+
+type stories map[string]string
+type journal [3]int32
+
+func (p *gamePack) loadStories(root string) error {
+	dir := filepath.Join(root, "data", "scripts", "quests")
+	if _, err := os.Stat(filepath.Join(dir, letters)); os.IsNotExist(err) {
+		return nil
+	}
+	p.stories = stories{}
+	for _, name := range []string{"noquest", "alreadycompleted"} {
+		b, e := os.ReadFile(filepath.Join(root, "data", "html", name+".htm"))
+		if e != nil {
+			return e
+		}
+		p.stories[name] = string(b)
+	}
+	for _, v := range []struct {
+		name             string
+		npc, first, last int
+	}{{letters, 30048, 1, 10}, {letters, 30006, 1, 3}, {letters, 30033, 1, 2}, {women, 30223, 0, 11}, {women, 30146, 1, 2}, {women, 30150, 1, 2}, {women, 30157, 1, 3}} {
+		for i := v.first; i <= v.last; i++ {
+			key := fmt.Sprintf("%d-%02d", v.npc, i)
+			b, e := os.ReadFile(filepath.Join(dir, v.name, key+".htm"))
+			if e != nil {
+				return e
+			}
+			p.stories[key] = string(b)
+		}
+	}
+	for _, id := range []int32{687, 688, 1079, 1080, 906, 1092, 1093, 1094, 689, 693, 113} {
+		d, e := readItem(root, id)
+		if e != nil {
+			return e
+		}
+		p.defs[id] = d
+	}
+	return nil
+}
+
+func (s *play) resumeStories(ctx context.Context) error {
+	if s.game.stories == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	rows, e := s.game.q.CharacterQuests(ctx, storage.CharacterQuestsParams{OwnerName: s.user, ObjectID: s.selected.ObjectID})
+	if e != nil {
+		return e
+	}
+	for _, r := range rows {
+		if r.QuestID == 1 || r.QuestID == 2 {
+			s.journal[r.QuestID] = r.Stage
+		}
+	}
+	return nil
+}
+func (j journal) list() packet {
+	msg := packet{0x80, 0, 0}
+	for id, cond := range j {
+		if cond > 0 {
+			msg[1]++
+			msg = msg.ints(int32(id), cond)
+		}
+	}
+	return msg
+}
+
+type storyStep struct {
+	page                     string
+	next, take, give, amount int32
+}
+
+func storyPage(page string) storyStep { return storyStep{page: page} }
+func storyTalk(id, npc, stage, level, race int32, event string) storyStep {
+	if stage == -1 {
+		return storyPage("alreadycompleted")
+	}
+	if id == 1 {
+		switch npc {
+		case 30048:
+			switch stage {
+			case 0:
+				if level < 2 {
+					return storyPage("30048-01")
+				}
+				switch event {
+				case "":
+					return storyPage("30048-02")
+				case "30048-03", "30048-04", "30048-05":
+					return storyPage(event)
+				case "30048-06":
+					return storyStep{event, 1, 0, 687, 1}
+				}
+			case 1:
+				return storyPage("30048-07")
+			case 2:
+				return storyStep{"30048-08", 3, 688, 1079, 1}
+			case 3:
+				return storyPage("30048-09")
+			case 4:
+				return storyStep{"30048-10", -1, 1080, 906, 1}
+			}
+		case 30006:
+			if stage == 1 {
+				return storyStep{"30006-01", 2, 687, 688, 1}
+			}
+			if stage == 2 {
+				return storyPage("30006-02")
+			}
+			if stage > 2 {
+				return storyPage("30006-03")
+			}
+		case 30033:
+			if stage == 3 {
+				return storyStep{"30033-01", 4, 1079, 1080, 1}
+			}
+			if stage == 4 {
+				return storyPage("30033-02")
+			}
+		}
+	}
+	if id == 2 {
+		switch npc {
+		case 30223:
+			switch stage {
+			case 0:
+				if race != 0 && race != 1 {
+					return storyPage("30223-00")
+				}
+				if level < 2 {
+					return storyPage("30223-01")
+				}
+				switch event {
+				case "":
+					return storyPage("30223-02")
+				case "30223-03":
+					return storyPage(event)
+				case "30223-04":
+					return storyStep{event, 1, 0, 1092, 1}
+				}
+			case 1:
+				return storyPage("30223-05")
+			case 2:
+				return storyPage("30223-06")
+			case 3:
+				switch event {
+				case "":
+					return storyPage("30223-07")
+				case "30223-08":
+					return storyStep{event, 4, 1094, 689, 1}
+				case "30223-09":
+					return storyStep{event, -1, 1094, 57, 450}
+				}
+			case 4:
+				return storyPage("30223-11")
+			case 5:
+				return storyStep{"30223-10", -1, 693, 113, 1}
+			}
+		case 30146:
+			if stage == 1 {
+				return storyStep{"30146-01", 2, 1092, 1093, 1}
+			}
+			if stage > 1 {
+				return storyPage("30146-02")
+			}
+		case 30150:
+			if stage == 2 {
+				return storyStep{"30150-01", 3, 1093, 1094, 1}
+			}
+			if stage > 2 {
+				return storyPage("30150-02")
+			}
+		case 30157:
+			if stage > 0 && stage < 4 {
+				return storyPage("30157-01")
+			}
+			if stage == 4 {
+				return storyStep{"30157-02", 5, 689, 693, 1}
+			}
+			if stage == 5 {
+				return storyPage("30157-03")
+			}
+		}
+	}
+	return storyPage("noquest")
+}
+
+func (s *play) storyAction(cmd string) error {
+	n := s.serviceNPC()
+	if n == nil || s.game.stories == nil || !strings.Contains(s.page, `"bypass `+cmd+`"`) {
+		return s.send(packet{37})
+	}
+	var id int32
+	var name string
+	switch n.data.ID {
+	case 30048, 30006, 30033:
+		id, name = 1, letters
+	case 30223, 30146, 30150, 30157:
+		id, name = 2, women
+	default:
+		return s.send(packet{37})
+	}
+	event := ""
+	if cmd != "Script" {
+		var ok bool
+		event, ok = strings.CutPrefix(cmd, "Script "+name+" ")
+		if !ok || !strings.HasSuffix(event, ".htm") {
+			return s.send(packet{37})
+		}
+		event = strings.TrimSuffix(event, ".htm")
+	}
+	t := s.base()
+	step := storyTalk(id, n.data.ID, s.journal[id], t.level, t.race, event)
+	if step.next != 0 {
+		if err := s.advanceStory(id, step); err != nil {
+			return s.exchangeResult(err)
+		}
+		sound := "middle"
+		switch step.next {
+		case 1:
+			sound = "accept"
+		case -1:
+			sound = "finish"
+		}
+		if err := s.send(s.journal.list(), s.bag().list(0), s.info(), packet{0x98}.ints(0).text("ItemSound.quest_"+sound).zero(24)); err != nil {
+			return err
+		}
+	}
+	return s.showPage(n, s.game.stories[step.page])
+}
+
+func (s *play) advanceStory(id int32, v storyStep) error {
+	prev := s.journal[id]
+	c := s.selected
+	err := s.exchange(func(ctx context.Context, q *storage.Queries) error {
+		var count int64
+		var e error
+		if prev == 0 && v.next == 1 {
+			count, e = q.BeginCharacterQuest(ctx, storage.BeginCharacterQuestParams{OwnerName: s.user, ObjectID: c.ObjectID, QuestID: id})
+		} else {
+			count, e = q.AdvanceCharacterQuest(ctx, storage.AdvanceCharacterQuestParams{OwnerName: s.user, ObjectID: c.ObjectID, QuestID: id, PreviousStage: prev, NextStage: v.next})
+		}
+		if e != nil {
+			return e
+		}
+		if count != 1 {
+			return errRefused
+		}
+		if v.take != 0 {
+			if e = s.spend(ctx, q, s.findItem(v.take), 1); e != nil {
+				return e
+			}
+		}
+		if v.give != 0 {
+			return s.give(ctx, q, v.give, v.amount)
+		}
+		return nil
+	})
+	if err == nil {
+		s.journal[id] = v.next
+	}
+	return err
+}
+func (s *play) abortStory(b []byte) error {
+	if len(b) != 5 {
+		return errPacket
+	}
+	id := int32(le.Uint32(b[1:]))
+	if id < 1 || id > 2 || s.journal[id] <= 0 {
+		return s.send(packet{37})
+	}
+	items := [][]int32{nil, {0, 687, 688, 1079, 1080}, {0, 1092, 1093, 1094, 689, 693}}
+	stage := s.journal[id]
+	if int(stage) >= len(items[id]) {
+		return s.send(packet{37})
+	}
+	if err := s.advanceStory(id, storyStep{take: items[id][stage]}); err != nil {
+		return s.exchangeResult(err)
+	}
+	s.page = ""
+	return s.send(s.journal.list(), s.bag().list(0), s.info())
+}

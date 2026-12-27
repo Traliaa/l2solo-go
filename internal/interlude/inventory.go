@@ -16,13 +16,14 @@ import (
 )
 
 type itemDef struct {
+	weaponType                           string
 	price, ss, sps, shotSkill, shotLevel int32
 	grade, handler                       string
 	noSale                               bool
 	potion                               *potionEffect
 	stackable, bow, pole                 bool
 	herb                                 []herbEffect
-	robe, light                          bool
+	robe, light, heavy                   bool
 	hit                                  float64
 	slot, mask, weight                   int32
 	kind, category                       uint16
@@ -113,6 +114,7 @@ func (items itemBatch) lookup(root string, id int32) (itemDef, error) {
 			case "is_stackable":
 				d.stackable = attr.Value == "true"
 			case "weapon_type":
+				d.weaponType = attr.Value
 				d.bow = attr.Value == "BOW"
 				d.pole = attr.Value == "POLE"
 			case "ex_immediate_effect":
@@ -131,6 +133,7 @@ func (items itemBatch) lookup(root string, id int32) (itemDef, error) {
 			case "armor_type":
 				d.robe = attr.Value == "MAGIC"
 				d.light = attr.Value == "LIGHT"
+				d.heavy = attr.Value == "HEAVY"
 			case "weight":
 				n, e := strconv.ParseInt(attr.Value, 10, 32)
 				if e != nil || n < 0 {
@@ -153,6 +156,10 @@ func (items itemBatch) lookup(root string, id int32) (itemDef, error) {
 					d.slot, d.mask = 8, 256
 				case "chest":
 					d.slot, d.mask = 10, 1024
+				case "neck":
+					d.slot, d.mask, d.kind, d.category = 3, 8, 0, 2
+				case "rear;lear":
+					d.slot, d.mask, d.kind, d.category = 1, 6, 0, 2
 				case "legs":
 					d.slot, d.mask = 11, 2048
 				default:
@@ -168,7 +175,7 @@ func (items itemBatch) lookup(root string, id int32) (itemDef, error) {
 					return d, e
 				}
 				d.hit = n
-			case "pAtk", "mAtk", "pDef", "pAtkSpd", "pAtkRange", "critRate", "randomDamage":
+			case "pAtk", "mAtk", "pDef", "mDef", "pAtkSpd", "pAtkRange", "critRate", "randomDamage":
 				n, e := strconv.ParseInt(s.Value, 10, 32)
 				if e != nil {
 					return d, e
@@ -279,7 +286,7 @@ func (s *play) loadBags(ctx context.Context) error {
 	s.bags = map[int32]bag{}
 	for _, i := range rows {
 		d, ok := s.game.defs[i.ItemID]
-		if !ok || i.EquippedSlot >= 0 && i.EquippedSlot != d.slot {
+		if !ok || i.EquippedSlot >= 0 && i.EquippedSlot != d.slot && (d.mask != 6 || i.EquippedSlot != 2) {
 			return errors.New("unknown or invalid stored equipment")
 		}
 		s.bags[i.CharacterID] = append(s.bags[i.CharacterID], held{i, d})
@@ -348,6 +355,20 @@ func (s *play) changeGear(ctx context.Context, b []byte) error {
 	defer func() { _ = tx.Rollback() }()
 	q := s.game.q.WithTx(tx)
 	slot := target.def.slot
+	if target.def.mask == 6 {
+		if target.EquippedSlot >= 0 {
+			slot = target.EquippedSlot
+		} else {
+			var left, right bool
+			for _, i := range bag {
+				left = left || i.EquippedSlot == 1
+				right = right || i.EquippedSlot == 2
+			}
+			if left && !right {
+				slot = 2
+			}
+		}
+	}
 	n, err := q.ClearInterludeSlot(ctx, storage.ClearInterludeSlotParams{OwnerName: s.user, CharacterID: s.selected.ObjectID, EquippedSlot: slot})
 	if err != nil {
 		return err
@@ -395,6 +416,8 @@ func (b bag) attributes(t template) (template, int32, int32) {
 		load += i.def.weight * i.Quantity
 		stats := i.def.stats
 		switch i.EquippedSlot {
+		case 1, 2, 3:
+			t.mDef += stats["mDef"] - t.jewelry[i.EquippedSlot]
 		case 7:
 			weapon = 40
 			t.pole = i.def.pole
@@ -410,6 +433,7 @@ func (b bag) attributes(t template) (template, int32, int32) {
 		case 10:
 			t.magicArmor = i.def.robe
 			t.lightArmor = i.def.light
+			t.heavyArmor = i.def.heavy
 			t.pDef += stats["pDef"] - t.chest
 		case 11:
 			t.pDef += stats["pDef"] - t.legs

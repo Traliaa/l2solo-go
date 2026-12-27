@@ -26,7 +26,15 @@ func TestServicesPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	const class int32 = 10
+	for _, class := range []int32{10, 0, 44, 18} {
+		if class != 10 && p.stories == nil {
+			continue
+		}
+		t.Run(fmt.Sprint(class), func(t *testing.T) { checkServices(t, p, db, class) })
+	}
+}
+func checkServices(t *testing.T, p gamePack, db *sql.DB, class int32) {
+	var err error
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -56,6 +64,7 @@ func TestServicesPostgres(t *testing.T) {
 		must(s.loadBags(ctx))
 		s.enter()
 		must(s.resumeTraining(ctx))
+		must(s.resumeStories(ctx))
 	}
 	login()
 	defer s.leave()
@@ -84,6 +93,15 @@ func TestServicesPostgres(t *testing.T) {
 	s.actor.progress.Store(&gain)
 	click := func(cmd string) { must(s.bypass(packet{}.text(fmt.Sprintf("npc_%d_%s", s.target, cmd)))) }
 	send := func(b packet) { must(s.process(ctx, b)) }
+	if class != 10 {
+		if class == 0 || class == 18 {
+			checkStories(t, s, talk, login, class == 0)
+		}
+		if class == 0 || class == 44 {
+			checkPhysical(t, s, talk, login)
+		}
+		return
+	}
 	talk(30004)
 	click("Buy 3000400")
 	money := s.count(57)

@@ -39,7 +39,8 @@ type share struct {
 	sp    int32
 }
 
-func (n *npc) split() (shares []share, owner int32) {
+func (n *npc) split() ([]share, int32) { return n.splitKill(nil, 0) }
+func (n *npc) splitKill(finisher *participant, excess int32) (shares []share, owner int32) {
 	var total, highest int64
 	for a, damage := range n.damage {
 		p := a.here.Load()
@@ -58,7 +59,11 @@ func (n *npc) split() (shares []share, owner int32) {
 		delta := v.level - n.data.Level
 		rate := math.Pow(5.0/6.0, float64(max(0, delta-5)))
 		damage := n.damage[v.a]
-		v.xp = int64(math.Round(float64(n.data.Reward.XP*damage/total) * rate))
+		xp := float64(n.data.Reward.XP*damage/total) * rate
+		if v.a == finisher && excess > 0 && n.maxHP > 0 {
+			xp += xp * min(0.25, float64(excess)/float64(n.maxHP))
+		}
+		v.xp = int64(math.Round(xp))
 		v.sp = int32(float64(int64(n.data.Reward.SP)*damage/total) * rate)
 	}
 	slices.SortFunc(shares, func(a, b share) int { return int(a.a.id) - int(b.a.id) })

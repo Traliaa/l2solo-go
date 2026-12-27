@@ -70,7 +70,7 @@ func (s *play) approach(to point, limit float64, attack bool, now time.Time) pac
 	return s.nextSegment(now)
 }
 
-func (s *play) attackOrFollow(now time.Time, n *npc, t template, weapon int32, w *windStrike) error {
+func (s *play) attackOrFollow(now time.Time, n *npc, t template, weapon int32, w *attackSkill) error {
 	if s.actor != nil && n != nil && n.monster() && len(s.pending) == 0 && n.health(now, 0) > 0 {
 		reach := t.reach
 		if w != nil {
