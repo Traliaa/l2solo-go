@@ -3,6 +3,8 @@ package siegepreview
 import "math"
 
 type Weapon struct {
+	Slot                 int
+	Stats                equipmentStats
 	Kind, Rank           string
 	Soulshot, Spiritshot int
 }

@@ -26,22 +26,30 @@ func TestSiegeGludioTraining(t *testing.T) {
 			m.Level = 65
 			u := s.Units[m.ID]
 			u.Training = &sp.Training{ClassID: classes[i%9], WeaponID: 79}
+			if i == 17 {
+				m.Role = "dagger"
+				u.Training.ClassID = 8
+				u.Training.WeaponID = 229
+			}
 			if m.Role == "archer" {
 				u.Training.WeaponID = 284
 			}
-			u.WIT = 24
+
 			u.MaxMP = 1500
 			u.MP = 1500
-			u.CastSpeed = 600
-			u.Shield = m.Tank
-			u.MAtk = 600
-			u.MDef = 350
+
+			u.Training.Armor = sp.Armor{PDef: 300, MDef: 200, Kind: "Armor.Chain"}
+			if m.Tank {
+				u.Training.Armor.ShieldID = 104
+			}
+
 			u.SeatedMPPerSecond = 12
 			u.Shots = map[int]int{1465: 100, 2512: 100, 3950: 4}
 			n++
 		}
 	}
 	counts := map[string]int{}
+	specials := 0
 	for i := int64(1); i <= 40; i++ {
 		r, err := w.Step(0, 1+i*1000, terrain)
 		if err != nil {
@@ -49,6 +57,9 @@ func TestSiegeGludioTraining(t *testing.T) {
 		}
 		for _, ev := range r.Combat {
 			counts[ev.Action]++
+			if ev.Action == "cast" && (ev.Amount == 16 || ev.Amount == 30 || ev.Amount == 263) {
+				specials++
+			}
 		}
 	}
 	for _, s := range w.Squads {
@@ -68,8 +79,11 @@ func TestSiegeGludioTraining(t *testing.T) {
 			}
 		}
 	}
-	t.Log(n, counts)
-	for _, key := range []string{"magic", "shot", "cast", "buff", "skill_hit"} {
+	t.Log(n, counts, specials)
+	if specials == 0 {
+		t.Fatal("no dagger attacks")
+	}
+	for _, key := range []string{"magic", "shot", "cast", "buff", "skill_hit", "block", "miss", "physical_crit"} {
 		if counts[key] == 0 {
 			t.Fatal(key)
 		}

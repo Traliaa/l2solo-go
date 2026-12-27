@@ -62,13 +62,13 @@ func (w *World) encounter(at int64, terrain Terrain) (*encounter, error) {
 				if u.Actor.OnField && !w.Layout.onField(u.Actor.Position) {
 					return nil, errors.New("actor outside siege field")
 				}
-				if u.MP < 0 || u.MaxMP < 0 || u.MaxMP > 0 && u.MP > u.MaxMP || actor <= 0 || members[actor].ID != actor || e.byID[actor] != nil || u.MaxHP <= 0 || u.HP < 0 || u.HP > u.MaxHP || u.CP < 0 || u.Defence <= 0 || u.Actor.Alive != (u.HP > 0) || u.Cooldown <= 0 || u.HealCost < 0 || u.ReviveCost < 0 {
-					return nil, errors.New("invalid combat roster or vitals")
-				}
 				if trainer, ok := terrain.(interface{ prepare(*Fighter, int) error }); ok && u.Training != nil {
 					if err := trainer.prepare(u, members[actor].Level); err != nil {
 						return nil, err
 					}
+				}
+				if u.MP < 0 || u.MaxMP < 0 || u.MaxMP > 0 && u.MP > u.MaxMP || actor <= 0 || members[actor].ID != actor || e.byID[actor] != nil || u.MaxHP <= 0 || u.HP < 0 || u.HP > u.MaxHP || u.CP < 0 || u.Defence <= 0 || u.Actor.Alive != (u.HP > 0) || u.Cooldown <= 0 || u.HealCost < 0 || u.ReviveCost < 0 {
+					return nil, errors.New("invalid combat roster or vitals")
 				}
 				c := &combatant{Fighter: u, id: actor, clan: id, group: i, groups: len(order.Parties), member: members[actor], side: w.Battle.Side(id)}
 				e.all = append(e.all, c)
@@ -94,6 +94,7 @@ func (e *encounter) move(c *combatant, to Point, action string) bool {
 	if !ok || !e.world.Layout.onField(q) || c.side == "attacker" && e.world.Layout.Inside(q) && !e.world.Layout.Inside(c.Actor.Position) && !e.world.breached() {
 		return false
 	}
+	c.face(q)
 	c.Actor.Position = q
 	c.Actor.Last = nil
 	e.log(action, c, c, 0)
@@ -252,11 +253,11 @@ func (e *encounter) attacks() {
 		if !e.geo.Sight(c.Actor.Position, o.Actor.Position, 0) {
 			continue
 		}
-		damage := int64(e.rawDamage(c, o, Skill{Physical: true}, c.charge(false)))
-		if damage <= 0 {
-			continue
+		c.face(o.Actor.Position)
+		damage := e.physical(c, o, Skill{Physical: true}, c.charge(false))
+		if damage > 0 {
+			hits = append(hits, blow{c, o, damage})
 		}
-		hits = append(hits, blow{c, o, damage})
 		e.used[c.id] = true
 		c.ReadyAt = e.at + max(1, int64(float64(c.Cooldown)/c.factor("dance_of_fury")))
 	}

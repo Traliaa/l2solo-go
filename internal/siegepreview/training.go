@@ -36,10 +36,14 @@ type course struct {
 	Levels []rank
 }
 type Academy struct {
-	tree    map[int][]course
-	defined map[[2]int]bool
-	book    Book
-	weapons map[int]Weapon
+	classes    map[int]classTemplate
+	shields    map[int]equipmentStats
+	passives   map[int]passive
+	passiveIDs []int
+	tree       map[int][]course
+	defined    map[[2]int]bool
+	book       Book
+	weapons    map[int]Weapon
 }
 
 // TrainingTerrain keeps the immutable datapack outside each JSONB world.
@@ -93,6 +97,7 @@ func ReadAcademy(data fs.FS) (*Academy, error) {
 		SelfID   int
 		Template struct{ Kind string }
 		Etc      Weapon
+		Stats    equipmentStats
 	}
 	if err = read("Items/Weapons/weapons.json", &items); err != nil {
 		return nil, err
@@ -100,12 +105,20 @@ func ReadAcademy(data fs.FS) (*Academy, error) {
 	for _, item := range items {
 		w := item.Etc
 		w.Kind = item.Template.Kind
+		if w.Slot == 14 && w.Kind == "Weapon.Blunt" {
+			w.Kind = "Weapon.BigBlunt"
+		}
+		w.Stats = item.Stats
 		a.weapons[item.SelfID] = w
+	}
+	if err := a.loadStats(read); err != nil {
+		return nil, err
 	}
 	return a, nil
 }
 
 type Training struct {
+	Armor                Armor
 	ClassID, WeaponID    int
 	Known                map[int]int
 	LastClass, LastLevel int
@@ -169,5 +182,8 @@ func (t TrainingTerrain) prepare(u *Fighter, level int) error {
 	if t.Academy == nil {
 		return fmt.Errorf("missing skill catalog")
 	}
-	return t.train(u, level)
+	if err := t.train(u, level); err != nil {
+		return err
+	}
+	return t.recalculate(u, level)
 }

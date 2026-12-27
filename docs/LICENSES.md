@@ -60,3 +60,5 @@ internal/siegepreview/combat.go, guards.go, targets.go адаптируют ча
 internal/siegepreview/skills.go и spell_*.go адаптируют правила классов, эффектов и управления MP из pmbstyle/L2Solo a09aef1. [Apache 2.0](../internal/botconfig/LICENSE). [Источники и границы](BOT_SIEGE_MAGIC.md). Данные active.json не распространяются.
 
 internal/siegepreview/training.go, rotation.go, shots.go и расчёт заряженных эффектов адаптируют части ClassProgression, Skillset, BotCombatUtility, ShotStock, Formulas и HitRules из pmbstyle/L2Solo a09aef1. [Apache 2.0](../internal/botconfig/LICENSE). [Источники и границы](BOT_SIEGE_ROTATION.md). Внешние таблицы умений и оружия не распространяются.
+
+internal/siegepreview/mastery.go, physical.go и passives.json адаптируют части CalculateStats, Attack, AttackRange, C4SkillRules, Formulas и HitRules из pmbstyle/L2Solo a09aef1. Таблица параметров 25 пассивных умений и контрольные примеры созданы testdata/physical.cjs. [Apache 2.0](../internal/botconfig/LICENSE). [Источники и границы](BOT_SIEGE_PHYSICAL.md).

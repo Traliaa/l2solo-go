@@ -29,8 +29,9 @@ func (w *World) HireGuards(r io.Reader, paid bool) error {
 	}
 	var rows []struct {
 		Template struct{ Level int }
+		Base     struct{ Dex int }
 		SelfID   int64
-		Stats    struct{ PAtk, PDef, MDef, AtkRadius, AtkSpd float64 }
+		Stats    struct{ PAtk, PDef, MDef, AtkRadius, AtkSpd, Accur, PAtkRnd float64 }
 		Vitals   struct{ MaxHP float64 }
 		Speed    struct{ Run float64 }
 	}
@@ -44,7 +45,7 @@ func (w *World) HireGuards(r io.Reader, paid bool) error {
 			continue
 		}
 		hp := int64(math.Ceil(row.Vitals.MaxHP))
-		templates[row.SelfID] = Fighter{Magic: Magic{MDef: st.MDef, NPCLevel: row.Template.Level}, Vitals: Vitals{HP: hp, MaxHP: hp, Defence: st.PDef}, Attack: st.PAtk, Reach: st.AtkRadius, Speed: row.Speed.Run, Cooldown: max(1, int64(500000/st.AtkSpd))}
+		templates[row.SelfID] = Fighter{NPCDex: row.Base.Dex, NPCAccuracy: st.Accur, NPCSpread: st.PAtkRnd, Magic: Magic{MDef: st.MDef, NPCLevel: row.Template.Level}, Vitals: Vitals{HP: hp, MaxHP: hp, Defence: st.PDef}, Attack: st.PAtk, Reach: st.AtkRadius, Speed: row.Speed.Run, Cooldown: max(1, int64(500000/st.AtkSpd))}
 	}
 	guards := map[int64]*Guard{}
 	for _, post := range w.Layout.Posts {
@@ -77,6 +78,7 @@ func (w *World) recoverGuards(at int64) {
 		if g.Unit.Actor.Alive || g.ReturnAt == 0 || g.ReturnAt > at || w.Battle.Towers[g.Tower].HP == 0 {
 			continue
 		}
+		g.Unit.Oriented = false
 		g.Unit.Magic = Magic{MDef: g.Unit.MDef, NPCLevel: g.Unit.NPCLevel}
 		g.Unit.Actor = p.AssaultActor{Position: g.Post.Spawn, Alive: true, OnField: true}
 		g.Unit.Vitals = Vitals{MaxHP: g.Unit.MaxHP, HP: g.Unit.MaxHP, Defence: g.Unit.Defence}

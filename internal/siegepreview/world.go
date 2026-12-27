@@ -18,6 +18,10 @@ type Surface interface {
 }
 
 type Fighter struct {
+	NPCDex                          int
+	Physical                        *Physical
+	Heading, NPCAccuracy, NPCSpread float64
+	Oriented                        bool
 	Magic
 	Vitals
 	Actor                                           p.AssaultActor
@@ -36,6 +40,7 @@ type Squad struct {
 	LastTick     int64
 }
 type World struct {
+	Night                     bool
 	SpellSeed                 uint32
 	Guards                    map[int64]*Guard
 	Combined                  bool

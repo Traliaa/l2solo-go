@@ -120,7 +120,11 @@ func ReadSkills(r io.Reader) (Book, error) {
 					s.Effect = "dance_of_concentration"
 					s.Factor = 1.30
 				}
-			case 3, 56, 1177, 1175, 1230, 1239:
+			case 24, 347:
+				s.Kind = "damage"
+				s.Radius = 150
+				s.Aura = s.ID == 347
+			case 3, 16, 29, 30, 56, 263, 1177, 1175, 1230, 1239:
 				s.Kind = "damage"
 			case 1171, 1176, 1181, 1295, 1296:
 				s.Kind = "damage"
@@ -273,7 +277,10 @@ func (c *combatant) ready(s Skill, at int64, keep float64) bool {
 	if s.ID <= 0 || c.MaxMP <= 0 || s.Cost < 0 || s.HP < 0 || s.HP >= c.HP || c.MP < s.Cost || float64(c.MP-s.Cost)/float64(c.MaxMP) < keep || c.Reuse[s.ID] > at {
 		return false
 	}
-	if s.ID == 3 && c.Weapon.Kind != "Weapon.Sword" && c.Weapon.Kind != "Weapon.Blunt" || s.ID == 56 && c.Weapon.Kind != "Weapon.Bow" {
+	if s.blow() && c.Weapon.Kind != "Weapon.Knife" || s.ID == 24 && c.Weapon.Kind != "Weapon.Bow" || s.ID == 347 && c.Weapon.Kind != "Weapon.Pole" || s.ID == 29 && c.Weapon.Kind != "Weapon.DualFist" {
+		return false
+	}
+	if s.ID == 3 && c.Weapon.Kind != "Weapon.GreatSword" && c.Weapon.Kind != "Weapon.Sword" && c.Weapon.Kind != "Weapon.Blunt" || s.ID == 56 && c.Weapon.Kind != "Weapon.Bow" {
 		return false
 	}
 	if !s.Physical && c.has("silence") || s.ID == 92 && !c.Shield || (s.ID == 275 || s.ID == 276) && !c.DualSwords {

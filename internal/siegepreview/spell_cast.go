@@ -12,6 +12,7 @@ func (e *encounter) begin(c, o *combatant, s Skill) bool {
 	if c.Reuse == nil {
 		c.Reuse = map[int]int64{}
 	}
+	c.face(o.Actor.Position)
 	var q Charge
 	if !s.Physical || s.Kind == "damage" {
 		q = c.charge(!s.Physical)
@@ -101,18 +102,21 @@ func (e *encounter) land(c, o *combatant, s Skill, q Charge) {
 		}
 	case "damage":
 		for _, a := range e.victims(c, o, s) {
+			if s.Physical {
+				if n := e.physical(c, a, s, q); n > 0 {
+					e.damage(blow{c, a, n}, "skill_hit")
+				}
+				continue
+			}
 			raw := e.rawDamage(c, a, s, q)
 			if raw <= 0 {
 				continue
 			}
-			action := "magic"
-			if s.Physical {
-				action = "skill_hit"
-			} else if c.critRate() > e.world.roll()*1000 {
+			if c.critRate() > e.world.roll()*1000 {
 				raw *= 4
 				e.log("magic_crit", c, a, int64(s.ID))
 			}
-			e.damage(blow{c, a, max(1, int64(raw))}, action)
+			e.damage(blow{c, a, max(1, int64(raw))}, "magic")
 		}
 	}
 }

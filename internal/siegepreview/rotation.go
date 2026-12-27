@@ -8,6 +8,9 @@ func (c *combatant) attackScore(s Skill) float64 {
 	if c.role() == "mage" && !s.Physical {
 		score += 170
 	}
+	if c.role() == "dagger" && s.blow() {
+		score += 220
+	}
 	if c.role() == "archer" && s.Range >= 400 {
 		score += 150
 	}
@@ -34,12 +37,16 @@ func (e *encounter) attackSkill(c, main *combatant) bool {
 		if s.Kind != "damage" || s.Physical && c.role() == "mage" || !c.ready(s, e.at, reserve(c.role(), main.id > 0)) || !e.reaches(c, main, s) || e.reserved(c, main, s) {
 			continue
 		}
+		chance := s.landRate(c.profile().DEX, angle(c, main))
+		if chance <= 0 {
+			continue
+		}
 		if e.rawDamage(c, main, s, Charge{}) <= 0 || len(e.victims(c, main, s)) == 0 {
 			continue
 		}
 		rate := 0.
 		if priced {
-			rate = c.damageRate(main, s, e.rawDamage(c, main, s, Charge{}))
+			rate = c.damageRate(main, s, e.rawDamage(c, main, s, Charge{})*min(1, chance/100))
 			if rate <= baseline {
 				continue
 			}
@@ -53,6 +60,10 @@ func (e *encounter) attackSkill(c, main *combatant) bool {
 }
 
 func (e *encounter) rawDamage(c, o *combatant, s Skill, q Charge) float64 {
+	if s.blow() {
+		p := c.profile()
+		return 70*(max(1, p.CritDamageMul)*(c.Attack*c.factor("might", "curse_weakness")*q.boost()+float64(s.Power))+6.5*p.CritDamageAdd)/max(1, o.Defence*o.factor("shield", "song_of_earth")) + p.Spread*.5
+	}
 	if s.Physical {
 		return float64(e.geo.Damage(c.Attack*c.factor("might", "curse_weakness")*q.boost(), float64(s.Power), o.Defence*o.factor("shield", "song_of_earth")))
 	}
