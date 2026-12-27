@@ -9,7 +9,9 @@ import (
 )
 
 type combatant struct {
-	dangers map[string]bool
+	landed      bool
+	questTarget *combatant
+	dangers     map[string]bool
 	*Fighter
 	id, clan      int64
 	group, groups int
@@ -78,6 +80,9 @@ func rankRival(a, b candidate) int {
 }
 
 func (e *encounter) target(c *combatant) *combatant {
+	if c.questTarget != nil && c.questTarget.present() {
+		return c.questTarget
+	}
 	counts := map[int64]int{}
 	recent := map[int64]bool{}
 	for _, a := range e.all {

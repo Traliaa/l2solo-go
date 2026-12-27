@@ -3,12 +3,15 @@ package siegepreview
 import "math"
 
 type Wyvern struct {
+	Path       []Point
+	Land       bool
+	LastGround Point
 	Stats      companionStats
 	Feed, Next int64
 }
 
 // MountWyvern handles an admitted castle service interaction. The caller supplies
-// the NPC position from the scenario. A mount never bypasses terrain or gates.
+// the NPC position from the scenario. Free flight uses the scenario's airspace checks.
 func (w *World) MountWyvern(a *Academy, actor int64, npc Point, at int64) bool {
 	s := w.Squads[w.Battle.Owner]
 	if s == nil || s.Clan.Leader != actor || s.Clan.ID != w.Battle.Owner || at < w.At || a == nil {
@@ -32,7 +35,7 @@ func (w *World) MountWyvern(a *Academy, actor int64, npc Point, at int64) bool {
 		}
 		u.CrystalsB -= 10
 		p.Progress.Mounted = true
-		u.Wyvern = &Wyvern{Stats: v, Feed: v.MaxFeed, Next: at + 10000}
+		u.Wyvern = &Wyvern{LastGround: u.Actor.Position, Stats: v, Feed: v.MaxFeed, Next: at + 10000}
 		p.Position = u.Actor.Position
 		return true
 	}
@@ -40,9 +43,10 @@ func (w *World) MountWyvern(a *Academy, actor int64, npc Point, at int64) bool {
 }
 
 func (u *Fighter) LandWyvern(ground Point, at int64) bool {
-	if u.Wyvern == nil || at < u.Wyvern.Next-10000 || math.Abs(ground.Z-u.Actor.Position.Z) > 150 {
+	if u.Wyvern == nil || !validAir(ground) || at < u.Wyvern.Next-10000 || math.Abs(ground.Z-u.Actor.Position.Z) > 150 {
 		return false
 	}
+	u.Actor.Position.Z = ground.Z
 	u.stopFlight(at)
 	return true
 }
@@ -63,7 +67,14 @@ func (e *encounter) feedWyvern(c *combatant) {
 		}
 		w.Feed -= loss
 		if w.Feed <= 0 {
+			floor, ok := airGround(e.geo, c.Actor.Position)
+			if !ok {
+				floor = w.LastGround
+			}
+			c.Actor.Position = floor
 			c.stopFlight(e.at)
+			c.landed = true
+			e.used[c.id] = true
 			e.events = append(e.events, CombatEvent{"forced_landing", c.id, c.id, 12621})
 			return
 		}

@@ -324,6 +324,7 @@ func (e *encounter) damage(h blow, action string) {
 	if o.HP != 0 {
 		return
 	}
+	e.questKill(c, o)
 	e.petRewards(c, o)
 	if o.Wyvern != nil {
 		o.stopFlight(e.at)
@@ -372,6 +373,7 @@ func (w *World) round(at int64, terrain Terrain) (Report, error) {
 	w.Combined = true
 	w.At = at
 	e.upkeep()
+	e.flights()
 	e.periodic()
 	e.magic()
 	e.cubicActions()

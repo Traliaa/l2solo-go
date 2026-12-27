@@ -18,6 +18,7 @@ type Surface interface {
 }
 
 type Fighter struct {
+	PetPlan      *PetPlan        `json:",omitempty"`
 	Wyvern       *Wyvern         `json:",omitempty"`
 	CrystalsB    int             `json:",omitempty"`
 	PetScrolls   int             `json:",omitempty"`
@@ -63,6 +64,7 @@ type Squad struct {
 	LastTick     int64
 }
 type World struct {
+	PetStops                  map[int]Point
 	Night                     bool
 	SpellSeed                 uint32
 	Guards                    map[int64]*Guard
@@ -176,7 +178,7 @@ func (w *World) assault(id, at int64, terrain Terrain, used map[int64]bool) (Rep
 	for actor, u := range s.Units {
 		a := u.Actor
 		a.Inside = w.Layout.Inside(a.Position)
-		if used[actor] || u.ReadyAt > at {
+		if used[actor] || u.ReadyAt > at || u.Wyvern != nil {
 			a.Busy = true
 		}
 		if u.Companion != nil || u.SummonCost <= 0 || u.SummonStock < u.SummonCost {
@@ -248,7 +250,7 @@ func (w *World) takeover(owner int64) {
 func (w *World) apply(s *Squad, c p.AssaultCommand, g Surface, at, elapsed int64, report *Report) bool {
 	b := &w.Battle
 	u := s.Units[c.Actor]
-	if u == nil || !u.Actor.Alive || !u.Actor.OnField || u.Actor.Busy || at < u.ReadyAt || u.Actor.CastingSeal != 0 {
+	if u == nil || u.Wyvern != nil || !u.Actor.Alive || !u.Actor.OnField || u.Actor.Busy || at < u.ReadyAt || u.Actor.CastingSeal != 0 {
 		return false
 	}
 	a := &u.Actor

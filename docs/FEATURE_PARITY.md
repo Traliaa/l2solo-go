@@ -47,6 +47,7 @@
 |Физический бой в осаде|CalculateStats, C4SkillRules, Attack, HitRules|[Пассивные эффекты, криты, уклонение, блок и приёмы](BOT_SIEGE_PHYSICAL.md) проверены в симуляции на 144 примерах. 35 активных умений с учётом предыдущих этапов.|
 |Тактика осадных групп|BotPvpPositioning, BotRetreatPlanner, BotCombatUtility, ChargeLifecycle, Attack|[Обход, кайтинг лучников, комбо, копья и прерывания](BOT_SIEGE_TACTICS.md) проверены в симуляторе. 100 сравнений отдельных правил. Маршрут обхода адаптирован для Go.|
 |Защита в осаде|HitRules, C4SkillEffects, BotPvpDefense, PvpAggression|[Защита, отражение, вампиризм, стихии, снятие бафов, летальные удары и отход](BOT_SIEGE_DEFENSE.md) в симуляторе. 150 сравнений отдельных правил.|
+|Квесты и транспорт питомцев|Q042–044, Q419–421, NpcShopBuyLists, PlayerMoveDestination|[Шесть маршрутов, закупки и полёт](BOT_PET_JOURNEYS.md) в симуляторе. Сверены 84 цены.|
 |Развитие питомцев|PetRules, PetRuntime, PetInventory, PetMount, Q421|[Опыт, экипировка, эволюция, воскрешение и езда](BOT_PET_LIFECYCLE.md) в симуляторе. 160 наборов сравнений.|
 |Некроманты и кубики|SummonerTactics, CubicControl, NpcSkills|[Призыв из трупа, 8 типов кубиков и специальные умения спутников](BOT_SIEGE_NECROMANCY.md) в симуляторе. 96 наборов проверок.|
 |Спутники в осаде|SummonerTactics, PetHealRule, PetTankRule, ReceivedHit, BabyPetAI|[Саммоны, Transfer Pain, совместная атака, лечение и корм](BOT_SIEGE_COMPANIONS.md) в симуляторе. 96 сравнений правил.|

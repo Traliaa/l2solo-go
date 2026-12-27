@@ -12,10 +12,10 @@ func ownerWaits(canTake, onOwner bool, ownerHate, petHate, nextHit, petHit int64
 
 func (e *encounter) companions() {
 	for _, c := range e.all {
-		if c.id < 0 || !c.present() || c.Actor.GolemSkill != 0 || c.Actor.Summoning != 0 {
+		if c.landed || c.id < 0 || !c.present() || c.Actor.GolemSkill != 0 || c.Actor.Summoning != 0 {
 			continue
 		}
-		if e.managePet(c) {
+		if e.petJobs(c) || e.managePet(c) {
 			continue
 		}
 		if !c.Escape.Fleeing {

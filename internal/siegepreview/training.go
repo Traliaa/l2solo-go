@@ -36,6 +36,7 @@ type course struct {
 	Levels []rank
 }
 type Academy struct {
+	petRoutes
 	companionCatalog
 	classes    map[int]classTemplate
 	shields    map[int]equipmentStats
@@ -116,6 +117,9 @@ func ReadAcademy(data fs.FS) (*Academy, error) {
 		return nil, err
 	}
 	if err := a.loadCompanions(read); err != nil {
+		return nil, err
+	}
+	if err := a.loadPetRoutes(read); err != nil {
 		return nil, err
 	}
 	return a, nil

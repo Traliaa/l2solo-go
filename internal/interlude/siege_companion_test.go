@@ -89,6 +89,10 @@ func TestSiegeGludioCompanions(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler.Companion = pet
+	handler.ReadyAt = 0
+	handler.PetPlan = &sp.PetPlan{Goal: 421, Adena: 1900, Reserve: 100, FoodTarget: 10}
+	s.Clan.Members[5].Level = 55
+	w.PetStops = map[int]sp.Point{7731: handler.Actor.Position}
 	pet.Progress.Inventory = []int{2505, 3912, 3919, 5176}
 	if !a.PetQuest(handler, 55, 7610, 0, 0) || !a.PetQuest(handler, 55, 7747, 0, 0) || !a.PetQuest(handler, 55, 5185, 10, .01) {
 		t.Fatal("quest startup")
@@ -130,6 +134,9 @@ func TestSiegeGludioCompanions(t *testing.T) {
 			t.Fatal(err)
 		}
 		owner := saved.Squads[7].Units[706]
+		if owner.PetPlan == nil || owner.PetPlan.Adena != 100 || owner.Companion == nil || owner.Companion.Food[4038] != 10 {
+			t.Fatal("purchase not persisted", owner.PetPlan)
+		}
 		if owner.Companion == nil || owner.Companion.Progress.Trees != 1 || owner.Companion.Progress.Leaves != 3 || owner.Companion.Progress.Weapon != 3919 {
 			t.Fatal("lost pet inventory or quest")
 		}
