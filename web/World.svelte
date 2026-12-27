@@ -27,7 +27,7 @@
  }
  onMount(()=>{route();window.addEventListener('hashchange',route);return ()=>window.removeEventListener('hashchange',route)})
  async function read(path:string,signal:AbortSignal){
- const r=await fetch(api+'/world/api/'+path,{credentials:'include',signal,cache:'no-store'})
+ const r=await fetch(api+'/world/api/'+path,{credentials:'include',signal:AbortSignal.any([signal,AbortSignal.timeout(8500)]),cache:'no-store'})
  if(r.status===401){signedOut=true;throw Error()}
  if(!r.ok)throw Error()
  return r.json()
@@ -74,9 +74,9 @@
  <div class="content">
   <header><span>Мир　 /　 {menu[page]}</span><small>Living Worlds · 0.1.27</small></header>
   {#if signedOut}
-   <h1>World Observer</h1><p>Для просмотра мира войдите через Keycloak.</p><a class="signin" href={api+'/auth/login?next=world'}>Войти через Keycloak →</a>
+   <h1>World Observer</h1><p>Для просмотра мира войдите через Keycloak.</p><a class="signin" href={api+'/auth/login?next='+(api?'world':'world-local')}>Войти через Keycloak →</a>
   {:else}
-   {#if failure}<p role="alert">{failure} <button onclick={()=>{failure='';retry++}}>Повторить</button></p>{/if}
+   {#if failure}<p role="alert">{failure} <button onclick={()=>{failure='';retry++}}>Повторить</button>{#if api} <a class="signin" href={api+'/world/'+location.hash}>Открыть через домен панели ↗</a>{/if}</p>{/if}
    {#if !meta}<p>Подключение к серверу…</p>
    {:else if page==='map'}<Observer en={false} endpoint={api+'/world/api/snapshot'}/>
    {:else if page==='overview'}

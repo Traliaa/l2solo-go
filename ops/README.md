@@ -48,7 +48,7 @@ l2login, l2panel-web и l2solo, проверяет процессы, оба read
 
 ### World Observer
 
-Используйте резервную копию игровой базы и проверенный архив оператора. Владелец схемы запускает `python3 scripts/observer_catalog.py "$ZIP" | psql -X -v ON_ERROR_STOP=1` с pipefail и подключением через окружение. Импорт транзакционный, повтор одинаковых данных допустим, смена исходных XML требует отдельной схемы. Содержимое ZIP и дампы в Git не добавлять. Роль l2solo_web читает каталог и представление персонажей. Процесс observer устанавливает режим read only и получает подключение из web.env.
+Используйте резервную копию игровой базы и проверенный архив оператора. Владелец схемы запускает `python3 scripts/observer_catalog.py "$ZIP" | psql -X -v ON_ERROR_STOP=1` с pipefail и подключением через окружение. Импорт транзакционный, повтор одинаковых данных допустим, смена исходных XML требует отдельной схемы. Содержимое ZIP и дампы в Git не добавлять. Роль l2solo_web читает каталог и представление персонажей. Процесс observer устанавливает режим read only и получает подключение из /etc/solo-update/observer.env (root, 0600). Используйте DATABASE_URL роли панели с теми же TLS-параметрами и target_session_attrs=primary. Режим read-write конфликтует с default_transaction_read_only. При смене пароля обновляйте оба файла.
 
 После обновления бинарника установите ops/l2world.service в /etc/systemd/system, выполните `systemctl daemon-reload` и `systemctl enable --now l2world`. При перезапуске панели systemd перезапускает также observer. Для проверки используйте `runuser -u soloapp -- curl -fsS --unix-socket /run/l2world/observer.sock http://observer/world/api/meta`. Для отката остановите и отключите l2world перед возвратом предыдущего релиза панели. Схему сохраните.
 

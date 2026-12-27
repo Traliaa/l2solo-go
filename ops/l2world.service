@@ -6,7 +6,7 @@ PartOf=l2panel-web.service
 [Service]
 User=soloapp
 Group=soloapp
-EnvironmentFile=/etc/solo-update/web.env
+EnvironmentFile=/etc/solo-update/observer.env
 ExecStart=/opt/solo-deploy/releases/current/l2panel-web observer
 RuntimeDirectory=l2world
 RuntimeDirectoryMode=0700

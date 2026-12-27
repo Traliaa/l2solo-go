@@ -26,7 +26,7 @@ func TestOIDC(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, test := range []string{"owner", "reader", "outsider", "bad-state", "bad-nonce", "bad-audience", "expired"} {
+	for _, test := range []string{"owner", "reader", "local-reader", "outsider", "bad-state", "bad-nonce", "bad-audience", "expired"} {
 		t.Run(test, func(t *testing.T) {
 			a := testAuth()
 			mux := http.NewServeMux()
@@ -54,6 +54,8 @@ func TestOIDC(t *testing.T) {
 				switch test {
 				case "reader", "outsider":
 					subject = test
+				case "local-reader":
+					subject = "reader"
 				case "bad-nonce":
 					nonce = "wrong"
 				case "bad-audience":
@@ -94,8 +96,11 @@ func TestOIDC(t *testing.T) {
 				return w
 			}
 			loginPath := "/auth/login"
-			if test == "reader" {
+			switch test {
+			case "reader":
 				loginPath += "?next=world"
+			case "local-reader":
+				loginPath += "?next=world-local"
 			}
 			w := call("GET", loginPath, "", nil)
 			location, err := url.Parse(w.Header().Get("Location"))
@@ -118,7 +123,7 @@ func TestOIDC(t *testing.T) {
 			switch test {
 			case "owner":
 				want = "/"
-			case "reader":
+			case "reader", "local-reader":
 				want = "/world/"
 			case "outsider":
 				want = "/?login=denied"
