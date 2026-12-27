@@ -84,6 +84,9 @@ func TestPostgres(t *testing.T) {
 	if err := goose.SetDialect("postgres"); err != nil {
 		t.Fatal(err)
 	}
+	if !t.Run("Wizard schema", func(t *testing.T) { testWizardSchema(t, db) }) {
+		return
+	}
 	for range 2 {
 		if err := goose.Up(db, "migrations"); err != nil {
 			t.Fatal(err)
