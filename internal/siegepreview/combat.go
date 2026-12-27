@@ -62,7 +62,7 @@ func (w *World) encounter(at int64, terrain Terrain) (*encounter, error) {
 				if u.Actor.OnField && !w.Layout.onField(u.Actor.Position) {
 					return nil, errors.New("actor outside siege field")
 				}
-				if actor <= 0 || members[actor].ID != actor || e.byID[actor] != nil || u.MaxHP <= 0 || u.HP < 0 || u.HP > u.MaxHP || u.CP < 0 || u.Defence <= 0 || u.Actor.Alive != (u.HP > 0) || u.Cooldown <= 0 || u.HealCost < 0 || u.ReviveCost < 0 {
+				if u.MP < 0 || u.MaxMP < 0 || u.MaxMP > 0 && u.MP > u.MaxMP || actor <= 0 || members[actor].ID != actor || e.byID[actor] != nil || u.MaxHP <= 0 || u.HP < 0 || u.HP > u.MaxHP || u.CP < 0 || u.Defence <= 0 || u.Actor.Alive != (u.HP > 0) || u.Cooldown <= 0 || u.HealCost < 0 || u.ReviveCost < 0 {
 					return nil, errors.New("invalid combat roster or vitals")
 				}
 				c := &combatant{Fighter: u, id: actor, clan: id, group: i, groups: len(order.Parties), member: members[actor], side: w.Battle.Side(id)}
@@ -82,6 +82,9 @@ func (w *World) encounter(at int64, terrain Terrain) (*encounter, error) {
 }
 
 func (e *encounter) move(c *combatant, to Point, action string) bool {
+	if c.rooted() {
+		return false
+	}
 	q, ok := advance(e.geo, c.Actor.Position, to, c.Speed*float64(e.elapsed)/1000)
 	if !ok || !e.world.Layout.onField(q) || c.side == "attacker" && e.world.Layout.Inside(q) && !e.world.Layout.Inside(c.Actor.Position) && !e.world.breached() {
 		return false
@@ -110,7 +113,7 @@ func (e *encounter) raises() {
 			continue
 		}
 		o := e.byID[c.Raising]
-		if o == nil || c.ReviveHP <= 0 || !c.present() || c.Actor.Busy || !c.party(o) || o.Actor.Alive || !o.Actor.OnField || o.Actor.BeingRaised || e.danger(o) || distance(c.Actor.Position, o.Actor.Position) > c.SupportRange || !e.geo.Visible(c.Actor.Position, o.Actor.Position) {
+		if o == nil || c.ReviveHP <= 0 || c.disabled() || c.has("silence") || !c.present() || c.Actor.Busy || !c.party(o) || o.Actor.Alive || !o.Actor.OnField || o.Actor.BeingRaised || e.danger(o) || distance(c.Actor.Position, o.Actor.Position) > c.SupportRange || !e.geo.Visible(c.Actor.Position, o.Actor.Position) {
 			c.Raising = 0
 			c.RaiseDue = 0
 			continue
@@ -241,54 +244,59 @@ func (e *encounter) attacks() {
 		if !e.geo.Sight(c.Actor.Position, o.Actor.Position, 0) {
 			continue
 		}
-		damage := e.geo.Damage(c.Attack, 0, o.Defence)
+		damage := e.geo.Damage(c.Attack*c.factor("might", "curse_weakness"), 0, o.Defence*o.factor("shield", "song_of_earth"))
 		if damage <= 0 {
 			continue
 		}
 		hits = append(hits, blow{c, o, damage})
 		e.used[c.id] = true
-		c.ReadyAt = e.at + c.Cooldown
+		c.ReadyAt = e.at + max(1, int64(float64(c.Cooldown)/c.factor("dance_of_fury")))
 	}
 	// Resolve all swings selected on the same snapshot, even mutual kills.
 	for _, h := range hits {
-		c, o := h.from, h.to
-		if !o.Actor.Alive {
-			continue
-		}
-		damage := h.damage
-		if c.id > 0 && o.id > 0 {
-			cp := min(o.CP, damage)
-			damage -= cp
-			o.CP -= cp
-		}
-		o.HP = max(0, o.HP-damage)
-		o.Aggressor = c.id
-		o.HitAt = e.at
-		c.LastVictim = o.id
-		c.LastStrike = e.at
-		e.log("hit", c, o, h.damage)
-		if o.HP != 0 {
-			continue
-		}
-		o.Actor.Alive = false
-		o.Actor.DeadAt = e.at
-		o.Actor.CastingSeal = 0
-		o.Actor.GolemSkill = 0
-		o.Actor.Summoning = 0
-		o.Raising = 0
-		o.Focus = 0
-		if o.id < 0 {
-			g := e.world.Guards[-o.id]
-			if g.Post.RespawnMS > 0 {
-				g.ReturnAt = e.at + g.Post.RespawnMS
-			}
-		} else if cast, ok := e.world.Battle.PendingSeals[o.clan]; ok && cast.Leader == o.id {
-			delete(e.world.Battle.PendingSeals, o.clan)
-		}
-		e.events = append(e.events, CombatEvent{"death", c.id, o.id, 0})
+		e.damage(h, "hit")
 	}
 }
-
+func (e *encounter) damage(h blow, action string) {
+	c, o := h.from, h.to
+	if !o.Actor.Alive {
+		return
+	}
+	damage := h.damage
+	if c.id > 0 && o.id > 0 {
+		cp := min(o.CP, damage)
+		damage -= cp
+		o.CP -= cp
+	}
+	o.HP = max(0, o.HP-damage)
+	o.Aggressor = c.id
+	o.HitAt = e.at
+	c.LastVictim = o.id
+	c.LastStrike = e.at
+	e.log(action, c, o, h.damage)
+	if o.HP != 0 {
+		return
+	}
+	o.Effects = nil
+	o.Casting = nil
+	clear(o.ControlClaims)
+	o.Actor.Alive = false
+	o.Actor.DeadAt = e.at
+	o.Actor.CastingSeal = 0
+	o.Actor.GolemSkill = 0
+	o.Actor.Summoning = 0
+	o.Raising = 0
+	o.Focus = 0
+	if o.id < 0 {
+		g := e.world.Guards[-o.id]
+		if g.Post.RespawnMS > 0 {
+			g.ReturnAt = e.at + g.Post.RespawnMS
+		}
+	} else if cast, ok := e.world.Battle.PendingSeals[o.clan]; ok && cast.Leader == o.id {
+		delete(e.world.Battle.PendingSeals, o.clan)
+	}
+	e.events = append(e.events, CombatEvent{"death", c.id, o.id, 0})
+}
 func (w *World) round(at int64, terrain Terrain) (Report, error) {
 	var out Report
 	if at <= w.At {
@@ -300,12 +308,16 @@ func (w *World) round(at int64, terrain Terrain) (Report, error) {
 	}
 	w.Combined = true
 	w.At = at
+	e.magic()
 	e.raises()
 	for _, c := range e.all {
 		if c.id > 0 && c.present() && !e.used[c.id] && !c.Actor.Busy && c.Actor.CastingSeal == 0 && at >= c.ReadyAt {
-			e.support(c)
+			if !c.has("silence") {
+				e.support(c)
+			}
 		}
 	}
+	e.planMagic()
 	e.attacks()
 	for _, c := range e.all {
 		if c.id < 0 {

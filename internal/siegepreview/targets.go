@@ -92,7 +92,7 @@ func (e *encounter) target(c *combatant) *combatant {
 	}
 	var guards, rivals []candidate
 	for _, o := range e.all {
-		if !o.present() || !c.enemy(o) {
+		if !o.present() || !c.enemy(o) || o.protected() {
 			continue
 		}
 		d := distance(c.Actor.Position, o.Actor.Position)

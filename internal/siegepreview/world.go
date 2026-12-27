@@ -18,6 +18,7 @@ type Surface interface {
 }
 
 type Fighter struct {
+	Magic
 	Vitals
 	Actor                                           p.AssaultActor
 	Attack, Reach, Speed, EngineAttack, EngineReach float64
@@ -35,6 +36,7 @@ type Squad struct {
 	LastTick     int64
 }
 type World struct {
+	SpellSeed                 uint32
 	Guards                    map[int64]*Guard
 	Combined                  bool
 	Layout                    CastleMap
@@ -195,6 +197,7 @@ func (w *World) takeover(owner int64) {
 		s.Clan.OwnsCastle = id == owner
 		dismiss(s)
 		for _, u := range s.Units {
+			u.Casting = nil
 			u.Raising = 0
 			u.RaiseDue = 0
 			u.Focus = 0
@@ -240,7 +243,7 @@ func (w *World) apply(s *Squad, c p.AssaultCommand, g Surface, at, elapsed int64
 			}
 		}
 		q, ok := advance(g, *from, c.To, u.Speed*float64(elapsed)/1000)
-		if !ok || !w.Layout.onField(q) || w.Layout.Inside(q) && !w.Layout.Inside(*from) && !w.breached() {
+		if c.Action != "march_golem" && u.rooted() || !ok || !w.Layout.onField(q) || w.Layout.Inside(q) && !w.Layout.Inside(*from) && !w.breached() {
 			return false
 		}
 		*from = q

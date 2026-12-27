@@ -27,7 +27,7 @@ type BuffActor struct {
 	Protected                 []PartyEffect
 }
 
-func (a BuffActor) useful(key string, context map[string]bool) bool {
+func (a BuffActor) Useful(key string, context map[string]bool) bool {
 	if need := buff_situational[key]; need != "" && !context[need] {
 		return false
 	}
@@ -99,7 +99,7 @@ func (p Party) Buffs(actors map[int64]BuffActor, options []BuffOption, context m
 				if used[id] == nil || slices.Contains(ids[:i], id) {
 					return
 				}
-				if actors[id].useful(key, context) {
+				if actors[id].Useful(key, context) {
 					count++
 				}
 			}
@@ -204,7 +204,7 @@ func (p Party) PrepareBuffs(actors map[int64]BuffActor, view FightView, at int64
 	for _, o := range p.Buffs(actors, offers, nil, false) {
 		s := o.Skill
 		if mana[o.Provider] < s.MP || !slices.ContainsFunc(o.Recipients, func(id int64) bool {
-			return actors[id].useful(buffFamily(s.Effect, ""), nil) && !s.held(view[id].Effects, at)
+			return actors[id].Useful(buffFamily(s.Effect, ""), nil) && !s.held(view[id].Effects, at)
 		}) {
 			continue
 		}

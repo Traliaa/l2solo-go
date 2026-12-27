@@ -28,10 +28,11 @@ func (w *World) HireGuards(r io.Reader, paid bool) error {
 		return errors.New("garrison unavailable")
 	}
 	var rows []struct {
-		SelfID int64
-		Stats  struct{ PAtk, PDef, AtkRadius, AtkSpd float64 }
-		Vitals struct{ MaxHP float64 }
-		Speed  struct{ Run float64 }
+		Template struct{ Level int }
+		SelfID   int64
+		Stats    struct{ PAtk, PDef, MDef, AtkRadius, AtkSpd float64 }
+		Vitals   struct{ MaxHP float64 }
+		Speed    struct{ Run float64 }
 	}
 	if err := json.NewDecoder(r).Decode(&rows); err != nil {
 		return err
@@ -43,7 +44,7 @@ func (w *World) HireGuards(r io.Reader, paid bool) error {
 			continue
 		}
 		hp := int64(math.Ceil(row.Vitals.MaxHP))
-		templates[row.SelfID] = Fighter{Vitals: Vitals{HP: hp, MaxHP: hp, Defence: st.PDef}, Attack: st.PAtk, Reach: st.AtkRadius, Speed: row.Speed.Run, Cooldown: max(1, int64(500000/st.AtkSpd))}
+		templates[row.SelfID] = Fighter{Magic: Magic{MDef: st.MDef, NPCLevel: row.Template.Level}, Vitals: Vitals{HP: hp, MaxHP: hp, Defence: st.PDef}, Attack: st.PAtk, Reach: st.AtkRadius, Speed: row.Speed.Run, Cooldown: max(1, int64(500000/st.AtkSpd))}
 	}
 	guards := map[int64]*Guard{}
 	for _, post := range w.Layout.Posts {
@@ -76,6 +77,7 @@ func (w *World) recoverGuards(at int64) {
 		if g.Unit.Actor.Alive || g.ReturnAt == 0 || g.ReturnAt > at || w.Battle.Towers[g.Tower].HP == 0 {
 			continue
 		}
+		g.Unit.Magic = Magic{MDef: g.Unit.MDef, NPCLevel: g.Unit.NPCLevel}
 		g.Unit.Actor = p.AssaultActor{Position: g.Post.Spawn, Alive: true, OnField: true}
 		g.Unit.Vitals = Vitals{MaxHP: g.Unit.MaxHP, HP: g.Unit.MaxHP, Defence: g.Unit.Defence}
 		g.Unit.ReadyAt = at

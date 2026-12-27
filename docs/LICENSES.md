@@ -56,3 +56,5 @@ internal/bots/population/siege_assault.go, siege_route.go и siege_battle.go а�
 internal/siegepreview/castle.go адаптирует правила преград и маршрут основного входа Gludio из Barriers и BotSiegeProfiles в pmbstyle/L2Solo a09aef1. [Apache 2.0](../internal/botconfig/LICENSE). [Границы и проверка](BOT_SIEGE_WORLD.md). Внешняя геодата и определения замка не распространяются.
 
 internal/siegepreview/combat.go, guards.go, targets.go адаптируют части BotSiegeTargets, BotAssault, BotDefense, Runtime, CastleSiege и PartyCombatState из pmbstyle/L2Solo a09aef1. [Apache 2.0](../internal/botconfig/LICENSE). [Источники и границы](BOT_SIEGE_FIELD.md).
+
+internal/siegepreview/skills.go и spell_*.go адаптируют правила классов, эффектов и управления MP из pmbstyle/L2Solo a09aef1. [Apache 2.0](../internal/botconfig/LICENSE). [Источники и границы](BOT_SIEGE_MAGIC.md). Данные active.json не распространяются.
