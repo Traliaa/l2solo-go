@@ -37,6 +37,7 @@
 |Группы и друзья|BackgroundPartyComposition, PartyRewardMath, SharedHuntMemory, BotFriendship|[Подбор, совместная охота и постоянные напарники](BOT_GROUPS.md) проверены на 48 примерах и в сценариях Go. Серверная интеграция впереди.|
 |Групповая тактика и награды|PartyClassTactics, PartyHealPolicy, PartyBuffLoadout, ColdPartyRevival, PartyAgreement, PartyStay|[Тактика, поддержка, добыча и продолжение охоты](BOT_GROUP_COMBAT.md) проверены на 48 наборах и в тестах Go. Команды в мир не отправляются.|
 |Автономные кланы|ClanSimulationPolicy, ClanContributionPolicy, ClanStrategyPolicy, ClanGoalPolicy|[Создание, лидер, набор, экономика и развитие](BOT_CLANS.md) проверены на 48 наборах и в тестах Go. Исполнение в мире впереди.|
+|Дипломатия и война|ClanSocialPolicy, ClanPartyHelp, SpotContest, ClanWarPolicy, ClanWarDirector|[Отношения, помощь, конкуренция и войны](BOT_DIPLOMACY.md) проверены по 64 наборам и сценариям Go. Создание союза двух кланов добавлено в Go. Интеграция с миром впереди.|
 
 Автовыкладка игры и панели из main описана в [инструкции](../ops/README.md).
 
