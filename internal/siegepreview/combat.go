@@ -337,6 +337,9 @@ func (e *encounter) damage(h blow, action string) {
 	}
 	dealt := min(o.HP, damage)
 	o.HP = max(0, o.HP-damage)
+	if dealt > 0 {
+		e.accessHit(c, o)
+	}
 	o.Aggressor = c.id
 	o.HitAt = e.at
 	if o.side == "wild" && e.regions != nil && e.world.Guards[-o.id].Raid != nil && damage > 0 {

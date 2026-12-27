@@ -9,6 +9,7 @@ import (
 )
 
 type combatant struct {
+	access      *AccessQuest
 	epic        *p.SiegeClan
 	patrol      bool
 	intercept   *combatant

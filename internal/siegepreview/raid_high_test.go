@@ -31,7 +31,8 @@ func highScene(id int) (World, RegionalTerrain) {
 	return w, tr
 }
 
-func TestRaidHighEpic(t *testing.T) {
+func highIndex(t *testing.T) *RegionIndex {
+	t.Helper()
 	_, base := raidScene()
 	r := base.RegionIndex
 	r.byID = map[int][]site{}
@@ -49,6 +50,10 @@ func TestRaidHighEpic(t *testing.T) {
 	for id, item := range gear {
 		r.boss.items[id] = item
 	}
+	return r
+}
+func TestRaidHighEpic(t *testing.T) {
+	r := highIndex(t)
 	for _, id := range []int{12211, 12372, 12374, 12899} {
 		w, tr := highScene(id)
 		tr.RegionIndex = r

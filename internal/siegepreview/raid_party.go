@@ -10,6 +10,7 @@ import (
 // Raids are opt-in by squad. Boss zero lets the group select a compatible site.
 // Members start with a tank, two healers and six damage dealers, then helper parties.
 type RaidPlan struct {
+	AccessBoss     int `json:",omitempty"`
 	Admitted, Gift bool
 	Finance        RaidFinance
 	Calendar       *EpicCalendar `json:",omitempty"`
@@ -184,6 +185,9 @@ func (e *encounter) recruit(clan int64, p *RaidPlan) {
 
 func (e *encounter) raidOrders() {
 	for _, a := range e.all {
+		if a.access != nil && !e.used[a.id] {
+			e.accessOrder(a)
+		}
 		a.patrol = false
 		a.intercept = nil
 	}
@@ -309,6 +313,9 @@ func (e *encounter) raidOrders() {
 }
 func (e *encounter) raidTarget(c *combatant) *combatant {
 	p := c.raid
+	if c.access != nil {
+		return c.questTarget
+	}
 	if c.patrol {
 		return c.intercept
 	}

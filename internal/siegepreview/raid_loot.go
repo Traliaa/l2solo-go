@@ -6,6 +6,7 @@ import (
 )
 
 type RaidBag struct {
+	Access                  map[int]*AccessQuest `json:",omitempty"`
 	JewelDef                float64
 	Equipped                []int
 	Items                   map[int]int

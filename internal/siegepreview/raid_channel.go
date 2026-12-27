@@ -50,6 +50,9 @@ func (p *RaidPlan) Command(sender int64, order string, target int64) bool {
 }
 
 func (e *encounter) reinforce(clan int64, id int, core []int64, r RaidReview) ([]int64, RaidReview) {
+	return e.reinforceFor(clan, id, core, r, true)
+}
+func (e *encounter) reinforceFor(clan int64, id int, core []int64, r RaidReview, requirePass bool) ([]int64, RaidReview) {
 	switch r.Reason {
 	case "raid_damage_below_regeneration", "raid_fight_too_long", "raid_healing_mana":
 	default:
@@ -62,7 +65,7 @@ func (e *encounter) reinforce(clan int64, id int, core []int64, r RaidReview) ([
 	}
 	var helpers []*combatant
 	for _, c := range e.all {
-		if c.clan != clan || !c.member.Bot || !c.present() || !hasPass(c, id) || c.member.Level < min(top, level-5) || c.member.Level > top || c.Actor.Busy || c.Wyvern != nil || c.PetPlan != nil && c.PetPlan.Karma > 0 || slices.Contains(core, c.id) {
+		if c.clan != clan || !c.member.Bot || !c.present() || requirePass && !hasPass(c, id) || c.member.Level < min(top, level-5) || c.member.Level > top || c.Actor.Busy || c.Wyvern != nil || c.PetPlan != nil && c.PetPlan.Karma > 0 || slices.Contains(core, c.id) {
 			continue
 		}
 		helpers = append(helpers, c)

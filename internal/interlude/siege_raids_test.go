@@ -118,4 +118,50 @@ func TestRegionalRaidCT0(t *testing.T) {
 		t.Fatal("epic activation", plan.Stage, plan.Review, plan.Calendar)
 	}
 	t.Log("Queen Ant sighted", plan.Calendar.Scout, plan.Calendar.SeenAt)
+	// Check access quest placement independently of long-distance pathfinding.
+	for _, v := range []struct {
+		boss  int
+		start sp.Point
+		prey  int64
+	}{
+		{12372, sp.Point{X: 144096, Y: 23584, Z: -2120}, 657},
+		{12211, sp.Point{X: 81296, Y: 149728, Z: -3464}, 679},
+		{12899, sp.Point{X: 183664, Y: -114944, Z: -3336}, 1274},
+	} {
+		plan = &sp.RaidPlan{Boss: v.boss}
+		w.Raids[7] = plan
+		for i := range 9 {
+			m := &s.Clan.Members[i]
+			m.Level = 78
+			u := s.Units[m.ID]
+			u.Actor.Position = v.start
+			u.Casting = nil
+			u.Attack = 1000000
+			u.HP = u.MaxHP
+			u.MP = u.MaxMP
+			if m.Healer {
+				u.Heal = 1000000
+			}
+		}
+		for n := range 4 {
+			if v.boss == 12899 && n == 2 {
+				for i := range 9 {
+					s.Units[s.Clan.Members[i].ID].Actor.Position = sp.Point{X: 146396, Y: -58696, Z: -2968}
+				}
+			}
+			if _, err = w.Step(0, w.At+1000, tr); err != nil {
+				t.Fatal(err)
+			}
+		}
+		found := false
+		for _, g := range w.Guards {
+			if g.Post.Template == v.prey && g.Unit.Actor.Alive {
+				found = true
+			}
+		}
+		if !found {
+			u := s.Units[s.Clan.Members[0].ID]
+			t.Errorf("access %d %s %s %+v %+v", v.boss, plan.Stage, plan.Review.Reason, u.Bag.Access[v.boss], u.Actor.Position)
+		}
+	}
 }

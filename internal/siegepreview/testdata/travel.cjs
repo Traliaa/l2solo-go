@@ -30,7 +30,7 @@ const [lists,shops]=runInNewContext(shop.slice(0,shop.indexOf('const FALLBACKS')
 const supplies=[]
 for(const [npc,keys] of Object.entries(shops)){
  for(const row of keys.flatMap(k=>lists[k]||[])){
- if([2130,2131,168,220,291].includes(row.selfId))supplies.push([+npc,row.selfId,row.price])
+ if([2130,2131,168,220,291,1831,1061].includes(row.selfId))supplies.push([+npc,row.selfId,row.price])
  }
 }
 fs.writeFileSync('travel.json',JSON.stringify({towns:t,cells,zones,dungeons,edges,supplies})+'\n')

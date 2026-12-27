@@ -15,6 +15,7 @@ type raidPack struct {
 	Ambient, Passive, Healer   bool
 }
 type bossData struct {
+	access map[int]site
 	items  map[int]raidGear
 	loot   map[int][]dropGroup
 	regen  map[int]float64
@@ -146,6 +147,8 @@ func (r *RegionIndex) loadRaids(read func(string, any) error, rows []npcTemplate
 	}
 	r.addHighEpics(&b)
 	r.boss = b
+	r.boss.access = map[int]site{}
+	r.loadAccessPrey()
 	return nil
 }
 

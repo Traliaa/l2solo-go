@@ -37,6 +37,8 @@ func (e *encounter) raidSites(active map[int64]site) {
 		if p.Calendar == nil || e.schedule(clan, p, ids) {
 			e.recruit(clan, p)
 		}
+		p.AccessBoss = 0
+		e.prepareAccess(clan, p, active)
 		if p.Boss != 0 {
 			ids[p.Boss] = true
 		}
