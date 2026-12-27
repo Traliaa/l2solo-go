@@ -23,7 +23,10 @@ type passive struct {
 	StatsByLevel map[string][]float64
 }
 type attributes struct{ Str, Dex, Int, Wit, Men int }
-type equipmentStats struct{ PAtk, MAtk, PDef, MDef, Accur, Evasion, AtkSpd, Crit, PAtkRnd float64 }
+type equipmentStats struct {
+	MaxMP                                                         float64
+	PAtk, MAtk, PDef, MDef, Accur, Evasion, AtkSpd, Crit, PAtkRnd float64
+}
 type classTemplate struct {
 	ClassID int
 	Base    attributes

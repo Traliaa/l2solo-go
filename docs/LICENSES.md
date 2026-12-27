@@ -94,3 +94,5 @@ internal/siegepreview/raid_channel.go и связанный код адапти�
 internal/siegepreview/raid_front.go и связанные изменения адаптируют параметры и правила ClanWarConfig, BotClanWarOperation, BotPvpThreats и BotPvpTactics из pmbstyle/L2Solo a09aef1. [Apache 2.0](../internal/botconfig/LICENSE). [Особенности применения в симуляторе](BOT_EPIC_PVP.md).
 
 internal/siegepreview/raid_calendar.go и связанные изменения адаптируют правила GrandBossRaidLifecycle, ClanRaidFailurePolicy, ClanEquipmentService и PopulationConfig из pmbstyle/L2Solo a09aef1. [Apache 2.0](../internal/botconfig/LICENSE). [Изменения в симуляторе](BOT_EPIC_CALENDAR.md).
+
+internal/siegepreview/raid_finance.go, raid_warehouse.go и связанные изменения адаптируют ClanRaidSupply, RaidSupplyPolicy, ClanWarehousePolicy, ClanWarehouseEquipmentPolicy, ClanEquipmentPolicy, GearGradeRule и BotEquipmentUpgrade из pmbstyle/L2Solo a09aef1. [Apache 2.0](../internal/botconfig/LICENSE). [Описание переноса](BOT_EPIC_FINANCE.md).

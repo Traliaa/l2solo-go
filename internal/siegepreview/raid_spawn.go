@@ -30,6 +30,9 @@ func (e *encounter) raidSites(active map[int64]site) {
 		if p == nil {
 			continue
 		}
+		if s := e.world.Squads[clan]; s != nil && s.RaidStore != nil {
+			e.collectDues(s, s.RaidStore)
+		}
 		if p.Calendar == nil || e.schedule(clan, p, ids) {
 			e.recruit(clan, p)
 		}

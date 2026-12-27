@@ -55,6 +55,7 @@ type Fighter struct {
 	SummonCost, SummonStock                         int
 }
 type Squad struct {
+	RaidStore    *RaidStore `json:",omitempty"`
 	Clan         p.SiegeClan
 	Units        map[int64]*Fighter
 	Progress     p.AssaultProgress

@@ -259,6 +259,13 @@ func (e *encounter) supply(p *RaidPlan) bool {
 		}
 		return false
 	}
+	if len(p.Members) > 0 {
+		if leader := e.byID[p.Members[0]]; leader != nil && leader.epic != nil {
+			if w := e.world.Squads[leader.clan].RaidStore; w != nil {
+				return e.supplyStage(p, e.clanSupply(p, w))
+			}
+		}
+	}
 	complete := true
 	p.Review.Reason = ""
 	for _, s := range p.Review.Stock {
@@ -319,6 +326,9 @@ func (e *encounter) supply(p *RaidPlan) bool {
 		c.Shots[s.Item] += count
 		e.log("raid_purchase", c, c, cost)
 	}
+	return e.supplyStage(p, complete)
+}
+func (e *encounter) supplyStage(p *RaidPlan, complete bool) bool {
 	if complete {
 		p.Stage = "gather"
 		p.PrepareUntil = 0

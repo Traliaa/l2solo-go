@@ -113,7 +113,11 @@ func (c *combatant) pDef() float64 {
 	return c.Defence*c.factor("shield", "song_of_earth", "decrease_p_def", "curse_of_shade") + c.protection(110, 1800, 3600)
 }
 func (c *combatant) mDef() float64 {
-	return c.MDef*c.shadeDef()*c.factor("curse_gloom") + c.protection(110, 1350, 2700)
+	md := c.MDef
+	if c.Bag != nil {
+		md += c.Bag.JewelDef
+	}
+	return md*c.shadeDef()*c.factor("curse_gloom") + c.protection(110, 1350, 2700)
 }
 func (c *combatant) reflectRate() float64 {
 	var reflect float64

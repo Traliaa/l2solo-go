@@ -6,6 +6,7 @@ import (
 )
 
 type RaidBag struct {
+	JewelDef                float64
 	Equipped                []int
 	Items                   map[int]int
 	Target, Received, Limit int
@@ -15,6 +16,7 @@ type RaidDrop struct {
 	Source, Recipient int64
 }
 type raidGear struct {
+	Rank  string
 	Kind  string
 	Slot  int
 	Stats equipmentStats
@@ -22,8 +24,11 @@ type raidGear struct {
 type raidItem struct {
 	SelfID   int
 	Template struct{ Kind string }
-	Etc      struct{ Slot int }
-	Stats    equipmentStats
+	Etc      struct {
+		Slot int
+		Rank string
+	}
+	Stats equipmentStats
 }
 type epicDrop struct {
 	NPCID, ItemID, Min, Max int
@@ -41,7 +46,7 @@ func (b *bossData) loadLoot(read func(string, any) error, jewels []raidItem, epi
 		jewels = append(jewels, rows...)
 	}
 	for _, v := range jewels {
-		b.items[v.SelfID] = raidGear{v.Template.Kind, v.Etc.Slot, v.Stats}
+		b.items[v.SelfID] = raidGear{Kind: v.Template.Kind, Slot: v.Etc.Slot, Rank: v.Etc.Rank, Stats: v.Stats}
 	}
 	for _, name := range []string{"rewards", "c4_low_level_raid_bosses", "c4_raid_bosses", "c4_raid_boss_minions"} {
 		var rows []struct {
@@ -185,6 +190,15 @@ func (e *encounter) raidLoot(g *Guard, source int64) {
 		}
 		d := RaidDrop{NPC: npc, Item: id, Count: n, Source: source}
 		to := c
+		if c.epic != nil && c.raid.Boss == g.Raid.Boss {
+			if w := e.world.Squads[c.clan].RaidStore; w != nil {
+				n -= e.depositRaid(w, c, g, d)
+				if n == 0 {
+					continue
+				}
+				d.Count = n
+			}
+		}
 		if id == 57 {
 			if c.PetPlan == nil {
 				c.PetPlan = &PetPlan{}

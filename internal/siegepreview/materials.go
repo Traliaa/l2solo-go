@@ -100,7 +100,7 @@ func (e *encounter) materialLoot(c *combatant, npc int) {
 	}
 }
 func (e *encounter) fare(c *combatant, to Point) int64 {
-	if c.PetPlan.Karma > 0 || distance(c.Actor.Position, to) <= 2500 {
+	if c.PetPlan != nil && c.PetPlan.Karma > 0 || distance(c.Actor.Position, to) <= 2500 {
 		return 0
 	}
 	return network.paths[network.town(c.Actor.Position).Key][network.town(to).Key].fee

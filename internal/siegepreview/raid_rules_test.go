@@ -15,6 +15,15 @@ func TestRaidCoverage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for id, want := range map[int]struct {
+		rank   string
+		md, mp float64
+	}{6660: {"b", 48, 21}, 6661: {"a", 71, 31}, 6662: {"a", 48, 21}} {
+		g := r.boss.items[id]
+		if g.Kind != "Armor.Jewel" || g.Rank != want.rank || g.Stats.MDef != want.md || g.Stats.MaxMP != want.mp {
+			t.Fatal("epic jewel", id, g)
+		}
+	}
 	ids := map[int]bool{}
 	ranks := map[[2]int]bool{}
 	for _, spells := range r.boss.skills {

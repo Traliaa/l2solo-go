@@ -10,6 +10,7 @@ import (
 // Raids are opt-in by squad. Boss zero lets the group select a compatible site.
 // Members start with a tank, two healers and six damage dealers, then helper parties.
 type RaidPlan struct {
+	Finance      RaidFinance
 	Calendar     *EpicCalendar `json:",omitempty"`
 	Patrol       *RaidPatrol   `json:",omitempty"`
 	Channel      RaidChannel
@@ -145,6 +146,11 @@ func (e *encounter) recruit(clan int64, p *RaidPlan) {
 		}
 		p.Channel = RaidChannel{Leader: p.Members[0], Order: "auto"}
 		p.Boss = selected
+		if _, epic := e.regions.boss.hours[selected]; epic {
+			if w := e.world.Squads[clan].RaidStore; w != nil {
+				e.equipStored(p, w)
+			}
+		}
 		p.Next = 0
 		e.events = append(e.events, CombatEvent{"raid_formed", p.Members[0], -bossSlot(p.Boss), int64(len(p.Members))})
 	}
