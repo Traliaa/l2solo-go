@@ -17,6 +17,8 @@ type BargainStock struct {
 	Equipped, Reserved, Quest                         bool
 }
 type BargainView struct {
+	Memory                        *SocialMemory
+	PlayedHours                   *float64
 	Player                        int64
 	Online, Projection, Companion bool
 	Leader                        int64
@@ -140,6 +142,9 @@ func (n *Negotiation) Quote(now time.Time, h Hunter, s BargainView, amount int64
 	}
 	if i.Amount < amount {
 		return "insufficient_stock"
+	}
+	if s.Memory != nil {
+		s.Relationship = s.Memory.Snapshot(h.ID, s.Player, now, s.PlayedHours).Relationship()
 	}
 	bounds := h.BargainPrices(s)
 	state, reason, unit := "open", "quoted", bounds.Desired

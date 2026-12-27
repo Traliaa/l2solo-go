@@ -33,6 +33,7 @@
 |Исполнение плана экипировки|ColdCraftingService, BotEquipmentUpgrade|[Охота, изготовление и замена](BOT_EQUIPMENT.md) проверены на 48 примерах и сценариях Go. Серверные подтверждения имитируются.|
 |Торговля одиночных ботов|PriceBelief, PriceDecision, OfferQuery, ReadyTradeChoice|[Расчёт цен и закупка](BOT_TRADE.md) проверены на 72 наборах и сценариях Go. Проведение сделок в мире ожидает адаптера.|
 |Обучение и торг|MarketCounters, BoardLook, BuyAdPolicy, BotNegotiationService|[История, пересмотр цен, заявки и торг](BOT_MARKET.md) проверены на 60 наборах и сценариях Go. Чат и хранение ожидают адаптера.|
+|Отношения с игроками|InteractionMemoryPolicy, RelationshipLayers, BotSocialMemory, PlayerPartyRelationship, BotFriendship|[Память, доверие, группа, дружба и цены](BOT_SOCIAL.md) проверены по 49 примерам и тестам Go. Интеграция с миром и хранилищем впереди.|
 
 Автовыкладка игры и панели из main описана в [инструкции](../ops/README.md).
 
