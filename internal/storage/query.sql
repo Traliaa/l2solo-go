@@ -171,7 +171,11 @@ UPDATE interlude_characters SET pos_x=$1,pos_y=$2,pos_z=$3,heading=$4
 WHERE object_id=$5 AND owner_name=$6;
 
 -- name: BotSettings :one
-SELECT revision, settings, credential FROM bot_profile WHERE singleton;
+SELECT revision, settings, credential, current_database()::text AS database_name,
+       split_part(current_setting('server_version'), ' ', 1)::text AS server_version,
+       (NOT pg_is_in_recovery() AND current_setting('transaction_read_only') = 'off'
+         AND has_table_privilege('bot_profile','UPDATE'))::boolean AS can_update
+FROM bot_profile WHERE singleton;
 
 -- name: UpdateBotSettings :one
 UPDATE bot_profile SET revision=revision+1,settings=$1,credential=$2,actor=$3,changed_at=now()

@@ -218,7 +218,7 @@
    {#each data.servers as s}
     <div class="row"><div><strong>#{s.id} · {s.name}</strong><br/><small>{s.address}:{s.port}</small></div><small>{s.online?'ONLINE':'OFFLINE'}</small></div>
    {:else}<p>{t('Каталог пуст','No servers yet')}</p>{/each}
-   <p>{t('Добавление записи не запускает игровой сервер. Вход из клиента C6 пока недоступен.','Adding an entry does not start a game server. C6 sign-in is unavailable.')}</p>
+   <p>{t('Запись задаёт адрес для клиента. Запуск службы и проброс портов настраиваются отдельно.','The entry sets the client address. Service startup and port forwarding are managed separately.')}</p>
   </article>
  </div>
  <article>

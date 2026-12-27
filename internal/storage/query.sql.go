@@ -226,19 +226,33 @@ func (q *Queries) BeginCharacterQuest(ctx context.Context, arg BeginCharacterQue
 }
 
 const botSettings = `-- name: BotSettings :one
-SELECT revision, settings, credential FROM bot_profile WHERE singleton
+SELECT revision, settings, credential, current_database()::text AS database_name,
+       split_part(current_setting('server_version'), ' ', 1)::text AS server_version,
+       (NOT pg_is_in_recovery() AND current_setting('transaction_read_only') = 'off'
+         AND has_table_privilege('bot_profile','UPDATE'))::boolean AS can_update
+FROM bot_profile WHERE singleton
 `
 
 type BotSettingsRow struct {
-	Revision   int64           `json:"revision"`
-	Settings   json.RawMessage `json:"settings"`
-	Credential []byte          `json:"credential"`
+	Revision      int64           `json:"revision"`
+	Settings      json.RawMessage `json:"settings"`
+	Credential    []byte          `json:"credential"`
+	DatabaseName  string          `json:"database_name"`
+	ServerVersion string          `json:"server_version"`
+	CanUpdate     bool            `json:"can_update"`
 }
 
 func (q *Queries) BotSettings(ctx context.Context) (BotSettingsRow, error) {
 	row := q.db.QueryRowContext(ctx, botSettings)
 	var i BotSettingsRow
-	err := row.Scan(&i.Revision, &i.Settings, &i.Credential)
+	err := row.Scan(
+		&i.Revision,
+		&i.Settings,
+		&i.Credential,
+		&i.DatabaseName,
+		&i.ServerVersion,
+		&i.CanUpdate,
+	)
 	return i, err
 }
 

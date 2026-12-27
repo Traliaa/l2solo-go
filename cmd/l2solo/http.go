@@ -130,7 +130,6 @@ func (a *console) handler(login *auth) http.Handler {
 		}
 	}
 	mux.HandleFunc("GET /api/bots", private)
-	mux.HandleFunc("GET /api/bots/local.ini", private)
 	mux.HandleFunc("PUT /api/bots", private)
 	mux.HandleFunc("POST /api/bots/test", private)
 	mux.HandleFunc("GET /api/directory", private)

@@ -3,10 +3,10 @@
  let {en,edited=$bindable(false)}:{en:boolean,edited:boolean}=$props()
  type Values=Record<string,string>
  type Field={tab:string,id:string,type:string,label?:string,group:string,ru?:string,description?:string,options?:string[],featured:boolean,value:string}
- type Profile={revision:number,values:Values,hasKey:boolean,vault:boolean,endpoints:string[],fields:Field[]}
+ type Profile={postgres:{database:string,version:string,canUpdate:boolean},revision:number,values:Values,hasKey:boolean,vault:boolean,endpoints:string[],fields:Field[]}
  const t=(ru:string,eng:string)=>en?eng:ru
- const names:Values={Quick:'Быстрая настройка',General:'Награды за монстров',Enchant:'Заточка',BotPopulation:'Население ботов',ClanSimulation:'Симуляция кланов',ClanWars:'Войны кланов',Sieges:'Осады замков',SeasonalEvents:'Сезонные события',AI:'ИИ и модели',GameServer:'Игровой сервер',AuthServer:'Сервер входа',WorldObserver:'Обзор мира',Database:'База данных'}
- const labels:Values={npcModel:"Модель NPC",completionLimitParam:'Параметр лимита токенов',enabled:'Включено',maxLevel:'Максимальный уровень',progressionPreset:'Пресет прогрессии',expRate:'Множитель опыта',spRate:'Множитель SP',adenaRate:'Множитель адены',dropChanceRate:'Шанс выпадения',spoilRate:'Спойл',maxPlayingPopulation:'Максимум активных ботов',starterBotsPerRace:'Стартовых ботов на расу',pvpAggression:'Агрессия в PvP',speechLanguage:'Язык общения',knowledgeErrorsEnabled:'Ошибки в знаниях',apiUrl:'Адрес провайдера',model:'Модель диалогов',partyRouterModel:'Модель группы',temperature:'Температура',reasoningEffort:'Глубина рассуждений',strictSchema:'Строгая схема ответа',maxConcurrentRequests:'Одновременных запросов',requestsPerMinute:'Запросов в минуту',maxTokens:'Лимит токенов',timeoutMs:'Тайм-аут, мс',intervalDays:'Интервал осад, ч',registrationLeadMinutes:'До конца регистрации, ч',durationMinutes:'Длительность осады, мин',hostname:'Адрес',port:'Порт',path:'Путь SQLite',autoCreate:'Автоматическая регистрация',activationRadius:'Радиус активации'}
+ const names:Values={Quick:'Быстрая настройка',General:'Награды за монстров',Enchant:'Заточка',BotPopulation:'Население ботов',ClanSimulation:'Симуляция кланов',ClanWars:'Войны кланов',Sieges:'Осады замков',SeasonalEvents:'Сезонные события',AI:'ИИ и модели',GameServer:'Игровой сервер',AuthServer:'Сервер входа',WorldObserver:'Обзор мира'}
+ const labels:Values={npcModel:"Модель NPC",completionLimitParam:'Параметр лимита токенов',enabled:'Включено',maxLevel:'Максимальный уровень',progressionPreset:'Пресет прогрессии',expRate:'Множитель опыта',spRate:'Множитель SP',adenaRate:'Множитель адены',dropChanceRate:'Шанс выпадения',spoilRate:'Спойл',maxPlayingPopulation:'Максимум активных ботов',starterBotsPerRace:'Стартовых ботов на расу',pvpAggression:'Агрессия в PvP',speechLanguage:'Язык общения',knowledgeErrorsEnabled:'Ошибки в знаниях',apiUrl:'Адрес провайдера',model:'Модель диалогов',partyRouterModel:'Модель группы',temperature:'Температура',reasoningEffort:'Глубина рассуждений',strictSchema:'Строгая схема ответа',maxConcurrentRequests:'Одновременных запросов',requestsPerMinute:'Запросов в минуту',maxTokens:'Лимит токенов',timeoutMs:'Тайм-аут, мс',intervalDays:'Интервал осад, ч',registrationLeadMinutes:'До конца регистрации, ч',durationMinutes:'Длительность осады, мин',hostname:'Адрес',port:'Порт',autoCreate:'Автоматическая регистрация',activationRadius:'Радиус активации'}
  const groups:Values={
   "Progression": "Прогрессия",
   "Experience & skills": "Опыт и навыки",
@@ -42,7 +42,7 @@
   "Player storage": "Хранилище",
   "Accounts": "Аккаунты",
   "Connection": "Подключение",
-  "World data": "Данные мира"
+
 }
  Object.assign(labels,{
   "epicDropChanceRate": "Шанс эпической добычи",
@@ -141,7 +141,7 @@
  async function load(){
  busy=true
  try{const r=await fetch('/api/bots',{cache:'no-store',signal:controller.signal});if(!r.ok)throw Error();const data:Profile=await r.json()
- if(data.fields.some(f=>active.has(f.id)&&(!f.ru||!groups[f.group]||!labels[f.id.split('.')[1]])))throw Error()
+ if(!data.postgres||data.fields.some(f=>active.has(f.id)&&(!f.ru||!groups[f.group]||!labels[f.id.split('.')[1]])))throw Error()
  p=data;reset()}
  catch{error=t('Не удалось получить актуальные настройки. Обновите страницу и повторите попытку.','Cannot load profile. Check migration 010.')}
  finally{busy=false;checking=''}
@@ -176,7 +176,7 @@
 <div class="bar">
  <h1>{t('Настройки сервера','Server settings')}</h1>
  <button disabled={busy} onclick={()=>{if(!changed||confirm(t('Сбросить правки?','Discard edits?')))void load()}}>{t('Обновить','Reload')}</button>
- <button class="primary" disabled={!p?.revision||!changed||busy} onclick={()=>apply()}>{busy?'…':t('Сохранить','Save')}{changed?' · '+changed:''}</button>
+ <button class="primary" disabled={!p?.revision||!p.postgres.canUpdate||!changed||busy} onclick={()=>apply()}>{busy?'…':t('Сохранить','Save')}{changed?' · '+changed:''}</button>
 </div>
 {#if error}<p role="alert">{error}</p>{/if}
 {#if notice}<p role="status">{notice}</p>{/if}
@@ -187,6 +187,12 @@
   {#each ['AI','General'] as id}
    <button class:active={!search&&tab===id} onclick={()=>{search='';tab=id}}>{category(id)}</button>
   {/each}
+  <section class="storage">
+   <strong>PostgreSQL · {p.postgres.version}</strong>
+   <em>{t('База','Database')} · {p.postgres.database}</em>
+   <em>{p.postgres.canUpdate?t('Запись настроек доступна','Settings writable'):t('Только чтение','Read only')}</em>
+   <em>{t('Версия настроек','Revision')} · {p.revision}</em>
+  </section>
  </aside>
  <fieldset disabled={busy}>
  {#if rows.some(f=>f.id===endpoint)}
@@ -240,6 +246,7 @@
 </div>
 {/if}
 <style>
+.storage{margin-top:14px;padding:14px 10px;border-top:1px solid var(--edge);font-size:14px;overflow-wrap:anywhere}
 .bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .bar{margin-bottom:20px;position:sticky;top:0;background:var(--bg);z-index:2;padding:10px 0}
 h1{font-size:28px;margin:0 auto 0 0}

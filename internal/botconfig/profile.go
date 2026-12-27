@@ -9,7 +9,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"math"
 	"net/url"
 	"os"
@@ -46,6 +45,8 @@ func Defaults() Values {
 func Decode(b []byte) (Values, error) {
 	v := Defaults()
 	err := json.Unmarshal(b, &v)
+	// Read profiles saved by older panels without carrying a file path into new writes.
+	delete(v, "Database.path")
 	// Let an admin replace an endpoint removed from the allowlist. Chat
 	// rechecks the full profile immediately before every outgoing request.
 	if k := v.Invalid(); err != nil || k != "" && k != "AI.apiUrl" {
@@ -103,7 +104,7 @@ func (v Values) Invalid() string {
 			}
 		case "AI.npcModel", "AI.partyRouterModel", "GameServer.advertisedHostname", "AI.providerOrder":
 			continue
-		case "AI.model", "Database.path", "AuthServer.hostname", "GameServer.hostname", "WorldObserver.hostname":
+		case "AI.model", "AuthServer.hostname", "GameServer.hostname", "WorldObserver.hostname":
 			if s == "" {
 				return k
 			}
@@ -158,36 +159,6 @@ func (v Values) Invalid() string {
 	return ""
 }
 func (v Values) num(k string) float64 { x, _ := strconv.ParseFloat(v[k], 64); return x }
-func (v Values) INI() string {
-	var b strings.Builder
-	seen := map[string]bool{}
-	for _, f := range fields {
-		section, _, _ := strings.Cut(f.ID, ".")
-		if seen[section] {
-			continue
-		}
-		seen[section] = true
-		fmt.Fprintf(&b, "[%s]\n", section)
-		for _, x := range fields {
-			sec, key, _ := strings.Cut(x.ID, ".")
-			if sec != section {
-				continue
-			}
-			value := v[x.ID]
-			switch x.ID {
-			case "Sieges.intervalDays":
-				value = strconv.FormatFloat(v.num(x.ID)/24, 'f', -1, 64)
-			case "Sieges.registrationLeadMinutes":
-				value = strconv.FormatFloat(v.num(x.ID)*60, 'f', -1, 64)
-			case "AI.npcModel", "AI.requestsPerMinute", "AI.timeoutMs", "AI.maxTokens":
-				continue
-			}
-			fmt.Fprintf(&b, "%s = %s\n", key, value)
-		}
-		b.WriteString("\n")
-	}
-	return b.String()
-}
 func Vault() (cipher.AEAD, error) {
 	key, err := base64.StdEncoding.DecodeString(os.Getenv("SOLO_AI_MASTER_KEY"))
 	if err != nil || len(key) != 32 {

@@ -260,7 +260,7 @@ paths:
     get:
       summary: Read the administrator profile and catalog without secrets
       responses:
-        '200': {description: Revision, values, fields, hasKey, vault and endpoints}
+        '200': {description: Revision, values, fields, hasKey, vault, endpoints and postgres (database, version, canUpdate)}
         '403': {description: Administrator required}
     put:
       summary: Replace the server profile at an expected revision
@@ -283,13 +283,3 @@ paths:
         '409': {description: Stale revision}
         '429': {description: Limit reached or circuit open}
         '502': {description: No valid provider response}
-  /api/bots/local.ini:
-    get:
-      summary: Export saved L2Solo configuration without credentials
-      responses:
-        '200':
-          description: Configuration attachment
-          content:
-            text/plain:
-              schema: {type: string}
-        '403': {description: Administrator required}

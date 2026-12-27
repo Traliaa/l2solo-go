@@ -52,14 +52,10 @@ func (a *console) bots(ctx context.Context, w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
-		if r.URL.Path == "/api/bots/local.ini" {
-			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-			w.Header().Set("Content-Disposition", "attachment; filename=local.ini")
-			_, _ = io.WriteString(w, v.INI())
-			return
-		}
 		_, err := bc.Vault()
-		_ = json.NewEncoder(w).Encode(map[string]any{"revision": row.Revision, "values": v, "fields": bc.Catalog, "hasKey": len(row.Credential) > 0, "vault": err == nil, "endpoints": bc.Endpoints()})
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"postgres": map[string]any{"database": row.DatabaseName, "version": row.ServerVersion, "canUpdate": row.CanUpdate},
+			"revision": row.Revision, "values": v, "fields": bc.Catalog, "hasKey": len(row.Credential) > 0, "vault": err == nil, "endpoints": bc.Endpoints()})
 		return
 	}
 	var c change

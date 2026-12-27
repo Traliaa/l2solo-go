@@ -87,8 +87,24 @@ func testBots(t *testing.T, db *sql.DB) {
 	if !strings.Contains(call(200, "GET", "", "owner"), `"hasKey":true`) {
 		t.Fatal("key flag")
 	}
-	if !strings.Contains(call(200, "GET", "/local.ini", "owner"), "partyRouterModel = party-test") {
-		t.Fatal("export")
+	call(404, "GET", "/local.ini", "owner")
+	raw := call(200, "GET", "", "owner")
+	var profile struct {
+		Postgres struct {
+			Database, Version string
+			CanUpdate         bool
+		}
+	}
+	if json.Unmarshal([]byte(raw), &profile) != nil || profile.Postgres.Database == "" || profile.Postgres.Version == "" || !profile.Postgres.CanUpdate || strings.Contains(raw, "Database.path") {
+		t.Fatal("missing PostgreSQL status or obsolete storage option")
+	}
+	tx, err := db.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ro, readErr := q.WithTx(tx).BotSettings(t.Context())
+	if err = tx.Rollback(); err != nil || readErr != nil || ro.CanUpdate {
+		t.Fatal("read-only transaction status", err, readErr)
 	}
 	if !strings.Contains(call(200, "POST", "/test", "owner"), "19") {
 		t.Fatal("test response")

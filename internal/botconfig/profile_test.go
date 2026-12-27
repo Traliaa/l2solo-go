@@ -11,9 +11,6 @@ func TestProfile(t *testing.T) {
 	if k := v.Invalid(); k != "" {
 		t.Fatal(k, v[k])
 	}
-	if !strings.Contains(v.INI(), "intervalDays = 7\n") || !strings.Contains(v.INI(), "registrationLeadMinutes = 1440\n") {
-		t.Fatal("siege units")
-	}
 	for k, s := range map[string]string{"AI.apiUrl": "http://localhost:3000", "AI.temperature": "NaN", "General.maxLevel": "79", "AI.model": "x\n[AI]", "AI.enabled": "1", "Sieges.intervalDays": "12", "AI.maxTokens": "0", "GameServer.port": "65536", "BotPopulation.pvpAggression": "1.1"} {
 		v := Defaults()
 		v[k] = s
@@ -80,8 +77,8 @@ func TestLocalModelRoles(t *testing.T) {
 	probe("dialogue", "lineage2-user:latest")
 	probe("party", "lineage2-user:fast")
 	probe("npc", "lineage2-npc:latest")
-	if v.Invalid() != "" || strings.Contains(v.INI(), "npcModel") {
-		t.Fatal("invalid profile or leaked Go option")
+	if v.Invalid() != "" {
+		t.Fatal("invalid profile")
 	}
 }
 
@@ -96,5 +93,22 @@ func TestCatalogHelp(t *testing.T) {
 			t.Fatal(f.ID)
 		}
 		seen[f.ID] = true
+	}
+}
+
+func TestRetireDatabasePath(t *testing.T) {
+	v, err := Decode([]byte(`{"Database.path":"old.sqlite","General.expRate":"2","AI.model":"my-local"}`))
+	if err != nil || v["General.expRate"] != "2" || v["AI.model"] != "my-local" {
+		t.Fatal("old profile", err)
+	}
+	if _, ok := v["Database.path"]; ok || strings.Contains(string(Catalog), "Database.path") {
+		t.Fatal("retired field")
+	}
+	v["Database.path"] = "other"
+	if v.Invalid() == "" {
+		t.Fatal("unexpected file path accepted")
+	}
+	if _, err = Decode([]byte(`{"Database.other":"unknown"}`)); err == nil {
+		t.Fatal("unexpected key silently discarded")
 	}
 }
