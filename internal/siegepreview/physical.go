@@ -34,12 +34,12 @@ func hitChance(acc, evasion, angle, z float64, night bool) float64 {
 	}
 	return min(.98, max(.2, (80+2*(acc-evasion))*10*m/100/1000))
 }
-func (s Skill) blow() bool { return s.ID == 16 || s.ID == 30 || s.ID == 263 }
+func (s Skill) blow() bool { return s.ID == 16 || s.ID == 30 || s.ID == 263 || s.ID == 344 }
 func (s Skill) landRate(dex int, angle float64) float64 {
 	if s.ID == 30 && angle <= 120 {
 		return 0
 	}
-	if !s.blow() || s.ID == 30 {
+	if !s.blow() || s.ID == 30 || s.ID == 344 {
 		return 100
 	}
 	rate := 60.
@@ -75,7 +75,7 @@ func (h strike) resolve(roll func() float64) physicalHit {
 	}
 	if s.blow() {
 		chance := s.landRate(h.a.DEX, h.angle)
-		if chance <= 0 || s.ID != 30 && chance < roll()*100 {
+		if chance <= 0 || s.ID != 30 && s.ID != 344 && chance < roll()*100 {
 			return physicalHit{miss: true}
 		}
 	}
@@ -131,7 +131,7 @@ func (e *encounter) physical(c, o *combatant, s Skill, q Charge) int64 {
 	if c.Physical == nil && o.Physical == nil && !s.blow() && s.ID != 347 && s.ID != 345 && s.ID != 346 {
 		return int64(e.rawDamage(c, o, s, q))
 	}
-	h := strike{a: c.profile(), d: o.profile(), attack: c.Attack * c.factor("might", "curse_weakness"), defence: o.Defence * o.factor("shield", "song_of_earth"),
+	h := strike{a: c.profile(), d: o.defensiveProfile(), attack: c.Attack * c.factor("might", "curse_weakness"), defence: o.pDef(),
 		angle: angle(c, o), z: c.Actor.Position.Z - o.Actor.Position.Z, bow: c.Weapon.Kind == "Weapon.Bow", night: e.world.Night, skill: s, charge: q}
 	result := h.resolve(e.world.roll)
 	if result.miss {

@@ -47,8 +47,18 @@ func (e *encounter) reserved(c, o *combatant, s Skill) bool {
 	return false
 }
 
-func (c *combatant) useful(s Skill) bool {
-	return (p.BuffActor{Role: c.role(), BaseClass: c.BaseClass, Caster: c.caster(), Shield: c.Shield}).Useful(s.Effect, nil)
+func (e *encounter) useful(c *combatant, s Skill) bool {
+	var risks map[string]bool
+	if element(s.ID) != "" || s.ID == 1352 {
+		risks = e.incoming(c)
+		if s.ID != 1352 && !risks[element(s.ID)] {
+			return false
+		}
+	}
+	if s.ID == 310 && (c.caster() || c.Weapon.Kind == "Weapon.Bow") {
+		return false
+	}
+	return (p.BuffActor{Role: c.role(), BaseClass: c.BaseClass, Caster: c.caster(), Shield: c.Shield, Bow: c.Weapon.Kind == "Weapon.Bow"}).Useful(s.Effect, risks)
 }
 
 func (e *encounter) supportSkill(c *combatant) bool {
@@ -74,11 +84,17 @@ func (e *encounter) supportSkill(c *combatant) bool {
 		if s.Kind == "convert" && c.ready(s, e.at, 0) && c.MP*5 < c.MaxMP && c.HP-s.HP > c.MaxHP/2 {
 			return e.begin(c, c, s)
 		}
+		if c.role() == "mage" && c.recent(e.at, 4000) && s.Kind == "buff" {
+			continue
+		}
 		if s.Kind != "buff" || !c.ready(s, e.at, .35) || c.role() == "healer" && c.MP*2 < c.MaxMP {
 			continue
 		}
 		for _, o := range e.all {
-			if !c.party(o) || !o.useful(s) || !o.needs(s, e.at) || !e.reaches(c, o, s) || e.reserved(c, o, s) {
+			if (s.ID == 1232 || s.ID == 1238) && o != c && o.role() != "tank" {
+				continue
+			}
+			if !c.party(o) || !e.useful(o, s) || !o.needs(s, e.at) || !e.reaches(c, o, s) || e.reserved(c, o, s) {
 				continue
 			}
 			if s.Aura {
@@ -138,10 +154,25 @@ func (e *encounter) hostileSkill(c *combatant) bool {
 			return e.begin(c, c, s)
 		}
 	}
+	if e.tryDispel(c, main) {
+		return true
+	}
 	for _, o := range foes {
+		// Only divert control from the main target to an actual threat to our group.
+		if o != main {
+			victim := e.byID[o.Focus]
+			if (victim == nil || !c.party(victim) || o.FocusUntil < e.at) && (c.Aggressor != o.id || !c.recent(e.at, 4000)) {
+				continue
+			}
+		}
 		for _, s := range c.Skills {
 			if s.Kind != "control" && s.Kind != "debuff" {
 				continue
+			}
+			if key := element(s.ID); key != "" {
+				if o != main || !slices.ContainsFunc(c.Skills, func(n Skill) bool { return n.Kind == "damage" && element(n.ID) == key }) {
+					continue
+				}
 			}
 			keep := 0.
 			if o.id < 0 && c.caster() {

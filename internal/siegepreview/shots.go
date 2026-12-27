@@ -115,7 +115,7 @@ func (c *combatant) castTime(s Skill, q Charge) float64 {
 	if !s.Physical {
 		speed *= c.factor("acumen", "dance_of_concentration")
 	} else {
-		speed *= c.factor("dance_of_fury")
+		speed *= c.factor("dance_of_fury", "haste")
 	}
 	ms := float64(s.CastMS) / speed * 333
 	if !s.Physical && q.Count > 0 {

@@ -70,12 +70,22 @@ func (e *encounter) kite(c *combatant) bool {
 		return false
 	}
 	c.KiteAfter = e.at + 3500
-	p := pressure.Actor.Position
+	best, ok := e.retreatPoint(c, pressure, anchor, 500)
+	if !ok || !e.move(c, best, "kite") {
+		return false
+	}
+	c.Threat = pressure.id
+	c.Retreat = &best
+	return true
+}
+func (e *encounter) retreatPoint(c, pressure, anchor *combatant, length float64) (Point, bool) {
+	from, p := c.Actor.Position, pressure.Actor.Position
+	nearest := planar(from, p)
 	dir := math.Atan2(from.Y-p.Y, from.X-p.X)
 	var best Point
 	least := math.MaxInt
 	for _, degrees := range []float64{0, -30, 30, -60, 60, -90, 90, -120, 120} {
-		to, ok := e.waypoint(c, offset(from, 500, dir+degrees*math.Pi/180))
+		to, ok := e.waypoint(c, offset(from, length, dir+degrees*math.Pi/180))
 		if !ok || anchor != nil && planar(to, anchor.Actor.Position) > 900 || planar(to, p) <= nearest || segmentDistance(from, to, p) < nearest-64 {
 			continue
 		}
@@ -104,12 +114,7 @@ func (e *encounter) kite(c *combatant) bool {
 			break
 		}
 	}
-	if least == math.MaxInt || !e.move(c, best, "kite") {
-		return false
-	}
-	c.Threat = pressure.id
-	c.Retreat = &best
-	return true
+	return best, least != math.MaxInt
 }
 
 // Follow the flank_assist intent around an occupied foe. Step along the

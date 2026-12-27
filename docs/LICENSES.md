@@ -64,3 +64,5 @@ internal/siegepreview/training.go, rotation.go, shots.go и расчёт зар�
 internal/siegepreview/mastery.go, physical.go и passives.json адаптируют части CalculateStats, Attack, AttackRange, C4SkillRules, Formulas и HitRules из pmbstyle/L2Solo a09aef1. Таблица параметров 25 пассивных умений и контрольные примеры созданы testdata/physical.cjs. [Apache 2.0](../internal/botconfig/LICENSE). [Источники и границы](BOT_SIEGE_PHYSICAL.md).
 
 internal/siegepreview/position.go, combo.go, swing.go и связанные изменения адаптируют части BotPvpPositioning, BotRetreatPlanner, BotCombatUtility, ChargeLifecycle, C4SkillRules, C4SkillEffects, Attack и Formulas из pmbstyle/L2Solo a09aef1. [Apache 2.0](../internal/botconfig/LICENSE). [Источники и границы](BOT_SIEGE_TACTICS.md).
+
+internal/siegepreview/defense.go, survival.go и связанные изменения адаптируют части HitRules, Formulas, C4SkillRules, C4SkillEffects, BotPvpDefense, BotPvpRisk, PvpAggression и BotRetreatPlanner из pmbstyle/L2Solo a09aef1. [Apache 2.0](../internal/botconfig/LICENSE). [Источники и границы](BOT_SIEGE_DEFENSE.md).

@@ -40,8 +40,9 @@ func TestMagicPolicy(t *testing.T) {
 		if got := effectChance(Skill{Physical: !v.PVP, BaseChance: 80, MagicLevel: v.MagicLevel}, 600, 350, v.AttackerLevel, v.TargetLevel, v.ResistModifier); math.Abs(got-v.Chance) > 1e-8 {
 			t.Fatal(i, got, v.Chance)
 		}
+		e := encounter{}
 		keep := reserve(c.role(), v.PVP)
-		if keep != v.Reserve || c.ready(Skill{ID: 1, Cost: 10}, 0, keep) != v.Can || c.useful(Skill{Effect: "might"}) != v.Might || c.useful(Skill{Effect: "empower"}) != v.Empower {
+		if keep != v.Reserve || c.ready(Skill{ID: 1, Cost: 10}, 0, keep) != v.Can || e.useful(c, Skill{Effect: "might"}) != v.Might || e.useful(c, Skill{Effect: "empower"}) != v.Empower {
 			t.Fatal(i, v)
 		}
 	}

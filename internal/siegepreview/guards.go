@@ -28,12 +28,16 @@ func (w *World) HireGuards(r io.Reader, paid bool) error {
 		return errors.New("garrison unavailable")
 	}
 	var rows []struct {
-		Template struct{ Level int }
-		Base     struct{ Dex int }
-		SelfID   int64
-		Stats    struct{ PAtk, PDef, MDef, AtkRadius, AtkSpd, Accur, PAtkRnd float64 }
-		Vitals   struct{ MaxHP float64 }
-		Speed    struct{ Run float64 }
+		Template struct {
+			Level      int
+			Kind       string
+			IsRaidBoss bool
+		}
+		Base   struct{ Dex int }
+		SelfID int64
+		Stats  struct{ PAtk, PDef, MDef, AtkRadius, AtkSpd, Accur, PAtkRnd float64 }
+		Vitals struct{ MaxHP float64 }
+		Speed  struct{ Run float64 }
 	}
 	if err := json.NewDecoder(r).Decode(&rows); err != nil {
 		return err
@@ -45,7 +49,13 @@ func (w *World) HireGuards(r io.Reader, paid bool) error {
 			continue
 		}
 		hp := int64(math.Ceil(row.Vitals.MaxHP))
-		templates[row.SelfID] = Fighter{NPCDex: row.Base.Dex, NPCAccuracy: st.Accur, NPCSpread: st.PAtkRnd, Magic: Magic{MDef: st.MDef, NPCLevel: row.Template.Level}, Vitals: Vitals{HP: hp, MaxHP: hp, Defence: st.PDef}, Attack: st.PAtk, Reach: st.AtkRadius, Speed: row.Speed.Run, Cooldown: max(1, int64(500000/st.AtkSpd))}
+		templates[row.SelfID] = Fighter{
+			LethalImmune: row.Template.IsRaidBoss || row.Template.Kind == "Boss" || row.Template.Kind == "Door" || row.Template.Kind == "SiegeFlag",
+			NPCDex:       row.Base.Dex, NPCAccuracy: st.Accur, NPCSpread: st.PAtkRnd,
+			Magic:  Magic{MDef: st.MDef, NPCLevel: row.Template.Level},
+			Vitals: Vitals{HP: hp, MaxHP: hp, Defence: st.PDef},
+			Attack: st.PAtk, Reach: st.AtkRadius, Speed: row.Speed.Run, Cooldown: max(1, int64(500000/st.AtkSpd)),
+		}
 	}
 	guards := map[int64]*Guard{}
 	for _, post := range w.Layout.Posts {

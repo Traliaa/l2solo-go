@@ -23,7 +23,7 @@ func (e *encounter) begin(c, o *combatant, s Skill) bool {
 	c.HP -= s.HP
 	c.Reuse[s.ID] = e.at + s.ReuseMS
 	c.Casting = &SpellCast{Charge: q, Skill: s, Target: o.id, Due: e.at + duration, Takeover: e.world.Battle.Takeover}
-	if s.Kind == "control" || s.Kind == "debuff" {
+	if s.Kind == "control" || s.Kind == "debuff" || s.Kind == "dispel" {
 		if o.ControlClaims == nil {
 			o.ControlClaims = map[string]int64{}
 		}
@@ -71,9 +71,15 @@ func (e *encounter) land(c, o *combatant, s Skill, q Charge) {
 		amount := min(s.Power, o.MaxMP-o.MP)
 		o.MP += amount
 		e.log(s.Kind, c, o, amount)
+	case "self":
+		if c == o {
+			e.status(c, c, s)
+		}
+	case "dispel":
+		e.dispel(c, o, s, q)
 	case "buff":
 		for _, a := range e.all {
-			if c.party(a) && (s.Aura || a == o) && e.reaches(c, a, s) && a.useful(s) {
+			if c.party(a) && (s.Aura || a == o) && e.reaches(c, a, s) && e.useful(a, s) {
 				e.status(c, a, s)
 			}
 		}
@@ -123,7 +129,7 @@ func (e *encounter) land(c, o *combatant, s Skill, q Charge) {
 			if s.Physical {
 				if n := e.physical(c, a, s, q); n > 0 {
 					n = int64(math.Round(float64(n) * s.comboFactor(count)))
-					e.damage(blow{c, a, n}, "skill_hit")
+					e.skillHit(c, a, s, n)
 				}
 				continue
 			}

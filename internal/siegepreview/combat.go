@@ -256,11 +256,11 @@ func (e *encounter) attacks() {
 		c.face(o.Actor.Position)
 		hits = e.swing(c, o, hits)
 		e.used[c.id] = true
-		c.ReadyAt = e.at + max(1, int64(float64(c.Cooldown)/c.factor("dance_of_fury")))
+		c.ReadyAt = e.at + max(1, int64(float64(c.Cooldown)/c.factor("dance_of_fury", "haste")))
 	}
 	// Resolve all swings selected on the same snapshot, even mutual kills.
 	for _, h := range hits {
-		e.damage(h, "hit")
+		e.melee(h)
 	}
 }
 func (e *encounter) damage(h blow, action string) {
@@ -268,7 +268,9 @@ func (e *encounter) damage(h blow, action string) {
 	if !o.Actor.Alive {
 		return
 	}
-	e.interrupt(c, o, h.damage)
+	if action != "reflect" {
+		e.interrupt(c, o, h.damage)
+	}
 	damage := h.damage
 	if c.id > 0 && o.id > 0 {
 		cp := min(o.CP, damage)
@@ -278,15 +280,20 @@ func (e *encounter) damage(h blow, action string) {
 	o.HP = max(0, o.HP-damage)
 	o.Aggressor = c.id
 	o.HitAt = e.at
-	c.LastVictim = o.id
-	c.LastStrike = e.at
-	e.log(action, c, o, h.damage)
+	if action == "reflect" {
+		e.events = append(e.events, CombatEvent{action, c.id, o.id, h.damage})
+	} else {
+		c.LastVictim = o.id
+		c.LastStrike = e.at
+		e.log(action, c, o, h.damage)
+	}
 	if o.HP != 0 {
 		return
 	}
 	o.Effects = nil
 	o.Combo = Combo{}
 	o.Footwork = Footwork{}
+	o.Escape = Escape{}
 	o.Casting = nil
 	clear(o.ControlClaims)
 	o.Actor.Alive = false
@@ -319,6 +326,7 @@ func (w *World) round(at int64, terrain Terrain) (Report, error) {
 	w.At = at
 	e.magic()
 	e.raises()
+	e.survive()
 	for _, c := range e.all {
 		if c.id > 0 && c.present() && !e.used[c.id] && !c.Actor.Busy && c.Actor.CastingSeal == 0 && at >= c.ReadyAt {
 			if !c.has("silence") {

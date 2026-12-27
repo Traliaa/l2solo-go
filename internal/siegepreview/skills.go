@@ -9,6 +9,7 @@ import (
 )
 
 type Skill struct {
+	Undispellable                              bool
 	BaseChance, MagicLevel                     float64
 	ID, Level                                  int
 	Kind, Effect, Family                       string
@@ -141,7 +142,7 @@ func ReadSkills(r io.Reader) (Book, error) {
 				s.Kind = "damage"
 				s.Radius = 150
 				s.Aura = s.ID == 347
-			case 5, 6, 54, 261, 284, 345, 346, 3, 16, 29, 30, 56, 263, 1177, 1175, 1230, 1239:
+			case 343, 344, 5, 6, 54, 261, 284, 345, 346, 3, 16, 29, 30, 56, 263, 1177, 1175, 1230, 1239:
 				s.Kind = "damage"
 			case 1171, 1176, 1181, 1295, 1296:
 				s.Kind = "damage"
@@ -151,7 +152,9 @@ func ReadSkills(r io.Reader) (Book, error) {
 					s.Radius = 100
 				}
 			default:
-				continue
+				if !defensiveSkill(&s) {
+					continue
+				}
 			}
 			if s.Kind == "control" || s.Kind == "debuff" {
 				s.BaseChance = 80
@@ -166,6 +169,9 @@ func ReadSkills(r io.Reader) (Book, error) {
 				}
 			}
 			s.Family = s.Effect
+			if s.ID == 86 || s.ID == 1232 || s.ID == 1238 {
+				s.Family = "DmgShield"
+			}
 			book[[2]int{s.ID, s.Level}] = s
 		}
 	}
@@ -297,21 +303,21 @@ func (c *combatant) ready(s Skill, at int64, keep float64) bool {
 	if !s.compatible(c.Weapon.Kind) {
 		return false
 	}
-	if s.blow() && c.Weapon.Kind != "Weapon.Knife" || s.ID == 24 && c.Weapon.Kind != "Weapon.Bow" || s.ID == 347 && c.Weapon.Kind != "Weapon.Pole" || s.ID == 29 && c.Weapon.Kind != "Weapon.DualFist" {
+	if s.blow() && c.Weapon.Kind != "Weapon.Knife" || (s.ID == 24 || s.ID == 343) && c.Weapon.Kind != "Weapon.Bow" || s.ID == 347 && c.Weapon.Kind != "Weapon.Pole" || s.ID == 29 && c.Weapon.Kind != "Weapon.DualFist" {
 		return false
 	}
 	if s.ID == 3 && c.Weapon.Kind != "Weapon.GreatSword" && c.Weapon.Kind != "Weapon.Sword" && c.Weapon.Kind != "Weapon.Blunt" || s.ID == 56 && c.Weapon.Kind != "Weapon.Bow" {
 		return false
 	}
-	if !s.Physical && c.has("silence") || s.ID == 92 && !c.Shield || (s.ID == 275 || s.ID == 276) && !c.DualSwords {
+	if !s.Physical && c.has("silence") || s.ID == 92 && !c.Shield || (s.ID == 275 || s.ID == 276 || s.ID == 307 || s.ID == 310) && !c.DualSwords {
 		return false
 	}
-	return s.CastMS >= 0 && s.ReuseMS >= 0 && (s.Effect == "" || s.Duration > 0)
+	return s.CastMS >= 0 && s.ReuseMS >= 0 && (s.Effect == "" || s.Kind == "dispel" || s.Duration > 0)
 }
 
 func (u *Fighter) rooted() bool {
 	for _, a := range u.Effects {
-		if a.Skill.Effect == "root" {
+		if a.Skill.Effect == "root" || a.Skill.ID == 110 {
 			return true
 		}
 	}

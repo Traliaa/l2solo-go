@@ -18,6 +18,9 @@ type Surface interface {
 }
 
 type Fighter struct {
+	LethalImmune bool
+	Temperament  *Temperament
+	Escape       Escape
 	Footwork
 	Combo                           Combo
 	MEN, PoleBonus                  int

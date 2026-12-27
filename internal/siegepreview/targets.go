@@ -9,6 +9,7 @@ import (
 )
 
 type combatant struct {
+	dangers map[string]bool
 	*Fighter
 	id, clan      int64
 	group, groups int
