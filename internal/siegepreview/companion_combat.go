@@ -48,7 +48,7 @@ func (e *encounter) companions() {
 			q, ok := advance(e.geo, p.Position, dest, speed*float64(e.elapsed)/1000)
 			m := e.world.Layout
 			blocked := c.side == "attacker" && m.Inside(q) && !m.Inside(p.Position) && !e.world.breached()
-			if ok && m.onField(q) && !blocked {
+			if ok && e.inBounds(q, c.PetPlan != nil) && !blocked {
 				p.Position = q
 				e.events = append(e.events, CombatEvent{"pet_move", c.id, id, 0})
 			}

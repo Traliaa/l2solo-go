@@ -16,6 +16,7 @@ type GuardPost struct {
 	RespawnMS      int64
 }
 type Guard struct {
+	Wild            bool `json:",omitempty"`
 	Post            GuardPost
 	Tower, ReturnAt int64
 	Unit            Fighter
@@ -27,41 +28,11 @@ func (w *World) HireGuards(r io.Reader, paid bool) error {
 	if w.Battle.Finished || w.Battle.Takeover != 0 || w.Battle.Owner != 0 && !paid || len(w.Guards) > 0 {
 		return errors.New("garrison unavailable")
 	}
-	var rows []struct {
-		Template struct {
-			Level      int
-			Kind       string
-			IsRaidBoss bool
-		}
-		Rewards struct{ Exp, SP float64 }
-		Base    struct{ Dex int }
-		SelfID  int64
-		Stats   struct{ PAtk, PDef, MDef, AtkRadius, AtkSpd, Accur, PAtkRnd float64 }
-		Vitals  struct {
-			MaxHP      float64
-			CorpseTime int64
-		}
-		Speed struct{ Run float64 }
-	}
+	var rows []npcTemplate
 	if err := json.NewDecoder(r).Decode(&rows); err != nil {
 		return err
 	}
-	templates := map[int64]Fighter{}
-	for _, row := range rows {
-		st := row.Stats
-		if st.AtkSpd <= 0 || st.PAtk <= 0 || st.PDef <= 0 || st.AtkRadius <= 0 || row.Vitals.MaxHP <= 0 {
-			continue
-		}
-		hp := int64(math.Ceil(row.Vitals.MaxHP))
-		templates[row.SelfID] = Fighter{
-			RewardXP: row.Rewards.Exp, RewardSP: row.Rewards.SP, NPCType: row.Template.Kind, CorpseMS: row.Vitals.CorpseTime,
-			LethalImmune: row.Template.IsRaidBoss || row.Template.Kind == "Boss" || row.Template.Kind == "Door" || row.Template.Kind == "SiegeFlag",
-			NPCDex:       row.Base.Dex, NPCAccuracy: st.Accur, NPCSpread: st.PAtkRnd,
-			Magic:  Magic{MDef: st.MDef, NPCLevel: row.Template.Level},
-			Vitals: Vitals{HP: hp, MaxHP: hp, Defence: st.PDef},
-			Attack: st.PAtk, Reach: st.AtkRadius, Speed: row.Speed.Run, Cooldown: max(1, int64(500000/st.AtkSpd)),
-		}
-	}
+	templates := npcFighters(rows)
 	guards := map[int64]*Guard{}
 	for _, post := range w.Layout.Posts {
 		u, ok := templates[post.Template]
@@ -90,7 +61,7 @@ func (w *World) HireGuards(r io.Reader, paid bool) error {
 
 func (w *World) recoverGuards(at int64) {
 	for _, g := range w.Guards {
-		if g.Unit.Actor.Alive || g.ReturnAt == 0 || g.ReturnAt > at || w.Battle.Towers[g.Tower].HP == 0 {
+		if g.Unit.Actor.Alive || g.ReturnAt == 0 || g.ReturnAt > at || !g.Wild && w.Battle.Towers[g.Tower].HP == 0 {
 			continue
 		}
 		g.Unit.Consumed = false
@@ -169,4 +140,41 @@ func (w *World) post(c *combatant) Point {
 		}
 	}
 	return r.Inside
+}
+
+type npcTemplate struct {
+	Template struct {
+		Level      int
+		Kind       string
+		IsRaidBoss bool
+	}
+	Rewards struct{ Exp, SP float64 }
+	Base    struct{ Dex int }
+	SelfID  int64
+	Stats   struct{ PAtk, PDef, MDef, AtkRadius, AtkSpd, Accur, PAtkRnd float64 }
+	Vitals  struct {
+		MaxHP      float64
+		CorpseTime int64
+	}
+	Speed struct{ Run float64 }
+}
+
+func npcFighters(rows []npcTemplate) map[int64]Fighter {
+	templates := map[int64]Fighter{}
+	for _, row := range rows {
+		st := row.Stats
+		if st.AtkSpd <= 0 || st.PAtk <= 0 || st.PDef <= 0 || st.AtkRadius <= 0 || row.Vitals.MaxHP <= 0 {
+			continue
+		}
+		hp := int64(math.Ceil(row.Vitals.MaxHP))
+		templates[row.SelfID] = Fighter{
+			RewardXP: row.Rewards.Exp, RewardSP: row.Rewards.SP, NPCType: row.Template.Kind, CorpseMS: row.Vitals.CorpseTime,
+			LethalImmune: row.Template.IsRaidBoss || row.Template.Kind == "Boss" || row.Template.Kind == "Door" || row.Template.Kind == "SiegeFlag",
+			NPCDex:       row.Base.Dex, NPCAccuracy: st.Accur, NPCSpread: st.PAtkRnd,
+			Magic:  Magic{MDef: st.MDef, NPCLevel: row.Template.Level},
+			Vitals: Vitals{HP: hp, MaxHP: hp, Defence: st.PDef},
+			Attack: st.PAtk, Reach: st.AtkRadius, Speed: row.Speed.Run, Cooldown: max(1, int64(500000/st.AtkSpd)),
+		}
+	}
+	return templates
 }

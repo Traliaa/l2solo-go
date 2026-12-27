@@ -100,19 +100,25 @@ func (g siegeTerrain) layerStep(from, to point, limit int) (sp.Point, bool) {
 	seen := map[point]*node{start.point: start}
 	var queue frontier
 	heap.Push(&queue, start)
+	// On a long regional route the best reached cell is a waypoint.
+	// Local siege paths still require a complete route to the goal.
+	start.h = heuristic(start.point, goal)
+	best := start
+	regional := g.geo.lookup != nil && start.h > 80
+	stride := 8.
+	if regional {
+		limit = min(limit, 6000)
+		stride = 32
+	}
 	for len(queue) > 0 && limit > 0 {
 		limit--
 		cur := heap.Pop(&queue).(*node)
 		cur.closed = true
+		if cur.h < best.h {
+			best = cur
+		}
 		if cur.point == goal {
-			for n := cur; n.parent != nil; n = n.parent {
-				if n.parent != start && (absDelta(n.z, from.z) > 40 || heuristic(n.point, start.point) > 8) {
-					continue
-				}
-				if q, ok := g.Floor(siegeCoords(from), siegeCoords(center(n.point))); ok {
-					return q, true
-				}
-			}
+			best = cur
 			break
 		}
 		a := center(cur.point)
@@ -143,6 +149,16 @@ func (g siegeTerrain) layerStep(from, to point, limit int) (sp.Point, bool) {
 				heap.Push(&queue, next)
 			} else {
 				heap.Fix(&queue, next.slot)
+			}
+		}
+	}
+	if best.point == goal || regional && best != start {
+		for n := best; n.parent != nil; n = n.parent {
+			if n.parent != start && (absDelta(n.z, from.z) > 40 || heuristic(n.point, start.point) > stride) {
+				continue
+			}
+			if q, ok := g.Floor(siegeCoords(from), siegeCoords(center(n.point))); ok {
+				return q, true
 			}
 		}
 	}

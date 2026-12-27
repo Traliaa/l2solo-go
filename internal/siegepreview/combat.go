@@ -40,6 +40,9 @@ func (w *World) encounter(at int64, terrain Terrain) (*encounter, error) {
 	if t, ok := terrain.(interface{ petAcademy() *Academy }); ok {
 		e.academy = t.petAcademy()
 	}
+	if r, ok := terrain.(interface{ regions() *RegionIndex }); ok && e.academy != nil {
+		e.regions = r.regions()
+	}
 	for _, id := range slices.Sorted(maps.Keys(w.Squads)) {
 		s := w.Squads[id]
 		if s == nil || id <= 0 || s.Clan.ID != id {
@@ -62,13 +65,13 @@ func (w *World) encounter(at int64, terrain Terrain) (*encounter, error) {
 				if u == nil {
 					continue
 				}
-				if u.Actor.OnField && !w.Layout.onField(u.Actor.Position) {
+				if u.Actor.OnField && !e.inBounds(u.Actor.Position, u.PetPlan != nil) {
 					return nil, errors.New("actor outside siege field")
 				}
 				if v := u.Wyvern; v != nil && (!u.riding() || v.Next <= 0 || v.Stats.FeedNormal <= 0 || v.Feed <= 0 || v.Feed > v.Stats.MaxFeed) {
 					return nil, errors.New("invalid wyvern")
 				}
-				if p := u.Companion; p != nil && (!w.Layout.onField(p.Position) || p.HP < 0 || p.HP > p.Stats.MaxHP || p.MP < 0 || p.MP > p.Stats.MaxMP || p.Life < 0 || p.Next <= 0 || p.Feed < 0 || p.Feed > p.Stats.MaxFeed || p.Life == 0 && p.Stats.FeedNormal <= 0) {
+				if p := u.Companion; p != nil && (!e.inBounds(p.Position, u.PetPlan != nil) || p.HP < 0 || p.HP > p.Stats.MaxHP || p.MP < 0 || p.MP > p.Stats.MaxMP || p.Life < 0 || p.Next <= 0 || p.Feed < 0 || p.Feed > p.Stats.MaxFeed || p.Life == 0 && p.Stats.FeedNormal <= 0) {
 					return nil, errors.New("invalid companion position or vitals")
 				}
 				if trainer, ok := terrain.(interface{ prepare(*Fighter, int) error }); ok && u.Training != nil {
@@ -85,10 +88,16 @@ func (w *World) encounter(at int64, terrain Terrain) (*encounter, error) {
 			}
 		}
 	}
+	if e.regions != nil {
+		e.stream()
+	}
 	w.recoverGuards(at)
 	for _, id := range slices.Sorted(maps.Keys(w.Guards)) {
 		g := w.Guards[id]
 		c := &combatant{Fighter: &g.Unit, id: -id, side: "defender"}
+		if g.Wild {
+			c.side = "wild"
+		}
 		e.all = append(e.all, c)
 		e.byID[c.id] = c
 	}
@@ -101,7 +110,7 @@ func (e *encounter) move(c *combatant, to Point, action string) bool {
 	}
 	_, speed := c.rideStats(c.member.Level)
 	q, ok := advance(e.geo, c.Actor.Position, to, speed*float64(e.elapsed)/1000)
-	if !ok || !e.world.Layout.onField(q) || c.side == "attacker" && e.world.Layout.Inside(q) && !e.world.Layout.Inside(c.Actor.Position) && !e.world.breached() {
+	if !ok || !e.inBounds(q, c.PetPlan != nil || c.side == "wild") || c.side == "attacker" && e.world.Layout.Inside(q) && !e.world.Layout.Inside(c.Actor.Position) && !e.world.breached() {
 		return false
 	}
 	c.face(q)

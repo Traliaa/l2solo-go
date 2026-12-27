@@ -24,6 +24,7 @@ type surface struct {
 	mask byte
 }
 type region struct {
+	lookup  func([2]int32) *region
 	tiles   map[[2]int32]*region
 	data    []byte
 	offsets [256 * 256]int
@@ -119,7 +120,9 @@ func absDelta(a, b int32) int64 {
 }
 
 func (r *region) block(p point) (byte, []byte, int) {
-	if r != nil && r.tiles != nil {
+	if r != nil && r.lookup != nil {
+		r = r.lookup([2]int32{(p.x >> 15) + 20, (p.y >> 15) + 18})
+	} else if r != nil && r.tiles != nil {
 		r = r.tiles[[2]int32{(p.x >> 15) + 20, (p.y >> 15) + 18}]
 	} else if p.x < regionX || p.x >= regionX+32768 || p.y < regionY || p.y >= regionY+32768 {
 		return 0, nil, 0

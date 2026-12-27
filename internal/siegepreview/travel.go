@@ -116,11 +116,11 @@ func (t *travelTable) town(pos Point) travelTown {
 	return nearest
 }
 func (e *encounter) arrival(pos Point) (Point, bool) {
-	if !validAir(pos) || !e.world.Layout.onField(pos) {
+	if !validAir(pos) || !e.allowed(pos) {
 		return Point{}, false
 	}
 	v, ok := e.geo.Floor(pos, pos)
-	return v, ok && e.world.Layout.onField(v) && distance(v, pos) <= 64
+	return v, ok && e.allowed(v) && distance(v, pos) <= 64
 }
 func (e *encounter) relocate(c *combatant, pos Point, action string, cost int64) {
 	e.used[c.id] = true
@@ -155,7 +155,7 @@ func (e *encounter) travel(c *combatant, to Point, keep int64) bool {
 		return false
 	}
 	first := route.steps[0]
-	gate, ok := e.petStop(from.Gate)
+	gate, ok := e.petStop(c, from.Gate)
 	if !ok {
 		return false
 	}

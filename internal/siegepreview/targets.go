@@ -19,6 +19,7 @@ type combatant struct {
 	member        p.SiegeMember
 }
 type encounter struct {
+	regions     *RegionIndex
 	academy     *Academy
 	world       *World
 	at, elapsed int64
@@ -34,6 +35,9 @@ func (c *combatant) party(o *combatant) bool {
 	return c.clan != 0 && c.clan == o.clan && c.group == o.group
 }
 func (c *combatant) enemy(o *combatant) bool {
+	if c.side == "wild" || o.side == "wild" {
+		return c.id > 0 || o.id > 0
+	}
 	return c.clan != o.clan && (c.side == "attacker" || o.side == "attacker")
 }
 func (c *combatant) priority() int {
@@ -136,7 +140,7 @@ func (e *encounter) guardTarget(c *combatant) *combatant {
 	var best *combatant
 	nearest := math.Inf(1)
 	for _, o := range e.all {
-		if !o.present() || o.side != "attacker" {
+		if !o.present() || !c.enemy(o) {
 			continue
 		}
 		d := distance(c.Actor.Position, o.Actor.Position)

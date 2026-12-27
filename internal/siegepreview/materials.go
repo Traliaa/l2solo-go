@@ -115,7 +115,7 @@ func (e *encounter) buyMaterial(c *combatant, item int) bool {
 		if s[1] != item || s[2] <= 0 {
 			continue
 		}
-		pos, ok := e.petStop(s[0])
+		pos, ok := e.petStop(c, s[0])
 		if !ok {
 			continue
 		}
@@ -157,16 +157,7 @@ func (e *encounter) gather(c *combatant) bool {
 			continue
 		}
 		id := int(guard.Post.Template)
-		value := 0.
-		for _, g := range e.academy.materials[id] {
-			total := g.weight()
-			for _, i := range g.Items {
-				missing := needs[i.SelfID] - q.Items[i.SelfID]
-				if missing > 0 && i.Chance > 0 && total > 0 {
-					value += min(g.Overall, 100) * i.Chance / total * min(float64(missing), float64(i.Min+i.Max)/2)
-				}
-			}
-		}
+		value := useful(e.academy.materials[id], needs, q.Items)
 		value /= 1 + distance(c.Actor.Position, o.Actor.Position)/1000
 		if value > score {
 			score, best = value, id
@@ -174,6 +165,9 @@ func (e *encounter) gather(c *combatant) bool {
 	}
 	if best != 0 {
 		e.questHunt(c, []int{best}, false)
+		return true
+	}
+	if e.regions != nil && e.seek(c, e.wanted(c), false) {
 		return true
 	}
 	for _, id := range []int{2130, 2131, 168, 220, 291, 1870, 1871, 1873, 1875} {
@@ -185,4 +179,18 @@ func (e *encounter) gather(c *combatant) bool {
 		}
 	}
 	return false
+}
+
+func useful(groups []dropGroup, needs, items map[int]int) float64 {
+	value := 0.
+	for _, g := range groups {
+		total := g.weight()
+		for _, i := range g.Items {
+			missing := needs[i.SelfID] - items[i.SelfID]
+			if missing > 0 && i.Chance > 0 && total > 0 {
+				value += min(g.Overall, 100) * i.Chance / total * min(float64(missing), float64(i.Min+i.Max)/2)
+			}
+		}
+	}
+	return value
 }

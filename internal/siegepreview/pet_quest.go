@@ -7,6 +7,7 @@ import (
 
 // PetPlan is opt-in. Goal 0 only maintains supplies. Progress and money belong to the scenario.
 type PetPlan struct {
+	RetrySpawn                       map[int64]int64 `json:",omitempty"`
 	Karma                            int
 	Goal, Race, Stage, Count, Dragon int
 	Deluxe, Upgrade, Done            bool
@@ -67,16 +68,21 @@ func (a *Academy) loadPetRoutes(read func(string, any) error) error {
 	}
 	return nil
 }
-func (e *encounter) petStop(id int) (Point, bool) {
+func (e *encounter) petStop(c *combatant, id int) (Point, bool) {
 	pos, ok := e.world.PetStops[id]
 	if e.world.PetStops == nil {
 		pos, ok = e.academy.stops[id]
+		if e.regions != nil {
+			if v, found := e.regions.Nearest(id, c.Actor.Position); found {
+				pos, ok = v, true
+			}
+		}
 	}
-	return pos, ok && e.world.Layout.onField(pos)
+	return pos, ok && e.allowed(pos)
 }
 func (e *encounter) visitPetNPC(c *combatant, id int) bool { return e.visitWithReserve(c, id, 0) }
 func (e *encounter) visitWithReserve(c *combatant, id int, keep int64) bool {
-	pos, ok := e.petStop(id)
+	pos, ok := e.petStop(c, id)
 	if !ok {
 		return false
 	}
@@ -174,6 +180,7 @@ func (e *encounter) questHunt(c *combatant, ids []int, tree bool) {
 	}
 	e.used[c.id] = true
 	if best == nil {
+		e.seek(c, ids, tree)
 		return
 	}
 	if d > max(40, c.Reach) || tree && d > 60 || !e.geo.Sight(c.Actor.Position, best.Actor.Position, 0) {
@@ -214,7 +221,7 @@ func (e *encounter) followQuest(c *combatant, to Point) {
 	}
 	q, ok := advance(e.geo, p.Position, to, speed*float64(e.elapsed)/1000)
 	m := e.world.Layout
-	if ok && m.onField(q) && (c.side != "attacker" || !m.Inside(q) || m.Inside(p.Position) || e.world.breached()) {
+	if ok && e.allowed(q) && (c.side != "attacker" || !m.Inside(q) || m.Inside(p.Position) || e.world.breached()) {
 		p.Position = q
 	}
 }
@@ -348,7 +355,7 @@ func (e *encounter) questTalk(c *combatant, q *PetPlan) bool {
 		if q.Stage == 6 {
 			nearest := math.Inf(1)
 			for i := range dragonPrey {
-				if pos, ok := e.petStop(7748 + i); ok && distance(pos, c.Actor.Position) < nearest {
+				if pos, ok := e.petStop(c, 7748+i); ok && distance(pos, c.Actor.Position) < nearest {
 					q.Dragon = i
 					nearest = distance(pos, c.Actor.Position)
 				}

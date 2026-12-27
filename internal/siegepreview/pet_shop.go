@@ -104,7 +104,7 @@ func (e *encounter) shopPet(c *combatant) bool {
 	var seller int
 	nearest := math.Inf(1)
 	for _, id := range []int{7731, 7827, 7828, 7829, 7830, 7831, 7869} {
-		pos, ok := e.petStop(id)
+		pos, ok := e.petStop(c, id)
 		if !ok || e.academy.purchase(c.Fighter, id).count == 0 {
 			continue
 		}
