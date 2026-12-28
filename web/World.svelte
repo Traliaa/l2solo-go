@@ -18,7 +18,9 @@
 
  const api=location.origin==='https://l2-world.etk3.xyz'?'https://l2-admin.etk3.xyz':''
  type Hero={name:string,profession:string,level:number,skills:number,equipped:number,xp:number,sp:number}
- type Row={source:string,seq:number,tag:string,code:string,name:string,props:Record<string,unknown>,stats?:Record<string,string>}
+ type Odds={group?:number,groupChance?:string,baseChance?:string}
+ const percent=(n:string|number)=>Number(n).toLocaleString(en?'en-US':'ru-RU',{maximumFractionDigits:12})+'%'
+ type Row={loot?:Record<string,Odds[]>,source:string,seq:number,tag:string,code:string,name:string,props:Record<string,unknown>,stats?:Record<string,string>}
  type Result={total:number,items:Row[],groups?:Record<string,Record<string,number>>}
  const grades=['NG','D','C','B','A','S']
  const graded=['weapons','armor','jewelry']
@@ -254,19 +256,36 @@
        {/if}
        {#if kind==='items'}
         {#if extra}{#each ['drop','spoil'] as method}
-         <small>{method==='drop'?t('Добыча','Dropped by'):t('Спойл','Spoiled from')} · {t('Базовый шанс за один розыгрыш группы','Base chance per group roll')}</small>
+         <small>{method==='drop'?t('Добыча','Dropped by'):t('Спойл','Spoiled from')} · {t('Базовый шанс за один розыгрыш','Base chance per roll')}</small>
          <div class="sources">{#each extra.sources.filter(r=>r.kind===method) as r}
-          <button class="source" onclick={()=>jump(r.raid?'raids':'npcs',String(r.id))}><i>{r.level}</i><span>{r.name}<em>ID {r.id}</em></span><b>{r.chance}%</b><span>× {r.low}{r.high!==r.low?'–'+r.high:''}</span>›</button>
+          <button class="source" onclick={()=>jump(r.raid?'raids':'npcs',String(r.id))}><i>{r.level}</i><span>{r.name}<em>ID {r.id}</em></span><b>{r.chance>100?t('Значение XML','XML value')+' '+r.chance:percent(r.chance)}</b><span>× {r.low}{r.high!==r.low?'–'+r.high:''}</span>›</button>
          {:else}<p>{t('Источники не указаны.','No known sources.')}</p>{/each}</div>
         {/each}{:else}<p>{extraError?t('Источники добычи недоступны','Loot sources unavailable'):t('Загрузка…','Loading…')}</p>{/if}
        {/if}
        {#each Object.entries(entry.props) as [key,v]}
         {#if Array.isArray(v)&&v.length}
          <small>{label(key)}</small>
-         {#each v as value}
-          {#if ['drop','spoil','ingredient','production'].includes(key)&&value.id}<button class="stat" onclick={()=>jump('items',String(value.id))}>{display(value)} ↗</button>
-          {:else}<p>{display(value)}</p>{/if}
-         {/each}
+         {#if (kind==='npcs'||kind==='raids')&&(key==='drop'||key==='spoil')}
+          <p class="loot-note">{t('Базовый шанс для каждой строки до поправок уровня и серверных множителей.','Base chance per row before level adjustments and server multipliers.')}</p>
+          {#each v as value,i}
+           {@const odds=entry.loot?.[key]?.[i]}
+           <button class="stat loot" onclick={()=>jump('items',String(value.id))}>
+            <span>ID {value.id} · ×{value.min}{value.max!==value.min?'–'+value.max:''}
+             {#if odds?.group}
+              <span>{t('Группа','Group')} №{odds.group} · {odds.groupChance&&Number(odds.groupChance)<=100?percent(odds.groupChance):'—'} · {t('внутри группы','within group')} {odds.baseChance===undefined?t('значение XML','XML value')+' '+(value.chance??'—'):percent(value.chance)}</span>
+             {:else if odds?.baseChance===undefined}
+              <span>{t('Значение строки в XML','XML row value')} · {value.chance??'—'}</span>
+             {/if}
+            </span>
+            <b>{odds?.baseChance!==undefined?percent(odds.baseChance):t('Шанс неизвестен','Chance unknown')} ↗</b>
+           </button>
+          {/each}
+         {:else}
+          {#each v as value}
+           {#if ['drop','spoil','ingredient','production'].includes(key)&&value.id}<button class="stat" onclick={()=>jump('items',String(value.id))}>{display(value)} ↗</button>
+           {:else}<p>{display(value)}</p>{/if}
+          {/each}
+         {/if}
         {/if}
        {/each}
       </div>
@@ -314,6 +333,12 @@
 </main>
 
 <style>
+ .loot-note,.loot span span{font-size:13px;color:var(--muted);line-height:1.5}
+ .loot span span{display:block;margin-top:4px}
+ .loot>span{color:var(--text)}
+ .loot b{text-align:right}
+ .loot:hover>span{color:var(--gold)}
+ @media(max-width:520px){.loot{flex-wrap:wrap;gap:4px}}
  .comparison{display:flex;align-items:baseline;gap:1rem;margin-top:1rem;font-size:13px;flex-wrap:wrap}
  .comparison a{color:inherit;text-decoration:underline;text-underline-offset:4px}
 .item-section,.section-title,.grades{display:flex;align-items:center}

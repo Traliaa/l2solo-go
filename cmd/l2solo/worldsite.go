@@ -149,7 +149,7 @@ func validItemFilter(kind, category, grade string) bool {
 	return false
 }
 
-func siteData(db *sql.DB, baseline string, items *gamedata.Catalog) http.Handler {
+func siteData(db *sql.DB, baseline string, items *gamedata.Catalog, loot lootIndex) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /world/api/actors", liveAtlas)
 	mux.HandleFunc("GET /world/api/media", atlasMedia("/var/lib/l2world/media", items))
@@ -209,13 +209,22 @@ func siteData(db *sql.DB, baseline string, items *gamedata.Catalog) http.Handler
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		if items != nil && statement == catalogSQL && r.URL.Query().Get("kind") == "items" {
-			page, err := itemPage(body, items)
+		if statement == catalogSQL {
+			var err error
+			switch r.URL.Query().Get("kind") {
+			case "items":
+				if items != nil {
+					body, err = itemPage(body, items)
+				}
+			case "npcs", "raids":
+				if len(loot) > 0 {
+					body, err = loot.page(body)
+				}
+			}
 			if err != nil {
 				w.WriteHeader(503)
 				return
 			}
-			body = page
 		}
 		_, _ = w.Write(body)
 	})
@@ -248,6 +257,10 @@ func runWorldSite(ctx context.Context, db *sql.DB) error {
 		}
 		slog.Info("Observer JSON item index verified", "count", gamedata.Count)
 	}
+	loot, err := loadLoot(os.Getenv("CT0_DATAPACK"))
+	if err != nil {
+		return err
+	}
 	ln, err := net.Listen("unix", worldSocket())
 	if err != nil {
 		return err
@@ -256,7 +269,7 @@ func runWorldSite(ctx context.Context, db *sql.DB) error {
 	if err = os.Chmod(worldSocket(), 0600); err != nil {
 		return err
 	}
-	srv := http.Server{Handler: siteData(db, c4Index("/var/lib/l2world/c4-items.json"), items), ReadTimeout: 4 * time.Second, WriteTimeout: 28 * time.Second, IdleTimeout: 15 * time.Second}
+	srv := http.Server{Handler: siteData(db, c4Index("/var/lib/l2world/c4-items.json"), items, loot), ReadTimeout: 4 * time.Second, WriteTimeout: 28 * time.Second, IdleTimeout: 15 * time.Second}
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ln) }()
 	select {

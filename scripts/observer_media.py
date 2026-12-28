@@ -1,6 +1,7 @@
 """Build private map, skill illustrations and item references from an operator's CT0 archive."""
 import argparse
 import collections
+from decimal import Decimal
 import json
 import re
 import struct
@@ -61,11 +62,13 @@ def build(archive, dest, definitions=None):
                     for table in n.findall('dropLists/'+kind):
                         for group in [table, *table.findall('group')]:
                             for row in group.findall('item'):
-                                chance = float(row.get('chance'))*float(group.get('chance', 100))/100
+                                chance = Decimal(row.attrib['chance'])
+                                if group is not table:
+                                    chance = chance * Decimal(group.attrib['chance']) / 100
                                 sources[int(row.get('id'))].append(dict(
                                     id=int(n.get('id')), name=n.get('name'), level=int(n.get('level','0')),
                                     raid=n.get('type') in ('RaidBoss','GrandBoss'), kind=kind,
-                                    chance=round(chance, 9), low=int(row.get('min')), high=int(row.get('max'))))
+                                    chance=float(chance), low=int(row.get('min')), high=int(row.get('max'))))
     if not (dest/'atlas.png').exists() or not towns or not sources or not stats:
         raise ValueError('incomplete media')
     for code, values in stats.items():

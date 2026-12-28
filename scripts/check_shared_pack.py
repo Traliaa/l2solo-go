@@ -1,6 +1,7 @@
 """Run standard Go services on loopback with two disposable PostgreSQL databases."""
 import argparse
 from contextlib import contextmanager, ExitStack
+from decimal import Decimal
 import json
 import os
 from pathlib import Path
@@ -94,9 +95,20 @@ def test(tmp, args):
                 stats = {x.get('type'): x.text for x in node.findall('stats/stat')}
                 require(card.get('stats') == stats, (code, 'stats'))
         else:
-            require(props['equipment'] == [x.attrib for x in node.findall('equipment')], code)
+            require(props.get('equipment', []) == [x.attrib for x in node.findall('equipment')], code)
             for key in ('drop', 'spoil'):
                 require(props[key] == [x.attrib for x in node.findall(f'.//{key}//item')], (code, key))
+                expected = []
+                for i, group in enumerate(node.findall(f'dropLists/{key}/group'), 1):
+                    for item in group.findall('item'):
+                        chance = Decimal(item.get('chance'))
+                        odds = dict(group=i, groupChance=group.get('chance'))
+                        if chance <= 100:
+                            odds['baseChance'] = format((chance * Decimal(group.get('chance')) / 100).normalize(), 'f')
+                        expected.append(odds)
+                for item in node.findall(f'dropLists/{key}/item'):
+                    expected.append(dict(baseChance=format(Decimal(item.get('chance')).normalize(), 'f')))
+                require(card.get('loot', {}).get(key, []) == expected, (code, key, 'odds'))
 
     def listening():
         with socket.socket() as probe:
@@ -122,6 +134,7 @@ def test(tmp, args):
             for code in ('14', '17'):
                 check_card('items', code, 'stats/items/00000-00099.xml')
             check_card('npcs', '20003', 'stats/npcs/20000-20099.xml')
+            check_card('raids', '29019', 'stats/npcs/29000-29099.xml')
             return counts, meta
 
     for name in ('packed', 'legacy'):

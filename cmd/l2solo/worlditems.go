@@ -52,21 +52,24 @@ func verifyItemIndex(ctx context.Context, db *sql.DB, c *gamedata.Catalog) error
 	return nil
 }
 
+type catalogPage struct {
+	Total  int             `json:"total"`
+	Groups json.RawMessage `json:"groups"`
+	Items  []struct {
+		Code   string          `json:"code"`
+		Source string          `json:"source"`
+		Seq    int             `json:"seq"`
+		Name   string          `json:"name"`
+		Tag    string          `json:"tag"`
+		Loot   lootTable       `json:"loot,omitempty"`
+		Props  json.RawMessage `json:"props"`
+		// An empty map is authoritative. A missing field allows legacy media fallback.
+		Stats map[string]string `json:"stats,omitzero"`
+	} `json:"items"`
+}
+
 func itemPage(body json.RawMessage, c *gamedata.Catalog) (json.RawMessage, error) {
-	var page struct {
-		Total  int             `json:"total"`
-		Groups json.RawMessage `json:"groups"`
-		Items  []struct {
-			Code   string          `json:"code"`
-			Source string          `json:"source"`
-			Seq    int             `json:"seq"`
-			Name   string          `json:"name"`
-			Tag    string          `json:"tag"`
-			Props  json.RawMessage `json:"props"`
-			// An empty map is authoritative. A missing field allows legacy media fallback.
-			Stats map[string]string `json:"stats,omitzero"`
-		} `json:"items"`
-	}
+	var page catalogPage
 	if err := json.Unmarshal(body, &page); err != nil {
 		return nil, err
 	}

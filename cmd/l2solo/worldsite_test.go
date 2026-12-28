@@ -71,7 +71,7 @@ func TestWorldSiteCatalog(t *testing.T) {
 			t.Fatal(w.Body.String())
 		}
 	}
-	h := siteData(db, baseline, items)
+	h := siteData(db, baseline, items, nil)
 	for _, suffix := range []string{"", "&compare=c4"} {
 		if suffix != "" && baseline == "" {
 			continue
@@ -202,7 +202,7 @@ func TestWorldSiteComparison(t *testing.T) {
 	if err := os.WriteFile(f, []byte("[1]"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	h := siteData(nil, c4Index(f), nil)
+	h := siteData(nil, c4Index(f), nil, nil)
 	for query, status := range map[string]int{"items&compare=c4": 503, "items&compare=c5": 400, "skills&compare=c4": 400, "items&grade=S": 400, "skills&category=groups": 400, "items&category=recipes&grade=S": 400, "items&category=weapons&grade=X": 400, "items&category=bad": 400} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("GET", "/world/api/catalog?page=1&kind="+query, nil))
