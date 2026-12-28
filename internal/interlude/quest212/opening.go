@@ -21,12 +21,19 @@ const (
 	HuntHerod
 	ReturnToAron
 	MeetKiel
+	CollectReport
+	ShowReport
+	SeekTalianus
+	SpeakToTalianus
+	ReturnToKiel
+	MeetSilvershadow
 )
 
 // Opening snapshots quest progress and the character-wide secondClassChange35
 // flag. The latter must survive abandoning this or any other level 35 trial.
 type Opening struct {
 	Stage               Stage
+	Fragments           int
 	Completed           bool
 	SecondClassChange35 bool
 }
@@ -34,10 +41,12 @@ type Opening struct {
 // Outcome describes changes to apply together with the returned snapshot.
 // A negative count consumes items. Spawn is a request at the killed NPC.
 type Outcome struct {
-	Page                    string
-	Diamonds, Swords, Tears int
-	Spawn                   int32
-	Lifetime                time.Duration
+	Page                                     string
+	Diamonds, Swords, Tears                  int
+	Fragments, Reports, Mirrors, Confessions int
+	DespawnSpeaker                           bool
+	Spawn                                    int32
+	Lifetime                                 time.Duration
 }
 
 func diamonds(class int32) int {
@@ -56,7 +65,7 @@ func (s Opening) Offer(class, level int32) string {
 	switch {
 	case s.Completed:
 		return ""
-	case s.Stage >= MeetAron && s.Stage <= MeetKiel:
+	case s.Stage >= MeetAron && s.Stage <= MeetSilvershadow:
 		return "30109-04a.htm"
 	case s.Stage != Created:
 		return ""
@@ -84,7 +93,13 @@ func (s Opening) Accept(npc, class, level int32) (Opening, Outcome) {
 }
 
 func (s Opening) Talk(npc int32) (Opening, Outcome) {
-	if s.Completed || npc != Aron {
+	if s.Completed {
+		return s, Outcome{}
+	}
+	if npc == Kiel || npc == Talianus {
+		return s.kielTalk(npc)
+	}
+	if npc != Aron {
 		return s, Outcome{}
 	}
 	switch s.Stage {
@@ -96,17 +111,20 @@ func (s Opening) Talk(npc int32) (Opening, Outcome) {
 	case ReturnToAron:
 		s.Stage = MeetKiel
 		return s, Outcome{Page: "30653-03.htm", Swords: -1, Tears: -1}
-	case MeetKiel:
+	case MeetKiel, CollectReport, ShowReport, SeekTalianus, SpeakToTalianus, ReturnToKiel, MeetSilvershadow:
 		return s, Outcome{Page: "30653-04.htm"}
 	}
 	return s, Outcome{}
 }
 
-// Kill takes a server roll in [0,10) only for the two skeletons. Killing
-// Herod has no random check and does not require a personal spawn token.
+// Kill takes a server roll in [0,10) for skeletons and [0,100) for
+// Hangman Tree. Other kills ignore the roll.
 func (s Opening) Kill(npc, rightHand, roll int32) (Opening, Outcome) {
-	if s.Completed || s.Stage != HuntHerod {
+	if s.Completed {
 		return s, Outcome{}
+	}
+	if s.Stage != HuntHerod {
+		return s.kielKill(npc, roll)
 	}
 	switch npc {
 	case 20190, 20191:
