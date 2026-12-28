@@ -150,7 +150,7 @@ func (e *encounter) move(c *combatant, to Point, action string) bool {
 		return false
 	}
 	c.face(q)
-	c.Actor.Position = q
+	e.place(c, q)
 	if c.riding() {
 		c.Companion.Position = q
 	}
@@ -160,7 +160,7 @@ func (e *encounter) move(c *combatant, to Point, action string) bool {
 }
 
 func (e *encounter) danger(o *combatant) bool {
-	for _, n := range e.all {
+	for _, n := range e.nearby(o.Actor.Position, 1400) {
 		if n.id < 0 && n.present() && n.Focus == o.id && n.FocusUntil >= e.at && distance(n.Actor.Position, o.Actor.Position) <= 1400 {
 			return true
 		}
@@ -207,7 +207,7 @@ func (e *encounter) support(c *combatant) bool {
 	if c.Heal > 0 && c.MP >= healCost {
 		var target *combatant
 		ratio := .72
-		for _, o := range e.all {
+		for _, o := range e.nearby(c.Actor.Position, 1200) {
 			canHeal := c.party(o) || c.patrol && c.epicAlly(o) && c.clan != o.clan
 			if !o.present() || !canHeal || distance(c.Actor.Position, o.Actor.Position) > 1200 {
 				continue
@@ -239,7 +239,7 @@ func (e *encounter) support(c *combatant) bool {
 	if c.ReviveHP <= 0 || c.ReviveMS <= 0 || c.MP < c.ReviveCost || c.recent(e.at, 4000) {
 		return false
 	}
-	for _, o := range e.all {
+	for _, o := range e.nearby(c.Actor.Position, c.SupportRange) {
 		if !c.party(o) || o.Actor.Alive || !o.Actor.OnField || o.Actor.BeingRaised || distance(c.Actor.Position, o.Actor.Position) > c.SupportRange || e.danger(o) || !e.geo.Visible(c.Actor.Position, o.Actor.Position) {
 			continue
 		}
@@ -392,7 +392,7 @@ func (e *encounter) damage(h blow, action string) {
 	e.questKill(c, o)
 	e.petRewards(c, o)
 	if o.Wyvern != nil {
-		o.Actor.Position = o.Wyvern.LastGround
+		e.place(o, o.Wyvern.LastGround)
 		o.stopFlight(e.at)
 	}
 	o.Cubics = nil
@@ -454,6 +454,9 @@ func (w *World) round(at int64, terrain Terrain) (Report, error) {
 		e.raidOrders()
 		e.raidActions()
 	}
+	if len(e.all) >= 64 {
+		e.indexCombat()
+	}
 	e.companions()
 	for _, c := range e.all {
 		if c.id > 0 && c.present() && !e.used[c.id] && !c.Actor.Busy && c.Actor.CastingSeal == 0 && at >= c.ReadyAt {
@@ -489,6 +492,7 @@ func (w *World) round(at int64, terrain Terrain) (Report, error) {
 	}
 	out.Phase = "battle"
 	out.Combat = e.events
+	out.AI = e.ai
 	out.Navigation = e.march.stats
 	for _, id := range slices.Sorted(maps.Keys(w.Squads)) {
 		s := w.Squads[id]

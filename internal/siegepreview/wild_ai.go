@@ -13,7 +13,11 @@ func (e *encounter) wildTarget(c *combatant) *combatant {
 	b := e.regions.profiles[int(g.Post.Template)]
 	var target *combatant
 	nearest := math.Inf(1)
-	for _, o := range e.all {
+	radius := b.radius
+	if c.recent(e.at, 10000) || c.Focus != 0 && c.FocusUntil >= e.at {
+		radius = max(radius, c.Reach, planar(c.Actor.Position, g.Post.Spawn)+1200)
+	}
+	for _, o := range e.nearby(c.Actor.Position, radius) {
 		// encounter appends the NPC roster after all players.
 		if o.id < 0 {
 			break
@@ -53,7 +57,7 @@ func (e *encounter) alert(victim, attacker *combatant) {
 	if b.clan == "" || b.help <= 0 {
 		return
 	}
-	for _, c := range e.all {
+	for _, c := range e.nearby(victim.Actor.Position, b.help) {
 		if c == victim || c.side != "wild" || !c.present() || c.recent(e.at, 10000) || c.Focus != 0 && c.FocusUntil >= e.at {
 			continue
 		}

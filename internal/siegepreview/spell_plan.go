@@ -7,6 +7,14 @@ import (
 	p "l2solo/internal/bots/population"
 )
 
+func (e *encounter) skillRange(c *combatant, s Skill) []*combatant {
+	r := s.Range
+	if s.Aura {
+		r = s.Radius
+	}
+	return e.nearby(c.Actor.Position, r)
+}
+
 func (e *encounter) reaches(c, o *combatant, s Skill) bool {
 	if o == nil || !o.present() {
 		return false
@@ -23,7 +31,7 @@ func (e *encounter) reaches(c, o *combatant, s Skill) bool {
 
 func (e *encounter) reserved(c, o *combatant, s Skill) bool {
 	var incoming float64
-	for _, ally := range e.all {
+	for _, ally := range e.clanRoster(c) {
 		cast := ally.Casting
 		if cast == nil || ally.clan != c.clan || ally == c {
 			continue
@@ -67,7 +75,7 @@ func (e *encounter) supportSkill(c *combatant) bool {
 			continue
 		}
 		var target *combatant
-		for _, o := range e.all {
+		for _, o := range e.skillRange(c, s) {
 			if o == c || !c.party(o) || !o.restsForMP() || o.MaxMP <= 0 || float64(o.MP)/float64(o.MaxMP) >= .2 ||
 				!e.reaches(c, o, s) || e.reserved(c, o, s) {
 				continue
@@ -90,7 +98,7 @@ func (e *encounter) supportSkill(c *combatant) bool {
 		if s.Kind != "buff" || !c.ready(s, e.at, .35) || c.role() == "healer" && c.MP*2 < c.MaxMP {
 			continue
 		}
-		for _, o := range e.all {
+		for _, o := range e.skillRange(c, s) {
 			if (s.ID == 1232 || s.ID == 1238) && o != c && o.role() != "tank" {
 				continue
 			}
@@ -129,7 +137,7 @@ func (e *encounter) hostileSkill(c *combatant) bool {
 		return false
 	}
 	var foes []*combatant
-	for _, o := range e.all {
+	for _, o := range e.nearby(c.Actor.Position, 950) {
 		if o.present() && c.enemy(o) && !o.disabled() && distance(c.Actor.Position, o.Actor.Position) <= 950 {
 			foes = append(foes, o)
 		}
@@ -219,7 +227,7 @@ func (e *encounter) victims(c, target *combatant, s Skill) []*combatant {
 		center = c
 	}
 	var list []*combatant
-	for _, o := range e.all {
+	for _, o := range e.nearby(center.Actor.Position, s.Radius) {
 		if !o.present() || o.id > 0 || !c.enemy(o) || distance(center.Actor.Position, o.Actor.Position) > s.Radius || !e.visible(c, o) {
 			continue
 		}

@@ -48,15 +48,17 @@ func (e *encounter) kite(c *combatant) bool {
 	if e.at < c.KiteAfter {
 		return false
 	}
-	var pressure, anchor *combatant
+	var pressure *combatant
+	anchor := e.byID[e.world.Squads[c.clan].Clan.Leader]
+	if anchor == c || anchor != nil && !anchor.present() {
+		anchor = nil
+	}
 	nearest := math.Inf(1)
-	for _, o := range e.all {
+	for _, o := range e.nearby(from, 450) {
 		if !o.present() {
 			continue
 		}
-		if o.id == e.world.Squads[c.clan].Clan.Leader && o != c {
-			anchor = o
-		}
+
 		if !c.enemy(o) || o.protected() || o.caster() || o.role() == "archer" || o.id > 0 && (o.Focus != c.id || o.FocusUntil < e.at) {
 			continue
 		}

@@ -115,13 +115,13 @@ func (e *encounter) land(c, o *combatant, s Skill, q Charge) {
 	case "dispel":
 		e.dispel(c, o, s, q)
 	case "buff":
-		for _, a := range e.all {
+		for _, a := range e.skillRange(c, s) {
 			if c.party(a) && (s.Aura || a == o) && e.reaches(c, a, s) && e.useful(a, s) {
 				e.status(c, a, s)
 			}
 		}
 	case "taunt":
-		for _, a := range e.all {
+		for _, a := range e.skillRange(c, s) {
 			if a.id < 0 && (s.Aura || o == a) && c.enemy(a) && e.reaches(c, a, s) {
 				if e.regions != nil && e.world.Guards[-a.id].Raid != nil {
 					e.world.Guards[bossSlot(e.world.Guards[-a.id].Raid.Boss)].Raid.Engaged = true
@@ -132,7 +132,7 @@ func (e *encounter) land(c, o *combatant, s Skill, q Charge) {
 			}
 		}
 	case "control", "debuff":
-		for _, a := range e.all {
+		for _, a := range e.skillRange(c, s) {
 			if !c.enemy(a) || a.disabled() || !e.reaches(c, a, s) {
 				continue
 			}

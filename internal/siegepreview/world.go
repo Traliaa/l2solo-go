@@ -18,6 +18,7 @@ type Surface interface {
 }
 
 type Fighter struct {
+	NextScan     int64           `json:",omitempty"`
 	Bag          *RaidBag        `json:",omitempty"`
 	PetPlan      *PetPlan        `json:",omitempty"`
 	Wyvern       *Wyvern         `json:",omitempty"`
@@ -84,6 +85,7 @@ type World struct {
 	TowerDefence, FlagDefence float64
 }
 type Report struct {
+	AI                AIStats
 	Navigation        NavigationStats
 	Combat            []CombatEvent
 	Phase             string

@@ -5,10 +5,10 @@ import (
 	"cmp"
 	p "l2solo/internal/bots/population"
 	"math"
-	"slices"
 )
 
 type combatant struct {
+	ordinal     int
 	access      *AccessQuest
 	epic        *p.SiegeClan
 	patrol      bool
@@ -25,6 +25,8 @@ type combatant struct {
 	member        p.SiegeMember
 }
 type encounter struct {
+	grid        *combatGrid
+	ai          AIStats
 	march       marchPlanner
 	regions     *RegionIndex
 	academy     *Academy
@@ -103,9 +105,13 @@ func (e *encounter) target(c *combatant) *combatant {
 	if c.questTarget != nil && c.questTarget.present() {
 		return c.questTarget
 	}
+	if e.deferScan(c) {
+		return nil
+	}
+	e.ai.Scans++
 	counts := map[int64]int{}
 	recent := map[int64]bool{}
-	for _, a := range e.all {
+	for _, a := range e.clanRoster(c) {
 		if a.clan != c.clan || !a.present() {
 			continue
 		}
@@ -117,8 +123,8 @@ func (e *encounter) target(c *combatant) *combatant {
 			recent[a.Aggressor] = true
 		}
 	}
-	var guards, rivals []candidate
-	for _, o := range e.all {
+	var guard, rival candidate
+	for _, o := range e.nearby(c.Actor.Position, 950) {
 		if o.id < 0 && e.world.Guards[-o.id] != nil && e.world.Guards[-o.id].Raid != nil && c.Aggressor != o.id {
 			continue
 		}
@@ -126,7 +132,7 @@ func (e *encounter) target(c *combatant) *combatant {
 			continue
 		}
 		d := distance(c.Actor.Position, o.Actor.Position)
-		if d > 950 || !e.visible(c, o) {
+		if d > 950 {
 			continue
 		}
 		v := candidate{id: o.id, health: o.HP + o.CP, distance: d, count: counts[o.id], priority: o.priority(), focused: c.Focus == o.id, attacked: recent[o.id],
@@ -138,20 +144,26 @@ func (e *encounter) target(c *combatant) *combatant {
 			if hit := e.byID[o.LastVictim]; hit != nil && hit.clan == c.clan && e.at-o.LastStrike <= 10000 {
 				v.threat = true
 			}
-			guards = append(guards, v)
+			if (guard.id == 0 || rankGuard(v, guard) < 0) && e.visible(c, o) {
+				guard = v
+			}
 		} else {
 			if leader := e.byID[e.world.Squads[c.clan].Clan.Leader]; leader != nil {
 				v.threat = o.Focus == leader.id && o.FocusUntil >= e.at || leader.Aggressor == o.id && leader.recent(e.at, 4000)
 			}
-			rivals = append(rivals, v)
+			if (rival.id == 0 || rankRival(v, rival) < 0) && e.visible(c, o) {
+				rival = v
+			}
 		}
 	}
-	if len(rivals) > 0 {
-		return e.byID[slices.MinFunc(rivals, rankRival).id]
+	c.NextScan = 0
+	if rival.id != 0 {
+		return e.byID[rival.id]
 	}
-	if len(guards) > 0 {
-		return e.byID[slices.MinFunc(guards, rankGuard).id]
+	if guard.id != 0 {
+		return e.byID[guard.id]
 	}
+	e.emptyScan(c)
 	return nil
 }
 
@@ -161,7 +173,7 @@ func (e *encounter) guardTarget(c *combatant) *combatant {
 	}
 	var best *combatant
 	nearest := math.Inf(1)
-	for _, o := range e.all {
+	for _, o := range e.nearby(c.Actor.Position, max(950, c.Reach)) {
 		if !o.present() || !c.enemy(o) {
 			continue
 		}
