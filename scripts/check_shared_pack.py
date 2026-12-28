@@ -150,9 +150,23 @@ def test(tmp, args):
             for code in ('29019', '29066', '29067', '29068'):
                 check_card('raids', code, 'stats/npcs/29000-29099.xml')
             skills = request('catalog?kind=skills&page=1')
-            require(skills['total'] == 2700 and all(x['name'] for x in skills['items']), 'skill names')
+            require(skills['total'] == 2612 and all(x['role'] != 'service' for x in skills['items']), 'visible skills')
+            roles = {'player': '1404', 'item': '2062', 'npc': '4217', 'pet': '4717', 'service': '7029'}
+            total = 0
+            for role, code in roles.items():
+                url = 'catalog?kind=skills&category='+role+'&page='
+                first = request(url+'1')
+                last = request(url+str((first['total']+29)//30))
+                total += first['total']
+                require(len(last['items']) == (first['total']-1)%30+1, ('last page', role))
+                require(all(x['role'] == role for x in first['items']+last['items']), role)
+                require(request(url+'1&q='+code)['items'][0]['code'] == code, (role, code))
+            require(total == request('catalog?kind=skills&page=1&category=all')['total'] == 2700, 'all skills')
+            for code in ('392', '1377', '2100', '4468', '7029'):
+                require(not any(x['code'] == code for x in request('catalog?kind=skills&page=1&q='+code)['items']), code)
+                require(request('catalog?kind=skills&page=1&category=service&q='+code)['items'][0]['code'] == code, code)
             for code in ('392', '1377', '2062', '4217', '4235'):
-                row = request('catalog?kind=skills&page=1&q='+code)['items'][0]
+                row = request('catalog?kind=skills&page=1&category=all&q='+code)['items'][0]
                 require(row['code'] == code and row['name'] == '', ('unnamed skill', code))
             require(request('catalog?kind=skills&page=1&q=00300-00399')['total'] == 0, 'filename leaked')
             return counts, meta

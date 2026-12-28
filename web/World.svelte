@@ -22,7 +22,7 @@
  const decimal=(n:string|number)=>Number(n).toLocaleString(en?'en-US':'ru-RU',{maximumFractionDigits:12})
  const percent=(n:string|number)=>decimal(n)+'%'
  const thresholdLabel=(n:string|number)=>t('Порог броска','Roll threshold')+' '+decimal(n)
- type Row={loot?:Record<string,Odds[]>,source:string,seq:number,tag:string,code:string,name:string,props:Record<string,unknown>,stats?:Record<string,string>}
+ type Row={role?:string,loot?:Record<string,Odds[]>,source:string,seq:number,tag:string,code:string,name:string,props:Record<string,unknown>,stats?:Record<string,string>}
  type Result={total:number,items:Row[],groups?:Record<string,Record<string,number>>}
  const grades=['NG','D','C','B','A','S']
  const graded=['weapons','armor','jewelry']
@@ -36,6 +36,11 @@
   ['quest',t('Квестовые предметы','Quest items'),t('Предметы для заданий и событий','Quest and event items')],
   ['other',t('Прочие предметы','Other items'),t('Остальные предметы сервера','Miscellaneous items from the server datapack')]
  ])
+ let skillRole=$state('')
+ const skillRoles=$derived<Record<string,string>>({
+  player:t('Игроки','Players'),npc:'NPC',pet:t('Питомцы и призывы','Pets and summons'),
+  item:t('Эффекты предметов','Item effects'),service:t('Служебные','Service')
+ })
  let section=$state(''),grade=$state('')
  let sectionTitle=$derived(sections.find(row=>row[0]===section)?.[1]??t('Все предметы','All items'))
  let categories=$derived<Record<string,string>>(en?{items:'Items',npcs:'NPCs and monsters',raids:'Raid bosses',skills:'Skills',classes:'Classes',training:'Training',experience:'Experience',recipes:'Recipes',spawns:'Spawns',teleports:'Teleports',shops:'Shops',exchange:'Exchange',zones:'Zones',regions:'Regions',doors:'Doors',other:'Other'}:{items:'Предметы',npcs:'NPC и монстры',raids:'Рейдовые боссы',skills:'Навыки',classes:'Классы',training:'Обучение',experience:'Опыт',recipes:'Рецепты',spawns:'Точки появления',teleports:'Телепорты',shops:'Магазины',exchange:'Обмен',zones:'Зоны',regions:'Регионы',doors:'Двери',other:'Другие справочники'})
@@ -62,7 +67,7 @@
  if(compare)parts.shift()
  section=p==='database'&&k==='items'&&(parts[0]==='all'||sections.some(row=>row[0]===parts[0]))?parts[0]:''
  grade=graded.includes(section)&&grades.includes(parts[1])?parts[1]:''
- q='';number=1;selected=0;detail=false;search='';searchOpen=false
+ skillRole='';q='';number=1;selected=0;detail=false;search='';searchOpen=false
  }
  function jump(k:string,code=''){
  const hash='#database/'+k
@@ -86,7 +91,7 @@
   void retry
   const stop=new AbortController(),s=stop.signal
   const mode=page, search=encodeURIComponent(q.trim()),url=catalog?'catalog?kind='+kind+'&page='+number+'&q='+search+(compare?'&compare=c4':'')
-   +(overview?'&category=groups':section&&section!=='all'?'&category='+section+(grade?'&grade='+grade:''):''):'heroes?q='+search
+   +(kind==='skills'&&skillRole?'&category='+skillRole:overview?'&category=groups':section&&section!=='all'?'&category='+section+(grade?'&grade='+grade:''):''):'heroes?q='+search
   failure='';loading=true;selected=0;detail=false;result=undefined;heroes=[]
   let timer:number
   async function load(){
@@ -244,6 +249,15 @@
       {#if compare}<span>{t('Стандартные предметы Interlude, ID которых нет в справочнике L2Solo C4. Включает дополнения C5.','Standard Interlude items missing by ID from the L2Solo C4 catalog. Includes C5 additions.')}</span>{/if}
      </div>
     {/if}
+    {#if page==='database'&&kind==='skills'}
+     <label class="skill-filter">{t('Назначение','Role')}
+      <select value={skillRole} onchange={e=>{skillRole=e.currentTarget.value;number=1}}>
+       <option value="">{t('Все, кроме служебных','All except service')}</option>
+       {#each Object.entries(skillRoles) as [key,label]}<option value={key}>{label}</option>{/each}
+       <option value="all">{t('Все, включая служебные','All including service')}</option>
+      </select>
+     </label>
+    {/if}
     <div class="find"><input type="search" maxlength="64" placeholder={catalog?t('Название, тип или ID','Name, type or ID'):t('Имя персонажа','Character name')} value={q} oninput={e=>{q=e.currentTarget.value;number=1}}/>
      <span>{loading?t('Поиск…','Searching…'):catalog?t('Найдено ','Found ')+fmt(result?.total??0):t('Топ 100 по опыту','Top 100 by XP')}</span></div>
    {/if}
@@ -252,7 +266,7 @@
      <button class="back" onclick={()=>{detail=false;if(q===entry?.code)q=''}}>← {categories[kind]}</button>
      <div class="identity">
       {#if icon(entry)}<img width="96" height="96" alt={titleFor(entry)} src={icon(entry)}/>{/if}
-      <div><code>{entry.tag} · {entry.code}</code><h2>{titleFor(entry)}</h2>
+      <div><code>{skillRoles[entry.role??'']??entry.tag} · {entry.code}</code><h2>{titleFor(entry)}</h2>
        {#if previewLabel(entry)}<p>{previewLabel(entry,true)}</p>{/if}
        {#if kind==='skills'&&!entry.props.name}<p>{t('В XML нет названия. Запись сохранена для поиска по ID.','No name in the XML. This entry is searchable by ID.')}</p>{/if}
        {#if (kind==='skills'||kind==='items')&&bank&&!icon(entry)}<p>{t('Иконка отсутствует в медиатеке Observer','No icon in the Observer library')}</p>{/if}<span>{[entry.props.weapon_type,entry.props.crystal_type,entry.props.level].filter(Boolean).join(' · ')}</span></div>
@@ -365,7 +379,7 @@
       <button class="record" onclick={()=>{selected=i;detail=true;window.scrollTo(0,0)}}>
        {#if icon(row)}<img src={icon(row)} alt="" width="34" height="34"/>
        {:else if kind==='items'||kind==='skills'}<i class="no-icon" title={t('Нет иконки в Observer','No Observer icon')} aria-hidden="true">—</i>{/if}
-       <span>{titleFor(row)}{#if previewLabel(row)}<small class="preview-label">{previewLabel(row)}</small>{/if}</span><code>{row.code}</code><em>{row.tag}</em> ›
+       <span>{titleFor(row)}{#if previewLabel(row)}<small class="preview-label">{previewLabel(row)}</small>{/if}</span><code>{row.code}</code><em>{skillRoles[row.role??'']??row.tag}</em> ›
       </button>
      {:else}<p>{t('Ничего не найдено.','No results.')}</p>{/each}
      <div class="pager"><button disabled={number===1} onclick={()=>number--}>← {t('Назад','Back')}</button>{number} / {Math.max(1,Math.ceil(result.total/30))}<button disabled={number*30>=result.total} onclick={()=>number++}>{t('Далее','Next')} →</button></div>
@@ -382,6 +396,8 @@
 </main>
 
 <style>
+ .skill-filter{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:16px 0;color:var(--muted)}
+ .skill-filter select{max-width:100%;font:inherit;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:7px}
  .preview-label{display:block;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
  .no-icon{display:grid;place-items:center;width:34px;height:34px;border:1px dashed var(--line);font-style:normal;color:var(--muted);flex-shrink:0}
  .roll-mode{border:1px solid var(--line);padding:14px;margin-bottom:20px}

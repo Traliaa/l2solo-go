@@ -99,7 +99,7 @@ func TestWorldSiteCatalog(t *testing.T) {
 			n := 0
 			for grade, count := range grades {
 				n += count
-				if validItemFilter("items", key, grade) && query(key+"&grade="+grade).Total != count {
+				if validCatalogFilter("items", key, grade) && query(key+"&grade="+grade).Total != count {
 					t.Fatal(key, grade)
 				}
 			}
@@ -203,7 +203,7 @@ func TestWorldSiteComparison(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := siteData(nil, c4Index(f), nil, nil)
-	for query, status := range map[string]int{"items&compare=c4": 503, "items&compare=c5": 400, "skills&compare=c4": 400, "items&grade=S": 400, "skills&category=groups": 400, "items&category=recipes&grade=S": 400, "items&category=weapons&grade=X": 400, "items&category=bad": 400} {
+	for query, status := range map[string]int{"items&compare=c4": 503, "items&compare=c5": 400, "skills&compare=c4": 400, "items&grade=S": 400, "skills&category=groups": 400, "skills&category=service&grade=A": 400, "skills&category=bad": 400, "items&category=all": 400, "items&category=recipes&grade=S": 400, "items&category=weapons&grade=X": 400, "items&category=bad": 400} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("GET", "/world/api/catalog?page=1&kind="+query, nil))
 		if w.Code != status {
