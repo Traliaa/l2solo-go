@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"crypto"
 	"crypto/ed25519"
 	"encoding/base64"
@@ -9,6 +11,7 @@ import (
 	"golang.org/x/oauth2"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -83,5 +86,91 @@ func TestRollingExchange(t *testing.T) {
 	other := startRolling(cfg, v, &oidc.IDToken{Subject: "two"}, &oauth2.Token{RefreshToken: "old"})
 	if other.valid(t.Context()) {
 		t.Fatal("identity changed")
+	}
+
+	root := t.TempDir()
+	first := newFiles(root, "one")
+	id := oauth2.GenerateVerifier()
+	original := startRolling(cfg, v, &oidc.IDToken{Subject: "one", Expiry: time.Now().Add(time.Minute)}, &oauth2.Token{RefreshToken: "confidential-refresh"})
+	if err := first.create(id, original); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(first.name(id))
+	if err != nil || bytes.Contains(b, []byte(id)) || bytes.Contains(b, []byte(original.refresh)) {
+		t.Fatal("plaintext or missing session")
+	}
+	allow := func(sub string) bool { return sub == "one" }
+	provider := func(context.Context) (*oauth2.Config, *oidc.IDTokenVerifier, error) { return cfg, v, nil }
+	if _, ok := newFiles(root, "another-client").resume(t.Context(), id, provider, allow); ok {
+		t.Fatal("cross-client")
+	}
+	second := newFiles(root, "one")
+	before := calls.Load()
+	for range 12 {
+		wg.Go(func() {
+			if sub, ok := second.resume(t.Context(), id, provider, allow); !ok || sub != "one" {
+				t.Error("restore failed")
+			}
+		})
+	}
+	wg.Wait()
+	if calls.Load() != before+1 {
+		t.Fatal("concurrent rotation")
+	}
+	if _, ok := newFiles(root, "one").resume(t.Context(), id, provider, allow); ok {
+		t.Fatal("revoked rotated token")
+	}
+	if _, err := os.Stat(first.name(id)); !os.IsNotExist(err) {
+		t.Fatal("revoked session retained")
+	}
+	if err := first.create(id, original); err != nil {
+		t.Fatal(err)
+	}
+	if err := second.revoke(id); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := first.resume(t.Context(), id, provider, allow); ok {
+		t.Fatal("logout replay")
+	}
+	if err := first.create(id, original); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := first.resume(t.Context(), id, provider, func(string) bool { return false }); ok {
+		t.Fatal("removed role")
+	}
+	b[0] ^= 1
+	if err := os.WriteFile(first.name(id), b, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := first.resume(t.Context(), id, provider, allow); ok {
+		t.Fatal("altered state")
+	}
+	original.idle = time.Now()
+	if err := first.create(id, original); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := second.resume(t.Context(), id, provider, allow); ok {
+		t.Fatal("idle after restart")
+	}
+}
+
+func TestPersistentLoginLimit(t *testing.T) {
+	f := newFiles(t.TempDir(), "one")
+	if err := os.Mkdir(f.dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 512 {
+		if err := os.WriteFile(f.name(fmt.Sprint(i)), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f.create("other", &rollingSession{}) == nil {
+		t.Fatal("session limit bypassed")
+	}
+	if err := f.revoke("0"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.create("other", &rollingSession{}); err != nil {
+		t.Fatal(err)
 	}
 }

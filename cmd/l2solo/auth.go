@@ -26,6 +26,7 @@ type ticket struct {
 	admin, world, localWorld        bool
 }
 type auth struct {
+	files                  *sessionFiles
 	issuer, client, origin string
 	roles                  map[string]bool
 	mu                     sync.Mutex
@@ -64,6 +65,7 @@ func newAuth() (*auth, error) {
 			return nil, errors.New("set OIDC_ADMIN_SUBJECTS")
 		}
 	}
+	a.files = newFiles(os.Getenv("STATE_DIRECTORY"), a.issuer+"|"+a.client)
 	return a, nil
 }
 
@@ -95,6 +97,15 @@ func (a *auth) cookie(w http.ResponseWriter, name, value string, ttl int) {
 	http.SetCookie(w, &http.Cookie{Name: name, Value: value, Path: path, MaxAge: ttl, SameSite: http.SameSiteLaxMode, HttpOnly: true, Secure: strings.HasPrefix(a.origin, "https://")})
 }
 func (a *auth) issue(w http.ResponseWriter, name string, entry ticket) bool {
+	if a.files != nil && name == sessionName && entry.rolling != nil {
+		id := "v3." + oauth2.GenerateVerifier()
+		ttl := int(time.Until(entry.expires).Seconds())
+		if ttl < 1 || a.files.create(id, entry.rolling) != nil {
+			return false
+		}
+		a.cookie(w, name, id, ttl)
+		return true
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	entries := a.sessions
@@ -121,6 +132,22 @@ func (a *auth) lookup(r *http.Request, name string, consume bool) (ticket, bool)
 	if err != nil {
 		return ticket{}, false
 	}
+	if name == sessionName && a.files != nil && strings.HasPrefix(c.Value, "v3.") {
+		if consume {
+			return ticket{}, a.files.revoke(c.Value) == nil
+		}
+		sub, ok := a.files.resume(r.Context(), c.Value, func(ctx context.Context) (*oauth2.Config, *oidc.IDTokenVerifier, error) {
+			cfg, p, err := a.config(ctx)
+			if err != nil {
+				return nil, nil, err
+			}
+			return cfg, p.Verifier(&oidc.Config{ClientID: a.client}), nil
+		}, func(sub string) bool { _, found := a.roles[sub]; return found })
+		if !ok {
+			return ticket{}, false
+		}
+		return ticket{subject: sub, admin: a.roles[sub]}, true
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	entries := a.sessions
@@ -145,6 +172,13 @@ func (a *auth) lookup(r *http.Request, name string, consume bool) (ticket, bool)
 	return t, true
 }
 
+func (a *auth) forget(r *http.Request) bool {
+	if c, e := r.Cookie(sessionName); e == nil && strings.HasPrefix(c.Value, "v3.") && a.files != nil {
+		return a.files.revoke(c.Value) == nil
+	}
+	a.lookup(r, sessionName, true)
+	return true
+}
 func (a *auth) routes(mux *http.ServeMux) {
 	limit := rate.NewLimiter(2, 10)
 	mux.HandleFunc("GET /auth/login", func(w http.ResponseWriter, r *http.Request) {
@@ -178,7 +212,10 @@ func (a *auth) routes(mux *http.ServeMux) {
 			w.WriteHeader(403)
 			return
 		}
-		a.lookup(r, sessionName, true)
+		if !a.forget(r) {
+			w.WriteHeader(503)
+			return
+		}
 		a.lookup(r, flowName, true)
 		a.cookie(w, sessionName, "", -1)
 		a.cookie(w, flowName, "", -1)
@@ -225,7 +262,10 @@ func (a *auth) callback(w http.ResponseWriter, r *http.Request) {
 	if rolling != nil {
 		expiry = rolling.deadline
 	}
-	a.lookup(r, sessionName, true)
+	if !a.forget(r) {
+		fail()
+		return
+	}
 	if !a.issue(w, sessionName, ticket{rolling: rolling, subject: id.Subject, admin: admin, expires: expiry}) {
 		fail()
 		return
