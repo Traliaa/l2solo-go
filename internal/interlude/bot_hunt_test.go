@@ -37,9 +37,9 @@ func (q *huntQueryTime) elapsed() time.Duration {
 // Drive the same local world manually between two server runs. Synthetic
 // monster hits are scheduled explicitly; player attacks use server rolls.
 type huntLoad struct {
-	trace                *huntQueryTime
-	groups, waves, stock int
-	used                 []int
+	trace                       *huntQueryTime
+	groups, waves, stock, extra int
+	used                        []int
 }
 
 func testHuntWaves(t *testing.T, g *Game, cycle int, load huntLoad) {
@@ -70,8 +70,13 @@ func testHuntWaves(t *testing.T, g *Game, cycle int, load huntLoad) {
 	defer func() { must(w.close(ctx)) }()
 	started := time.Now()
 	must(w.enter(ctx))
+	// Fill non-multiples of three with one more fighter in each of the
+	// first parties. The extra accounts follow the same entry and reward path.
+	for i := 0; i < load.extra; i++ {
+		must(w.enterMember(ctx, &w.parties[i], fmt.Sprintf("localbot%ddps", load.groups+1+i), "dps"))
+	}
 	entry := time.Since(started)
-	if len(g.active) != load.groups*3 || len(g.chat) != len(g.active) {
+	if len(g.active) != load.groups*3+load.extra || len(g.chat) != len(g.active) {
 		t.Fatal("missing session")
 	}
 	type balance struct {
@@ -195,7 +200,7 @@ func testHuntWaves(t *testing.T, g *Game, cycle int, load huntLoad) {
 		for i := range w.parties {
 			n := mob(int32(800000+wave*load.groups+i), w.owned[3*i+1])
 			targets[i] = n
-			for _, s := range w.owned[i*3 : i*3+3] {
+			for _, s := range w.parties[i].members {
 				s.visible = map[int32]*npc{n.id: n}
 			}
 		}
@@ -271,7 +276,7 @@ func testHuntWaves(t *testing.T, g *Game, cycle int, load huntLoad) {
 				t.Fatal("incomplete encounter", i, wave, n.hp, n.damage)
 			}
 			shares, _ := n.split()
-			if len(shares) != 2 {
+			if len(shares) != len(w.parties[i].members)-1 {
 				t.Fatal("missing kill shares", i, wave)
 			}
 			for _, r := range shares {
@@ -314,5 +319,5 @@ func testHuntWaves(t *testing.T, g *Game, cycle int, load huntLoad) {
 	slices.Sort(nonSQL)
 	ms := func(d time.Duration) float64 { return float64(d) / float64(time.Millisecond) }
 	pct := func(n int) float64 { return ms(latencies[(pulses*n+99)/100-1]) }
-	t.Logf("hunt stage=%d groups=%d wins=%d assists=%d debits=%d interrupted=%d pulses=%d simulated_s=%.1f entry_ms=%.2f total_ms=%.2f p50_ms=%.3f p95_ms=%.3f p99_ms=%.3f max_ms=%.3f over100=%d worst_wave=%d worst_sql_ms=%.3f slow_ms=%.2f slow_sql_ms=%.2f other99_ms=%.3f sampled_heap=%d alloc_per_pulse=%d gc=%d queries=%d", cycle, load.groups, wins, assists, load.groups, load.groups, pulses, now.Sub(start).Seconds(), ms(entry), ms(time.Since(started)), pct(50), pct(95), pct(99), pct(100), slow, slowWave, ms(worstSQL), ms(slowTime), ms(slowSQL), ms(nonSQL[(99*pulses+99)/100-1]), high, (after.TotalAlloc-before.TotalAlloc)/uint64(pulses), after.NumGC-before.NumGC, queries)
+	t.Logf("hunt stage=%d groups=%d bots=%d wins=%d assists=%d debits=%d interrupted=%d pulses=%d simulated_s=%.1f entry_ms=%.2f total_ms=%.2f p50_ms=%.3f p95_ms=%.3f p99_ms=%.3f max_ms=%.3f over100=%d worst_wave=%d worst_sql_ms=%.3f slow_ms=%.2f slow_sql_ms=%.2f other99_ms=%.3f sampled_heap=%d alloc_per_pulse=%d gc=%d queries=%d", cycle, load.groups, load.groups*3+load.extra, wins, assists, load.groups, load.groups, pulses, now.Sub(start).Seconds(), ms(entry), ms(time.Since(started)), pct(50), pct(95), pct(99), pct(100), slow, slowWave, ms(worstSQL), ms(slowTime), ms(slowSQL), ms(nonSQL[(99*pulses+99)/100-1]), high, (after.TotalAlloc-before.TotalAlloc)/uint64(pulses), after.NumGC-before.NumGC, queries)
 }

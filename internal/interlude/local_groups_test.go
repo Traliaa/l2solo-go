@@ -11,7 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
-	"slices"
+
 	"testing"
 	"time"
 
@@ -274,10 +274,14 @@ func huntFixture(t *testing.T, db *sql.DB, groups int, scattered bool) func() *G
 		classes[id] = tpl
 	}
 	if groups > 0 {
+		tx, e := db.BeginTx(ctx, nil)
+		must(e)
+		defer func() { _ = tx.Rollback() }()
+		seed := q.WithTx(tx)
 		for i := 1; i <= groups; i++ {
 			for j, role := range []string{"dps", "tank", "healer"} {
 				owner := fmt.Sprintf("localbot%d%s", i, role)
-				_, err = db.ExecContext(ctx, "INSERT INTO player_accounts(username,password_hash,disabled) VALUES ($1,'fixture',true)", owner)
+				_, err = tx.ExecContext(ctx, "INSERT INTO player_accounts(username,password_hash,disabled) VALUES ($1,'fixture',true)", owner)
 				must(err)
 				class, x := int32(0), int32(spawnX)
 				if j == 2 {
@@ -286,13 +290,14 @@ func huntFixture(t *testing.T, db *sql.DB, groups int, scattered bool) func() *G
 						x += 150
 					}
 				}
-				created, e := q.CreateInterludeCharacter(ctx, storage.CreateInterludeCharacterParams{OwnerName: owner, Name: fmt.Sprintf("bot%d%s", i, role), ClassID: class, PosX: x, PosY: spawnY, PosZ: spawnZ})
+				created, e := seed.CreateInterludeCharacter(ctx, storage.CreateInterludeCharacterParams{OwnerName: owner, Name: fmt.Sprintf("bot%d%s", i, role), ClassID: class, PosX: x, PosY: spawnY, PosZ: spawnZ})
 				must(e)
 				if created != 1 {
 					t.Fatal(owner)
 				}
 			}
 		}
+		must(tx.Commit())
 	}
 
 	world := func() *Game {
@@ -306,13 +311,22 @@ func huntFixture(t *testing.T, db *sql.DB, groups int, scattered bool) func() *G
 func TestBotWorldScale(t *testing.T) {
 	trace := new(huntQueryTime)
 	db := tracedBotWorldDB(t, "TEST_BOT_SCALE_DB", trace)
-	stages := []int{16, 64, 128, 256, 128, 16}
-	total := slices.Max(stages)
+	stages := []int{48, 192, 384, 768, 384, 48}
+	waves := 6
+	if os.Getenv("TEST_BOT_MASS") == "1" {
+		stages = []int{1000, 2500, 5000, 1000}
+		waves = 3
+	}
+	total := 0
+	for _, bots := range stages {
+		total = max(total, bots/3+bots%3)
+	}
 	world := huntFixture(t, db, total, false)
 	used := make([]int, total)
 	var base runtime.MemStats
-	for i, groups := range stages {
-		testHuntWaves(t, world(), i+1, huntLoad{groups: groups, waves: 6, stock: len(stages) + 1, used: used[:groups], trace: trace})
+	for i, bots := range stages {
+		groups := bots / 3
+		testHuntWaves(t, world(), i+1, huntLoad{groups: groups, extra: bots % 3, waves: waves, stock: len(stages) + 1, used: used[:groups], trace: trace})
 		runtime.GC()
 		var m runtime.MemStats
 		runtime.ReadMemStats(&m)

@@ -47,49 +47,55 @@ func (g *Game) localGroups(login net.Listener) (func(context.Context) error, err
 }
 
 func (w *localWorld) enter(ctx context.Context) error {
-	g := w.game
 	for i := range w.parties {
 		p := &w.parties[i]
 		p.members = map[int64]*play{}
 		p.assembling = make(map[int64]bool)
 		for _, role := range []string{"dps", "tank", "healer"} {
 			user := fmt.Sprintf("localbot%d%s", i+1, role)
-			var allowed bool
-			err := g.db.QueryRowContext(ctx, `SELECT disabled AND password_hash='fixture' AND inet_server_addr() = '127.0.0.1'::inet AND inet_server_port() <> 5432 FROM player_accounts WHERE username=$1`, user).Scan(&allowed)
-			if err != nil {
+			if err := w.enterMember(ctx, p, user, role); err != nil {
 				return err
 			}
-			if !allowed {
-				return errors.New("local groups require dedicated offline fixtures")
-			}
-			g.mu.Lock()
-			_, ticket := g.pending[user]
-			if g.active[user] || ticket {
-				g.mu.Unlock()
-				return errors.New("local bot account already reserved")
-			}
-			g.active[user] = true
-			g.mu.Unlock()
-			s := &play{ctx: ctx, game: g, user: user, stream: &stream{Conn: botSink{}}}
-			w.owned = append(w.owned, s)
-			if err := s.list(ctx); err != nil {
-				return err
-			}
-			if len(s.chars) != 1 {
-				return errors.New("expected one local bot character")
-			}
-			if err := s.process(ctx, packet{13}.ints(0)); err != nil {
-				return err
-			}
-			if err := s.process(ctx, packet{3}); err != nil {
-				return err
-			}
-			id := int64(s.actor.id)
-			p.members[id] = s
-			p.assembling[id] = true
-			p.roster = append(p.roster, pop.PartyCandidate{Hunter: pop.Hunter{ID: id, Role: role, Level: int(s.base().level)}})
 		}
 	}
+	return nil
+}
+func (w *localWorld) enterMember(ctx context.Context, p *botParty, user, role string) error {
+	g := w.game
+	var allowed bool
+	err := g.db.QueryRowContext(ctx, `SELECT disabled AND password_hash='fixture' AND inet_server_addr() = '127.0.0.1'::inet AND inet_server_port() <> 5432 FROM player_accounts WHERE username=$1`, user).Scan(&allowed)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return errors.New("local groups require dedicated offline fixtures")
+	}
+	g.mu.Lock()
+	_, ticket := g.pending[user]
+	if g.active[user] || ticket {
+		g.mu.Unlock()
+		return errors.New("local bot account already reserved")
+	}
+	g.active[user] = true
+	g.mu.Unlock()
+	s := &play{ctx: ctx, game: g, user: user, stream: &stream{Conn: botSink{}}}
+	w.owned = append(w.owned, s)
+	if err := s.list(ctx); err != nil {
+		return err
+	}
+	if len(s.chars) != 1 {
+		return errors.New("expected one local bot character")
+	}
+	if err := s.process(ctx, packet{13}.ints(0)); err != nil {
+		return err
+	}
+	if err := s.process(ctx, packet{3}); err != nil {
+		return err
+	}
+	id := int64(s.actor.id)
+	p.members[id] = s
+	p.assembling[id] = true
+	p.roster = append(p.roster, pop.PartyCandidate{Hunter: pop.Hunter{ID: id, Role: role, Level: int(s.base().level)}})
 	return nil
 }
 
@@ -109,6 +115,7 @@ func (w *localWorld) close(ctx context.Context) error {
 	}
 	w.owned = nil
 	w.parties = nil
+	w.writes = pulseWrites{}
 	return result
 }
 
@@ -151,11 +158,14 @@ func (w *localWorld) pulse(now time.Time) error {
 		return nil
 	}
 	ctx := w.owned[0].ctx
+	defer func() {
+		for _, s := range w.owned {
+			s.writes = nil
+		}
+	}()
 	for _, s := range w.owned {
 		s.writes = &w.writes
-		err := s.tick(now)
-		s.writes = nil
-		if err != nil {
+		if err := s.tick(now); err != nil {
 			return w.writes.settleKills(err)
 		}
 	}
@@ -163,15 +173,7 @@ func (w *localWorld) pulse(now time.Time) error {
 		return err
 	}
 	for i := range w.parties {
-		p := &w.parties[i]
-		for _, s := range p.members {
-			s.writes = &w.writes
-		}
-		err := p.step(now)
-		for _, s := range p.members {
-			s.writes = nil
-		}
-		if err != nil {
+		if err := w.parties[i].step(now); err != nil {
 			w.writes.clearPotions()
 			return err
 		}

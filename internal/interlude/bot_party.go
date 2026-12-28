@@ -17,6 +17,9 @@ type botParty struct {
 	assembling map[int64]bool
 	resting    bool
 	focus      *npc
+	// Private scratch space for one synchronous decision, never captured by impacts.
+	fighters pop.FightView
+	vitals   map[int64]pop.Recovery
 }
 
 // Accept only a fully resolved, learned rank. Do not guess missing values
@@ -41,16 +44,22 @@ func supportRank(d skillDefinition) (int, bool) {
 		return 0, false
 	}
 }
-func (p botParty) view(now time.Time) pop.FightView {
-	v := pop.FightView{}
+func (p *botParty) view(now time.Time) pop.FightView {
+	if len(p.fighters) != len(p.roster) {
+		p.fighters = make(pop.FightView, len(p.roster))
+		p.vitals = make(map[int64]pop.Recovery, len(p.roster))
+	}
+	v := p.fighters
 	for _, b := range p.roster {
 		s := p.members[b.ID]
 		if s == nil || s.game != p.members[p.roster[0].ID].game || !s.inside || s.actor == nil || int64(s.actor.id) != b.ID {
 			return nil
 		}
-		t, _, _ := s.attributes()
+		// Level and training determine max HP/MP and learned skills.
+		// Equipment and stance calculations are needed at cast time.
+		t := s.base()
 		c := s.selected
-		f := pop.PartyFighter{HP: s.health, MaxHP: t.hp, MP: float64(s.mp), MaxMP: t.mp, X: float64(c.PosX), Y: float64(c.PosY), Z: float64(c.PosZ), CombatBlocked: len(s.pending) > 0 || len(s.move.path) > 0 || now.Before(s.ready)}
+		f := pop.PartyFighter{Skills: v[b.ID].Skills[:0], HP: s.health, MaxHP: t.hp, MP: float64(s.mp), MaxMP: t.mp, X: float64(c.PosX), Y: float64(c.PosY), Z: float64(c.PosZ), CombatBlocked: len(s.pending) > 0 || len(s.move.path) > 0 || now.Before(s.ready)}
 		for _, d := range t.skills {
 			r, ok := supportRank(d)
 			if !ok {
@@ -168,9 +177,11 @@ func supportDanger(s *play, maxHP float64) bool {
 }
 
 func (p *botParty) ready(v pop.FightView, at point) bool {
-	vitals := make(map[int64]pop.Recovery, len(v))
+	vitals := p.vitals
 	together := true
-	for id, f := range v {
+	for _, b := range p.roster {
+		id := b.ID
+		f := v[id]
 		dist := distance3(at, position(p.members[id].selected))
 		if dist > 100 || p.assembling[id] && dist > 16 {
 			together = false
@@ -223,7 +234,7 @@ func (p *botParty) step(now time.Time) error {
 	}
 	// An in-range resurrection can interrupt regroup movement. Keep the
 	// original movement block for ordinary healing and attacks.
-	revival := v
+	var revival pop.FightView
 	for _, b := range p.roster {
 		if v[b.ID].HP > 0 {
 			continue
@@ -238,18 +249,23 @@ func (p *botParty) step(now time.Time) error {
 		}
 		break
 	}
-	if plan, ok := p.roster.Revival(revival, "world", now.UnixMilli()); ok {
-		if err := p.support(now, plan.PartyCast, plan.RestoredHP); err != nil || len(p.members[plan.Caster].pending) > 0 {
-			return err
+	if revival != nil {
+		if plan, ok := p.roster.Revival(revival, "world", now.UnixMilli()); ok {
+			if err := p.support(now, plan.PartyCast, plan.RestoredHP); err != nil || len(p.members[plan.Caster].pending) > 0 {
+				return err
+			}
+		}
+		for _, b := range p.roster {
+			s := p.members[b.ID]
+			if s.health <= 0 {
+				return s.process(s.ctx, packet{0x6d}.ints(0))
+			}
 		}
 	}
 	for _, b := range p.roster {
-		s := p.members[b.ID]
-		if s.health <= 0 {
-			return s.process(s.ctx, packet{0x6d}.ints(0))
+		if len(v[b.ID].Skills) == 0 {
+			continue
 		}
-	}
-	for _, b := range p.roster {
 		if cast := p.roster.Heal(v, b.ID, tank, now.UnixMilli()); cast.Skill != 0 {
 			// Keep the party mana reserve for emergencies.
 			f := v[b.ID]
@@ -295,11 +311,11 @@ func (p *botParty) step(now time.Time) error {
 			focus, best = n, dist
 		}
 	}
-	p.focus = focus
 	var defender *participant
 	if focus != nil {
 		defender = botEnemy(focus)
 	}
+	p.focus = focus
 	for _, b := range p.roster {
 		s := p.members[b.ID]
 		assist := b.Role == "dps" && tank != 0
@@ -323,6 +339,9 @@ func (p *botParty) step(now time.Time) error {
 			continue
 		}
 		if focus == nil {
+			continue
+		}
+		if s.target == focus.id && (b.Role == "healer" || s.auto != nil || s.closingOn != nil || assist && defender != p.members[tank].actor) {
 			continue
 		}
 		click := packet{4}.ints(focus.id, 0, 0, 0).bytes(0)
