@@ -4,6 +4,7 @@ package interlude
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"testing"
 	"time"
@@ -11,7 +12,7 @@ import (
 
 // Drive the same local world manually between two server runs. Synthetic
 // monster hits are scheduled explicitly; player attacks use server rolls.
-func testHuntWaves(t *testing.T, g *Game, cycle int) {
+func testHuntWaves(t *testing.T, g *Game, cycle, cycles, waves int) {
 	t.Helper()
 	ctx := t.Context()
 	must := func(e error) {
@@ -34,7 +35,7 @@ func testHuntWaves(t *testing.T, g *Game, cycle int) {
 		g.classes[id] = tpl
 	}
 	g.defs = itemDefs{1060: {slot: -1, potion: &potionEffect{Power: 16, Ticks: 3, Seconds: 14, Reuse: 9000}}}
-	g.kits = map[int32]json.RawMessage{0: json.RawMessage("[]"), 10: json.RawMessage(`[{"item_id":1060,"quantity":3,"equipped_slot":-1}]`)}
+	g.kits = map[int32]json.RawMessage{0: json.RawMessage("[]"), 10: json.RawMessage(fmt.Sprintf(`[{"item_id":1060,"quantity":%d,"equipped_slot":-1}]`, cycles+1))}
 	w := localWorld{game: g, parties: make([]botParty, 2)}
 	defer func() { must(w.close(ctx)) }()
 	must(w.enter(ctx))
@@ -94,7 +95,7 @@ func testHuntWaves(t *testing.T, g *Game, cycle int) {
 		}
 		items, e := g.q.ListInterludeItems(ctx, h.user)
 		must(e)
-		if len(items) != 1 || items[0].Quantity != int32(3-cycle) {
+		if len(items) != 1 || items[0].Quantity != int32(cycles+1-cycle) {
 			t.Fatal("potion persisted incorrectly", items)
 		}
 		h.visible = nil
@@ -104,7 +105,7 @@ func testHuntWaves(t *testing.T, g *Game, cycle int) {
 	// is visible. Test both parties with independent common targets.
 	wins, assists := 0, 0
 	start := now
-	for wave := 0; wave < 3; wave++ {
+	for wave := 0; wave < waves; wave++ {
 		var targets [2]*npc
 		for i := range w.parties {
 			n := mob(int32(900+wave*2+i), w.owned[3*i+1])
@@ -113,7 +114,7 @@ func testHuntWaves(t *testing.T, g *Game, cycle int) {
 				s.visible = map[int32]*npc{n.id: n}
 			}
 		}
-		if wave == 1 {
+		if wave%3 == 1 {
 			for i := range targets {
 				tank := w.owned[i*3+1]
 				hit(mob(int32(950+i), tank), tank, 50)

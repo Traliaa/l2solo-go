@@ -68,18 +68,26 @@ func TestBotWorldLifecycle(t *testing.T) {
 			}
 		}
 	}
-	listen := func() net.Listener {
+
+	world := func() *Game {
+		return &Game{db: db, q: q, active: map[string]bool{}, pending: map[string]pass{}, gamePack: gamePack{classes: classes, geo: r, mods: mods}}
+	}
+	// Only Run needs sockets. It closes both listeners on every exit.
+	// Per-cycle t.Cleanup closures would hold them across heap checkpoints.
+	server := func() (*Game, net.Listener) {
+		g := world()
 		ln, e := net.Listen("tcp4", "127.0.0.1:0")
 		must(e)
-		t.Cleanup(func() { _ = ln.Close() })
-		return ln
-	}
-	world := func() *Game {
-		return &Game{ln: listen(), db: db, q: q, active: map[string]bool{}, pending: map[string]pass{}, gamePack: gamePack{classes: classes, geo: r, mods: mods}}
+		g.ln, e = net.Listen("tcp4", "127.0.0.1:0")
+		if e != nil {
+			_ = ln.Close()
+			t.Fatal(e)
+		}
+		return g, ln
 	}
 	t.Setenv("L2SOLO_LOCAL_BOT_GROUPS", "2")
 	if child {
-		game, ln := world(), listen()
+		game, ln := server()
 		run, stop := context.WithTimeout(ctx, 12*time.Second)
 		defer stop()
 		go func() {
@@ -106,7 +114,7 @@ func TestBotWorldLifecycle(t *testing.T) {
 	crashDuringRegroup(t, q)
 	g := world()
 	t.Setenv("L2SOLO_LOCAL_BOT_GROUPS", "")
-	if loop, e := g.localGroups(listen()); loop != nil || e != nil {
+	if loop, e := g.localGroups(nil); loop != nil || e != nil {
 		t.Fatal("default enabled")
 	}
 	w := localWorld{game: g, parties: make([]botParty, 2)}
@@ -159,18 +167,35 @@ func TestBotWorldLifecycle(t *testing.T) {
 	}
 	t.Log("two rosters, duplicate rejected, disconnect invalidated pending cast, fresh revival cost 10 MP")
 	t.Setenv("L2SOLO_LOCAL_BOT_GROUPS", "2")
+	cycles, waves := 2, 3
+	if os.Getenv("TEST_BOT_ENDURANCE") == "1" {
+		cycles, waves = 12, 30
+	}
+	var baseline runtime.MemStats
+	var workers int
 	snapshot := func(label int) {
 		runtime.GC()
 		var m runtime.MemStats
 		runtime.ReadMemStats(&m)
 		t.Logf("after GC checkpoint %d: goroutines=%d live_heap=%d bytes DB_in_use=%d", label, runtime.NumGoroutine(), m.HeapAlloc, db.Stats().InUse)
+		if label == 2 {
+			baseline = m
+			workers = runtime.NumGoroutine()
+		}
+		if label > 2 {
+			delta := int64(m.HeapAlloc) - int64(baseline.HeapAlloc)
+			t.Logf("post-warmup cycle=%d heap_delta=%d objects_delta=%d GC=%d", label, delta, int64(m.HeapObjects)-int64(baseline.HeapObjects), m.NumGC-baseline.NumGC)
+			if delta > 8<<20 || runtime.NumGoroutine() > workers+2 {
+				t.Fatal("post-warmup retention budget exceeded")
+			}
+		}
 		if db.Stats().InUse != 0 {
 			t.Fatal("connection retained")
 		}
 	}
 	snapshot(0)
-	for cycle := 1; cycle <= 2; cycle++ {
-		game, ln := world(), listen()
+	for cycle := 1; cycle <= cycles; cycle++ {
+		game, ln := server()
 		run, stop := context.WithTimeout(ctx, 8*time.Second)
 		start := time.Now()
 		done := make(chan error, 1)
@@ -205,7 +230,7 @@ func TestBotWorldLifecycle(t *testing.T) {
 			}
 		}
 		t.Logf("Run cycle %d: six sessions, both groups assembled, shutdown clean, elapsed %v", cycle, time.Since(start))
-		testHuntWaves(t, world(), cycle)
+		testHuntWaves(t, world(), cycle, cycles, waves)
 		snapshot(cycle)
 	}
 }
