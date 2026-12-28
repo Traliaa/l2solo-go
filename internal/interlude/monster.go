@@ -172,6 +172,10 @@ func (s *play) respond(n *npc, now time.Time) error {
 	return s.send(out...)
 }
 func (s *play) counter(n *npc, now time.Time) packet {
+	return s.counterWithRoll(n, now, rand.Int32N)
+}
+
+func (s *play) counterWithRoll(n *npc, now time.Time, roll func(int32) int32) packet {
 	c := s.selected
 	p, from := position(c), n.location()
 	t, _, _ := s.attributes()
@@ -218,16 +222,16 @@ func (s *play) counter(n *npc, now time.Time) packet {
 	n.amount = 0
 	mod, bonus := s.game.bonus.condition(from, &npc{point: p, heading: c.Heading}, gameMinutes(s.game.reference, now) < 360)
 	flags := byte(0)
-	if hitRate(accuracy(d.Dex, n.data.Level, a.Hit), t.evasion, mod) < rand.IntN(1000) {
+	if hitRate(accuracy(d.Dex, n.data.Level, a.Hit), t.evasion, mod) < int(roll(1000)) {
 		flags = 128
 	} else {
 		power := math.Trunc(a.Power) * factor(&s.game.mods.str, d.Str) * float64(n.data.Level+89) / 100
 		damage := 76 * n.attackPower(power, now) * bonus / math.Max(1, t.defence)
-		if int32(math.Round(float64(a.Critical)*dex*10)) > rand.Int32N(1000) {
+		if int32(math.Round(float64(a.Critical)*dex*10)) > roll(1000) {
 			flags = 32
 			damage *= 2
 		}
-		n.amount = int32(damage * randomFactor(a.Spread))
+		n.amount = autoPhysicalDamage(damage * rollFactor(a.Spread, roll))
 	}
 	return packet{5}.ints(n.id, c.ObjectID, n.amount).bytes(flags).ints(from.x, from.y, from.z).short(0).ints(p.x, p.y, p.z)
 }

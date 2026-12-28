@@ -230,7 +230,9 @@ func (b hitBonus) condition(p point, n *npc, night bool) (int, float64) {
 	return max(0, 100+bonus), proximity
 }
 func hitRate(accuracy, evasion int32, mod int) int {
-	return min(980, max(275, int(88+2*(accuracy-evasion))*10*mod/100))
+	// CT0 Formulas.calcHitMiss truncates after applying the condition bonus.
+	base := (80 + 2*(accuracy-evasion)) * 10
+	return min(980, max(200, int(float64(base)*(float64(mod)/100))))
 }
 func randomFactor(spread int32) float64 {
 	return rollFactor(spread, rand.Int32N)
@@ -238,6 +240,18 @@ func randomFactor(spread int32) float64 {
 func rollFactor(spread int32, roll func(int32) int32) float64 {
 	return 1 + float64(roll(spread*2+1)-spread)/100
 }
+
+// CT0 calcPhysDam applies the floor after spread but before the dual-hit split.
+func autoPhysicalDamage(d float64) int32 {
+	if d <= 0 {
+		return 0
+	}
+	if d < 1 {
+		return 1
+	}
+	return int32(d)
+}
+
 func (s *play) strike(now time.Time, n *npc, t template, dual bool, roll func(int32) int32) error {
 	p := position(s.selected)
 	period := 500000 / max(1, t.pSpeed)
@@ -249,6 +263,11 @@ func (s *play) strike(now time.Time, n *npc, t template, dual bool, roll func(in
 	if dual {
 		count = 2
 	}
+	// Creature.doAttackHitByDual decides both misses before either critical roll.
+	var missed [2]bool
+	for i := range count {
+		missed[i] = chance < int(roll(1000))
+	}
 	charged, used := s.shots.loaded[1] != 0, false
 	msg := packet{5}.ints(s.selected.ObjectID)
 	for i := 1; i <= count; i++ {
@@ -256,7 +275,7 @@ func (s *play) strike(now time.Time, n *npc, t template, dual bool, roll func(in
 		if charged {
 			h.flags = 0x10 | shotGrade[s.game.defs[s.shots.loaded[1]].grade]
 		}
-		if chance < int(roll(1000)) {
+		if missed[i-1] {
 			h.flags |= 0x80
 		} else {
 			d := 76 * t.attack * proximity / def
@@ -268,12 +287,10 @@ func (s *play) strike(now time.Time, n *npc, t template, dual bool, roll func(in
 				h.flags |= 0x20
 				d *= 2
 			}
-			// CT0 0.1.27 calcPhysDam applies the enabled auto-attack
-			// roll before its unconditional weapon roll. Truncate only once.
-			if n.monster() {
-				d *= rollFactor(t.spread, roll)
-			}
-			h.damage = int32(d*rollFactor(t.spread, roll)) / int32(count)
+			// Player.ini 0.1.27 enables the extra auto-attack roll.
+			d *= rollFactor(t.spread, roll)
+			d *= rollFactor(t.spread, roll)
+			h.damage = autoPhysicalDamage(d) / int32(count)
 		}
 		s.pending = append(s.pending, h)
 		msg = msg.ints(n.id, h.damage).bytes(h.flags)
