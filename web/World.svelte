@@ -18,7 +18,7 @@
 
  const api=location.origin==='https://l2-world.etk3.xyz'?'https://l2-admin.etk3.xyz':''
  type Hero={name:string,profession:string,level:number,skills:number,equipped:number,xp:number,sp:number}
- type Row={source:string,seq:number,tag:string,code:string,name:string,props:Record<string,unknown>}
+ type Row={source:string,seq:number,tag:string,code:string,name:string,props:Record<string,unknown>,stats?:Record<string,string>}
  type Result={total:number,items:Row[],groups?:Record<string,Record<string,number>>}
  const grades=['NG','D','C','B','A','S']
  const graded=['weapons','armor','jewelry']
@@ -42,6 +42,7 @@
  let page=$state('overview'),kind=$state('items'),q=$state(''),number=$state(1),selected=$state(0)
  let meta=$state<Record<string,number>>(),heroes=$state<Hero[]>([]),result=$state<Result>(),failure=$state(''),signedOut=$state(false),loading=$state(false),retry=$state(0)
  let entry=$derived(result?.items[selected])
+ let itemStats=$derived(kind==='items'?entry?.stats??extra?.stats:undefined)
  let catalog=$derived(page==='database'||page==='raids')
  let stats=$state<{online:number,ground:number,regions:number,at:string,cells:{npcs:number,alive:number}[]}>()
  let compare=$state(false)
@@ -240,8 +241,8 @@
         <div><dt>{label(key)}</dt><dd>{typeof value==='string'&&/^\d+$/.test(value)?fmt(Number(value)):display(value)}{key==='price'?' Adena':''}</dd></div>
         {/if}
        {/each}</dl>
-       {#if extra&&Object.keys(extra.stats).length}<small>{t('Боевые характеристики','Combat stats')}</small><dl>
-        {#each Object.entries(extra.stats) as [key,v]}<div><dt>{label(key)}</dt><dd>{v}</dd></div>{/each}
+       {#if itemStats&&Object.keys(itemStats).length}<small>{t('Боевые характеристики','Combat stats')}</small><dl>
+        {#each Object.entries(itemStats) as [key,v]}<div><dt>{label(key)}</dt><dd>{v}</dd></div>{/each}
        </dl>{/if}
        <details><summary>{t('Все параметры','All fields')}</summary>{#each Object.entries(entry.props) as [key,v]}{#if !Array.isArray(v)}<p>{label(key)} · {display(v)}</p>{/if}{/each}<code>{entry.source}</code></details>
       </div>
@@ -257,7 +258,7 @@
          <div class="sources">{#each extra.sources.filter(r=>r.kind===method) as r}
           <button class="source" onclick={()=>jump(r.raid?'raids':'npcs',String(r.id))}><i>{r.level}</i><span>{r.name}<em>ID {r.id}</em></span><b>{r.chance}%</b><span>× {r.low}{r.high!==r.low?'–'+r.high:''}</span>›</button>
          {:else}<p>{t('Источники не указаны.','No known sources.')}</p>{/each}</div>
-        {/each}{:else}<p>{extraError?t('Нет сведений','Unavailable'):t('Загрузка…','Loading…')}</p>{/if}
+        {/each}{:else}<p>{extraError?t('Источники добычи недоступны','Loot sources unavailable'):t('Загрузка…','Loading…')}</p>{/if}
        {/if}
        {#each Object.entries(entry.props) as [key,v]}
         {#if Array.isArray(v)&&v.length}

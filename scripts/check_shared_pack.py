@@ -10,6 +10,7 @@ import subprocess as sp
 import sys
 import tempfile
 import time
+import xml.etree.ElementTree as ET
 
 
 def run(*cmd, **kwargs):
@@ -78,6 +79,25 @@ def test(tmp, args):
         return json.loads(run('curl', '-fsS', '--max-time', '8', '--unix-socket', sock,
                               'http://observer/world/api/'+endpoint, stdout=sp.PIPE).stdout)
 
+    def check_card(kind, code, source):
+        node = ET.parse(args.xml/'data'/source).find(f"./*[@id='{code}']")
+        require(node is not None, source)
+        card = request(f'catalog?kind={kind}&page=1&q={code}')['items'][0]
+        require((card['code'], card['source'], card['tag'], card['name']) ==
+                (code, source, node.get('type'), node.get('name')), code)
+        props = card['props']
+        if kind == 'items':
+            sets = {x.get('name'): x.get('val') for x in node.findall('set')}
+            for key in ('weapon_type', 'etcitem_type', 'bodypart', 'crystal_type', 'is_stackable', 'icon'):
+                require(props.get(key) == sets.get(key), (code, key))
+            if args.items:
+                stats = {x.get('type'): x.text for x in node.findall('stats/stat')}
+                require(card.get('stats') == stats, (code, 'stats'))
+        else:
+            require(props['equipment'] == [x.attrib for x in node.findall('equipment')], code)
+            for key in ('drop', 'spoil'):
+                require(props[key] == [x.attrib for x in node.findall(f'.//{key}//item')], (code, key))
+
     def listening():
         with socket.socket() as probe:
             return probe.connect_ex(addr) == 0
@@ -97,6 +117,11 @@ def test(tmp, args):
             counts = actors, mobs, frame['regions'], weapons
             print(name, counts, meta, flush=True)
             require(counts == (2123, 562, 158, 68), counts)
+            require(len(request('actors')['actors']) == actors, 'live actors')
+            require(request('heroes') == [], 'unexpected heroes in empty database')
+            for code in ('14', '17'):
+                check_card('items', code, 'stats/items/00000-00099.xml')
+            check_card('npcs', '20003', 'stats/npcs/20000-20099.xml')
             return counts, meta
 
     for name in ('packed', 'legacy'):

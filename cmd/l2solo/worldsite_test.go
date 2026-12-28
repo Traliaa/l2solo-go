@@ -49,6 +49,13 @@ func TestWorldSiteCatalog(t *testing.T) {
 		if err != nil || !strings.Contains(string(page), "Arcana Mace") || strings.Contains(string(page), "wrong") || !strings.Contains(string(page), `"price":"custom"`) {
 			t.Fatal(err, string(page))
 		}
+		var result struct {
+			Items []struct{ Stats map[string]string }
+		}
+		if json.Unmarshal(page, &result) != nil || len(result.Items) != 2 ||
+			result.Items[0].Stats["pAtk"] == "" || result.Items[1].Stats != nil {
+			t.Fatal("standard stats must not leak into a custom row with the same ID")
+		}
 		dir := t.TempDir()
 		if err := os.WriteFile(dir+"/item6579.json", []byte(`{"stats":{"pAtk":"wrong"},"sources":[{"id":123}]}`), 0600); err != nil {
 			t.Fatal(err)

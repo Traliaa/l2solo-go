@@ -63,6 +63,8 @@ func itemPage(body json.RawMessage, c *gamedata.Catalog) (json.RawMessage, error
 			Name   string          `json:"name"`
 			Tag    string          `json:"tag"`
 			Props  json.RawMessage `json:"props"`
+			// An empty map is authoritative. A missing field allows legacy media fallback.
+			Stats map[string]string `json:"stats,omitzero"`
 		} `json:"items"`
 	}
 	if err := json.Unmarshal(body, &page); err != nil {
@@ -82,6 +84,7 @@ func itemPage(body json.RawMessage, c *gamedata.Catalog) (json.RawMessage, error
 			return nil, fmt.Errorf("unknown indexed item %d", id)
 		}
 		r.Name, r.Tag = i.Name, i.Type
+		r.Stats = i.StatsMap()
 		r.Props, err = json.Marshal(i.Props())
 		if err != nil {
 			return nil, err
