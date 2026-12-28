@@ -210,7 +210,7 @@ func (p *gamePack) loadNPCs(root string) error {
 	return p.loadWorldNPCs(root, nil)
 }
 
-// Additional fixed monsters are opt-in for isolated quest acceptance.
+// Additional quest monsters are opt-in for isolated quest acceptance.
 func (p *gamePack) loadWorldNPCs(root string, include func(int32) bool) error {
 	read, count, err := localNPCSource()
 	if err != nil {
@@ -314,8 +314,11 @@ func (p *gamePack) loadWorldNPCs(root string, include func(int32) bool) error {
 				if extra && (row.X == nil || row.Y == nil || row.Z == nil || row.Count > 1 || row.Delay <= 0 || !validType) {
 					return fmt.Errorf("%s: invalid fixed quest spawn %d", file, d.ID)
 				}
-				if field && !extra && (d.Type != "Monster" || d.Level > 4 || d.AI.Aggressive) {
-					continue
+				if field && !extra {
+					preview := include != nil && filepath.Base(file) == "TalkingIslandMonsters.xml" && include(d.ID)
+					if d.Type != "Monster" || d.AI.Aggressive || (d.Level > 4 && !preview) {
+						continue
+					}
 				}
 				if err := d.loadPages(dir); err != nil {
 					return err

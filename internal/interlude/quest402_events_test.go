@@ -10,7 +10,7 @@ import (
 	q402 "l2solo/internal/interlude/quest402"
 )
 
-// Test-only CT0 route for Bathis, Levian, Raymond, Biotin and Bezique. The live server never
+// Test-only CT0 route for Bathis, Levian, Raymond, Biotin, Gilbert and Bezique. The live server never
 // installs it. Pages must come from the operator's 0.1.27 script directory.
 const knightScript = "Script Q00402_PathOfTheHumanKnight "
 
@@ -22,8 +22,10 @@ type route402 struct {
 	draw   func() int
 }
 
+func gilbertSpider(id int32) bool { return id == 20103 || id == 20106 || id == 20108 }
+
 func knightHunt(id int32) bool {
-	return id == 20404 || id == 27024 || id == 20775 || id == 20030 || id == 20038
+	return gilbertSpider(id) || id == 20404 || id == 27024 || id == 20775 || id == 20030 || id == 20038
 }
 
 func (r *route402) opened(n *npc, page int) {
@@ -59,6 +61,11 @@ func (r *route402) kill(s *play, n *npc) error {
 	}
 	e := q402.Event{Kind: q402.Defeat, NPC: n.data.ID}
 	switch n.data.ID {
+	case 20103, 20106, 20108:
+		if r.saved.Count(1176) == 0 || r.saved.Count(1177) >= 20 {
+			return nil
+		}
+		e.Roll = r.draw()
 	case 20404:
 		if r.saved.Count(1178) == 0 || r.saved.Count(1179) >= 10 {
 			return nil
@@ -87,7 +94,7 @@ func (r *route402) dialog(s *play, cmd string) (bool, error) {
 	}
 	id := n.data.ID
 	switch id {
-	case 30417, 30031, 30289, 30332, 30037, 30379:
+	case 30417, 30039, 30031, 30289, 30332, 30037, 30379:
 	default:
 		return false, nil
 	}
@@ -99,7 +106,11 @@ func (r *route402) dialog(s *play, cmd string) (bool, error) {
 	var e q402.Event
 	if cmd == "Script" {
 		if id == 30417 {
-			switch r.saved.Count(1162) + r.saved.Count(1163) + r.saved.Count(1164) + r.saved.Count(1165) + r.saved.Count(1167) {
+			coins := 0
+			for coin := int32(1162); coin <= 1167; coin++ {
+				coins += r.saved.Count(coin)
+			}
+			switch coins {
 			case 3:
 				page = 10
 			default:
@@ -113,7 +124,7 @@ func (r *route402) dialog(s *play, cmd string) (bool, error) {
 			if r.saved.Count(1271) == 0 {
 				return refuse()
 			}
-			coin := map[int32]int32{30031: 1167, 30289: 1163, 30332: 1162, 30037: 1165, 30379: 1164}[id]
+			coin := map[int32]int32{30039: 1166, 30031: 1167, 30289: 1163, 30332: 1162, 30037: 1165, 30379: 1164}[id]
 			mark := 1168 + 2*(coin-1162)
 			accept := knightAcceptPage(id)
 			next, _ := r.saved.Talk(id)
@@ -170,11 +181,11 @@ func knightAcceptPage(id int32) int {
 	return 2
 }
 
-func loadKnightPages(dir string, priest int32) (map[string]string, error) {
+func loadKnightPages(dir string, giver int32) (map[string]string, error) {
 	pages := map[string]string{}
-	limits := map[int32]int{30417: 15, 30332: 5, 30379: 5, priest: 5}
-	if priest == 30289 {
-		limits[priest] = 6
+	limits := map[int32]int{30417: 15, 30332: 5, 30379: 5, giver: 5}
+	if giver == 30289 {
+		limits[giver] = 6
 	}
 	for npc, limit := range limits {
 		for i := 1; i <= limit; i++ {

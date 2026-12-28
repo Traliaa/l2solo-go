@@ -12,10 +12,11 @@ import (
 )
 
 func TestKnightWorldPostgres(t *testing.T)   { testKnightPath(t, 30037) }
+func TestKnightGilbertPostgres(t *testing.T) { testKnightPath(t, 30039) }
 func TestKnightBiotinPostgres(t *testing.T)  { testKnightPath(t, 30031) }
 func TestKnightRaymondPostgres(t *testing.T) { testKnightPath(t, 30289) }
 
-func priestApproach(g *region, n *npc) (point, bool) {
+func huntApproach(g *region, n *npc) (point, bool) {
 	for _, delta := range []xy{{32, 0}, {-32, 0}, {0, 32}, {0, -32}} {
 		a := point{n.x + delta.X, n.y + delta.Y, n.z}
 		h, ok := g.nearest(a)
@@ -30,7 +31,7 @@ func priestApproach(g *region, n *npc) (point, bool) {
 	return point{}, false
 }
 
-func testKnightPath(t *testing.T, priest int32) {
+func testKnightPath(t *testing.T, giver int32) {
 	root, dir, dsn := os.Getenv("TEST_CT0_0127"), os.Getenv("TEST_QUEST402_PAGES"), os.Getenv("TEST_CT0_REWARD_DB")
 	if root == "" || dsn == "" || dir == "" {
 		t.Skip("requires private CT0 pack, original quest pages and temporary database")
@@ -41,7 +42,7 @@ func testKnightPath(t *testing.T, priest int32) {
 			t.Fatal(err)
 		}
 	}
-	pages, err := loadKnightPages(dir, priest)
+	pages, err := loadKnightPages(dir, giver)
 	must(err)
 	p, err := loadGamePack(root, "")
 	must(err)
@@ -52,12 +53,17 @@ func testKnightPath(t *testing.T, priest int32) {
 	}
 	p.report.NPCs, p.report.Monsters = 0, 0
 	p.mobiles = nil
+	single := giver == 30031 || giver == 30039
+	spiders := [...]int32{20103, 20106, 20108}
 	hunt := int32(20030)
-	if priest == 30031 {
+	if giver == 30039 {
+		hunt = spiders[0]
+	}
+	if giver == 30031 {
 		hunt = 20404
 	}
 	original := map[point]bool{}
-	if priest == 30289 {
+	if giver == 30289 {
 		hunt = 27024
 		var doc spawnList
 		must(readDataXML(filepath.Join(root, "data", "spawns", "Others", "19_22.xml"), &doc))
@@ -69,22 +75,28 @@ func testKnightPath(t *testing.T, priest int32) {
 			}
 		}
 	}
-	must(p.loadWorldNPCs(root, func(id int32) bool { return id == 20775 || id == 20038 || id == hunt }))
+	must(p.loadWorldNPCs(root, func(id int32) bool {
+		return id == 20775 || id == 20038 || id == hunt || giver == 30039 && gilbertSpider(id)
+	}))
 	actors := map[int32]*npc{}
-	var approach point
+	approach := map[int32]point{}
 	for _, group := range p.npcs {
 		for _, n := range group {
 			switch n.data.ID {
-			case 27024, 20404:
-				if n.data.ID != hunt || hunt == 27024 && !original[n.point] {
+			case 27024, 20404, 20103, 20106, 20108:
+				id := n.data.ID
+				if id == 27024 && !original[n.point] {
 					continue
 				}
-				if a, ok := priestApproach(p.geo, n); ok && (actors[hunt] == nil || n.id < actors[hunt].id) {
-					actors[hunt] = n
-					approach = a
+				if a, ok := huntApproach(p.geo, n); ok && (actors[id] == nil || n.id < actors[id].id) {
+					actors[id] = n
+					approach[id] = a
 				}
-			case 30417, 30031, 30332, 30289, 30037, 30379, 20775, 20030, 20038:
-				if n.data.ID == priest {
+			case 30417, 30039, 30031, 30332, 30289, 30037, 30379, 20775, 20030, 20038:
+				if n.data.ID == 30039 && n.data.Type != "Guard" {
+					t.Fatal("wrong Gilbert type")
+				}
+				if n.data.ID == giver && giver != 30039 {
 					if n.data.Type != "VillageMasterPriest" {
 						t.Fatal("wrong priest type")
 					}
@@ -96,13 +108,21 @@ func testKnightPath(t *testing.T, priest int32) {
 			}
 		}
 	}
-	if priest == 30289 || priest == 30031 {
+	if giver == 30039 {
+		for _, id := range spiders {
+			if actors[id] == nil {
+				t.Fatal("no visible and reachable spider", id)
+			}
+			t.Logf("spider %d: approach %v to spawn %v", id, approach[id], actors[id].point)
+		}
+	}
+	if giver == 30289 || giver == 30031 {
 		if actors[hunt] == nil {
 			t.Fatal("no visible and reachable spawn", hunt)
 		}
-		t.Logf("approach %v to loaded spawn %v", approach, actors[hunt].point)
+		t.Logf("approach %v to loaded spawn %v", approach[hunt], actors[hunt].point)
 	}
-	for _, id := range []int32{30417, 30332, priest, 30379, 20775, hunt, 20038} {
+	for _, id := range []int32{30417, 30332, giver, 30379, 20775, hunt, 20038} {
 		n := actors[id]
 		if n == nil {
 			t.Fatal("missing spawn", id)
@@ -145,8 +165,8 @@ func testKnightPath(t *testing.T, priest int32) {
 		s.target = n.id
 		s.visible = map[int32]*npc{n.id: n}
 		pos := n.point
-		if n.data.ID == 27024 || n.data.ID == 20404 {
-			pos = approach
+		if a, ok := approach[n.data.ID]; ok {
+			pos = a
 		}
 		s.selected.PosX, s.selected.PosY, s.selected.PosZ = pos.x, pos.y, pos.z
 		s.actor.here.Store(&presence{position(s.selected), s.base().level})
@@ -190,19 +210,22 @@ func testKnightPath(t *testing.T, priest int32) {
 		quota               int
 	}
 	jobs := []job{{30332, 20775, 1169, 1162, 10}, {30037, 20030, 1175, 1165, 20}, {30379, 20038, 1173, 1164, 20}}
-	if priest == 30289 {
+	if giver == 30289 {
 		jobs[1] = job{30289, 27024, 1171, 1163, 12}
 	}
-	if priest == 30031 {
+	if giver == 30031 {
 		jobs = []job{{30031, 20404, 1179, 1167, 10}}
 	}
+	if giver == 30039 {
+		jobs = []job{{30039, 20103, 1177, 1166, 20}}
+	}
 	for i, h := range jobs {
-		if h.id == 30031 {
+		if single {
 			n := actors[h.mob]
 			near(n)
 			must(s.land(n, now, n.health(now, 0)))
 			if s.count(h.item) != 0 {
-				t.Fatal("skull without church mark")
+				t.Fatal("trophy without quest mark")
 			}
 		}
 		offset := 0
@@ -215,15 +238,18 @@ func testKnightPath(t *testing.T, priest int32) {
 		visit(h.id, 3+offset)
 		n := actors[h.mob]
 		for k := 0; k < h.quota; k++ {
+			if h.id == 30039 {
+				n = actors[spiders[k%len(spiders)]]
+			}
 			near(n)
 			now = now.Add(n.respawn + time.Second)
 			hp := n.health(now, 0)
 			if hp <= 0 {
 				t.Fatal("failed respawn", h.mob)
 			}
-			if h.id == priest && k == 0 {
+			if h.id == giver && k == 0 {
 				roll = 5
-				if h.id == 30031 {
+				if h.id == 30031 || h.id == 30039 {
 					roll = 4
 				}
 				must(s.land(n, now, hp))
@@ -241,9 +267,9 @@ func testKnightPath(t *testing.T, priest int32) {
 			must(s.land(n, now, 1))
 			must(s.land(n, now, 1))
 			if int(s.count(h.item)) != k+1 {
-				t.Fatal("bad drop", h.mob, k)
+				t.Fatal("bad drop", n.data.ID, k)
 			}
-			if (h.id == 30031 && k+1 == 9) || (h.id == 30289 && k+1 == 10) {
+			if (single && k+1 == h.quota-1) || (h.id == 30289 && k+1 == 10) {
 				login()
 				visit(h.id, 3+offset)
 				if s.count(h.coin) != 0 || s.count(h.item-1) != 1 || int(s.count(h.item)) != k+1 {
@@ -257,7 +283,7 @@ func testKnightPath(t *testing.T, priest int32) {
 				}
 			}
 		}
-		if h.id == 30031 {
+		if single {
 			now = now.Add(n.respawn + time.Second)
 			near(n)
 			must(s.land(n, now, n.health(now, 0)))
@@ -266,11 +292,11 @@ func testKnightPath(t *testing.T, priest int32) {
 			t.Fatal("incorrect inventory before exchange", h.id)
 		}
 		visit(h.id, 4+offset)
-		if h.id == 30289 || h.id == 30031 {
+		if h.id == 30289 || single {
 			login()
-			// Each church mark immediately precedes its trophy in the CT0 item table.
+			// Each quest mark immediately precedes its trophy in the CT0 item table.
 			if s.count(h.item-1) != 0 || s.count(h.item) != 0 || s.count(h.coin) != 1 {
-				t.Fatal("invalid church exchange", h.id)
+				t.Fatal("invalid quest exchange", h.id)
 			}
 		}
 		visit(h.id, 5+offset)
@@ -278,10 +304,10 @@ func testKnightPath(t *testing.T, priest int32) {
 			t.Fatal("coin", i)
 		}
 	}
-	if priest == 30031 {
+	if single {
 		login()
-		if s.count(1167) != 1 || s.count(1161) != 0 || s.count(1271) != 1 {
-			t.Fatal("invalid persisted Biotin reward")
+		if s.count(jobs[0].coin) != 1 || s.count(1161) != 0 || s.count(1271) != 1 {
+			t.Fatal("invalid persisted coin reward")
 		}
 		return
 	}
