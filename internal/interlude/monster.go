@@ -188,6 +188,8 @@ func (s *play) respond(n *npc, now time.Time) error {
 	n.mu.Unlock()
 	var out []packet
 	if dmg > 0 {
+		// PlayerStatus.reduceHp reports the full hit before clamping HP.
+		out = append(out, packet{0x64}.ints(36, 2, 0).text(n.data.Name).ints(1, dmg))
 		s.health = max(0, s.health-float64(dmg))
 		out = append(out, s.vitals())
 		if s.health == 0 {

@@ -54,6 +54,20 @@ func (n *npc) health(now time.Time, damage int32) int32 {
 }
 func status(n *npc, hp int32) packet { return packet{14}.ints(n.id, 2, 9, hp, 10, n.maxHP) }
 func (s *play) mana() packet         { return packet{14}.ints(s.selected.ObjectID, 1, 11, s.mp) }
+
+// CT0 Creature.onHitTimer and Player.sendDamageMessage. Each ordinary hit
+// has its own result, including each half of a dual attack.
+func (s *play) reportHit(h impact) error {
+	if h.flags&0x80 != 0 {
+		return s.send(packet{0x64}.ints(43, 0))
+	}
+	damage := packet{0x64}.ints(35, 1, 1, h.damage)
+	if h.flags&0x20 != 0 {
+		return s.send(packet{0x64}.ints(44, 0), damage)
+	}
+	return s.send(damage)
+}
+
 func (s *play) tick(now time.Time) error {
 	if s.actor != nil {
 		if err := s.tutorialTick(now); err != nil {
@@ -105,8 +119,19 @@ func (s *play) tick(now time.Time) error {
 			continue
 		}
 		n := h.target
-		if n != s.visible[s.target] || n.health(now, 0) == 0 {
+		if n == nil || n != s.visible[s.target] {
 			continue
+		}
+		if n.health(now, 0) == 0 {
+			if h.spell == nil {
+				out = append(out, packet{0x25})
+			}
+			continue
+		}
+		if h.spell == nil {
+			if err := s.reportHit(h); err != nil {
+				return err
+			}
 		}
 		if h.spell != nil && h.spell.physical() {
 			if err := s.physicalImpact(now, h, n); err != nil {
