@@ -21,6 +21,7 @@ type hitBonus struct {
 	Low   bonusValue `xml:"low"`
 }
 type impact struct {
+	recipient  knownPeer
 	shot       float64
 	launch     bool
 	checkSight bool
@@ -69,6 +70,12 @@ func (s *play) tick(now time.Time) error {
 	for len(s.pending) > 0 && !now.Before(s.pending[0].at) {
 		h := s.pending[0]
 		s.pending = s.pending[1:]
+		if h.recipient.actor != nil && h.launch {
+			if err := s.launchShield(h); err != nil {
+				return err
+			}
+			continue
+		}
 		if h.spell != nil && h.spell.modifier != nil {
 			if err := s.modifierImpact(now, h, rand.IntN(100)); err != nil {
 				return err
@@ -155,6 +162,11 @@ func (s *play) tick(now time.Time) error {
 		return err
 	}
 	if s.actor != nil {
+		if s.shieldWalk != nil {
+			if err := s.followShield(now); err != nil {
+				return err
+			}
+		}
 		if s.closingOn != nil {
 			if err := s.followTick(now); err != nil {
 				return err
@@ -230,12 +242,29 @@ func (b hitBonus) condition(p point, n *npc, night bool) (int, float64) {
 	return max(0, 100+bonus), proximity
 }
 func hitRate(accuracy, evasion int32, mod int) int {
-	return min(980, max(275, int(88+2*(accuracy-evasion))*10*mod/100))
+	// CT0 Formulas.calcHitMiss truncates after applying the condition bonus.
+	base := (80 + 2*(accuracy-evasion)) * 10
+	return min(980, max(200, int(float64(base)*(float64(mod)/100))))
 }
 func randomFactor(spread int32) float64 {
-	return 1 + float64(rand.Int32N(spread*2+1)-spread)/100
+	return rollFactor(spread, rand.Int32N)
 }
-func (s *play) strike(now time.Time, n *npc, t template, dual bool) error {
+func rollFactor(spread int32, roll func(int32) int32) float64 {
+	return 1 + float64(roll(spread*2+1)-spread)/100
+}
+
+// CT0 calcPhysDam applies the floor after spread but before the dual-hit split.
+func autoPhysicalDamage(d float64) int32 {
+	if d <= 0 {
+		return 0
+	}
+	if d < 1 {
+		return 1
+	}
+	return int32(d)
+}
+
+func (s *play) strike(now time.Time, n *npc, t template, dual bool, roll func(int32) int32) error {
 	p := position(s.selected)
 	period := 500000 / max(1, t.pSpeed)
 	s.ready = now.Add(time.Duration(period) * time.Millisecond)
@@ -246,6 +275,11 @@ func (s *play) strike(now time.Time, n *npc, t template, dual bool) error {
 	if dual {
 		count = 2
 	}
+	// Creature.doAttackHitByDual decides both misses before either critical roll.
+	var missed [2]bool
+	for i := range count {
+		missed[i] = chance < int(roll(1000))
+	}
 	charged, used := s.shots.loaded[1] != 0, false
 	msg := packet{5}.ints(s.selected.ObjectID)
 	for i := 1; i <= count; i++ {
@@ -253,7 +287,7 @@ func (s *play) strike(now time.Time, n *npc, t template, dual bool) error {
 		if charged {
 			h.flags = 0x10 | shotGrade[s.game.defs[s.shots.loaded[1]].grade]
 		}
-		if chance < rand.IntN(1000) {
+		if missed[i-1] {
 			h.flags |= 0x80
 		} else {
 			d := 76 * t.attack * proximity / def
@@ -261,11 +295,14 @@ func (s *play) strike(now time.Time, n *npc, t template, dual bool) error {
 				d *= 2
 				used = true
 			}
-			if t.crit > rand.Int32N(1000) {
+			if t.crit > roll(1000) {
 				h.flags |= 0x20
 				d *= 2
 			}
-			h.damage = int32(d*randomFactor(t.spread)) / int32(count)
+			// Player.ini 0.1.27 enables the extra auto-attack roll.
+			d *= rollFactor(t.spread, roll)
+			d *= rollFactor(t.spread, roll)
+			h.damage = autoPhysicalDamage(d) / int32(count)
 		}
 		s.pending = append(s.pending, h)
 		msg = msg.ints(n.id, h.damage).bytes(h.flags)
@@ -324,7 +361,8 @@ func (s *play) action(b []byte, now time.Time) error {
 	if s.picking != 0 && len(b) == 18 && b[0] == 4 && b[17] == 0 && int32(le.Uint32(b[1:])) == s.picking {
 		return nil
 	}
-	if s.closingOn != nil || s.picking != 0 {
+	if s.closingOn != nil || s.picking != 0 || s.shieldWalk != nil {
+		s.shieldWalk = nil
 		s.move.path = nil
 		s.move.remaining = nil
 		s.closingOn, s.closingSpell = nil, nil
@@ -366,7 +404,7 @@ func (s *play) action(b []byte, now time.Time) error {
 				}
 				if w != nil && w.selfBuff() {
 					if s.target != c.ObjectID {
-						return fail()
+						return s.startPeerShield(now, t, w, s.peers[s.target])
 					}
 					return s.castModifier(now, nil, t, w)
 				}
@@ -408,6 +446,9 @@ func (s *play) action(b []byte, now time.Time) error {
 			s.target = id
 			s.pending = nil
 			return s.send(packet{0xa6}.ints(id).short(0).ints(0), packet{0x29}.ints(id, id, c.PosX, c.PosY, c.PosZ, 0))
+		}
+		if peer, known := s.peers[id]; known && b[0] == 4 && b[17] == 0 {
+			return s.selectPeer(peer)
 		}
 		n = s.visible[id]
 		if n == nil || b[17] > 1 {
@@ -481,5 +522,5 @@ func (s *play) begin(now time.Time, n *npc, t template, weapon int32, w *attackS
 			return err
 		}
 	}
-	return s.strike(now, n, t, dual)
+	return s.strike(now, n, t, dual, rand.Int32N)
 }

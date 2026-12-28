@@ -1,4 +1,4 @@
-"""Build a PostgreSQL snapshot from an operator-supplied Living Worlds ZIP. Pipe to psql -X -v ON_ERROR_STOP=1."""
+"""Build a PostgreSQL snapshot from a verified JSON pack or Living Worlds ZIP. Pipe to psql -X -v ON_ERROR_STOP=1."""
 import argparse
 import hashlib
 import json
@@ -58,7 +58,9 @@ def export(archive, definitions=None):
     paths = {}
     total = 0
     digest = hashlib.sha256()
-    for entry in archive.infolist():
+    if archive is None:
+        paths = dict.fromkeys(definitions.files)
+    for entry in archive.infolist() if archive else ():
         _, sep, path = ('/'+entry.filename).partition(PREFIX)
         if not sep or not path.lower().endswith('.xml'):
             continue
@@ -83,8 +85,10 @@ CREATE TEMP TABLE incoming (LIKE world_observer.source INCLUDING INDEXES) ON COM
 CREATE TEMP TABLE parsed (LIKE world_observer.catalog INCLUDING INDEXES) ON COMMIT DROP;
 COPY pg_temp.incoming FROM STDIN;""")
     for path, entry in sorted(paths.items()):
-        raw = archive.read(entry)
-        if re.search(br'<!\s*(DOCTYPE|ENTITY)', raw, re.I):
+        raw = archive.read(entry) if archive else definitions.verified_bytes(path)
+        if archive is None:
+            total += len(raw)
+        if archive and re.search(br'<!\s*(DOCTYPE|ENTITY)', raw, re.I):
             raise ValueError('unexpected XML declaration in '+path)
         checksum = hashlib.sha256(raw).hexdigest()
         digest.update((path+'\0'+checksum).encode())
@@ -92,7 +96,7 @@ COPY pg_temp.incoming FROM STDIN;""")
     print('\\.\nCOPY pg_temp.parsed FROM STDIN;')
     counts = {}
     for path, entry in sorted(paths.items()):
-        raw = archive.read(entry)
+        raw = archive.read(entry) if archive else None
         root = definitions.read(path, raw) if definitions else ET.fromstring(raw)
         for row in records(path, root):
             counts[row[2]] = counts.get(row[2], 0)+1
@@ -107,7 +111,13 @@ DO $guard$ BEGIN
 END $guard$;
 INSERT INTO world_observer.source SELECT * FROM pg_temp.incoming ON CONFLICT DO NOTHING;
 INSERT INTO world_observer.catalog SELECT * FROM pg_temp.parsed ON CONFLICT DO NOTHING;
-CREATE OR REPLACE VIEW world_observer.heroes AS
+""".rstrip())
+    if archive is None:
+        print("""CREATE OR REPLACE VIEW world_observer.definition_hashes AS
+ SELECT path, digest, encode(sha256(payload),'hex') AS actual FROM world_observer.source;
+GRANT SELECT ON world_observer.definition_hashes TO l2solo_web;
+""".rstrip())
+    print("""CREATE OR REPLACE VIEW world_observer.heroes AS
  SELECT c.object_id,c.name,c.class_id,c.xp,c.sp,
  (SELECT count(*) FROM public.interlude_training t WHERE t.character_id=c.object_id) AS skills,
  (SELECT count(*) FROM public.interlude_items i WHERE i.character_id=c.object_id AND i.equipped_slot>=0) AS equipped
@@ -123,8 +133,14 @@ COMMIT;""")
 if __name__ == '__main__':
     from convert_datapack import Definitions
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--definitions', help='verified JSON pack matching the private archive')
-    parser.add_argument('archive')
+    parser.add_argument('--definitions', help='verified JSON pack, omit ZIP for a JSON-only source index')
+    parser.add_argument('archive', nargs='?')
     args = parser.parse_args()
-    with ZipFile(args.archive) as source:
-        export(source, Definitions(args.definitions) if args.definitions else None)
+    definitions = Definitions(args.definitions) if args.definitions else None
+    if args.archive:
+        with ZipFile(args.archive) as source:
+            export(source, definitions)
+    elif definitions:
+        export(None, definitions)
+    else:
+        parser.error('specify --definitions or a ZIP archive')

@@ -8,7 +8,8 @@ import (
 	"time"
 )
 
-func TestRouteAroundWall(t *testing.T) {
+func wallTerrain(t *testing.T) *region {
+	t.Helper()
 	b := []byte{1}
 	for i := range 64 {
 		mask := byte(15)
@@ -33,6 +34,11 @@ func TestRouteAroundWall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return r
+}
+
+func TestRouteAroundWall(t *testing.T) {
+	r := wallTerrain(t)
 	from, to := point{regionX + 24, regionY + 56, -4000}, point{regionX + 107, regionY + 56, -4000}
 	if r.canMoveToTarget(from, to, geoPolicy{}) {
 		t.Fatal("crossed wall")

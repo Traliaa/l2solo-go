@@ -365,6 +365,25 @@ func (q *Queries) ConsumeInterludePotion(ctx context.Context, arg ConsumeInterlu
 	return result.RowsAffected()
 }
 
+const consumeWizardProof = `-- name: ConsumeWizardProof :execrows
+DELETE FROM interlude_items i USING interlude_characters c
+WHERE c.object_id=i.character_id AND c.object_id=$1 AND c.owner_name=$2
+AND c.class_id=11 AND i.item_id=1292 AND i.equipped_slot=-1
+`
+
+type ConsumeWizardProofParams struct {
+	ObjectID  int32  `json:"object_id"`
+	OwnerName string `json:"owner_name"`
+}
+
+func (q *Queries) ConsumeWizardProof(ctx context.Context, arg ConsumeWizardProofParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, consumeWizardProof, arg.ObjectID, arg.OwnerName)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const createInterludeCharacter = `-- name: CreateInterludeCharacter :execrows
 INSERT INTO interlude_characters (owner_name,slot,name,class_id,sex,hair,color,face,pos_x,pos_y,pos_z)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT DO NOTHING
@@ -944,6 +963,25 @@ func (q *Queries) PickInterludeAdena(ctx context.Context, arg PickInterludeAdena
 		&i.EquippedSlot,
 	)
 	return i, err
+}
+
+const promoteHumanWizard = `-- name: PromoteHumanWizard :execrows
+UPDATE interlude_characters SET class_id=11
+WHERE object_id=$1 AND owner_name=$2 AND class_id=10 AND xp>=$3::bigint
+`
+
+type PromoteHumanWizardParams struct {
+	ObjectID  int32  `json:"object_id"`
+	OwnerName string `json:"owner_name"`
+	MinXp     int64  `json:"min_xp"`
+}
+
+func (q *Queries) PromoteHumanWizard(ctx context.Context, arg PromoteHumanWizardParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, promoteHumanWizard, arg.ObjectID, arg.OwnerName, arg.MinXp)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const readTutorial = `-- name: ReadTutorial :one

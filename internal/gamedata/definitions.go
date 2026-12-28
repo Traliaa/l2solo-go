@@ -91,15 +91,24 @@ func DecodeDefinition(b []byte, out any) error {
 const manifestSHA = "2d0c0383f4ac945c3532a7814186828b140925ca30ce2af7ced9c42628b675bf"
 
 func VerifyDefinitions(root string) (int, error) {
+	index, err := DefinitionHashes(root)
+	return len(index), err
+}
+
+// DefinitionHashes verifies the pinned pack before returning hashes keyed by logical path.
+func DefinitionHashes(root string) (map[string]string, error) {
+	if root == "" && os.Getenv("CT0_REQUIRE_JSON") != "" {
+		return nil, errors.New("CT0_DATAPACK required")
+	}
 	b, err := os.ReadFile(filepath.Join(root, "definitions.json"))
-	if errors.Is(err, os.ErrNotExist) {
-		return 0, nil
+	if errors.Is(err, os.ErrNotExist) && os.Getenv("CT0_REQUIRE_JSON") == "" {
+		return nil, nil
 	}
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	if fmt.Sprintf("%x", sha256.Sum256(b)) != manifestSHA {
-		return 0, errors.New("unknown CT0 JSON manifest")
+		return nil, errors.New("unknown CT0 JSON manifest")
 	}
 	var manifest struct {
 		Files map[string]struct {
@@ -108,7 +117,7 @@ func VerifyDefinitions(root string) (int, error) {
 		}
 	}
 	if err = json.Unmarshal(b, &manifest); err != nil {
-		return 0, err
+		return nil, err
 	}
 	// Reject unexpected files in the active set, including mixed XML trees.
 	err = filepath.WalkDir(filepath.Join(root, "data"), func(path string, d os.DirEntry, e error) error {
@@ -136,8 +145,9 @@ func VerifyDefinitions(root string) (int, error) {
 		return nil
 	})
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
+	index := make(map[string]string, len(manifest.Files))
 	for key, entry := range manifest.Files {
 		dir := "extra"
 		if entry.Active {
@@ -146,11 +156,12 @@ func VerifyDefinitions(root string) (int, error) {
 		path := filepath.Join(root, dir, filepath.FromSlash(key)+".json")
 		raw, err := os.ReadFile(path)
 		if err != nil {
-			return 0, err
+			return nil, err
 		}
 		if fmt.Sprintf("%x", sha256.Sum256(raw)) != entry.SHA256 {
-			return 0, fmt.Errorf("CT0 checksum mismatch: %s", path)
+			return nil, fmt.Errorf("CT0 checksum mismatch: %s", path)
 		}
+		index[key] = entry.SHA256
 	}
-	return len(manifest.Files), nil
+	return index, nil
 }

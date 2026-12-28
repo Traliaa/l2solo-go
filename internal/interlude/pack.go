@@ -79,6 +79,7 @@ type npcBatchReader func(string) ([]*npcData, error)
 
 type gamePack struct {
 	catalog *gamedata.Catalog
+	levian  map[int]string
 	stories
 	services
 	tutorial   map[string]string

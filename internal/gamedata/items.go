@@ -155,6 +155,10 @@ func Optional(defaultPath string) (*Catalog, error) {
 	if path != "" {
 		return Load(path)
 	}
+	// A strict shared pack must not pick up a host-specific item snapshot.
+	if os.Getenv("CT0_REQUIRE_JSON") != "" {
+		return nil, nil
+	}
 	c, err := Load(defaultPath)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil

@@ -47,13 +47,17 @@ class Definitions:
             raise ValueError('unknown CT0 JSON manifest')
         self.files = json.loads(raw)['files']
 
-    def read(self, name, original, comments=False):
+    def verified_bytes(self, name):
         entry = self.files[name]
-        if hashlib.sha256(original).hexdigest() != entry['source']:
-            raise ValueError(f'wrong archive for {name}')
         raw = (self.root/('data' if entry['active'] else 'extra')/(name+'.json')).read_bytes()
         if hashlib.sha256(raw).hexdigest() != entry['sha256']:
             raise ValueError(f'corrupt definition: {name}')
+        return raw
+
+    def read(self, name, original=None, comments=False):
+        if original is not None and hashlib.sha256(original).hexdigest() != self.files[name]['source']:
+            raise ValueError(f'wrong archive for {name}')
+        raw = self.verified_bytes(name)
         root = restore(json.loads(raw))
         if not comments:
             for parent in root.iter():

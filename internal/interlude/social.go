@@ -137,6 +137,9 @@ func (s *play) talk(n *npc, page int) error {
 		return s.send(packet{37})
 	}
 	html := n.data.pages[page]
+	if page == 0 && s.game.levian != nil && isLevian(n) {
+		html = s.game.levian[0]
+	}
 	if page == 0 && s.game.tutorial != nil {
 		name, err := s.firstLesson(n.data.ID)
 		if err != nil {
@@ -175,7 +178,10 @@ func (s *play) interact(n *npc, now time.Time) error {
 
 func (s *play) bypass(b []byte) error {
 	cmd, rest := readText(b, 128)
-	if len(rest) == 0 && (cmd == "Script" || strings.HasPrefix(cmd, "Script "+letters+" ") || strings.HasPrefix(cmd, "Script "+women+" ")) {
+	if len(rest) == 0 && strings.HasPrefix(cmd, levianScript) && s.game.levian != nil {
+		return s.levianMenu(cmd)
+	}
+	if len(rest) == 0 && (cmd == "Script" || strings.HasPrefix(cmd, "Script "+letters+" ") || strings.HasPrefix(cmd, "Script "+women+" ") || strings.HasPrefix(cmd, "Script "+paagrio+" ")) {
 		return s.storyAction(cmd)
 	}
 	if len(rest) == 0 && strings.HasPrefix(cmd, "npc_") && !strings.Contains(cmd, "_Chat ") {

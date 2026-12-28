@@ -298,3 +298,12 @@ ON CONFLICT(character_id,quest_id) DO UPDATE SET stage=1 WHERE interlude_quests.
 UPDATE interlude_quests q SET stage=sqlc.arg(next_stage)::integer
 FROM interlude_characters c WHERE c.object_id=q.character_id AND c.owner_name=$1 AND c.object_id=$2
 AND q.quest_id=$3 AND q.stage=sqlc.arg(previous_stage)::integer AND q.stage>0;
+
+-- name: PromoteHumanWizard :execrows
+UPDATE interlude_characters SET class_id=11
+WHERE object_id=$1 AND owner_name=$2 AND class_id=10 AND xp>=sqlc.arg(min_xp)::bigint;
+
+-- name: ConsumeWizardProof :execrows
+DELETE FROM interlude_items i USING interlude_characters c
+WHERE c.object_id=i.character_id AND c.object_id=$1 AND c.owner_name=$2
+AND c.class_id=11 AND i.item_id=1292 AND i.equipped_slot=-1;

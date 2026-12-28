@@ -399,6 +399,7 @@ func (s *play) process(ctx context.Context, b []byte) error {
 			return s.send(s.changeSpeed(b, time.Now()))
 		case 1, 0x48:
 			if b[0] == 1 {
+				s.shieldWalk = nil
 				s.closingOn, s.closingSpell = nil, nil
 				s.approaching = 0
 				s.picking = 0

@@ -22,12 +22,18 @@ import (
 
 const panelOrigin = "https://l2-admin.etk3.xyz"
 const worldOrigin = "https://l2-world.etk3.xyz"
-const worldSocket = "/run/l2world/observer.sock"
+
+func worldSocket() string {
+	if path := os.Getenv("CT0_OBSERVER_SOCKET"); path != "" {
+		return path
+	}
+	return "/run/l2world/observer.sock"
+}
 
 var siteClient = &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
 	MaxConnsPerHost: 8, IdleConnTimeout: 15 * time.Second,
 	DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", worldSocket)
+		return (&net.Dialer{}).DialContext(ctx, "unix", worldSocket())
 	},
 }, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
@@ -217,6 +223,14 @@ func siteData(db *sql.DB, baseline string, items *gamedata.Catalog) http.Handler
 }
 
 func runWorldSite(ctx context.Context, db *sql.DB) error {
+	if root := os.Getenv("CT0_DATAPACK"); root != "" || os.Getenv("CT0_REQUIRE_JSON") != "" {
+		if root == "" {
+			return errors.New("CT0_DATAPACK required")
+		}
+		if err := verifyWorldDefinitions(ctx, db, root); err != nil {
+			return err
+		}
+	}
 	var ready bool
 	if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM world_observer.catalog WHERE kind='classes')").Scan(&ready); err != nil || !ready {
 		return errors.New("observer catalog unavailable")
@@ -234,12 +248,12 @@ func runWorldSite(ctx context.Context, db *sql.DB) error {
 		}
 		slog.Info("Observer JSON item index verified", "count", gamedata.Count)
 	}
-	ln, err := net.Listen("unix", worldSocket)
+	ln, err := net.Listen("unix", worldSocket())
 	if err != nil {
 		return err
 	}
 	defer func() { _ = ln.Close() }()
-	if err = os.Chmod(worldSocket, 0600); err != nil {
+	if err = os.Chmod(worldSocket(), 0600); err != nil {
 		return err
 	}
 	srv := http.Server{Handler: siteData(db, c4Index("/var/lib/l2world/c4-items.json"), items), ReadTimeout: 4 * time.Second, WriteTimeout: 28 * time.Second, IdleTimeout: 15 * time.Second}

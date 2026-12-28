@@ -18,7 +18,7 @@ type packetSink struct {
 
 func (p *packetSink) Write(b []byte) (int, error) { return p.buf.Write(b) }
 func TestConditionAndConcurrentHits(t *testing.T) {
-	if hitRate(37, 34, 100) != 940 || hitRate(20, 99, 100) != 275 || hitRate(60, 40, 100) != 980 {
+	if hitRate(37, 34, 100) != 860 || hitRate(20, 99, 100) != 200 || hitRate(60, 40, 100) != 980 {
 		t.Fatal("hit bounds")
 	}
 	b := hitBonus{Dark: bonusValue{-10}, Side: bonusValue{5}, Back: bonusValue{10}, High: bonusValue{3}}
