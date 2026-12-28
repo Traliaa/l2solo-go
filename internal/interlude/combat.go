@@ -21,6 +21,7 @@ type hitBonus struct {
 	Low   bonusValue `xml:"low"`
 }
 type impact struct {
+	support    func(time.Time) error
 	shot       float64
 	launch     bool
 	checkSight bool
@@ -53,6 +54,22 @@ func (n *npc) health(now time.Time, damage int32) int32 {
 }
 func status(n *npc, hp int32) packet { return packet{14}.ints(n.id, 2, 9, hp, 10, n.maxHP) }
 func (s *play) mana() packet         { return packet{14}.ints(s.selected.ObjectID, 1, 11, s.mp) }
+func (s *play) applyHeal(to *play, t template, capHP float64, d *skillDefinition, charged bool) error {
+	s.mp -= d.Cost
+	mul, bonus := 2.0, 0.0
+	if charged {
+		bonus = float64(d.Cost)
+		if s.game.defs[s.shots.loaded[2]].handler == "BlessedSpiritShot" {
+			bonus *= 2.4
+			mul = 4
+		}
+		if err := s.reload(2); err != nil {
+			return err
+		}
+	}
+	to.health = min(capHP, to.health+d.Bonus+bonus+math.Sqrt(mul*t.magic))
+	return nil
+}
 func (s *play) tick(now time.Time) error {
 	if s.actor != nil {
 		if err := s.tutorialTick(now); err != nil {
@@ -75,25 +92,21 @@ func (s *play) tick(now time.Time) error {
 			}
 			continue
 		}
+		if h.support != nil {
+			if err := h.support(now); err != nil {
+				return err
+			}
+			continue
+		}
 		if d := h.heal; d != nil {
 			t, _, _ := s.attributes()
 			if s.mp < d.Cost {
 				out = append(out, packet{0x49}.ints(s.selected.ObjectID))
 				continue
 			}
-			s.mp -= d.Cost
-			mul, bonus := 2.0, 0.0
-			if h.charged {
-				bonus = float64(d.Cost)
-				if s.game.defs[s.shots.loaded[2]].handler == "BlessedSpiritShot" {
-					bonus *= 2.4
-					mul = 4
-				}
-				if err := s.reload(2); err != nil {
-					return err
-				}
+			if err := s.applyHeal(s, t, t.hp, d, h.charged); err != nil {
+				return err
 			}
-			s.health = min(t.hp, s.health+d.Bonus+bonus+math.Sqrt(mul*t.magic))
 			out = append(out, packet{0x76}.ints(s.selected.ObjectID, d.ID, 1, 1, s.selected.ObjectID), s.vitals())
 			continue
 		}

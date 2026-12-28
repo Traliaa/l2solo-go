@@ -74,6 +74,7 @@ func TestBotWorldBoundary(t *testing.T) {
 		tmpl := classes[id]
 		tmpl.hp, tmpl.mp, tmpl.mSpeed, tmpl.pSpeed, tmpl.reach = 100, 100, 333, 300, 60
 		tmpl.pAtk = 100
+		tmpl.mods = &statMods{}
 		if id == 10 {
 			tmpl.skills = []skillDefinition{{ID: 1216, DisplayLevel: 1, Bonus: 20, Hit: 500, Delay: 1500, Cost: 5}}
 		}
@@ -236,6 +237,89 @@ func TestBotWorldBoundary(t *testing.T) {
 		t.Fatal("lost presence")
 	}
 
+	// Enable only the isolated controller with two explicit learned ranks.
+	tpl := classes[10]
+	tpl.skills = append(tpl.skills, skillDefinition{ID: 1011, DisplayLevel: 1, Bonus: 40, Cost: 5, Hit: 200, Delay: 1500, RawRange: "400"}, skillDefinition{ID: 1016, DisplayLevel: 1, Cost: 10, Hit: 300, Delay: 30000, RawRange: "400"})
+	classes[10] = tpl
+	bots := botParty{roster: group, members: map[int64]*play{group[0].ID: fighter, group[1].ID: tank, group[2].ID: healer}}
+	now := healer.ready.Add(100 * time.Millisecond)
+	hurt(tank, 40)
+	must(bots.step(now))
+	if healer.target != tank.actor.id || len(healer.pending) != 1 {
+		t.Fatal("heal not scheduled", healer.target, tank.health)
+	}
+	// Target changes during the cast must cancel the impact without spending MP.
+	healer.target = n.id
+	must(healer.tick(healer.ready))
+	if healer.mp != 95 || tank.health != 25 {
+		t.Fatal("stale heal", healer.mp, tank.health)
+	}
+	now = now.Add(400 * time.Millisecond)
+	must(bots.step(now))
+	must(healer.tick(healer.ready))
+	if tank.health != 65 || healer.mp != 90 || healer.health != 70 {
+		t.Fatal("ally heal", tank.health, healer.mp, healer.health)
+	}
+	hurt(tank, 200)
+	now = now.Add(400 * time.Millisecond)
+	must(bots.step(now))
+	must(bots.step(now))
+	if tank.health != 0 || len(healer.pending) != 1 || healer.target != tank.actor.id {
+		t.Fatal("revive scheduling")
+	}
+	must(healer.tick(healer.ready))
+	if tank.health != 70 || tank.actor.here.Load() == nil || healer.mp != 80 {
+		t.Fatal("revive", tank.health, healer.mp)
+	}
+	t.Log("ally heal 25 -> 65, resurrection 0 -> 70, MP 95 -> 80, stale cast cancelled")
+	// A second death during reuse forces town recovery and autonomous regroup.
+	hurt(tank, 200)
+	now = now.Add(500 * time.Millisecond)
+	must(bots.step(now))
+	if tank.health != 65 || distance3(position(tank.selected), start) < 400 {
+		t.Fatal("no fallback")
+	}
+	must(tank.savePosition(ctx))
+	checkPosition := func() {
+		rows, e := q.InterludeCharacters(ctx, tank.user)
+		must(e)
+		if len(rows) != 1 || position(&rows[0]) != position(tank.selected) {
+			t.Fatal("SQL position mismatch")
+		}
+	}
+	checkPosition()
+	// Heal is available again but beyond its 400-unit range.
+	now = now.Add(2 * time.Second)
+	must(bots.step(now))
+	if len(healer.pending) != 0 || len(tank.move.path) == 0 {
+		t.Fatal("distant heal blocked regroup")
+	}
+	tank.advance(now.Add(15 * time.Second))
+	if distance3(position(tank.selected), start) > 16 {
+		t.Fatal("no regroup", position(tank.selected))
+	}
+	must(tank.savePosition(ctx))
+	checkPosition()
+	must(bots.step(now))
+	if len(healer.pending) != 1 {
+		t.Fatal("no heal after regroup")
+	}
+	// Isolate the mana debit from passive regeneration on this impact.
+	healer.regen = healer.ready.Add(regenPeriod)
+	must(healer.tick(healer.ready))
+	if tank.health != 100 || healer.mp != 75 {
+		t.Fatal("post regroup heal", tank.health, healer.mp)
+	}
+	must(bots.step(healer.ready))
+	for _, s := range sessions {
+		if s.target != n.id {
+			t.Fatal("common focus", s.user, s.target)
+		}
+	}
+	if len(tank.pending) != 1 || tank.pending[0].target != n {
+		t.Fatal("tank did not attack")
+	}
+	t.Log("town and regroup positions verified in SQL, three sessions refocused and tank attacked")
 }
 
 func TestBotWorldObstacle(t *testing.T) {

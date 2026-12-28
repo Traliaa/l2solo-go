@@ -101,6 +101,11 @@ func (m *restartMap) town(p point, race int32) []point {
 	}
 	return m.towns[town]
 }
+func (s *play) restoreLife(hp float64, level int32) {
+	s.health = hp
+	s.regen = time.Time{}
+	s.actor.here.Store(&presence{position(s.selected), level})
+}
 func (s *play) restartTown(b []byte) error {
 	if len(b) != 5 || le.Uint32(b[1:]) != 0 || s.health > 0 {
 		return s.send(packet{37})
@@ -127,8 +132,6 @@ func (s *play) restartTown(b []byte) error {
 	c.PosX, c.PosY, c.PosZ, c.Heading = at.x, at.y, at.z, 0
 	s.move = motion{dirty: true}
 	s.target = 0
-	s.health = t.hp * 0.65
-	s.regen = time.Time{}
-	s.actor.here.Store(&presence{at, t.level})
+	s.restoreLife(t.hp*0.65, t.level)
 	return s.send(packet{0x28}.ints(c.ObjectID, at.x, at.y, at.z, 0, 0), packet{7}.ints(c.ObjectID), s.info())
 }
