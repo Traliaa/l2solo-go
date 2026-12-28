@@ -26,16 +26,16 @@ func (r bowResistance) multiplier() float64 {
 	return min(2, max(0.05, bonus))
 }
 
-// Only passive DefenceTrait.BOW entries in ordinary CT0 monster skill lists.
+// Passive DefenceTrait.BOW entries on monsters, raid bosses and grand bosses.
 // The pack contains at most two distinct such skills on any one monster.
 type bowResistanceTable map[int32][]float32
 
 func (r *bowResistanceTable) apply(dir string, d *npcData) error {
-	if d.Type != "Monster" {
+	if d.Type != "Monster" && d.Type != "RaidBoss" && d.Type != "GrandBoss" {
 		return nil
 	}
-	var ranks [4]int
-	ids := [...]int32{4071, 4276, 4416, 4444}
+	ids := [...]int32{4021, 4062, 4071, 4276, 4416, 4444}
+	var ranks [len(ids)]int
 	for _, ref := range d.SkillList {
 		for i, id := range ids {
 			if ref.ID != id {
@@ -80,67 +80,110 @@ func (r *bowResistanceTable) apply(dir string, d *npcData) error {
 }
 
 func bowRanks(id int32) int {
+	if id == 4021 || id == 4062 {
+		return 1
+	}
 	if id == 4416 {
 		return 24
 	}
 	return 5
 }
 
-func readBowResistance(path string, id int32) ([]float32, error) {
+type bowSkill struct {
+	Abnormal string `xml:"abnormalType"`
+	Priority string `xml:"abnormalLevel"`
+	Seconds  string `xml:"abnormalTime"`
+	ID       int32  `xml:"id,attr"`
+	Levels   string `xml:"levels,attr"`
+	Mode     string `xml:"operateType"`
+	Target   string `xml:"targetType"`
+	Effects  []struct {
+		Name string `xml:"name,attr"`
+		Bow  string `xml:"BOW"`
+	} `xml:"effects>effect"`
+	Tables []struct {
+		Name   string `xml:"name,attr"`
+		Values string `xml:",chardata"`
+	} `xml:"table"`
+}
+
+func readBowSkill(path string, id int32) (bowSkill, error) {
 	var batch struct {
-		Skills []struct {
-			ID      int32  `xml:"id,attr"`
-			Levels  string `xml:"levels,attr"`
-			Mode    string `xml:"operateType"`
-			Target  string `xml:"targetType"`
-			Effects []struct {
-				Name string `xml:"name,attr"`
-				Bow  string `xml:"BOW"`
-			} `xml:"effects>effect"`
-			Tables []struct {
-				Name   string `xml:"name,attr"`
-				Values string `xml:",chardata"`
-			} `xml:"table"`
-		} `xml:"skill"`
+		Skills []bowSkill `xml:"skill"`
 	}
 	if err := readDataXML(path, &batch); err != nil {
-		return nil, err
+		return bowSkill{}, err
 	}
-	name := "#traits"
-	if id == 4416 {
-		name = "#pDefBows"
-	}
-	var values []string
+	var found bowSkill
 	for _, s := range batch.Skills {
 		if s.ID != id {
 			continue
 		}
-		if values != nil || s.Levels != strconv.Itoa(bowRanks(id)) || s.Mode != "P" || s.Target != "SELF" || len(s.Effects) != 1 || s.Effects[0].Name != "DefenceTrait" || s.Effects[0].Bow != name {
-			return nil, fmt.Errorf("unsupported %d definition in %s", id, path)
+		if found.ID != 0 {
+			return bowSkill{}, fmt.Errorf("duplicate skill %d in %s", id, path)
 		}
-		for _, table := range s.Tables {
-			if table.Name != name {
-				continue
-			}
-			if values != nil {
-				return nil, fmt.Errorf("duplicate %d table in %s", id, path)
-			}
-			values = strings.Fields(table.Values)
-		}
-		if len(values) != bowRanks(id) {
-			return nil, fmt.Errorf("invalid %d table in %s", id, path)
-		}
+		found = s
 	}
-	if values == nil {
-		return nil, fmt.Errorf("missing %d in %s", id, path)
+	if found.ID == 0 {
+		return bowSkill{}, fmt.Errorf("missing skill %d in %s", id, path)
+	}
+	return found, nil
+}
+
+func (s bowSkill) table(name string, count int) ([]string, error) {
+	var values []string
+	for _, t := range s.Tables {
+		if t.Name != name {
+			continue
+		}
+		if values != nil {
+			return nil, fmt.Errorf("duplicate %d table %s", s.ID, name)
+		}
+		values = strings.Fields(t.Values)
+	}
+	if len(values) != count {
+		return nil, fmt.Errorf("invalid %d table %s", s.ID, name)
+	}
+	return values, nil
+}
+
+func bowFactor(raw string) (float32, error) {
+	pct, err := strconv.ParseFloat(raw, 32)
+	if err != nil || math.IsNaN(pct) || pct < -100 || pct > 100 {
+		return 0, fmt.Errorf("invalid bow resistance %q", raw)
+	}
+	return (float32(pct) + 100) / 100, nil
+}
+
+func readBowResistance(path string, id int32) ([]float32, error) {
+	s, err := readBowSkill(path, id)
+	if err != nil {
+		return nil, err
+	}
+	if s.Levels != strconv.Itoa(bowRanks(id)) || s.Mode != "P" || s.Target != "SELF" || len(s.Effects) != 1 || s.Effects[0].Name != "DefenceTrait" {
+		return nil, fmt.Errorf("unsupported %d definition in %s", id, path)
+	}
+	raw := s.Effects[0].Bow
+	values := []string{raw}
+	if bowRanks(id) > 1 {
+		name := "#traits"
+		if id == 4416 {
+			name = "#pDefBows"
+		}
+		if raw != name {
+			return nil, fmt.Errorf("unsupported %d bow reference %q", id, raw)
+		}
+		values, err = s.table(name, bowRanks(id))
+		if err != nil {
+			return nil, err
+		}
 	}
 	result := make([]float32, len(values))
-	for i, raw := range values {
-		pct, err := strconv.ParseFloat(raw, 32)
-		if err != nil || math.IsNaN(pct) || pct < -100 || pct > 100 {
-			return nil, fmt.Errorf("invalid %d resistance %q", id, raw)
+	for i, value := range values {
+		result[i], err = bowFactor(value)
+		if err != nil {
+			return nil, fmt.Errorf("skill %d: %w", id, err)
 		}
-		result[i] = (float32(pct) + 100) / 100
 	}
 	return result, nil
 }

@@ -2,6 +2,7 @@ package interlude
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -105,11 +106,16 @@ func TestBowGearPostgres(t *testing.T) {
 			t.Fatalf("hands %d/%d arrows %d, want %d/%d %d", r, l, total, right, left, qty)
 		}
 	}
-	shoot := func(wantDamage int32, atBoundary bool, defence bowResistance) {
+	shoot := func(wantDamage int32, atBoundary bool, defence bowResistance, effects ...npcBowEffect) {
 		t.Helper()
 		n := &npc{id: 2, hp: 100, maxHP: 100, point: point{regionX + 24, regionY + 8, 0}, data: &npcData{Type: "Monster", Level: 11}}
 		n.data.Stats.Defence.Physical = 76
 		n.data.bowDefence = defence
+		for _, effect := range effects {
+			if !n.startBowEffect(now, effect) {
+				t.Fatal("failed to start bow effect")
+			}
+		}
 		n.data.Radius.Value = 11.8
 		stats, _, weapon := s.attributes()
 		// Human Mystic level 1, STR 22. Bow 23 * 0.63 * 0.90 = 13.041.
@@ -186,11 +192,16 @@ func TestBowGearPostgres(t *testing.T) {
 	login()
 	check(14, 0, 0)
 
-	exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,17,6)")
+	exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,17,7)")
 	login()
 	use(1)
 	use(14)
+	capture, err := readNPCBowEffect(filepath.Join(root, "data"), 5098, 2)
+	must(err)
+	login()
+	shoot(36, false, packBowDefence(t, root, 22215), capture)
 	left := int32(6)
+	check(14, 17, left)
 	for _, tc := range []struct{ id, damage int32 }{{21012, 31}, {25430, 7}} {
 		login()
 		shoot(tc.damage, false, packBowDefence(t, root, tc.id))

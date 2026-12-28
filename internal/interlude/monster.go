@@ -9,7 +9,8 @@ import (
 )
 
 type battle struct {
-	running                 bool // Active ground chase, guarded by npc.mu.
+	bowEffects              *activeBowTraits // Owned by this spawn, guarded by npc.mu.
+	running                 bool             // Active ground chase, guarded by npc.mu.
 	homePath                []point
 	weakness                attackModifier
 	weakUntil               time.Time

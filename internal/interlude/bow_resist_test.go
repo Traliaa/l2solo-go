@@ -229,6 +229,7 @@ func TestBowTraitCatalog(t *testing.T) {
 	}
 	var table bowResistanceTable
 	var total, weak, strong, normal, duplicate int
+	var raids, grand, bossWeak, bossNeutral int
 	for _, path := range files {
 		var doc struct {
 			Rows []struct {
@@ -241,12 +242,25 @@ func TestBowTraitCatalog(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, row := range doc.Rows {
-			if row.Type != "Monster" {
+			if row.Type != "Monster" && row.Type != "RaidBoss" && row.Type != "GrandBoss" {
 				continue
 			}
 			d := npcData{Type: row.Type, SkillList: row.Skills}
 			if err := table.apply(dir, &d); err != nil {
 				t.Fatal(row.ID, err)
+			}
+			if row.Type != "Monster" {
+				if row.Type == "RaidBoss" {
+					raids++
+				} else {
+					grand++
+				}
+				if d.bowDefence < 0 {
+					bossWeak++
+				} else if d.bowDefence == 0 {
+					bossNeutral++
+				}
+				continue
 			}
 			total++
 			race := false
@@ -268,7 +282,10 @@ func TestBowTraitCatalog(t *testing.T) {
 			}
 		}
 	}
-	if total != 2535 || weak != 104 || strong != 2421 || normal != 10 || duplicate != 30 || len(table) != 4 {
+	if raids != 211 || grand != 14 || bossWeak != 3 || bossNeutral != 1 {
+		t.Fatalf("raid=%d grand=%d weak=%d neutral=%d", raids, grand, bossWeak, bossNeutral)
+	}
+	if total != 2535 || weak != 104 || strong != 2421 || normal != 10 || duplicate != 30 || len(table) != 6 {
 		t.Fatalf("total=%d weak=%d resistant=%d neutral=%d duplicates=%d tables=%d", total, weak, strong, normal, duplicate, len(table))
 	}
 }

@@ -315,7 +315,7 @@ func (s *play) strike(now time.Time, n *npc, t template, roll func(int32) int32)
 			}
 			// Formulas.calcAttackTraitBonus precedes both spread rolls and the floor.
 			if bow {
-				d *= n.data.bowDefence.multiplier()
+				d *= n.bowMultiplier(now)
 			}
 			// Player.ini 0.1.27 enables the extra auto-attack roll.
 			d *= rollFactor(t.spread, roll)

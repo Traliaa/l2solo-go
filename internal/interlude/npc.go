@@ -279,10 +279,10 @@ func (p *gamePack) loadNPCs(root string) error {
 				if err := d.loadPages(dir); err != nil {
 					return err
 				}
+				if err := resist.apply(dir, d); err != nil {
+					return fmt.Errorf("NPC %d: %w", d.ID, err)
+				}
 				if d.Type == "Monster" {
-					if err := resist.apply(dir, d); err != nil {
-						return fmt.Errorf("monster %d: %w", d.ID, err)
-					}
 					if !d.validMonster() || p.mods == nil {
 						return fmt.Errorf("unsupported monster %d", d.ID)
 					}
