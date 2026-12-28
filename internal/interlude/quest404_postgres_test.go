@@ -173,7 +173,7 @@ func TestPostgresQuest404(t *testing.T) {
 		t.Fatal("payout rollback", ok, err)
 	}
 	exec("UPDATE interlude_characters SET sp=17 WHERE object_id=$1", c.id)
-	raceFinish(t, ctx, open(), a, b, c, ready.State, finish)
+	raceFinish(t, ctx, open(), a, b, c, func(db *sql.DB) (bool, error) { return c.apply(ctx, db, ready.State, finish) })
 	b = open()
 	final := reload()
 	if final.State != (q404.State{Items: [13]int32{12: 1}}) || final.xp != level19XP+3200 || final.sp != 2037 || final.class != 10 {
@@ -192,7 +192,7 @@ func TestPostgresQuest404(t *testing.T) {
 }
 
 // Hold the character until both independent sessions have reached FOR UPDATE.
-func raceFinish(t *testing.T, ctx context.Context, gate, a, b *sql.DB, c characterKey, s q404.State, e q404.Event) {
+func raceFinish(t *testing.T, ctx context.Context, gate, a, b *sql.DB, c characterKey, apply func(*sql.DB) (bool, error)) {
 	t.Helper()
 	var first, second int
 	for db, pid := range map[*sql.DB]*int{a: &first, b: &second} {
@@ -215,7 +215,7 @@ func raceFinish(t *testing.T, ctx context.Context, gate, a, b *sql.DB, c charact
 	results := make(chan result, 2)
 	for _, db := range []*sql.DB{a, b} {
 		go func() {
-			ok, err := c.apply(ctx, db, s, e)
+			ok, err := apply(db)
 			results <- result{ok, err}
 		}()
 	}

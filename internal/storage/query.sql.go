@@ -1026,6 +1026,64 @@ func (q *Queries) LockFighterTraining(ctx context.Context, arg LockFighterTraini
 	return class_id, err
 }
 
+const lockKnightQuestItems = `-- name: LockKnightQuestItems :many
+SELECT object_id, character_id, item_id, quantity, equipped_slot FROM interlude_items WHERE character_id=$1
+AND (item_id BETWEEN 1161 AND 1179 OR item_id=1271)
+ORDER BY object_id FOR UPDATE
+`
+
+func (q *Queries) LockKnightQuestItems(ctx context.Context, characterID int32) ([]InterludeItem, error) {
+	rows, err := q.db.QueryContext(ctx, lockKnightQuestItems, characterID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []InterludeItem{}
+	for rows.Next() {
+		var i InterludeItem
+		if err := rows.Scan(
+			&i.ObjectID,
+			&i.CharacterID,
+			&i.ItemID,
+			&i.Quantity,
+			&i.EquippedSlot,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockQuestActor = `-- name: LockQuestActor :one
+SELECT class_id,xp,sp FROM interlude_characters
+WHERE owner_name=$1 AND object_id=$2 FOR UPDATE
+`
+
+type LockQuestActorParams struct {
+	OwnerName string `json:"owner_name"`
+	ObjectID  int32  `json:"object_id"`
+}
+
+type LockQuestActorRow struct {
+	ClassID int32 `json:"class_id"`
+	Xp      int64 `json:"xp"`
+	Sp      int32 `json:"sp"`
+}
+
+func (q *Queries) LockQuestActor(ctx context.Context, arg LockQuestActorParams) (LockQuestActorRow, error) {
+	row := q.db.QueryRowContext(ctx, lockQuestActor, arg.OwnerName, arg.ObjectID)
+	var i LockQuestActorRow
+	err := row.Scan(&i.ClassID, &i.Xp, &i.Sp)
+	return i, err
+}
+
 const nearby = `-- name: Nearby :many
 SELECT a.name,a.x,a.y FROM avatars a
 JOIN player_sessions s ON s.avatar=a.name AND s.username=a.owner_name

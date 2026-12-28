@@ -302,6 +302,7 @@ type pendingPotion struct {
 }
 type play struct {
 	writes *pulseWrites
+	knight *route402
 	social
 	observed map[int32]point
 	ctx      context.Context
@@ -452,6 +453,9 @@ func (s *play) process(ctx context.Context, b []byte) error {
 		s.inside = true
 		s.enter()
 		if err := s.resumeStories(ctx); err != nil {
+			return err
+		}
+		if err := s.resumeKnight(ctx); err != nil {
 			return err
 		}
 		if err := s.resumeTraining(ctx); err != nil {

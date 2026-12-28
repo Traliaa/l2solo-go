@@ -64,6 +64,7 @@ func loadExperience(root string) (*experienceData, error) {
 }
 
 type PackReport struct {
+	KnightQuest              bool `json:",omitempty"`
 	FighterRanks             int  `json:",omitempty"`
 	FighterTrainable         int  `json:",omitempty"`
 	JSONFiles                int  `json:",omitempty"`
@@ -80,9 +81,10 @@ type PackReport struct {
 type npcBatchReader func(string) ([]*npcData, error)
 
 type gamePack struct {
-	catalog  *gamedata.Catalog
-	fighters map[int32]fighterMenu
-	levian   map[int]string
+	knightPages map[string]string
+	catalog     *gamedata.Catalog
+	fighters    map[int32]fighterMenu
+	levian      map[int]string
 	stories
 	services
 	tutorial   map[string]string
@@ -197,6 +199,12 @@ func buildGamePack(root, dir string, catalog *gamedata.Catalog) (gamePack, error
 	if err = p.loadTutorial(root); err != nil {
 		return p, err
 	}
+	if dir := os.Getenv("CT0_QUEST402_DIR"); dir != "" {
+		p.knightPages, err = loadKnightPages(dir)
+		if err != nil {
+			return p, fmt.Errorf("quest 402: %w", err)
+		}
+	}
 	if err = p.loadNPCs(root); err != nil {
 		return p, err
 	}
@@ -205,6 +213,11 @@ func buildGamePack(root, dir string, catalog *gamedata.Catalog) (gamePack, error
 	}
 	if err = p.loadFighters(root); err != nil {
 		return p, err
+	}
+	if p.knightPages != nil {
+		if err = p.checkKnightWorld(root); err != nil {
+			return p, err
+		}
 	}
 	if err = p.loadServices(root); err != nil {
 		return p, err

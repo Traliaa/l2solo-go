@@ -207,6 +207,14 @@ func (p *gamePack) monsterArmed(root string, id int32) (bool, error) {
 }
 
 func (p *gamePack) loadNPCs(root string) error {
+	if p.knightPages != nil {
+		return p.loadWorldNPCs(root, func(id int32) bool { return id == 30653 || knightHunt(id) })
+	}
+	return p.loadWorldNPCs(root, nil)
+}
+
+// Load additional monsters only for an explicitly enabled quest.
+func (p *gamePack) loadWorldNPCs(root string, include func(int32) bool) error {
 	read, count, err := localNPCSource()
 	if err != nil {
 		return err
@@ -237,7 +245,20 @@ func (p *gamePack) loadNPCs(root string) error {
 	}
 	// Append only the fixed spawns used by quest 404, after all starter IDs.
 	first404 := len(files)
-	for _, tile := range []string{"17_20", "17_21", "18_20", "18_21", "18_22", "18_23", "19_21", "19_22"} {
+	tiles := []string{"17_20", "17_21", "18_20", "18_21", "18_22", "18_23", "19_21", "19_22"}
+	if include != nil {
+		tiles = append(tiles, "17_22", "17_23")
+		if include(20024) || include(20027) {
+			tiles = append(tiles, "18_24", "19_20")
+		}
+		if include(30653) {
+			tiles = append(tiles, "19_24")
+		}
+		if include(20404) {
+			tiles = append(tiles, "21_25")
+		}
+	}
+	for _, tile := range tiles {
 		file := filepath.Join(dir, "spawns", "Others", tile+".xml")
 		if _, err := os.Stat(definitionPath(file)); errors.Is(err, os.ErrNotExist) {
 			continue
@@ -279,7 +300,8 @@ func (p *gamePack) loadNPCs(root string) error {
 		}
 		for _, group := range doc.Groups {
 			for _, row := range group.NPCs {
-				if row.Period != "" || extra && !quest404Spawn(row.ID) {
+				additional := extra && include != nil && include(row.ID)
+				if row.Period != "" || extra && !quest404Spawn(row.ID) && !additional {
 					continue
 				}
 				if data[row.ID] == nil {
@@ -297,11 +319,18 @@ func (p *gamePack) loadNPCs(root string) error {
 				if d == nil {
 					return fmt.Errorf("unknown npc %d", row.ID)
 				}
-				if extra && (row.X == nil || row.Y == nil || row.Z == nil || row.Count > 1 || row.Delay <= 0 || !quest404Type(d)) {
-					return fmt.Errorf("%s: invalid quest 404 spawn %d", file, d.ID)
+				validType := quest404Type(d)
+				if additional {
+					validType = (d.ID == 30653 && d.Type == "Folk") || (knightHunt(d.ID) && d.Type == "Monster")
 				}
-				if field && !extra && (d.Type != "Monster" || d.Level > 4 || d.AI.Aggressive) {
-					continue
+				if extra && (row.X == nil || row.Y == nil || row.Z == nil || row.Count > 1 || row.Delay <= 0 || !validType) {
+					return fmt.Errorf("%s: invalid fixed quest spawn %d", file, d.ID)
+				}
+				if field && !extra {
+					questSpawn := include != nil && filepath.Base(file) == "TalkingIslandMonsters.xml" && include(d.ID)
+					if d.Type != "Monster" || d.AI.Aggressive || (d.Level > 4 && !questSpawn) {
+						continue
+					}
 				}
 				if err := d.loadPages(dir); err != nil {
 					return err

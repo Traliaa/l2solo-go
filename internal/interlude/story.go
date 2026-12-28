@@ -17,7 +17,7 @@ const letters = "Q00001_LettersOfLove"
 const women = "Q00002_WhatWomenWant"
 
 type stories map[string]string
-type journal [5]int32
+type journal [403]int32
 
 func (p *gamePack) loadStories(root string) error {
 	dir := filepath.Join(root, "data", "scripts", "quests")
@@ -302,6 +302,9 @@ func (s *play) abortStory(b []byte) error {
 		return errPacket
 	}
 	id := int32(le.Uint32(b[1:]))
+	if id == 402 && s.knight != nil && s.journal[402] > 0 {
+		return s.abandonKnight()
+	}
 	if (id != 1 && id != 2 && id != 4) || s.journal[id] <= 0 {
 		return s.send(packet{37})
 	}

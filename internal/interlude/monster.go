@@ -143,6 +143,10 @@ func (s *play) landSkill(n *npc, now time.Time, damage int32, overHit bool) erro
 				return e
 			}
 		}
+		// CT0 Attackable.doDie credits the killer, independently of loot ownership.
+		if s.knight != nil && s.journal[402] > 0 && knightHunt(n.data.ID) {
+			s.knight.pending = append(s.knight.pending, knightKill{now.Add(2500 * time.Millisecond), n.data.ID})
+		}
 		return s.tutorialKill(n, now)
 	}
 	// Tutorial progress and its XP must stay in the same transaction.

@@ -353,3 +353,12 @@ USING interlude_characters AS c, jsonb_to_recordset(sqlc.arg(entries)::jsonb)
 WHERE c.object_id=b.character_id AND c.owner_name=b.owner_name
   AND i.character_id=c.object_id AND i.object_id=b.object_id AND i.item_id=1060
   AND i.quantity=b.quantity AND i.quantity=1;
+
+-- name: LockQuestActor :one
+SELECT class_id,xp,sp FROM interlude_characters
+WHERE owner_name=$1 AND object_id=$2 FOR UPDATE;
+
+-- name: LockKnightQuestItems :many
+SELECT * FROM interlude_items WHERE character_id=$1
+AND (item_id BETWEEN 1161 AND 1179 OR item_id=1271)
+ORDER BY object_id FOR UPDATE;
