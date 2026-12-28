@@ -25,7 +25,7 @@ func TestWorldLoot(t *testing.T) {
 	}
 	table := index[lootKey{"a.xml", "1"}]
 	rows := table["drop"]
-	if len(rows) != 3 || rows[0].Group != 1 || rows[0].Base != "70" || rows[1].Group != 2 || rows[1].Base != "7.9636914438" || rows[2].Base != "" {
+	if len(rows) != 3 || rows[0].Group != 1 || rows[0].Base != "70" || rows[1].Group != 2 || rows[1].Base != "7.9636914438" || rows[2].Base != "100" || rows[2].Item.Chance != "200" {
 		t.Fatal(rows)
 	}
 	if s := table["spoil"][0]; s.Group != 0 || s.GroupChance != "" || s.Base != "0.0001" {
@@ -46,7 +46,8 @@ func TestBaseChance(t *testing.T) {
 	for _, tc := range []struct{ group, item, want string }{
 		{"0", "100", "0"}, {"100", "100", "100"}, {"", "08", "8"}, {"", "0.001", "0.001"},
 		{"0.00001", "0.00001", "0.000000000001"}, {"", "NaN", ""}, {"-1", "1", ""},
-		{"100", "148.76", ""}, {"101", "25", ""}, {"50", "", ""},
+		{"100", "148.76", "100"}, {"100", "200", "100"}, {"25", "200", "50"},
+		{"50", "148.76", "74.38"}, {"100", "100.00001", "100"}, {"101", "25", ""}, {"50", "", ""},
 	} {
 		if got := baseChance(tc.group, tc.item); got != tc.want {
 			t.Errorf("%q × %q got %q want %q", tc.group, tc.item, got, tc.want)
@@ -70,6 +71,22 @@ func TestWorldLootPack(t *testing.T) {
 	if !reflect.DeepEqual(original, converted) {
 		t.Fatal("loot tables differ")
 	}
+	for id, threshold := range map[string]string{"29019": "200", "29066": "148.76", "29067": "148.76", "29068": "148.76"} {
+		rows := original[lootKey{"stats/npcs/29000-29099.xml", id}]["drop"]
+		count := 0
+		for _, row := range rows {
+			if row.Group != 34 {
+				continue
+			}
+			count++
+			if row.GroupChance != "100" || row.Base != "100" || row.Item != (lootItem{"8620", "12", "29", threshold}) {
+				t.Fatalf("Antharas %s: %+v", id, row)
+			}
+		}
+		if count != 1 {
+			t.Fatalf("Antharas %s: %d rows in group 34", id, count)
+		}
+	}
 	var groups, drops, spoil, unknown int
 	for _, table := range original {
 		for _, row := range table["drop"] {
@@ -83,7 +100,7 @@ func TestWorldLootPack(t *testing.T) {
 		}
 		spoil += len(table["spoil"])
 	}
-	if len(original) != 6519 || groups != 10708 || drops != 34994 || spoil != 4639 || unknown != 4 {
+	if len(original) != 6519 || groups != 10708 || drops != 34994 || spoil != 4639 || unknown != 0 {
 		t.Fatal(len(original), groups, drops, spoil, unknown)
 	}
 }

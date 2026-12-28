@@ -48,11 +48,11 @@ type lootTable map[string][]lootOdds
 type lootIndex map[lootKey]lootTable
 
 // CT0 has up to five decimal places per input. Preserve the exact product,
-// including rare drops. Some GrandBoss weights exceed 100 and are not probabilities.
+// including rare drops. An item threshold can exceed 100 in GrandBoss groups.
 var decimalChance = regexp.MustCompile(`^[0-9]{1,3}(\.[0-9]{1,5})?$`)
 
 // SetString interprets leading zeros on integers as octal without a decimal point.
-func parseChance(raw string) *big.Rat {
+func parseThreshold(raw string) *big.Rat {
 	if !decimalChance.MatchString(raw) {
 		return nil
 	}
@@ -60,23 +60,28 @@ func parseChance(raw string) *big.Rat {
 		raw += ".0"
 	}
 	n, ok := new(big.Rat).SetString(raw)
-	if !ok || n.Cmp(big.NewRat(100, 1)) > 0 {
+	if !ok {
 		return nil
 	}
 	return n
 }
 
 func baseChance(group, item string) string {
-	p := parseChance(item)
+	p := parseThreshold(item)
 	if p == nil {
 		return ""
 	}
 	if group != "" {
-		g := parseChance(group)
-		if g == nil {
+		g := parseThreshold(group)
+		if g == nil || g.Cmp(big.NewRat(100, 1)) > 0 {
 			return ""
 		}
 		p.Mul(p, g).Quo(p, big.NewRat(100, 1))
+	}
+	// NpcTemplate.calculateGroupDrop compares one roll in [0,100) with
+	// the scaled threshold. Excess does not create another quantity roll.
+	if p.Cmp(big.NewRat(100, 1)) >= 0 {
+		return "100"
 	}
 	return strings.TrimSuffix(strings.TrimRight(p.FloatString(12), "0"), ".")
 }

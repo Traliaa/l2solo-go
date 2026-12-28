@@ -11,7 +11,7 @@
  let bank=$state.raw<{images:string[],ids:Record<string,number>,names:Record<string,number>}>()
  let descriptions=$state.raw<string[]>([])
  let detail=$state(false),search=$state(''),globalSearch=$state(''),searchOpen=$state(false)
- type Source={id:number,name:string,level:number,raid:boolean,kind:string,chance:number,low:number,high:number}
+ type Source={id:number,name:string,level:number,raid:boolean,kind:string,chance:number,rollThreshold?:number,low:number,high:number}
  let extra=$state.raw<{stats:Record<string,string>,sources:Source[]}>(),extraError=$state(false)
  let theme=$state(localStorage.getItem('world.theme')??'light')
  $effect(()=>{document.documentElement.dataset.theme=theme;document.documentElement.lang=en?'en':'ru';localStorage.setItem('world.lang',en?'en':'ru');localStorage.setItem('world.theme',theme)})
@@ -19,7 +19,9 @@
  const api=location.origin==='https://l2-world.etk3.xyz'?'https://l2-admin.etk3.xyz':''
  type Hero={name:string,profession:string,level:number,skills:number,equipped:number,xp:number,sp:number}
  type Odds={group?:number,groupChance?:string,baseChance?:string}
- const percent=(n:string|number)=>Number(n).toLocaleString(en?'en-US':'ru-RU',{maximumFractionDigits:12})+'%'
+ const decimal=(n:string|number)=>Number(n).toLocaleString(en?'en-US':'ru-RU',{maximumFractionDigits:12})
+ const percent=(n:string|number)=>decimal(n)+'%'
+ const thresholdLabel=(n:string|number)=>t('Порог броска','Roll threshold')+' '+decimal(n)
  type Row={loot?:Record<string,Odds[]>,source:string,seq:number,tag:string,code:string,name:string,props:Record<string,unknown>,stats?:Record<string,string>}
  type Result={total:number,items:Row[],groups?:Record<string,Record<string,number>>}
  const grades=['NG','D','C','B','A','S']
@@ -258,7 +260,11 @@
         {#if extra}{#each ['drop','spoil'] as method}
          <small>{method==='drop'?t('Добыча','Dropped by'):t('Спойл','Spoiled from')} · {t('Базовый шанс за один розыгрыш','Base chance per roll')}</small>
          <div class="sources">{#each extra.sources.filter(r=>r.kind===method) as r}
-          <button class="source" onclick={()=>jump(r.raid?'raids':'npcs',String(r.id))}><i>{r.level}</i><span>{r.name}<em>ID {r.id}</em></span><b>{r.chance>100?t('Значение XML','XML value')+' '+r.chance:percent(r.chance)}</b><span>× {r.low}{r.high!==r.low?'–'+r.high:''}</span>›</button>
+          {@const threshold=r.rollThreshold??r.chance}
+          <button class="source" onclick={()=>jump(r.raid?'raids':'npcs',String(r.id))}>
+           <i>{r.level}</i><span>{r.name}<em>ID {r.id}</em>{#if threshold>100}<em>{thresholdLabel(threshold)}</em>{/if}</span>
+           <b>{percent(Math.min(100,r.chance))}</b><span>× {r.low}{r.high!==r.low?'–'+r.high:''}</span>›
+          </button>
          {:else}<p>{t('Источники не указаны.','No known sources.')}</p>{/each}</div>
         {/each}{:else}<p>{extraError?t('Источники добычи недоступны','Loot sources unavailable'):t('Загрузка…','Loading…')}</p>{/if}
        {/if}
@@ -272,7 +278,18 @@
            <button class="stat loot" onclick={()=>jump('items',String(value.id))}>
             <span>ID {value.id} · ×{value.min}{value.max!==value.min?'–'+value.max:''}
              {#if odds?.group}
-              <span>{t('Группа','Group')} №{odds.group} · {odds.groupChance&&Number(odds.groupChance)<=100?percent(odds.groupChance):'—'} · {t('внутри группы','within group')} {odds.baseChance===undefined?t('значение XML','XML value')+' '+(value.chance??'—'):percent(value.chance)}</span>
+              <span>{t('Группа','Group')} №{odds.group} · {odds.groupChance&&Number(odds.groupChance)<=100?percent(odds.groupChance):'—'} ·
+               {#if Number(value.chance)>100}
+                {thresholdLabel(value.chance)}
+               {:else if odds.baseChance===undefined}
+                {t('значение XML','XML value')} {value.chance??'—'}
+               {:else}
+                {t('внутри группы','within group')} {percent(value.chance)}
+               {/if}
+              </span>
+              {#if Number(value.chance)>100&&odds.baseChance==='100'}
+               <span>{t('Один бросок при ×1. Количество не удваивается.','One roll at ×1. Quantity is not doubled.')}</span>
+              {/if}
              {:else if odds?.baseChance===undefined}
               <span>{t('Значение строки в XML','XML row value')} · {value.chance??'—'}</span>
              {/if}

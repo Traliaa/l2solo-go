@@ -65,10 +65,13 @@ def build(archive, dest, definitions=None):
                                 chance = Decimal(row.attrib['chance'])
                                 if group is not table:
                                     chance = chance * Decimal(group.attrib['chance']) / 100
-                                sources[int(row.get('id'))].append(dict(
+                                source = dict(
                                     id=int(n.get('id')), name=n.get('name'), level=int(n.get('level','0')),
                                     raid=n.get('type') in ('RaidBoss','GrandBoss'), kind=kind,
-                                    chance=float(chance), low=int(row.get('min')), high=int(row.get('max'))))
+                                    chance=float(min(chance, 100)), low=int(row.get('min')), high=int(row.get('max')))
+                                if chance > 100:
+                                    source['rollThreshold'] = float(chance)
+                                sources[int(row.get('id'))].append(source)
     if not (dest/'atlas.png').exists() or not towns or not sources or not stats:
         raise ValueError('incomplete media')
     for code, values in stats.items():
