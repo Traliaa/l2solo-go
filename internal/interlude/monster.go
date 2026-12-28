@@ -201,7 +201,9 @@ func (s *play) respond(n *npc, now time.Time) error {
 		n.victim = nil
 	}
 	var msg, block packet
+	var from point
 	if enemy == s.actor && !now.Before(n.ready) && s.health > float64(dmg) {
+		from = n.location()
 		msg, block = s.counterWithRoll(n, now, rand.Int32N)
 	}
 	n.mu.Unlock()
@@ -232,7 +234,13 @@ func (s *play) respond(n *npc, now time.Time) error {
 	if msg != nil {
 		out = append(out, msg)
 	}
-	return s.send(out...)
+	if err := s.send(out...); err != nil {
+		return err
+	}
+	if msg != nil {
+		s.observeAttack(n, from, position(s.selected), msg)
+	}
+	return nil
 }
 func (s *play) counterWithRoll(n *npc, now time.Time, roll func(int32) int32) (packet, packet) {
 	c := s.selected

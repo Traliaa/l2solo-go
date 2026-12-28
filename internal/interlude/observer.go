@@ -17,20 +17,22 @@ type WorldCell struct {
 }
 
 type WorldSnapshot struct {
-	At      time.Time   `json:"at"`
-	Server  int32       `json:"server"`
-	Minutes int32       `json:"minutes"`
-	Online  int         `json:"online"`
-	Regions int         `json:"regions"`
-	Ground  int         `json:"ground"`
-	Rates   [4]float64  `json:"rates"`
-	Cells   []WorldCell `json:"cells"`
+	AnimationOverruns uint64      `json:"animationOverruns,omitempty"`
+	At                time.Time   `json:"at"`
+	Server            int32       `json:"server"`
+	Minutes           int32       `json:"minutes"`
+	Online            int         `json:"online"`
+	Regions           int         `json:"regions"`
+	Ground            int         `json:"ground"`
+	Rates             [4]float64  `json:"rates"`
+	Cells             []WorldCell `json:"cells"`
 }
 
 func (g *Game) Observe() WorldSnapshot {
 	now := time.Now().UTC()
 	rates := g.rates.current()
 	out := WorldSnapshot{At: now, Server: g.server.ID, Minutes: gameMinutes(g.reference, now), Regions: g.report.Regions, Rates: [4]float64{rates.xp, rates.sp, rates.adena, rates.drop}, Cells: []WorldCell{}}
+	out.AnimationOverruns = g.animations.dropped.Load()
 	counts := map[point]*WorldCell{}
 	cell := func(p point) *WorldCell {
 		k := cellID(p)

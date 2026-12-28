@@ -77,6 +77,7 @@ func (s *play) enter() {
 	s.mp = int32(t.mp)
 }
 func (s *play) leave() {
+	s.stopAnimations()
 	if s.actor != nil {
 		s.actor.publishView(nil)
 		s.actor.here.Store(nil)

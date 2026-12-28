@@ -44,13 +44,14 @@ func (s Sector) near(t Sector) bool {
 
 // Add routes an animation to the union of both neighborhoods, once each.
 func (b *Batch) Add(from, to Sector, data []byte) {
-	b.appendAround(from, from, data)
-	if to != from {
-		b.appendAround(to, from, data)
-	}
+	Visit(from, to, func(s Sector) {
+		if frame, ok := b.sectors[s]; ok {
+			b.sectors[s] = append(frame, data...)
+		}
+	})
 }
 
-func (b *Batch) appendAround(center, first Sector, data []byte) {
+func around(center, first Sector, visit func(Sector)) {
 	for x := center.x - 1; x <= center.x+1; x++ {
 		for y := center.y - 1; y <= center.y+1; y++ {
 			for z := center.z - 1; z <= center.z+1; z++ {
@@ -58,9 +59,7 @@ func (b *Batch) appendAround(center, first Sector, data []byte) {
 				if center != first && s.near(first) {
 					continue
 				}
-				if frame, ok := b.sectors[s]; ok {
-					b.sectors[s] = append(frame, data...)
-				}
+				visit(s)
 			}
 		}
 	}
@@ -80,5 +79,14 @@ func (b *Batch) Reset() { clear(b.sectors) }
 func (b *Batch) Next() {
 	for s, v := range b.sectors {
 		b.sectors[s] = v[:0]
+	}
+}
+
+// Visit visits the union once, including both endpoints. The callback must
+// not change the sector mapping during the traversal.
+func Visit(from, to Sector, visit func(Sector)) {
+	around(from, from, visit)
+	if to != from {
+		around(to, from, visit)
 	}
 }

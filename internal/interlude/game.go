@@ -25,6 +25,7 @@ type pass struct {
 }
 
 type Game struct {
+	animations        animationHub
 	spirits           dutySpirits
 	distanceBowDamage bool // Player.ini 0.1.27 defaults to false.
 	rates             liveRates
@@ -302,6 +303,7 @@ type pendingPotion struct {
 	at   time.Time
 }
 type play struct {
+	spectator   spectator
 	writes      *pulseWrites
 	knight      *route402
 	duty        *dutyRoute

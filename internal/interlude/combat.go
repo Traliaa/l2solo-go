@@ -400,9 +400,11 @@ func (s *play) strike(now time.Time, n *npc, t template, roll func(int32) int32)
 		}
 	}
 	loc := n.location()
-	if err := s.send(msg.ints(loc.x, loc.y, loc.z)); err != nil {
+	msg = msg.ints(loc.x, loc.y, loc.z)
+	if err := s.send(msg); err != nil {
 		return err
 	}
+	s.observeAttack(n, p, loc, msg)
 	if used {
 		return s.reload(1)
 	}

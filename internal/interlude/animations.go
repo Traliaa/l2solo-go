@@ -1,0 +1,211 @@
+package interlude
+
+import (
+	"io"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"l2solo/internal/combatview"
+)
+
+// Only observer animations may be shed. The owner always gets the original
+// Attack synchronously. HP, death, targeting and chat never use this queue.
+const animationLimit = 4096
+
+type animation struct {
+	player     *participant
+	mob        *npc
+	generation uint64
+	at         time.Time
+	msg        packet
+}
+
+type spectator struct {
+	sector combatview.Sector
+	group  *animationLog
+	cursor uint64
+}
+
+// The log stores one reference per attack per occupied sector. All fields,
+// including the per-session cursors, are protected by animationHub.mu.
+type animationLog struct {
+	events          []*animation
+	first           int
+	end             uint64
+	readers, unread int
+}
+
+func (l *animationLog) add(e *animation) {
+	if len(l.events) < animationLimit {
+		l.events = append(l.events, e)
+	} else {
+		l.events[l.first] = e
+		l.first = (l.first + 1) % animationLimit
+	}
+	l.end++
+	l.unread = l.readers
+}
+
+func (q *spectator) acknowledge() {
+	l := q.group
+	if l.end == q.cursor {
+		return
+	}
+	q.cursor = l.end
+	l.unread--
+	if l.unread == 0 {
+		clear(l.events)
+		l.events = l.events[:0]
+		l.first = 0
+	}
+}
+
+type animationHub struct {
+	mu      sync.Mutex
+	groups  map[combatview.Sector]*animationLog
+	dropped atomic.Uint64
+}
+
+func sectorAt(p point) combatview.Sector { return combatview.Compact(p.x, p.y, p.z) }
+
+func (h *animationHub) detach(q *spectator) {
+	if q.group == nil {
+		return
+	}
+	q.acknowledge()
+	q.group.readers--
+	if q.group.readers == 0 {
+		delete(h.groups, q.sector)
+	}
+	*q = spectator{}
+}
+
+func (s *play) watchAnimations() {
+	q := &s.spectator
+	key := sectorAt(position(s.selected))
+	if q.group != nil && q.sector == key {
+		return
+	}
+	h := &s.game.animations
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.detach(q)
+	if h.groups == nil {
+		h.groups = make(map[combatview.Sector]*animationLog)
+	}
+	l := h.groups[key]
+	if l == nil {
+		l = &animationLog{}
+		h.groups[key] = l
+	}
+	l.readers++
+	*q = spectator{sector: key, group: l, cursor: l.end}
+}
+
+func (s *play) stopAnimations() {
+	if s.spectator.group == nil {
+		return
+	}
+	h := &s.game.animations
+	h.mu.Lock()
+	h.detach(&s.spectator)
+	h.mu.Unlock()
+}
+
+// msg is the finished immutable Attack payload. Never share encrypted bytes.
+func (s *play) observeAttack(n *npc, a, b point, msg packet) {
+	if n == nil || s.actor == nil || len(msg) == 0 || msg[0] != 5 {
+		return
+	}
+	v := s.actor.view.Load()
+	if v == nil || v.dead {
+		return
+	}
+	h := &s.game.animations
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.groups) == 0 {
+		return
+	}
+	e := &animation{s.actor, n, v.generation, time.Now(), msg}
+	combatview.Visit(sectorAt(a), sectorAt(b), func(key combatview.Sector) {
+		if l := h.groups[key]; l != nil {
+			l.add(e)
+		}
+	})
+}
+
+type animationBuffer struct {
+	events []*animation
+	frame  []byte
+}
+
+var animationBuffers = sync.Pool{New: func() any { return new(animationBuffer) }}
+
+func (h *animationHub) take(q *spectator) *animationBuffer {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	l := q.group
+	if l == nil || l.end == q.cursor {
+		return nil
+	}
+	scratch := animationBuffers.Get().(*animationBuffer)
+	n := l.end - q.cursor
+	if n > uint64(len(l.events)) {
+		h.dropped.Add(n - uint64(len(l.events)))
+		n = uint64(len(l.events))
+	}
+	start := (l.first + len(l.events) - int(n)) % len(l.events)
+	head := min(len(l.events)-start, int(n))
+	scratch.events = append(scratch.events[:0], l.events[start:start+head]...)
+	scratch.events = append(scratch.events, l.events[:int(n)-head]...)
+	q.acknowledge()
+	return scratch
+}
+
+// The receiver owns its cipher. Seal each CT0 packet separately and coalesce
+// the resulting frames into one write outside the registry lock.
+func (s *play) flushAnimations() error {
+	scratch := s.game.animations.take(&s.spectator)
+	if scratch == nil {
+		return nil
+	}
+	defer animationBuffers.Put(scratch)
+	events := scratch.events
+	cutoff := time.Now().Add(-time.Second)
+	buf := scratch.frame[:0]
+	for _, e := range events {
+		if e.player == s.actor || e.at.Before(cutoff) || s.visible[e.mob.id] != e.mob {
+			continue
+		}
+		// A death packet may already have reached this observer in tick.
+		if hp, known := s.hp[e.mob.id]; known && hp == 0 {
+			continue
+		}
+		peer := s.peers[e.player.id]
+		if peer.actor != e.player || peer.view == nil || peer.view.generation != e.generation || peer.view.dead {
+			continue
+		}
+		current := e.player.view.Load()
+		if current == nil || current.generation != e.generation || current.dead {
+			continue
+		}
+		buf = le.AppendUint16(buf, uint16(len(e.msg)+2))
+		start := len(buf)
+		buf = append(buf, e.msg...)
+		if s.out[15] != 0 {
+			s.out.apply(buf[start:], true)
+		}
+	}
+	clear(events)
+	scratch.frame = buf[:0]
+	if len(buf) == 0 {
+		return nil
+	}
+	n, err := s.Write(buf)
+	if err == nil && n != len(buf) {
+		return io.ErrShortWrite
+	}
+	return err
+}
