@@ -150,12 +150,21 @@ def test(tmp, args):
             for code in ('29019', '29066', '29067', '29068'):
                 check_card('raids', code, 'stats/npcs/29000-29099.xml')
             skills = request('catalog?kind=skills&page=1')
-            require(skills['total'] == 2612 and all(x['role'] != 'service' for x in skills['items']), 'visible skills')
-            roles = {'player': '1404', 'item': '2062', 'npc': '4217', 'pet': '4717', 'service': '7029'}
+            require(skills['total'] == 2598 and all(x['role'] not in ('service', 'unconfirmed') for x in skills['items']), 'visible skills')
+            roles = {'player': '426', 'effect': '5104', 'unconfirmed': '1404', 'item': '2062', 'npc': '4217', 'pet': '4717', 'service': '7029'}
             total = 0
             for role, code in roles.items():
                 url = 'catalog?kind=skills&category='+role+'&page='
                 first = request(url+'1')
+                if role == 'player':
+                    require(first['total'] == 673, 'player skill count')
+                if role in ('effect', 'unconfirmed'):
+                    ids = ({5104, 5105, *range(5123, 5130), 5134, 5145} if role == 'effect' else
+                           {165, 332, 333, 444, *range(1316, 1320), 1373, 1404, *range(5130, 5134)})
+                    require(first['total'] == len(ids) and {int(x['code']) for x in first['items']} == ids, role)
+                    for skill in ids:
+                        visible = request('catalog?kind=skills&page=1&q='+str(skill))['items']
+                        require(any(x['code'] == str(skill) for x in visible) == (role == 'effect'), skill)
                 last = request(url+str((first['total']+29)//30))
                 total += first['total']
                 require(len(last['items']) == (first['total']-1)%30+1, ('last page', role))

@@ -44,7 +44,8 @@
  let skillRole=$state('')
  const skillRoles=$derived<Record<string,string>>({
   player:t('Игроки','Players'),npc:'NPC',pet:t('Питомцы и призывы','Pets and summons'),
-  item:t('Эффекты предметов','Item effects'),service:t('Служебные','Service')
+  item:t('Эффекты предметов','Item effects'),effect:t('Эффекты навыков','Skill effects'),
+  unconfirmed:t('Получение не подтверждено','Acquisition unconfirmed'),service:t('Служебные','Service')
  })
  let section=$state(''),grade=$state('')
  let sectionTitle=$derived(sections.find(row=>row[0]===section)?.[1]??t('Все предметы','All items'))
@@ -267,9 +268,9 @@
     {#if page==='database'&&kind==='skills'}
      <label class="skill-filter">{t('Назначение','Role')}
       <select value={skillRole} onchange={e=>{skillRole=e.currentTarget.value;number=1}}>
-       <option value="">{t('Все, кроме служебных','All except service')}</option>
+       <option value="">{t('Без служебных и неподтверждённых','Exclude service and unconfirmed')}</option>
        {#each Object.entries(skillRoles) as [key,label]}<option value={key}>{label}</option>{/each}
-       <option value="all">{t('Все, включая служебные','All including service')}</option>
+       <option value="all">{t('Все, включая скрытые','All including hidden')}</option>
       </select>
      </label>
     {/if}

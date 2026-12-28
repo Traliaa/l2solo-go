@@ -115,7 +115,10 @@ const skillClassSQL = `CASE
  WHEN skill_id IN (4025,4068,4079,4121,4137,4138,4139,4140,4230,4233,4259,4260,4261,
   4289,4378,5038,5110,5111) OR skill_id BETWEEN 4699 AND 4718
   OR skill_id BETWEEN 5135 AND 5142 OR skill_id BETWEEN 5186 AND 5201 THEN 'pet'
- WHEN skill_id IN (2099,5104,5105,5144,5145) OR skill_id BETWEEN 5123 AND 5134 THEN 'player'
+ WHEN skill_id IN (5104,5105,5134,5145) OR skill_id BETWEEN 5123 AND 5129 THEN 'effect'
+ WHEN skill_id IN (165,332,333,444,1373,1404) OR skill_id BETWEEN 1316 AND 1319
+  OR skill_id BETWEEN 5130 AND 5133 THEN 'unconfirmed'
+ WHEN skill_id IN (2099,5144) THEN 'player'
  WHEN skill_id BETWEEN 2000 AND 3999 OR skill_id BETWEEN 5146 AND 5177
   OR skill_id IN (10000,10001) THEN 'item'
  WHEN skill_id BETWEEN 4000 AND 5299 THEN 'npc'
@@ -130,7 +133,7 @@ const catalogSQL = `WITH candidates AS (
  AND code NOT IN (SELECT jsonb_array_elements_text(NULLIF($4,'')::jsonb))))
  AND ($2='' OR code=$2 OR strpos(lower(CASE WHEN kind='skills' THEN props->>'name' ELSE name END),lower($2))>0 OR strpos(lower(tag),lower($2))>0)),
  hits AS MATERIALIZED (SELECT * FROM candidates
- WHERE (CASE WHEN $1='skills' AND $5='' THEN category<>'service'
+ WHERE (CASE WHEN $1='skills' AND $5='' THEN category NOT IN ('service','unconfirmed')
  ELSE $5 IN ('','groups','all') OR category=$5 END) AND ($6::text='' OR grade=$6)),
  page AS (SELECT * FROM hits WHERE $5<>'groups' ORDER BY (code=$2) DESC,name,code,path,seq LIMIT 30 OFFSET $3)
  SELECT jsonb_build_object('total',(SELECT count(*) FROM hits),
@@ -158,7 +161,7 @@ func validCatalogFilter(kind, category, grade string) bool {
 		return grade == ""
 	}
 	if kind == "skills" {
-		return grade == "" && slices.Contains([]string{"player", "npc", "pet", "item", "service", "all"}, category)
+		return grade == "" && slices.Contains([]string{"player", "npc", "pet", "item", "effect", "unconfirmed", "service", "all"}, category)
 	}
 	if kind != "items" {
 		return false
