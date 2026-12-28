@@ -364,7 +364,7 @@ func (s *play) action(b []byte, now time.Time) error {
 				if w != nil && w.modifier != nil && !s.canCastModifier(now, t, w) {
 					return fail()
 				}
-				if w != nil && w.id == 1068 {
+				if w != nil && w.selfBuff() {
 					if s.target != c.ObjectID {
 						return fail()
 					}

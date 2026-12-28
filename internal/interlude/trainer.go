@@ -58,7 +58,7 @@ func (s *play) available() []skillLearn {
 	for _, v := range t.training {
 		// Only offer ranks whose effects are executable. Never charge for a placeholder.
 		switch v.ID {
-		case 1068, 1164:
+		case 1040, 1068, 1164:
 			if v.Level != 1 || v.Def.Attack == nil || v.Def.Attack.modifier == nil || len(v.Books) != 1 || v.Books[0].Count != 1 || v.Cost <= 0 {
 				continue
 			}

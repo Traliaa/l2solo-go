@@ -84,11 +84,11 @@ func TestModifierCastPack(t *testing.T) {
 	s := testFighter(p, 10, n)
 	now := time.Now()
 	for _, v := range p.classes[10].training {
-		if v.ID == 1068 || v.ID == 1164 {
+		if v.ID == 1040 || v.ID == 1068 || v.ID == 1164 {
 			s.learned = append(s.learned, v.Def)
 		}
 	}
-	if len(s.learned) != 2 {
+	if len(s.learned) != 3 {
 		t.Fatal("missing skills")
 	}
 	s.mp = 100
@@ -151,6 +151,31 @@ func TestModifierCastPack(t *testing.T) {
 	if after.attack != before.attack || len(s.boosts) != 0 {
 		t.Fatal("expired might")
 	}
+	now = now.Add(21 * time.Minute)
+	selectID(n.id)
+	cast(1040)
+	if len(s.pending) != 0 || s.mp != 85 {
+		t.Fatal("shield accepted monster")
+	}
+	selectID(s.selected.ObjectID)
+	cast(1040)
+	if len(s.pending) != 1 || s.mp != 83 {
+		t.Fatal("begin shield", s.mp)
+	}
+	now = s.ready
+	if err := s.tick(now); err != nil {
+		t.Fatal(err)
+	}
+	shield, _, _ := s.attributes()
+	if s.mp != 75 || shield.attack != before.attack || shield.magic != before.magic || math.Abs(shield.defence-before.defence*1.08) > 1e-8 || shield.pDef != int32(shield.defence) || !s.boosts[1040].until.Equal(now.Add(20*time.Minute)) {
+		t.Fatal("shield", s.mp, before.defence, shield.defence)
+	}
+	if err := s.updateLife(now.Add(20 * time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if expired, _, _ := s.attributes(); expired.defence != before.defence {
+		t.Fatal("shield expiry")
+	}
 }
 
 func TestMightPriorityAndExpiry(t *testing.T) {
@@ -184,5 +209,13 @@ func TestMightPriorityAndExpiry(t *testing.T) {
 	after, _, _ := s.attributes()
 	if after.attack != before.attack || s.expireBoosts(now.Add(2*time.Minute)) {
 		t.Fatal("stale modifier")
+	}
+}
+
+func TestShieldBeforeFlatArmorMastery(t *testing.T) {
+	base := template{level: 11, mods: &statMods{}, pDef: 100, skills: []skillDefinition{{ID: 244, Bonus: 10}}, boosts: map[int32]herbEffect{1040: {stat: modifierStat(1040), amount: 1.08}}}
+	base.calculate(0, 0)
+	if base.defence != 118 || base.pDef != 118 {
+		t.Fatalf("defence %.4f, displayed %d", base.defence, base.pDef)
 	}
 }

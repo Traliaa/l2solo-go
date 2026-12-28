@@ -17,9 +17,18 @@ type attackModifier struct {
 	factor   float64
 }
 
+func modifierStat(id int32) string {
+	if id == 1040 {
+		return "pDef"
+	}
+	return "pAtk"
+}
+
 func (d skillDefinition) attackModifier(rank int32) (*attackModifier, error) {
 	kind, group := "Buff", "PA_UP"
 	switch d.ID {
+	case 1040:
+		group = "PD_UP"
 	case 1068:
 	case 1164:
 		kind, group = "Debuff", "PA_DOWN"
@@ -49,7 +58,8 @@ func (d skillDefinition) attackModifier(rank int32) (*attackModifier, error) {
 		return nil, invalid("effect")
 	}
 	m := d.Effects[0].Mul[0]
-	if m.Stat != "pAtk" {
+	stat := modifierStat(d.ID)
+	if m.Stat != stat {
 		return nil, invalid("stat")
 	}
 	// scalar uses DisplayLevel as the table index. Use a copy so display aliases
@@ -57,7 +67,7 @@ func (d skillDefinition) attackModifier(rank int32) (*attackModifier, error) {
 	d.DisplayLevel = rank
 	factor, err := d.scalar(strings.TrimSpace(m.Raw))
 	if err != nil {
-		return nil, invalid("pAtk multiplier")
+		return nil, invalid(stat + " multiplier")
 	}
 	priority, err := d.scalar(strings.TrimSpace(d.Priority))
 	if err != nil || math.Trunc(priority) != priority {

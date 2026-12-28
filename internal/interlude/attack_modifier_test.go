@@ -22,6 +22,13 @@ func TestAttackModifiers(t *testing.T) {
 		}
 		return d.attackModifier(rank)
 	}
+	shield := strings.NewReplacer("1068", "1040", "PA_UP", "PD_UP").Replace(attackModifierFixture)
+	if _, err := parse(shield, 1); err == nil {
+		t.Fatal("shield accepted attack bonus")
+	}
+	if mod, err := parse(strings.Replace(shield, "pAtk", "pDef", 1), 1); err != nil || mod == nil || mod.factor != 1.01 {
+		t.Fatal(mod, err)
+	}
 	got, err := parse(attackModifierFixture, 2)
 	if err != nil || got == nil || got.factor != 1.02 || got.priority != 7 || got.duration != 42*time.Second || got.group != "PA_UP" {
 		t.Fatal(got, err)
@@ -89,7 +96,7 @@ func TestAttackModifiersPack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.report.AttackModifierRanks != 22 {
+	if p.report.AttackModifierRanks != 25 {
 		t.Fatal(p.report)
 	}
 	for _, tc := range []struct {
@@ -97,7 +104,8 @@ func TestAttackModifiersPack(t *testing.T) {
 		group    string
 		duration time.Duration
 		up       bool
-	}{{1068, "PA_UP", 20 * time.Minute, true},
+	}{{1040, "PD_UP", 20 * time.Minute, true},
+		{1068, "PA_UP", 20 * time.Minute, true},
 		{1164, "PA_DOWN", 15 * time.Second, false}} {
 		found := false
 		for _, s := range p.classes[10].training {
