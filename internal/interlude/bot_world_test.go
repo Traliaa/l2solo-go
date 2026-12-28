@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 	"l2solo"
 	pop "l2solo/internal/bots/population"
@@ -35,8 +37,8 @@ func submitProbeCast(s *play, intent pop.PartyCast) (bool, error) {
 }
 
 // Exercise the regular session handlers, never siegepreview. Only a new,
-// disposable loopback cluster is supported. Character writes are rolled back.
-func openBotWorldDB(t *testing.T, env string) *sql.DB {
+// disposable loopback cluster is supported. Lifecycle and scale tests commit.
+func openBotWorldDB(t *testing.T, env string, trace pgx.QueryTracer) *sql.DB {
 	t.Helper()
 	dsn := os.Getenv(env)
 	if dsn == "" {
@@ -52,14 +54,20 @@ func openBotWorldDB(t *testing.T, env string) *sql.DB {
 			t.Fatal(err)
 		}
 	}
-	db, err := sql.Open("pgx", dsn)
+	config, err := pgx.ParseConfig(dsn)
 	must(err)
+	config.Tracer = trace
+	db := stdlib.OpenDB(*config)
 	t.Cleanup(func() { must(db.Close()) })
 	return db
 }
 func botWorldDB(t *testing.T, env string) *sql.DB {
 	t.Helper()
-	db := openBotWorldDB(t, env)
+	return tracedBotWorldDB(t, env, nil)
+}
+func tracedBotWorldDB(t *testing.T, env string, trace pgx.QueryTracer) *sql.DB {
+	t.Helper()
+	db := openBotWorldDB(t, env, trace)
 	ctx := t.Context()
 	must := func(err error) {
 		t.Helper()

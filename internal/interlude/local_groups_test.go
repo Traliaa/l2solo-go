@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
 
@@ -23,7 +24,7 @@ func TestBotWorldLifecycle(t *testing.T) {
 	child := os.Getenv("L2SOLO_TEST_CRASH_CHILD") == "1"
 	var db *sql.DB
 	if child {
-		db = openBotWorldDB(t, env)
+		db = openBotWorldDB(t, env, nil)
 	} else {
 		db = botWorldDB(t, env)
 	}
@@ -37,41 +38,11 @@ func TestBotWorldLifecycle(t *testing.T) {
 	q := storage.New(db)
 	service, err := login.New(db)
 	must(err)
-	r, err := parseRegion(flatMap(spawnZ))
-	must(err)
-	classes := fixtureRoster()
-	mods := &statMods{}
-	for _, id := range []int32{0, 10} {
-		tpl := classes[id]
-		tpl.hp, tpl.mp, tpl.mSpeed, tpl.pSpeed, tpl.reach, tpl.mods = 100, 100, 333, 300, 60, mods
-		if id == 10 {
-			tpl.skills = []skillDefinition{{ID: 1016, Cost: 10, Hit: 200, Delay: 30000, RawRange: "400", DisplayLevel: 1}}
-		}
-		classes[id] = tpl
+	groups := 2
+	if child {
+		groups = 0
 	}
-	if !child {
-		for i := 1; i <= 2; i++ {
-			for j, role := range []string{"dps", "tank", "healer"} {
-				owner := fmt.Sprintf("localbot%d%s", i, role)
-				_, err = db.ExecContext(ctx, "INSERT INTO player_accounts(username,password_hash,disabled) VALUES ($1,'fixture',true)", owner)
-				must(err)
-				class, x := int32(0), int32(spawnX)
-				if j == 2 {
-					class = 10
-					x += 150
-				}
-				created, e := q.CreateInterludeCharacter(ctx, storage.CreateInterludeCharacterParams{OwnerName: owner, Name: owner, ClassID: class, PosX: x, PosY: spawnY, PosZ: spawnZ})
-				must(e)
-				if created != 1 {
-					t.Fatal(owner)
-				}
-			}
-		}
-	}
-
-	world := func() *Game {
-		return &Game{db: db, q: q, active: map[string]bool{}, pending: map[string]pass{}, gamePack: gamePack{classes: classes, geo: r, mods: mods}}
-	}
+	world := huntFixture(t, db, groups, true)
 	// Only Run needs sockets. It closes both listeners on every exit.
 	// Per-cycle t.Cleanup closures would hold them across heap checkpoints.
 	server := func() (*Game, net.Listener) {
@@ -194,6 +165,7 @@ func TestBotWorldLifecycle(t *testing.T) {
 		}
 	}
 	snapshot(0)
+	load := huntLoad{groups: 2, waves: waves, stock: cycles + 1, used: make([]int, 2)}
 	for cycle := 1; cycle <= cycles; cycle++ {
 		game, ln := server()
 		run, stop := context.WithTimeout(ctx, 8*time.Second)
@@ -230,7 +202,7 @@ func TestBotWorldLifecycle(t *testing.T) {
 			}
 		}
 		t.Logf("Run cycle %d: six sessions, both groups assembled, shutdown clean, elapsed %v", cycle, time.Since(start))
-		testHuntWaves(t, world(), cycle, cycles, waves)
+		testHuntWaves(t, world(), cycle, load)
 		snapshot(cycle)
 	}
 }
@@ -277,4 +249,83 @@ func crashDuringRegroup(t *testing.T, q *storage.Queries) {
 		t.Fatal("last committed character changed", err)
 	}
 	t.Log("forced termination during movement, saved character unchanged; restarting on same database")
+}
+
+func huntFixture(t *testing.T, db *sql.DB, groups int, scattered bool) func() *Game {
+	t.Helper()
+	ctx := t.Context()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	q := storage.New(db)
+	r, err := parseRegion(flatMap(spawnZ))
+	must(err)
+	classes := fixtureRoster()
+	mods := &statMods{}
+	for _, id := range []int32{0, 10} {
+		tpl := classes[id]
+		tpl.hp, tpl.mp, tpl.mSpeed, tpl.pSpeed, tpl.reach, tpl.mods = 100, 100, 333, 300, 60, mods
+		if id == 10 {
+			tpl.skills = []skillDefinition{{ID: 1016, Cost: 10, Hit: 200, Delay: 30000, RawRange: "400", DisplayLevel: 1}}
+		}
+		classes[id] = tpl
+	}
+	if groups > 0 {
+		for i := 1; i <= groups; i++ {
+			for j, role := range []string{"dps", "tank", "healer"} {
+				owner := fmt.Sprintf("localbot%d%s", i, role)
+				_, err = db.ExecContext(ctx, "INSERT INTO player_accounts(username,password_hash,disabled) VALUES ($1,'fixture',true)", owner)
+				must(err)
+				class, x := int32(0), int32(spawnX)
+				if j == 2 {
+					class = 10
+					if scattered {
+						x += 150
+					}
+				}
+				created, e := q.CreateInterludeCharacter(ctx, storage.CreateInterludeCharacterParams{OwnerName: owner, Name: fmt.Sprintf("bot%d%s", i, role), ClassID: class, PosX: x, PosY: spawnY, PosZ: spawnZ})
+				must(e)
+				if created != 1 {
+					t.Fatal(owner)
+				}
+			}
+		}
+	}
+
+	world := func() *Game {
+		return &Game{db: db, q: q, active: map[string]bool{}, pending: map[string]pass{}, gamePack: gamePack{classes: classes, geo: r, mods: mods}}
+	}
+	return world
+}
+
+// TestBotWorldScale drives one owner loop, including all parties on every
+// pulse. The runtime cap stays unchanged. Only this test creates more groups.
+func TestBotWorldScale(t *testing.T) {
+	trace := new(huntQueryTime)
+	db := tracedBotWorldDB(t, "TEST_BOT_SCALE_DB", trace)
+	stages := []int{16, 64, 128, 256, 128, 16}
+	total := slices.Max(stages)
+	world := huntFixture(t, db, total, false)
+	used := make([]int, total)
+	var base runtime.MemStats
+	for i, groups := range stages {
+		testHuntWaves(t, world(), i+1, huntLoad{groups: groups, waves: 6, stock: len(stages) + 1, used: used[:groups], trace: trace})
+		runtime.GC()
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		if i == 0 {
+			base = m
+		}
+		stats := db.Stats()
+		t.Logf("closed stage=%d heap=%d objects=%d goroutines=%d db_in_use=%d open=%d", i+1, m.HeapAlloc, m.HeapObjects, runtime.NumGoroutine(), stats.InUse, stats.OpenConnections)
+		if stats.InUse != 0 {
+			t.Fatal("database connection retained")
+		}
+		if i == len(stages)-1 && m.HeapAlloc > base.HeapAlloc+(8<<20) {
+			t.Fatal("retained heap after scale-down")
+		}
+	}
 }

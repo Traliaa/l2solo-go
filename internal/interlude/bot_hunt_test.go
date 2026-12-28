@@ -3,16 +3,45 @@
 package interlude
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
+	"runtime"
+	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
+
+// Measure client-side pgx query intervals without retaining SQL or parameters.
+type huntQueryTime struct{ ns atomic.Int64 }
+type huntQueryStart struct{}
+
+func (q *huntQueryTime) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+	return context.WithValue(ctx, huntQueryStart{}, time.Now())
+}
+func (q *huntQueryTime) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryEndData) {
+	q.ns.Add(time.Since(ctx.Value(huntQueryStart{}).(time.Time)).Nanoseconds())
+}
+func (q *huntQueryTime) elapsed() time.Duration {
+	if q == nil {
+		return 0
+	}
+	return time.Duration(q.ns.Load())
+}
 
 // Drive the same local world manually between two server runs. Synthetic
 // monster hits are scheduled explicitly; player attacks use server rolls.
-func testHuntWaves(t *testing.T, g *Game, cycle, cycles, waves int) {
+type huntLoad struct {
+	trace                *huntQueryTime
+	groups, waves, stock int
+	used                 []int
+}
+
+func testHuntWaves(t *testing.T, g *Game, cycle int, load huntLoad) {
 	t.Helper()
 	ctx := t.Context()
 	must := func(e error) {
@@ -35,15 +64,51 @@ func testHuntWaves(t *testing.T, g *Game, cycle, cycles, waves int) {
 		g.classes[id] = tpl
 	}
 	g.defs = itemDefs{1060: {slot: -1, potion: &potionEffect{Power: 16, Ticks: 3, Seconds: 14, Reuse: 9000}}}
-	g.kits = map[int32]json.RawMessage{0: json.RawMessage("[]"), 10: json.RawMessage(fmt.Sprintf(`[{"item_id":1060,"quantity":%d,"equipped_slot":-1}]`, cycles+1))}
-	w := localWorld{game: g, parties: make([]botParty, 2)}
+	g.kits = map[int32]json.RawMessage{0: json.RawMessage("[]"), 10: json.RawMessage(fmt.Sprintf(`[{"item_id":1060,"quantity":%d,"equipped_slot":-1}]`, load.stock))}
+	w := localWorld{game: g, parties: make([]botParty, load.groups)}
 	defer func() { must(w.close(ctx)) }()
+	started := time.Now()
 	must(w.enter(ctx))
+	entry := time.Since(started)
+	if len(g.active) != load.groups*3 || len(g.chat) != len(g.active) {
+		t.Fatal("missing session")
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	var latencies []time.Duration
+	var slow, slowWave int
+	phase := -1
+	var worst, worstSQL, slowTime, slowSQL time.Duration
+	var nonSQL []time.Duration
+	var high uint64
+	if len(load.used) != load.groups {
+		t.Fatal("missing stock history")
+	}
 	now := time.Now()
 	pulses := 0
 	pulse := func() {
 		t.Helper()
+		prior := load.trace.elapsed()
+		begin := time.Now()
 		must(w.pulse(now))
+		elapsed := time.Since(begin)
+		sqlTime := load.trace.elapsed() - prior
+		nonSQL = append(nonSQL, max(0, elapsed-sqlTime))
+		latencies = append(latencies, elapsed)
+		if elapsed > worst {
+			worst, slowWave = elapsed, phase
+			worstSQL = sqlTime
+		}
+		if elapsed > 100*time.Millisecond {
+			slow++
+			slowTime += elapsed
+			slowSQL += sqlTime
+		}
+		if pulses%100 == 0 {
+			var m runtime.MemStats
+			runtime.ReadMemStats(&m)
+			high = max(high, m.HeapAlloc)
+		}
 		pulses++
 		for _, s := range w.owned {
 			if len(s.pending) > 1 {
@@ -65,7 +130,7 @@ func testHuntWaves(t *testing.T, g *Game, cycle, cycles, waves int) {
 	}
 	for i := range w.parties {
 		tank, h := w.owned[3*i+1], w.owned[3*i+2]
-		n := mob(int32(800+i), tank)
+		n := mob(int32(600000+i), tank)
 		h.visible = map[int32]*npc{n.id: n}
 		hit(n, tank, 50)
 		h.setMana(35)
@@ -84,7 +149,7 @@ func testHuntWaves(t *testing.T, g *Game, cycle, cycles, waves int) {
 		if len(h.pending) != 1 || h.pending[0].heal == nil {
 			t.Fatal("missing heal")
 		}
-		hit(h.visible[int32(800+i)], h, 80)
+		hit(h.visible[int32(600000+i)], h, 80)
 	}
 	pulse()
 	pulse()
@@ -95,20 +160,22 @@ func testHuntWaves(t *testing.T, g *Game, cycle, cycles, waves int) {
 		}
 		items, e := g.q.ListInterludeItems(ctx, h.user)
 		must(e)
-		if len(items) != 1 || items[0].Quantity != int32(cycles+1-cycle) {
+		load.used[i]++
+		if len(items) != 1 || items[0].Quantity != int32(load.stock-load.used[i]) {
 			t.Fatal("potion persisted incorrectly", items)
 		}
 		h.visible = nil
 		h.setMana(15)
 	}
 	// MP below the party threshold must prevent a pull even when a mob
-	// is visible. Test both parties with independent common targets.
+	// is visible. Each party has its own target in the shared world.
 	wins, assists := 0, 0
 	start := now
-	for wave := 0; wave < waves; wave++ {
-		var targets [2]*npc
+	for wave := 0; wave < load.waves; wave++ {
+		phase = wave + 1
+		targets := make([]*npc, load.groups)
 		for i := range w.parties {
-			n := mob(int32(900+wave*2+i), w.owned[3*i+1])
+			n := mob(int32(800000+wave*load.groups+i), w.owned[3*i+1])
 			targets[i] = n
 			for _, s := range w.owned[i*3 : i*3+3] {
 				s.visible = map[int32]*npc{n.id: n}
@@ -117,7 +184,7 @@ func testHuntWaves(t *testing.T, g *Game, cycle, cycles, waves int) {
 		if wave%3 == 1 {
 			for i := range targets {
 				tank := w.owned[i*3+1]
-				hit(mob(int32(950+i), tank), tank, 50)
+				hit(mob(int32(700000+i), tank), tank, 50)
 			}
 			pulse()
 			for i := range w.parties {
@@ -150,7 +217,7 @@ func testHuntWaves(t *testing.T, g *Game, cycle, cycles, waves int) {
 				}
 			}
 		}
-		var seen [2]bool
+		seen := make([]bool, load.groups)
 		for tick := 0; tick < 1000; tick++ {
 			done := true
 			for i, n := range targets {
@@ -203,5 +270,13 @@ func testHuntWaves(t *testing.T, g *Game, cycle, cycles, waves int) {
 	if len(g.chat) != 0 || len(g.active) != 0 || len(w.owned) != 0 || len(w.parties) != 0 {
 		t.Fatal("sessions retained")
 	}
-	t.Logf("cycle %d: %d wins, %d tank-led assists, two cancelled heals, two potion debits, %d pulses over %s simulated", cycle, wins, assists, pulses, now.Sub(start))
+	if wins != load.groups*load.waves || assists != wins {
+		t.Fatal("incomplete waves", wins, assists)
+	}
+	runtime.ReadMemStats(&after)
+	slices.Sort(latencies)
+	slices.Sort(nonSQL)
+	ms := func(d time.Duration) float64 { return float64(d) / float64(time.Millisecond) }
+	pct := func(n int) float64 { return ms(latencies[(pulses*n+99)/100-1]) }
+	t.Logf("hunt stage=%d groups=%d wins=%d assists=%d debits=%d interrupted=%d pulses=%d simulated_s=%.1f entry_ms=%.2f total_ms=%.2f p50_ms=%.3f p95_ms=%.3f p99_ms=%.3f max_ms=%.3f over100=%d worst_wave=%d worst_sql_ms=%.3f slow_ms=%.2f slow_sql_ms=%.2f other99_ms=%.3f sampled_heap=%d alloc_per_pulse=%d gc=%d", cycle, load.groups, wins, assists, load.groups, load.groups, pulses, now.Sub(start).Seconds(), ms(entry), ms(time.Since(started)), pct(50), pct(95), pct(99), pct(100), slow, slowWave, ms(worstSQL), ms(slowTime), ms(slowSQL), ms(nonSQL[(99*pulses+99)/100-1]), high, (after.TotalAlloc-before.TotalAlloc)/uint64(pulses), after.NumGC-before.NumGC)
 }
