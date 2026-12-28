@@ -1,11 +1,9 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"encoding/xml"
 	"os"
-	"reflect"
 	"testing"
 )
 
@@ -34,11 +32,9 @@ func TestWorldLoot(t *testing.T) {
 	if err = index.add("a.xml", file); err == nil {
 		t.Fatal("duplicate NPC accepted")
 	}
-	// A stale XML tree must not supply odds to a different catalog row.
-	raw := json.RawMessage(`{"total":1,"items":[{"source":"a.xml","code":"1","props":{"drop":[{"id":"7"}],"spoil":[{"id":"3","min":"1","max":"3","chance":"0.0001"}]}}]}`)
-	got, err := index.page(raw)
-	if err != nil || !json.Valid(got) || bytes.Contains(got, []byte(`"loot"`)) {
-		t.Fatal(string(got), err)
+	row := catalogRow{Source: "a.xml", Code: "1", Props: json.RawMessage(`{"drop":[{"id":"7"}],"spoil":[{"id":"3","min":"1","max":"3","chance":"0.0001"}]}`)}
+	if index.attach(&row) == nil || row.Loot != nil {
+		t.Fatal("mismatched odds accepted")
 	}
 }
 
@@ -56,21 +52,15 @@ func TestBaseChance(t *testing.T) {
 }
 
 func TestWorldLootPack(t *testing.T) {
-	xmlRoot, jsonRoot := os.Getenv("TEST_LOOT_XML"), os.Getenv("TEST_LOOT_JSON")
-	if xmlRoot == "" || jsonRoot == "" {
-		t.Skip("requires private CT0 XML and JSON packs")
+	root := os.Getenv("TEST_OBSERVER_JSON")
+	if root == "" {
+		t.Skip("requires private JSON pack")
 	}
-	original, err := loadLoot(xmlRoot)
+	data, err := loadWorldCatalog(t.Context(), root, os.Getenv("TEST_ITEMS_JSON"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	converted, err := loadLoot(jsonRoot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(original, converted) {
-		t.Fatal("loot tables differ")
-	}
+	original := data.loot
 	for id, threshold := range map[string]string{"29019": "200", "29066": "148.76", "29067": "148.76", "29068": "148.76"} {
 		rows := original[lootKey{"stats/npcs/29000-29099.xml", id}]["drop"]
 		count := 0

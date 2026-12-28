@@ -1,7 +1,8 @@
 <script lang="ts">
  import {onMount} from 'svelte'
  import SkillTraining from './SkillTraining.svelte'
- import {symbols} from './skillArt'
+ import NpcSkillUsers from './NpcSkillUsers.svelte'
+ import {symbols,npcSymbol} from './skillArt'
  import type {ComponentProps} from 'svelte'
  import WorldMap from './WorldMap.svelte'
  const sprite=new URL('./world-icons.svg',import.meta.url).href
@@ -12,7 +13,7 @@
  let mapOffline=$state(false)
  let preview=$state(''),logo=$state(''),towns=$state.raw<{name:string,x:number,y:number}[]>([])
  let bank=$state.raw<{images:string[],ids:Record<string,number>,names:Record<string,number>,skillArt?:Record<string,{index:number,level?:number,items?:string[]}>}>()
- let training=$state.raw<ComponentProps<typeof SkillTraining>['data'] & {summaries:Record<string,string>}>()
+ let training=$state.raw<ComponentProps<typeof SkillTraining>['data'] & {summaries:Record<string,string>,npc?:ComponentProps<typeof NpcSkillUsers>['index']}>()
  let trainingError=$state(false),descriptionError=$state(false)
  let descriptions=$state.raw<string[]>([])
  let detail=$state(false),search=$state(''),globalSearch=$state(''),searchOpen=$state(false)
@@ -117,11 +118,11 @@
  function label(key:string){return en?key.replaceAll('_',' '):labels[key]??key}
  function display(v:unknown){return typeof v==='object'&&v?Object.entries(v).map(([k,x])=>label(k)+' '+String(x)).join(' · '):String(v)}
  function titleFor(r:Row){
-  if(kind==='skills'&&!r.props.name)return t('Навык без названия','Unnamed skill')+' · '+r.code
+  if(kind==='skills'&&!r.name)return t('Навык без названия','Unnamed skill')+' · '+r.code
   return r.name
  }
  function previewLabel(r:Row,full=false){
-  if(kind==='skills'&&symbols[r.code]&&bank&&bank.ids['skill'+r.code]===undefined)return t('Значок Observer','Observer symbol')
+  if(kind==='skills'&&icon(r).startsWith('data:image/svg+xml'))return t('Значок Observer','Observer symbol')
   const art=kind==='skills'?bank?.skillArt?.[r.code]:undefined
   if(art?.level)return t('Иконка уровня ','Icon for level ')+art.level
   if(art?.items?.length){
@@ -136,7 +137,7 @@
   const alias=/^skill[0-9]+$/.test(ref)&&Number(ref.slice(5))>0?bank.ids['skill'+Number(ref.slice(5))]:undefined
   const idx=kind==='skills'?bank.ids['skill'+Number(r.code)]??bank.skillArt?.[r.code]?.index??alias??(ref==='skill0000'?undefined:bank.names[ref]):bank.names[ref]??bank.ids[r.code]
   const data=bank.images[idx]
-  return data?'data:image/'+(data.startsWith('/9j')?'jpeg':'png')+';base64,'+data:kind==='skills'?symbols[r.code]??'':''
+  return data?'data:image/'+(data.startsWith('/9j')?'jpeg':'png')+';base64,'+data:kind==='skills'?(r.role==='npc'?npcSymbol(r.name,training?.npc?.effects[r.code]??[]):symbols[r.code]??''):''
  }
  $effect(()=>{
   if(!meta)return
@@ -284,7 +285,7 @@
       {#if icon(entry)}<img width="96" height="96" alt={titleFor(entry)} src={icon(entry)}/>{/if}
       <div><code>{skillRoles[entry.role??'']??entry.tag} · {entry.code}</code><h2>{titleFor(entry)}</h2>
        {#if previewLabel(entry)}<p>{previewLabel(entry,true)}</p>{/if}
-       {#if kind==='skills'&&!entry.props.name}<p>{t('В XML нет названия. Запись сохранена для поиска по ID.','No name in the XML. This entry is searchable by ID.')}</p>{/if}
+       {#if kind==='skills'&&!entry.props.name}<p>{t('В игровых данных нет названия. Навык можно найти по ID.','No name in the game data. Search by skill ID.')}</p>{/if}
        {#if (kind==='skills'||kind==='items')&&bank&&!icon(entry)}<p>{t('Иконка отсутствует в медиатеке Observer','No icon in the Observer library')}</p>{/if}<span>{[entry.props.weapon_type,entry.props.crystal_type,entry.props.level].filter(Boolean).join(' · ')}</span></div>
      </div>
      <div class="columns">
@@ -298,7 +299,7 @@
        {#if itemStats&&Object.keys(itemStats).length}<small>{t('Боевые характеристики','Combat stats')}</small><dl>
         {#each Object.entries(itemStats) as [key,v]}<div><dt>{label(key)}</dt><dd>{v}</dd></div>{/each}
        </dl>{/if}
-       <details><summary>{t('Все параметры','All fields')}</summary>{#each Object.entries(entry.props) as [key,v]}{#if !Array.isArray(v)}<p>{label(key)} · {display(v)}</p>{/if}{/each}<code>{entry.source}</code></details>
+       <details><summary>{t('Все параметры','All fields')}</summary>{#each Object.entries(entry.props) as [key,v]}{#if !Array.isArray(v)}<p>{label(key)} · {display(v)}</p>{/if}{/each}<code>{entry.source}.json</code></details>
       </div>
       <div>
        {#if hasGroups}
@@ -311,11 +312,16 @@
         </section>
        {/if}
        {#if kind==='skills'}
-        {#if training}
+        {#if entry.role==='npc'}
+         {#if training?.npc}
+          {#key entry.code}<NpcSkillUsers index={training.npc} code={entry.code} {en} open={jump}/>{/key}
+         {:else if trainingError||training}<p>{t('Справочник NPC недоступен','NPC index unavailable')}</p>
+         {:else}<p>{t('Загрузка NPC…','Loading NPCs…')}</p>{/if}
+        {:else if training}
          {#key entry.code}<SkillTraining openSkill={id=>jump('skills',id)} data={training} code={entry.code} {en}/>{/key}
         {:else if trainingError}<p>{t('Деревья обучения недоступны','Learning trees unavailable')}</p>
         {:else}<p>{t('Загрузка обучения…','Loading training…')}</p>{/if}
-        <small>{training?.summaries[entry.code]?t('Описание по эффектам CT0','Summary of CT0 effects'):t('Описание CT0','CT0 description')}</small>
+        <small>{training?.summaries[entry.code]?t('Описание по данным CT0','Summary from CT0 data'):t('Описание CT0','CT0 description')}</small>
         {#if !en&&training?.summaries[entry.code]}<p>{training.summaries[entry.code]}</p>
         {:else if descriptionError}<p>{t('Описание недоступно','Description unavailable')}</p>
         {:else}{#each descriptions as desc}<p>{desc.replace(/^Level /,t('Уровень ','Level '))}</p>{/each}{/if}
@@ -347,7 +353,7 @@
                {#if Number(value.chance)>100}
                 {thresholdLabel(value.chance)}
                {:else if odds.baseChance===undefined}
-                {t('значение XML','XML value')} {value.chance??'—'}
+                {t('исходное значение','source value')} {value.chance??'—'}
                {:else}
                 {t('внутри группы','within group')} {percent(value.chance)}
                {/if}
@@ -356,7 +362,7 @@
                <span>{t('Один бросок при ×1. Количество не удваивается.','One roll at ×1. Quantity is not doubled.')}</span>
               {/if}
              {:else if odds?.baseChance===undefined}
-              <span>{t('Значение строки в XML','XML row value')} · {value.chance??'—'}</span>
+              <span>{t('Исходное значение строки','Original row value')} · {value.chance??'—'}</span>
              {/if}
             </span>
             <b>{#if compareRolls&&odds?.javaChance!==undefined&&odds.baseChance!==undefined}

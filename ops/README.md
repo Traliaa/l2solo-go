@@ -48,7 +48,7 @@ l2login, l2panel-web и l2solo, проверяет процессы, оба read
 
 ### World Observer
 
-Используйте резервную копию игровой базы и проверенный архив оператора. Владелец схемы запускает `python3 scripts/observer_catalog.py "$ZIP" | psql -X -v ON_ERROR_STOP=1` с pipefail и подключением через окружение. Импорт транзакционный, повтор одинаковых данных допустим, смена исходных XML требует отдельной схемы. Содержимое ZIP и дампы в Git не добавлять. Роль l2solo_web читает каталог и представление персонажей. Процесс observer устанавливает режим read only и получает подключение из /etc/solo-update/observer.env (root, 0600). Используйте DATABASE_URL роли панели с теми же TLS-параметрами и target_session_attrs=primary. Режим read-write конфликтует с default_transaction_read_only. При смене пароля обновляйте оба файла.
+Observer загружает справочники до открытия сокета. Задайте одинаковые CT0_DATAPACK, CT0_REQUIRE_JSON=1 и CT0_ITEMS_JSON для l2login и l2world по [плану перехода](../docs/SHARED_JSON_PREFLIGHT.md). При обновлении сначала подготовьте пакет и окружение. На чистой базе после игровых миграций владелец выполняет `psql -X -v ON_ERROR_STOP=1 -f scripts/observer_state.sql`. Роли l2solo_web нужен SELECT на представление героев. Без DATABASE_URL каталог работает, запрос heroes возвращает 503. Процесс observer устанавливает режим read only и получает подключение из /etc/solo-update/observer.env (root, 0600). Используйте DATABASE_URL роли панели с теми же TLS-параметрами и target_session_attrs=primary. Режим read-write конфликтует с default_transaction_read_only. При смене пароля обновляйте оба файла.
 
 После обновления бинарника установите ops/l2world.service в /etc/systemd/system, выполните `systemctl daemon-reload` и `systemctl enable --now l2world`. При перезапуске панели systemd перезапускает также observer. Для проверки используйте `runuser -u soloapp -- curl -fsS --unix-socket /run/l2world/observer.sock http://observer/world/api/meta`. Для отката остановите и отключите l2world перед возвратом предыдущего релиза панели. Схему сохраните.
 
@@ -60,14 +60,15 @@ l2login, l2panel-web и l2solo, проверяет процессы, оба read
 
 ```sh
 set -eu
-python3 scripts/observer_media.py "$LW" "$MEDIA"
+python3 scripts/observer_media.py --definitions "$CT0_DATAPACK" "$LW" "$MEDIA"
 python3 scripts/observer_art.py "$SOLO" "$MEDIA"
+python3 scripts/observer_icons.py --definitions "$CT0_DATAPACK" "$LW" "$MEDIA/icons.json" "$MEDIA-missing.csv"
 go run ./cmd/relief "$GEO" > "$MEDIA/relief.jpg"
 ```
 
-Перенесите только *.json, atlas.png, relief.jpg и logo.png с проверкой SHA-256 в /var/lib/l2world/media. Владелец root, группа soloapp, каталоги 0750, файлы 0640. Расположите пакет до обновления службы. На откате верните прежний релиз, дополнительные файлы им не читаются. Повторное развёртывание бинарника сохраняет частный пакет. Не размещайте ресурсы в публичном каталоге. При смене пакета проверяйте идентификаторы и даты версий. Слой L2Solo служит фоном и может расходиться с геометрией Interlude.
+Перенесите только *.json, atlas.png, relief.jpg и logo.png с проверкой SHA-256 в `$CT0_DATAPACK/media`. Владелец root, группа soloapp, каталоги 0750, файлы 0640. Расположите пакет до обновления службы. На откате верните прежний релиз, дополнительные файлы им не читаются. Повторное развёртывание бинарника сохраняет частный пакет. Не размещайте ресурсы в публичном каталоге. При смене пакета проверяйте идентификаторы и даты версий. Слой L2Solo служит фоном и может расходиться с геометрией Interlude.
 
-Для фильтра «Нет в C4» выполните `python3 scripts/observer_c4.py "$SOLO" > c4-items.json` в отдельном приватном каталоге. Установите файл до запуска службы в /var/lib/l2world/c4-items.json с правами root:soloapp 0640. При отсутствии файла или несовпадении SHA-256 с эталоном в c4Index только запросы сравнения вернут 503. Для интеграционного теста задайте TEST_C4_INDEX абсолютным путём к файлу вместе с TEST_OBSERVER_CATALOG временной базы. При откате предыдущая версия игнорирует файл.
+Для фильтра «Нет в C4» выполните `python3 scripts/observer_c4.py "$SOLO" > c4-items.json` в отдельном приватном каталоге. Установите файл до запуска службы в `$CT0_DATAPACK/c4-items.json` с правами root:soloapp 0640. При отсутствии файла или несовпадении SHA-256 с эталоном в c4Index только запросы сравнения вернут 503. Для интеграционного теста задайте TEST_C4_INDEX абсолютным путём к файлу вместе с TEST_OBSERVER_JSON приватного пакета. При откате предыдущая версия игнорирует файл.
 
 ### Общий справочник предметов Interlude
 
@@ -82,6 +83,4 @@ go run ./cmd/ct0check
 TEST_CT0_0127="$CT0_DATAPACK" go test -race -count=1 -run TestJSONItemParity ./internal/interlude
 ```
 
-Переменная CT0_ITEMS_JSON задаёт явный путь для обеих служб. Отсутствие явно заданного файла либо неверный SHA-256 прерывает запуск. Без переменной пути по умолчанию для игры и сайта соответственно /var/lib/l2gamedata/game/items.json и /var/lib/l2gamedata/world/items.json. Если файла по умолчанию нет, доступен прежний режим XML и PostgreSQL. На 501 один файл имеет две жёсткие ссылки внутри каталогов root:sologin и root:soloapp с правами 0750. При замене готовьте оба пути вместе до рестарта. Сверяйте JSONItems в журнале l2login и Observer JSON item index verified в l2world. При откате предыдущая версия проигнорирует пакет. Миграций нет.
-
-Сохраняйте индекс PostgreSQL и файлы media для поиска и источников добычи. Временный каталог можно проверить через TEST_OBSERVER_CATALOG, TEST_C4_INDEX и TEST_ITEMS_JSON с тестом TestWorldSiteCatalog. Не добавляйте игровые данные в git.
+Переменная CT0_ITEMS_JSON задаёт явный путь для обеих служб. Для Observer без этой переменной используется items.json в CT0_DATAPACK. Укажите полный путь обеим службам. Ошибка чтения или проверки SHA-256 прерывает запуск. Проверяйте JSONItems в журнале l2login и Observer JSON catalog ready в l2world. Для TestWorldSiteCatalog задайте TEST_OBSERVER_JSON, TEST_C4_INDEX и при необходимости TEST_ITEMS_JSON. Игровые данные в Git не добавлять.

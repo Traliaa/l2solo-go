@@ -6,7 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
-import xml.etree.ElementTree as ET
+from convert_datapack import Definitions
 from zipfile import ZipFile
 
 PREFIX = '/dist/game/data/'
@@ -106,7 +106,7 @@ def skill_art(bank, levels, sources, item_refs, resources):
     bank['skillArt'] = previews
 
 
-def resolve(archive, bank, client=None, pack=None):
+def resolve(archive, bank, definitions, client=None, pack=None):
     names, ids, images = bank['names'], bank['ids'], bank['images']
     previous_names, previous_ids = names.copy(), ids.copy()
     for code, idx in ids.items():
@@ -127,7 +127,6 @@ def resolve(archive, bank, client=None, pack=None):
             raise ValueError(f'ambiguous texture: {name}')
         resources[name] = raw
 
-    xml_bytes = 0
     for entry in archive.infolist():
         path = ('/'+entry.filename).partition(PREFIX)[2]
         if re.fullmatch(r'skill icons/Texture/[\w.-]+\.png', path):
@@ -136,15 +135,10 @@ def resolve(archive, bank, client=None, pack=None):
                 if entry.file_size > 256 << 10:
                     raise ValueError(path)
                 add(name, archive.read(entry))
+    for path in definitions.files:
         if not re.fullmatch(r'stats/(skills|items|npcs|players/skillTrees)/.+\.xml', path):
             continue
-        xml_bytes += entry.file_size
-        if xml_bytes > 128 << 20 or entry.file_size > 16 << 20:
-            raise ValueError(path)
-        raw = archive.read(entry)
-        if re.search(br'<!\s*(DOCTYPE|ENTITY)', raw, re.I):
-            raise ValueError(path)
-        root = ET.fromstring(raw)
+        root = definitions.read(path)
         kind = path.split('/')[1]
         if kind in ('skills', 'items'):
             for node in root:
@@ -209,6 +203,7 @@ def resolve(archive, bank, client=None, pack=None):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--definitions', required=True, help='verified shared JSON pack')
     parser.add_argument('archive', type=Path)
     parser.add_argument('bank', type=Path, help='fresh icons.json from observer_art.py')
     parser.add_argument('report', type=Path, help='private CSV outside the media directory')
@@ -217,10 +212,10 @@ if __name__ == '__main__':
     args = parser.parse_args()
     bank = json.loads(args.bank.read_text())
     with ZipFile(args.archive) as source:
-        report = resolve(source, bank, args.client_icons, args.icon_pack)
+        report = resolve(source, bank, Definitions(args.definitions), args.client_icons, args.icon_pack)
     with args.report.open('w', encoding='utf-8-sig', newline='') as f:
         writer = csv.writer(f, delimiter=';')
-        columns = ['Раздел', 'ID', 'Название CT0', 'Иконка XML', 'Файл CT0', 'Ссылки на навык', 'Результат']
+        columns = ['Раздел', 'ID', 'Название CT0', 'Иконка CT0', 'Файл CT0', 'Ссылки на навык', 'Результат']
         if args.icon_pack:
             columns.append('Связь из дополнительного пакета')
         writer.writerow(columns + ['Иллюстрация в Observer'])

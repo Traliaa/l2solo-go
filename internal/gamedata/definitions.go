@@ -91,24 +91,24 @@ func DecodeDefinition(b []byte, out any) error {
 const manifestSHA = "2d0c0383f4ac945c3532a7814186828b140925ca30ce2af7ced9c42628b675bf"
 
 func VerifyDefinitions(root string) (int, error) {
-	index, err := DefinitionHashes(root)
-	return len(index), err
+	return WalkDefinitions(root, nil)
 }
 
-// DefinitionHashes verifies the pinned pack before returning hashes keyed by logical path.
-func DefinitionHashes(root string) (map[string]string, error) {
+// WalkDefinitions passes only verified JSON to visit. Publish the result only
+// after the entire pinned manifest (including extra definitions) succeeds.
+func WalkDefinitions(root string, visit func(string, []byte) error) (int, error) {
 	if root == "" && os.Getenv("CT0_REQUIRE_JSON") != "" {
-		return nil, errors.New("CT0_DATAPACK required")
+		return 0, errors.New("CT0_DATAPACK required")
 	}
 	b, err := os.ReadFile(filepath.Join(root, "definitions.json"))
 	if errors.Is(err, os.ErrNotExist) && os.Getenv("CT0_REQUIRE_JSON") == "" {
-		return nil, nil
+		return 0, nil
 	}
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 	if fmt.Sprintf("%x", sha256.Sum256(b)) != manifestSHA {
-		return nil, errors.New("unknown CT0 JSON manifest")
+		return 0, errors.New("unknown CT0 JSON manifest")
 	}
 	var manifest struct {
 		Files map[string]struct {
@@ -117,7 +117,7 @@ func DefinitionHashes(root string) (map[string]string, error) {
 		}
 	}
 	if err = json.Unmarshal(b, &manifest); err != nil {
-		return nil, err
+		return 0, err
 	}
 	// Reject unexpected files in the active set, including mixed XML trees.
 	err = filepath.WalkDir(filepath.Join(root, "data"), func(path string, d os.DirEntry, e error) error {
@@ -145,9 +145,8 @@ func DefinitionHashes(root string) (map[string]string, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
-	index := make(map[string]string, len(manifest.Files))
 	for key, entry := range manifest.Files {
 		dir := "extra"
 		if entry.Active {
@@ -156,12 +155,16 @@ func DefinitionHashes(root string) (map[string]string, error) {
 		path := filepath.Join(root, dir, filepath.FromSlash(key)+".json")
 		raw, err := os.ReadFile(path)
 		if err != nil {
-			return nil, err
+			return 0, err
 		}
 		if fmt.Sprintf("%x", sha256.Sum256(raw)) != entry.SHA256 {
-			return nil, fmt.Errorf("CT0 checksum mismatch: %s", path)
+			return 0, fmt.Errorf("CT0 checksum mismatch: %s", path)
 		}
-		index[key] = entry.SHA256
+		if visit != nil {
+			if err := visit(key, raw); err != nil {
+				return 0, fmt.Errorf("%s: %w", key, err)
+			}
+		}
 	}
-	return index, nil
+	return len(manifest.Files), nil
 }
