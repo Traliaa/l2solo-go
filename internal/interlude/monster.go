@@ -272,7 +272,12 @@ func (s *play) walkHome(n *npc, now time.Time) {
 	n.travel += now.Sub(n.step).Seconds() * float64(d.Walk.Speed) * s.game.mods.dexAt(d.Dex)
 	n.step = now
 	if n.travel >= float64(len(n.homePath)-1) {
-		n.moved.Store(nil)
+		end := n.homePath[len(n.homePath)-1]
+		if end == n.point {
+			n.moved.Store(nil)
+		} else {
+			n.moved.Store(&end)
+		}
 		n.homePath = nil
 		n.step = time.Time{}
 		n.travel = 0
@@ -303,9 +308,13 @@ func (r *region) monsterHomePath(from, home point) []point {
 	}
 	turns := r.findPath(from, home, false)
 	if len(turns) < 2 {
-		return nil
+		turns = r.nearestHomeTurns(from, home)
+		if len(turns) < 2 {
+			return nil
+		}
+	} else {
+		turns[len(turns)-1] = home
 	}
-	turns[len(turns)-1] = home
 	path := []point{from}
 	for _, to := range turns {
 		segment := r.segment(from, to)
@@ -327,4 +336,30 @@ func (r *region) monsterHomePath(from, home point) []point {
 		from = to
 	}
 	return path
+}
+
+// Creature.moveToLocation samples a 500-unit grid for Attackables. Strict
+// improvement preserves X-then-Y order on ties. Use the final node's height.
+func (r *region) nearestHomeTurns(from, home point) []point {
+	const stride = 500
+	margin := int32(min(stride, max(absDelta(from.x, home.x), absDelta(from.y, home.y))))
+	best := math.Inf(1)
+	var chosen []point
+	for x := min(from.x, home.x) - margin; x < max(from.x, home.x)+margin; x += stride {
+		for y := min(from.y, home.y) - margin; y < max(from.y, home.y)+margin; y += stride {
+			dest := point{x, y, home.z}
+			dist := distance2(dest, home)
+			if dist >= best || dist == 0 {
+				continue
+			}
+			turns := r.findPath(from, dest, false)
+			if len(turns) > 1 {
+				best = dist
+				chosen = turns
+				last := &chosen[len(chosen)-1]
+				last.x, last.y = x, y
+			}
+		}
+	}
+	return chosen
 }

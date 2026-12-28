@@ -2,6 +2,7 @@ package interlude
 
 import (
 	"os"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -257,5 +258,79 @@ func TestMonsterHomeNoExit(t *testing.T) {
 	}
 	if path := r.monsterHomePath(from, home); path != nil {
 		t.Fatal("route through a closed cell")
+	}
+}
+
+// Place the spawn in an isolated cell. A second wall forces a turn on
+// the way to the closest CT0 search-grid point outside the enclosure.
+func TestMonsterNearestReturn(t *testing.T) {
+	home := point{regionX + 24, regionY + 56, 0}
+	from := point{home.x + 400, home.y, 0}
+	// With a 400-unit margin, the grid starts at home - (400,400).
+	want := point{home.x + 100, home.y + 100, 0}
+	open := func(x, y int) bool { return (x != 1 || y != 3) && (x != 15 || y >= 15) }
+	raw := flatMap(0)
+	// Replace flat blocks from high to low, including both sides of the wall.
+	for _, block := range []int{513, 512, 257, 256, 0} {
+		b := []byte{1}
+		for i := range 64 {
+			x, y := block/256*8+i/8, block%256*8+i%8
+			mask := byte(0)
+			for j, delta := range [][2]int{{1, 0}, {-1, 0}, {0, 1}, {0, -1}} {
+				if open(x, y) && open(x+delta[0], y+delta[1]) {
+					mask |= 1 << j
+				}
+			}
+			b = cell(b, 0, mask)
+		}
+		raw = slices.Replace(raw, block*3, block*3+3, b...)
+	}
+	r, err := parseRegion(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.findPath(from, home, false)) != 0 || len(r.findPath(from, want, false)) < 2 {
+		t.Fatal("expected blocked spawn and reachable alternative")
+	}
+	for _, interrupt := range []bool{false, true} {
+		d := &npcData{Type: "Monster", Level: 1}
+		d.Stats.Walk.Speed = 40
+		n := &npc{point: home, data: d, hp: 50, maxHP: 50, id: 7}
+		n.moved.Store(&from)
+		lost := &participant{id: 1}
+		n.hate = map[*participant]int64{lost: 5}
+		n.damage = map[*participant]int64{lost: 4}
+		s := &play{game: &Game{gamePack: gamePack{geo: r}}, life: life{actor: &participant{id: 2}, health: 100}}
+		s.actor.here.Store(&presence{point: from})
+		now := time.Now()
+		step := func(after time.Duration) {
+			t.Helper()
+			if err := s.respond(n, now.Add(after)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		step(0)
+		if len(n.homePath) <= 40 || n.homePath[len(n.homePath)-1] != want || n.location() != from {
+			t.Fatal("wrong fallback route", len(n.homePath))
+		}
+		first := n.homePath[40]
+		step(time.Second)
+		if n.location() != first {
+			t.Fatal("unexpected speed")
+		}
+		if interrupt {
+			if err := s.land(n, now.Add(time.Second), 1); err != nil {
+				t.Fatal(err)
+			}
+			if n.homePath != nil || n.hate[s.actor] == 0 || n.location() != first {
+				t.Fatal("attack did not cancel fallback")
+			}
+			continue
+		}
+		step(30 * time.Second)
+		step(time.Minute)
+		if n.location() != want || n.homePath != nil || n.point != home {
+			t.Fatal("jump to unreachable spawn", n.location())
+		}
 	}
 }
