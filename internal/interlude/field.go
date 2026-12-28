@@ -40,8 +40,8 @@ func (d *npcData) validMonster() bool {
 		}
 	}
 	rewards := len(d.Groups) > 0 && d.Reward.XP > 0 && d.Reward.SP >= 0
-	if d.ID == 27024 || d.ID == 27030 {
-		// CT0 Undead Priest and Water Seer have no ordinary acquisition or drop table.
+	if d.ID == 27024 || d.ID == 27030 || d.ID == 27119 {
+		// CT0 Undead Priest, Spirit of Sir Herod and Water Seer have no ordinary acquisition or drop table.
 		rewards = len(d.Groups) == 0 && d.Reward.XP == 0 && d.Reward.SP == 0
 	}
 	return rewards && d.Level >= 1 && !d.AI.Aggressive && a.Power > 0 && a.Speed > 0 && a.Spread >= 0 && a.Spread <= 100

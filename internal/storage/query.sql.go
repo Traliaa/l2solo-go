@@ -1008,6 +1008,41 @@ func (q *Queries) LockBowItems(ctx context.Context, arg LockBowItemsParams) ([]I
 	return items, nil
 }
 
+const lockDutyItems = `-- name: LockDutyItems :many
+SELECT object_id, character_id, item_id, quantity, equipped_slot FROM interlude_items WHERE character_id=$1
+AND (item_id BETWEEN 2633 AND 2646 OR item_id IN (3027,7562))
+ORDER BY object_id FOR UPDATE
+`
+
+func (q *Queries) LockDutyItems(ctx context.Context, characterID int32) ([]InterludeItem, error) {
+	rows, err := q.db.QueryContext(ctx, lockDutyItems, characterID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []InterludeItem{}
+	for rows.Next() {
+		var i InterludeItem
+		if err := rows.Scan(
+			&i.ObjectID,
+			&i.CharacterID,
+			&i.ItemID,
+			&i.Quantity,
+			&i.EquippedSlot,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockFighterTraining = `-- name: LockFighterTraining :one
 SELECT class_id FROM interlude_characters WHERE owner_name=$1 AND object_id=$2
 AND xp>=$3::bigint FOR UPDATE

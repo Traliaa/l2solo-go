@@ -124,7 +124,9 @@ func (s *play) landSkill(n *npc, now time.Time, damage int32, overHit bool) erro
 		}
 		n.homePath, n.homeLegs = nil, nil
 		n.hp = 0
-		n.revive = now.Add(n.respawn)
+		if n.respawn > 0 {
+			n.revive = now.Add(n.respawn)
+		}
 		n.mu.Unlock()
 		level := s.base().level
 		if owner == 0 {
@@ -144,6 +146,9 @@ func (s *play) landSkill(n *npc, now time.Time, damage int32, overHit bool) erro
 			}
 		}
 		// CT0 Attackable.doDie credits the killer, independently of loot ownership.
+		if s.duty != nil && s.journal[212] > 0 && (dutyHunt(n.data.ID) || n.data.ID == 27119) {
+			s.duty.pending = append(s.duty.pending, dutyKill{now.Add(2500 * time.Millisecond), n.data.ID, n.location()})
+		}
 		if s.knight != nil && s.journal[402] > 0 && knightHunt(n.data.ID) {
 			s.knight.pending = append(s.knight.pending, knightKill{now.Add(2500 * time.Millisecond), n.data.ID})
 		}

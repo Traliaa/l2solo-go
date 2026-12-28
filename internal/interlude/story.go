@@ -302,6 +302,9 @@ func (s *play) abortStory(b []byte) error {
 		return errPacket
 	}
 	id := int32(le.Uint32(b[1:]))
+	if id == 212 && s.duty != nil {
+		return s.abandonDuty()
+	}
 	if id == 402 && s.knight != nil && s.journal[402] > 0 {
 		return s.abandonKnight()
 	}

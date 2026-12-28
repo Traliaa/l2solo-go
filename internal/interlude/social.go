@@ -137,6 +137,10 @@ func (d *npcData) loadPagesFrom(root, dir string) error {
 
 func (s *play) talk(n *npc, page int) error {
 	s.page = ""
+	if s.duty != nil {
+		s.duty.source = nil
+		s.duty.page = ""
+	}
 	if s.knight != nil {
 		s.knight.opened(nil, 0)
 	}
@@ -144,6 +148,9 @@ func (s *play) talk(n *npc, page int) error {
 		return s.send(packet{37})
 	}
 	html := n.data.pages[page]
+	if s.duty != nil && page == 0 {
+		s.duty.source = n
+	}
 	if s.knight != nil {
 		s.knight.opened(n, page)
 	}
@@ -193,6 +200,11 @@ func (s *play) interact(n *npc, now time.Time) error {
 
 func (s *play) bypass(b []byte) error {
 	cmd, rest := readText(b, 128)
+	if len(rest) == 0 && s.duty != nil {
+		if handled, err := s.dutyDialog(cmd); handled {
+			return err
+		}
+	}
 	if len(rest) == 0 && s.knight != nil {
 		if handled, err := s.knight.dialog(s, cmd); handled {
 			return err

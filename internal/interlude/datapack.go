@@ -25,7 +25,7 @@ type levelGain struct {
 }
 type template struct {
 	swordOrBlunt                                    bool
-	jewelry                                         [4]int32
+	jewelry                                         [6]int32
 	training                                        []skillLearn
 	head, gloves, feet                              int32
 	boosts                                          map[int32]herbEffect
@@ -174,7 +174,7 @@ func (doc templateXML) build(t template, limit int) (template, error) {
 	for _, part := range []string{"chest", "legs", "head", "feet", "gloves", "underwear", "cloak"} {
 		t.pDef += num("basePDef"+part, 0)
 	}
-	t.jewelry = [4]int32{0, num("baseMDeflear", 0), num("baseMDefrear", 0), num("baseMDefneck", 0)}
+	t.jewelry = [6]int32{0, num("baseMDeflear", 0), num("baseMDefrear", 0), num("baseMDefneck", 0), num("baseMDeflfinger", 0), num("baseMDefrfinger", 0)}
 	// The supplied Java sums rfinger twice, even if lfinger differs.
 	for _, part := range []string{"rear", "lear", "rfinger", "rfinger", "neck"} {
 		t.mDef += num("baseMDef"+part, 0)

@@ -207,8 +207,8 @@ func (p *gamePack) monsterArmed(root string, id int32) (bool, error) {
 }
 
 func (p *gamePack) loadNPCs(root string) error {
-	if p.knightPages != nil {
-		return p.loadWorldNPCs(root, func(id int32) bool { return id == 30653 || knightHunt(id) })
+	if p.knightPages != nil || p.duty != nil {
+		return p.loadWorldNPCs(root, func(id int32) bool { return id == 30653 || p.knightPages != nil && knightHunt(id) })
 	}
 	return p.loadWorldNPCs(root, nil)
 }
@@ -267,6 +267,12 @@ func (p *gamePack) loadWorldNPCs(root string, include func(int32) bool) error {
 		}
 		files = append(files, file)
 	}
+	firstDuty := len(files)
+	if p.duty != nil {
+		for _, name := range []string{"Dion/PlainsOfDion.xml", "Gludio/Wasteland.xml", "Dion/ExecutionGrounds.xml", "Oren/PlainsOfTheLizardmen.xml", "Giran/BrekasStronghold.xml"} {
+			files = append(files, filepath.Join(dir, "spawns", name))
+		}
+	}
 	water, err := loadSpawnWater(dir)
 	if err != nil {
 		return err
@@ -285,7 +291,8 @@ func (p *gamePack) loadWorldNPCs(root string, include func(int32) bool) error {
 	weapons := map[int32]bool{}
 	p.npcs = cells{}
 	for index, file := range files {
-		extra := index >= first404
+		dutyZone := index >= firstDuty
+		extra := index >= first404 && !dutyZone
 		parent := filepath.Base(filepath.Dir(file))
 		if parent == "SevenSigns" || parent == "Others" && strings.HasSuffix(file, "NPCs.xml") {
 			continue
@@ -301,7 +308,7 @@ func (p *gamePack) loadWorldNPCs(root string, include func(int32) bool) error {
 		for _, group := range doc.Groups {
 			for _, row := range group.NPCs {
 				additional := extra && include != nil && include(row.ID)
-				if row.Period != "" || extra && !quest404Spawn(row.ID) && !additional {
+				if dutyZone && !dutyHunt(row.ID) || row.Period != "" || extra && !quest404Spawn(row.ID) && !additional {
 					continue
 				}
 				if data[row.ID] == nil {
@@ -326,7 +333,10 @@ func (p *gamePack) loadWorldNPCs(root string, include func(int32) bool) error {
 				if extra && (row.X == nil || row.Y == nil || row.Z == nil || row.Count > 1 || row.Delay <= 0 || !validType) {
 					return fmt.Errorf("%s: invalid fixed quest spawn %d", file, d.ID)
 				}
-				if field && !extra {
+				if dutyZone && (d.Type != "Monster" || row.Delay <= 0 || len(group.Zone.Nodes) == 0) {
+					return fmt.Errorf("invalid duty spawn %d", row.ID)
+				}
+				if field && !extra && !dutyZone {
 					questSpawn := include != nil && filepath.Base(file) == "TalkingIslandMonsters.xml" && include(d.ID)
 					if d.Type != "Monster" || d.AI.Aggressive || (d.Level > 4 && !questSpawn) {
 						continue
@@ -439,8 +449,25 @@ func (s *play) syncNPCs() error {
 		return nil
 	}
 	k := cellID(position(s.selected))
+	var ghosts []*npc
+	if s.game.duty != nil {
+		ghosts = s.game.spirits.snapshot(time.Now())
+	}
 	if s.visible != nil && s.cell == k {
+		// A temporary spirit elsewhere must not invalidate every player's view.
+		nearby := 0
 		dirty := false
+		for _, n := range ghosts {
+			loc := n.location()
+			if nearCell(k, cellID(loc)) {
+				nearby++
+				if prev, seen := s.observed[n.id]; !seen || prev != loc {
+					dirty = true
+					break
+				}
+			}
+		}
+		dirty = dirty || nearby != s.spiritCount
 		for _, n := range s.game.mobiles {
 			loc := n.location()
 			prev, seen := s.observed[n.id]
@@ -463,6 +490,21 @@ func (s *play) syncNPCs() error {
 		}
 		seen[n.id] = loc
 		next[n.id] = n
+		if prev, ok := s.observed[n.id]; !ok {
+			msgs = append(msgs, n.info(s.game.mods))
+		} else if prev != loc {
+			msgs = append(msgs, packet{1}.ints(n.id, loc.x, loc.y, loc.z, prev.x, prev.y, prev.z))
+		}
+	}
+	s.spiritCount = 0
+	for _, n := range ghosts {
+		loc := n.location()
+		if !nearCell(k, cellID(loc)) {
+			continue
+		}
+		s.spiritCount++
+		next[n.id] = n
+		seen[n.id] = loc
 		if prev, ok := s.observed[n.id]; !ok {
 			msgs = append(msgs, n.info(s.game.mods))
 		} else if prev != loc {

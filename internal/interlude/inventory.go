@@ -158,6 +158,8 @@ func (items itemBatch) lookup(root string, id int32) (itemDef, error) {
 					d.slot, d.mask = 10, 1024
 				case "neck":
 					d.slot, d.mask, d.kind, d.category = 3, 8, 0, 2
+				case "rfinger;lfinger":
+					d.slot, d.mask, d.kind, d.category = 4, 48, 0, 2
 				case "rear;lear":
 					d.slot, d.mask, d.kind, d.category = 1, 6, 0, 2
 				case "legs":
@@ -330,7 +332,7 @@ func (s *play) loadBags(ctx context.Context) error {
 	s.bags = map[int32]bag{}
 	for _, i := range rows {
 		d, ok := s.game.defs[i.ItemID]
-		if !ok || i.EquippedSlot >= 0 && i.EquippedSlot != d.slot && (d.mask != 6 || i.EquippedSlot != 2) {
+		if !ok || i.EquippedSlot >= 0 && i.EquippedSlot != d.slot && ((d.mask != 6 && d.mask != 48) || i.EquippedSlot != d.slot+1) {
 			return errors.New("unknown or invalid stored equipment")
 		}
 		s.bags[i.CharacterID] = append(s.bags[i.CharacterID], held{i, d})
@@ -399,17 +401,17 @@ func (s *play) changeGear(ctx context.Context, b []byte) error {
 	defer func() { _ = tx.Rollback() }()
 	q := s.game.q.WithTx(tx)
 	slot := target.def.slot
-	if target.def.mask == 6 {
+	if target.def.mask == 6 || target.def.mask == 48 {
 		if target.EquippedSlot >= 0 {
 			slot = target.EquippedSlot
 		} else {
 			var left, right bool
 			for _, i := range bag {
-				left = left || i.EquippedSlot == 1
-				right = right || i.EquippedSlot == 2
+				left = left || i.EquippedSlot == slot
+				right = right || i.EquippedSlot == slot+1
 			}
 			if left && !right {
-				slot = 2
+				slot++
 			}
 		}
 	}
@@ -495,7 +497,7 @@ func (b bag) attributes(t template) (template, int32, int32) {
 		load += i.def.weight * i.Quantity
 		stats := i.def.stats
 		switch i.EquippedSlot {
-		case 1, 2, 3:
+		case 1, 2, 3, 4, 5:
 			t.mDef += stats["mDef"] - t.jewelry[i.EquippedSlot]
 		case 7:
 			weapon = 40

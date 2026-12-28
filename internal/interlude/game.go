@@ -25,6 +25,7 @@ type pass struct {
 }
 
 type Game struct {
+	spirits           dutySpirits
 	distanceBowDamage bool // Player.ini 0.1.27 defaults to false.
 	rates             liveRates
 	chat              map[*participant]chan packet
@@ -301,8 +302,10 @@ type pendingPotion struct {
 	at   time.Time
 }
 type play struct {
-	writes *pulseWrites
-	knight *route402
+	writes      *pulseWrites
+	knight      *route402
+	duty        *dutyRoute
+	spiritCount int
 	social
 	observed map[int32]point
 	ctx      context.Context
@@ -453,6 +456,9 @@ func (s *play) process(ctx context.Context, b []byte) error {
 		s.inside = true
 		s.enter()
 		if err := s.resumeStories(ctx); err != nil {
+			return err
+		}
+		if err := s.resumeDuty(ctx); err != nil {
 			return err
 		}
 		if err := s.resumeKnight(ctx); err != nil {

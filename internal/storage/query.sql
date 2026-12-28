@@ -362,3 +362,8 @@ WHERE owner_name=$1 AND object_id=$2 FOR UPDATE;
 SELECT * FROM interlude_items WHERE character_id=$1
 AND (item_id BETWEEN 1161 AND 1179 OR item_id=1271)
 ORDER BY object_id FOR UPDATE;
+
+-- name: LockDutyItems :many
+SELECT * FROM interlude_items WHERE character_id=$1
+AND (item_id BETWEEN 2633 AND 2646 OR item_id IN (3027,7562))
+ORDER BY object_id FOR UPDATE;

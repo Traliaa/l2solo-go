@@ -86,6 +86,9 @@ func (s *play) reportHit(h impact) error {
 }
 
 func (s *play) tick(now time.Time) error {
+	if err := s.dutyTick(now); err != nil {
+		return err
+	}
 	if err := s.knightTick(now); err != nil {
 		return err
 	}
