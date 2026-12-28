@@ -3,9 +3,13 @@
 package interlude
 
 import (
+	"bufio"
 	"context"
+	"database/sql"
 	"fmt"
 	"net"
+	"os"
+	"os/exec"
 	"testing"
 	"time"
 
@@ -14,7 +18,14 @@ import (
 )
 
 func TestBotWorldLifecycle(t *testing.T) {
-	db := botWorldDB(t, "TEST_BOT_LIFECYCLE_DB")
+	const env = "TEST_BOT_LIFECYCLE_DB"
+	child := os.Getenv("L2SOLO_TEST_CRASH_CHILD") == "1"
+	var db *sql.DB
+	if child {
+		db = openBotWorldDB(t, env)
+	} else {
+		db = botWorldDB(t, env)
+	}
 	ctx := t.Context()
 	must := func(err error) {
 		t.Helper()
@@ -37,20 +48,22 @@ func TestBotWorldLifecycle(t *testing.T) {
 		}
 		classes[id] = tpl
 	}
-	for i := 1; i <= 2; i++ {
-		for j, role := range []string{"dps", "tank", "healer"} {
-			owner := fmt.Sprintf("localbot%d%s", i, role)
-			_, err = db.ExecContext(ctx, "INSERT INTO player_accounts(username,password_hash,disabled) VALUES ($1,'fixture',true)", owner)
-			must(err)
-			class, x := int32(0), int32(spawnX)
-			if j == 2 {
-				class = 10
-				x += 150
-			}
-			created, e := q.CreateInterludeCharacter(ctx, storage.CreateInterludeCharacterParams{OwnerName: owner, Name: owner, ClassID: class, PosX: x, PosY: spawnY, PosZ: spawnZ})
-			must(e)
-			if created != 1 {
-				t.Fatal(owner)
+	if !child {
+		for i := 1; i <= 2; i++ {
+			for j, role := range []string{"dps", "tank", "healer"} {
+				owner := fmt.Sprintf("localbot%d%s", i, role)
+				_, err = db.ExecContext(ctx, "INSERT INTO player_accounts(username,password_hash,disabled) VALUES ($1,'fixture',true)", owner)
+				must(err)
+				class, x := int32(0), int32(spawnX)
+				if j == 2 {
+					class = 10
+					x += 150
+				}
+				created, e := q.CreateInterludeCharacter(ctx, storage.CreateInterludeCharacterParams{OwnerName: owner, Name: owner, ClassID: class, PosX: x, PosY: spawnY, PosZ: spawnZ})
+				must(e)
+				if created != 1 {
+					t.Fatal(owner)
+				}
 			}
 		}
 	}
@@ -63,6 +76,33 @@ func TestBotWorldLifecycle(t *testing.T) {
 	world := func() *Game {
 		return &Game{ln: listen(), db: db, q: q, active: map[string]bool{}, pending: map[string]pass{}, gamePack: gamePack{classes: classes, geo: r, mods: mods}}
 	}
+	t.Setenv("L2SOLO_LOCAL_BOT_GROUPS", "2")
+	if child {
+		game, ln := world(), listen()
+		run, stop := context.WithTimeout(ctx, 12*time.Second)
+		defer stop()
+		go func() {
+			for run.Err() == nil {
+				game.mu.Lock()
+				moving := false
+				for a := range game.chat {
+					if pos := a.here.Load(); a.owner == "localbot1healer" && pos != nil && pos.x < spawnX+150 && pos.x > spawnX {
+						moving = true
+					}
+				}
+				ready := moving && len(game.chat) == 6 && len(game.active) == 6
+				game.mu.Unlock()
+				if ready {
+					fmt.Println("CRASH_READY")
+					return
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}()
+		must(Run(run, ln, service, game))
+		t.Fatal("child exited before forced termination")
+	}
+	crashDuringRegroup(t, q)
 	g := world()
 	t.Setenv("L2SOLO_LOCAL_BOT_GROUPS", "")
 	if loop, e := g.localGroups(listen()); loop != nil || e != nil {
@@ -155,4 +195,48 @@ func TestBotWorldLifecycle(t *testing.T) {
 		}
 		t.Logf("Run cycle %d: six sessions, both groups assembled, shutdown clean, elapsed %v", cycle, time.Since(start))
 	}
+}
+
+// Only kill the exact test executable started here. No PID lookup or process
+// name matching. The database stays up for the subsequent recovery cycles.
+func crashDuringRegroup(t *testing.T, q *storage.Queries) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 18*time.Second)
+	defer cancel()
+	before, err := q.InterludeCharacters(ctx, "localbot1healer")
+	if err != nil || len(before) != 1 || before[0].PosX != spawnX+150 {
+		t.Fatal("missing checkpoint", err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestBotWorldLifecycle$", "-test.v")
+	cmd.Env = append(os.Environ(), "L2SOLO_TEST_CRASH_CHILD=1")
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Stderr = os.Stderr
+	if err = cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	scan := bufio.NewScanner(out)
+	killed := false
+	for scan.Scan() {
+		if scan.Text() == "CRASH_READY" {
+			err = cmd.Process.Kill()
+			killed = err == nil
+			break
+		}
+	}
+	waitErr := cmd.Wait()
+	if !killed || waitErr == nil || ctx.Err() != nil {
+		t.Fatal("child did not stop during movement", err, waitErr, ctx.Err())
+	}
+	after, err := q.InterludeCharacters(ctx, "localbot1healer")
+	if err != nil || len(after) != 1 || before[0] != after[0] {
+		t.Fatal("last committed character changed", err)
+	}
+	t.Log("forced termination during movement, saved character unchanged; restarting on same database")
 }

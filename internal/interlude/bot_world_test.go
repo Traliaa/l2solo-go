@@ -36,7 +36,7 @@ func submitProbeCast(s *play, intent pop.PartyCast) (bool, error) {
 
 // Exercise the regular session handlers, never siegepreview. Only a new,
 // disposable loopback cluster is supported. Character writes are rolled back.
-func botWorldDB(t *testing.T, env string) *sql.DB {
+func openBotWorldDB(t *testing.T, env string) *sql.DB {
 	t.Helper()
 	dsn := os.Getenv(env)
 	if dsn == "" {
@@ -46,7 +46,6 @@ func botWorldDB(t *testing.T, env string) *sql.DB {
 	if err != nil || u.Hostname() != "127.0.0.1" || u.Port() == "" || u.Port() == "5432" || u.Path != "/postgres" || u.RawQuery != "sslmode=disable" {
 		t.Fatal("expected isolated local cluster")
 	}
-	ctx := t.Context()
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -56,6 +55,18 @@ func botWorldDB(t *testing.T, env string) *sql.DB {
 	db, err := sql.Open("pgx", dsn)
 	must(err)
 	t.Cleanup(func() { must(db.Close()) })
+	return db
+}
+func botWorldDB(t *testing.T, env string) *sql.DB {
+	t.Helper()
+	db := openBotWorldDB(t, env)
+	ctx := t.Context()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	var tables int
 	must(db.QueryRowContext(ctx, "SELECT count(*) FROM pg_tables WHERE schemaname=current_schema()").Scan(&tables))
 	if tables != 0 {

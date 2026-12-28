@@ -17,6 +17,28 @@ type botParty struct {
 	assembling map[int64]bool
 }
 
+// Accept only a fully resolved, learned rank. Do not guess missing values
+// from the skill ID or interpret a table reference as the first rank.
+func supportRank(d skillDefinition) (int, bool) {
+	r, err := strconv.ParseInt(d.RawRange, 10, 32)
+	if err != nil || r <= 0 || d.DisplayLevel <= 0 || d.Cost <= 0 || d.Initial != 0 || d.Hit <= 0 || d.Delay <= 0 || d.Attack != nil || d.Modifier != nil {
+		return 0, false
+	}
+	if d.Ranks != "" {
+		count, e := strconv.ParseInt(d.Ranks, 10, 32)
+		if e != nil || count < int64(d.DisplayLevel) {
+			return 0, false
+		}
+	}
+	switch d.ID {
+	case 1011:
+		return int(r), finitePositive(d.Bonus)
+	case 1016:
+		return int(r), d.Bonus >= 0 && d.Bonus <= 100
+	default:
+		return 0, false
+	}
+}
 func (p botParty) view(now time.Time) pop.FightView {
 	v := pop.FightView{}
 	for _, b := range p.roster {
@@ -28,11 +50,11 @@ func (p botParty) view(now time.Time) pop.FightView {
 		c := s.selected
 		f := pop.PartyFighter{HP: s.health, MaxHP: t.hp, MP: float64(s.mp), MaxMP: t.mp, X: float64(c.PosX), Y: float64(c.PosY), Z: float64(c.PosZ), CombatBlocked: len(s.pending) > 0 || len(s.move.path) > 0 || now.Before(s.ready)}
 		for _, d := range t.skills {
-			r, err := strconv.Atoi(d.RawRange)
-			if err != nil || r <= 0 || d.Cost <= 0 || d.Initial != 0 || d.Hit <= 0 || d.Delay <= 0 {
+			r, ok := supportRank(d)
+			if !ok {
 				continue
 			}
-			a := pop.PartySkill{ID: int(d.ID), Power: d.Bonus, MP: float64(d.Cost), Range: float64(r), ReadyAt: s.skillReuse[d.ID].UnixMilli(), ReuseMS: int64(d.Delay)}
+			a := pop.PartySkill{ID: int(d.ID), Level: int(d.DisplayLevel), Power: d.Bonus, MP: float64(d.Cost), Range: float64(r), ReadyAt: s.skillReuse[d.ID].UnixMilli(), ReuseMS: int64(d.Delay)}
 			switch d.ID {
 			case 1011:
 				a.Kind, a.Target = "heal", "friendly"
@@ -59,8 +81,8 @@ func (p botParty) support(now time.Time, cast pop.PartyCast, hp float64) error {
 		if int(d.ID) != cast.Skill || (d.ID != 1011 && d.ID != 1016) {
 			continue
 		}
-		reach, err := strconv.Atoi(d.RawRange)
-		if err != nil || reach <= 0 {
+		reach, ok := supportRank(d)
+		if !ok || (d.ID == 1016 && !finitePositive(hp)) {
 			return nil
 		}
 		valid := func() bool {
