@@ -113,7 +113,7 @@
   if(!bank||!['items','skills'].includes(kind))return ''
   const ref=String(r.props.icon??'').toLowerCase().replace(/^icon\./,'')
   const alias=/^skill[0-9]+$/.test(ref)&&Number(ref.slice(5))>0?bank.ids['skill'+Number(ref.slice(5))]:undefined
-  const idx=kind==='skills'?bank.ids['skill'+Number(r.code)]??alias??bank.names[ref]:bank.names[ref]??bank.ids[r.code]
+  const idx=kind==='skills'?bank.ids['skill'+Number(r.code)]??alias??(ref==='skill0000'?undefined:bank.names[ref]):bank.names[ref]??bank.ids[r.code]
   const data=bank.images[idx]
   return data?'data:image/'+(data.startsWith('/9j')?'jpeg':'png')+';base64,'+data:''
  }

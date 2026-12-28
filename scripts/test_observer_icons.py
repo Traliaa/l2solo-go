@@ -30,3 +30,34 @@ class IconTest(unittest.TestCase):
             path.write_bytes(b'bad')
             with self.assertRaises(ValueError):
                 resolve(archive, bank, Path(export))
+
+    def test_supplement(self):
+        import hashlib
+        from unittest.mock import patch
+
+        bank = dict(ids={'1': 0}, names={}, images=['old'])
+        with ZipFile(BytesIO(), 'w') as archive, TemporaryDirectory() as directory:
+            archive.writestr('dist/game/data/stats/items/i.xml', """
+            <list>
+              <item id="1" name="old"><set name="icon" val="icon.foo"/></item>
+              <item id="2" name="new"><set name="icon" val="icon.foo"/></item>
+              <item id="9162" name="sign"><set name="icon" val="icon.sign_i00"/></item>
+            </list>""")
+            archive.writestr('dist/game/data/stats/skills/s.xml', """
+            <list>
+              <skill id="2" name="shared"><icon>icon.foo</icon></skill>
+              <skill id="3" name="unverified"/>
+              <skill id="4" name="empty"><icon>icon.skill0000</icon></skill>
+            </list>""")
+            pack = Path(directory) / 'pack.zip'
+            with ZipFile(pack, 'w') as z:
+                for name in ('foo', 'etc_sign_i00', 'skill0003', 'skill0000'):
+                    z.writestr('root/Icon/Texture/'+name+'.png', PNG+name.encode())
+                z.writestr('root/BranchIcon/Texture/foo.png', PNG+b'other')
+            with self.assertRaises(ValueError):
+                resolve(archive, bank, pack=pack)
+            with patch('observer_icons.PACK_SHA256', hashlib.sha256(pack.read_bytes()).hexdigest()):
+                rows = resolve(archive, bank, pack=pack)
+            self.assertEqual(bank['ids'], {'1': 0, '2': 1, '9162': 2, 'skill2': 1})
+            self.assertNotIn('foo', bank['names'])
+            self.assertEqual([r[7] for r in rows], ['foo', 'etc_sign_i00', 'foo', '', ''])
