@@ -295,7 +295,6 @@ type play struct {
 	pending      []impact
 	ready, reuse time.Time
 	bowReady     time.Time
-	bowGearTrial bool // Enabled only by the disposable inventory integration test.
 	autoNext     time.Time
 	mp           int32
 	cell         point

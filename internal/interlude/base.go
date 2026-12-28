@@ -220,6 +220,9 @@ func (t *template) calculate(hit float64, baseSpeed int32) {
 	t.accuracy, t.evasion = accuracy(t.dex, level, hit), accuracy(t.dex, level, 0)
 	t.evasion += int32(evasionBonus)
 	t.defence += armorBonus
+	for _, a := range t.stances {
+		t.defence += a.spec.armor
+	}
 	t.pDef = int32(t.defence)
 	t.mDef = int32(float64(t.mDef)*factor(&m.men, t.men)*levelMod + magicDefBonus)
 }

@@ -33,8 +33,6 @@ func TestArrowSelection(t *testing.T) {
 	}
 }
 
-// The bow is pre-equipped only in the disposable fixture. Production changeGear
-// must continue to reject equipping it until the rest of archery is ready.
 func TestBowArrowPostgres(t *testing.T) {
 	dsn, root := os.Getenv("TEST_CT0_REWARD_DB"), os.Getenv("TEST_CT0_0127")
 	if dsn == "" || root == "" {
@@ -76,10 +74,9 @@ func TestBowArrowPostgres(t *testing.T) {
 	exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,14,1)")
 	s := login()
 	must(s.changeGear(ctx, packet{0x14}.ints(s.findItem(14).ObjectID, 0)))
-	if s.findItem(14) == nil {
-		t.Fatal("bow equipment restriction removed")
+	if !s.bag().hasBow() || !login().bag().hasBow() {
+		t.Fatal("equipped bow missing after reload")
 	}
-	exec("UPDATE interlude_items SET equipped_slot=7 WHERE character_id=$1 AND item_id=14")
 	shoot := func(s *play, reach int32, miss bool) {
 		t.Helper()
 		stats := template{accuracy: 11, attack: 37, pSpeed: 500, reach: reach}

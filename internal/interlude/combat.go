@@ -454,6 +454,9 @@ func (s *play) action(b []byte, now time.Time) error {
 				if d.ID == 1321 || d.ID == 1322 {
 					return s.send(packet{0xd6}.ints(d.ID-1321, int32(t.mp), 0))
 				}
+				if d.stance != nil {
+					return s.toggleStance(now, d)
+				}
 				if d.ID == 1216 || d.ID == 1001 {
 					return s.self(now, &d, t)
 				}

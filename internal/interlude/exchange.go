@@ -47,12 +47,26 @@ func (s *play) spend(ctx context.Context, q *storage.Queries, v *held, amount in
 	}
 	return nil
 }
+
+// Buying more arrows must grow the equipped stack. Selling and spending
+// still use findItem, which excludes equipped gear.
+func (s *play) receivingStack(id int32) *held {
+	b := s.bag()
+	for i := range b {
+		v := &b[i]
+		if v.ItemID == id && v.EquippedSlot == 8 && v.def.arrow {
+			return v
+		}
+	}
+	return s.findItem(id)
+}
+
 func (s *play) give(ctx context.Context, q *storage.Queries, id, amount int32) error {
 	def, ok := s.game.defs[id]
 	if !ok || amount <= 0 || (!def.stackable && amount != 1) {
 		return errRefused
 	}
-	if v := s.findItem(id); def.stackable && v != nil {
+	if v := s.receivingStack(id); def.stackable && v != nil {
 		if v.Quantity > math.MaxInt32-amount {
 			return errRefused
 		}

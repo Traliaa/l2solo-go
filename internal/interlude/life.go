@@ -10,6 +10,7 @@ import (
 const regenPeriod = 3 * time.Second
 
 type life struct {
+	stances    []activeStance
 	shieldWalk *shieldApproach
 	peers      map[int32]knownPeer
 	journal
@@ -57,6 +58,7 @@ func (s *play) base() template {
 func (s *play) attributes() (template, int32, int32) {
 	t := s.base()
 	t.night = gameMinutes(s.game.reference, time.Now()) < 360
+	t.stances = s.stances
 	t.boosts = s.boosts
 	if s.cry != nil {
 		t.soul = s.cry.Bonus
@@ -123,6 +125,15 @@ func (s *play) updateLife(now time.Time) error {
 			}
 		}
 	}
+	oldMP := s.mp
+	if lost := s.tickStances(now, oldLevel); lost > 0 {
+		changed = true
+		for range lost {
+			if err := s.send(packet{0x64}.ints(140, 0)); err != nil {
+				return err
+			}
+		}
+	}
 	if changed {
 		if err := s.send(s.effects(now)); err != nil {
 			return err
@@ -137,7 +148,7 @@ func (s *play) updateLife(now time.Time) error {
 	if old := s.actor.here.Load(); old == nil || *old != pos {
 		s.actor.here.Store(&pos)
 	}
-	oldHP, oldMP := int32(math.Round(s.health)), s.mp
+	oldHP := int32(math.Round(s.health))
 	s.healOverTime(now, t.hp)
 	if d := s.cry; d != nil {
 		for !now.Before(s.cryTick) {
