@@ -409,6 +409,9 @@ func (s *play) action(b []byte, now time.Time) error {
 			s.pending = nil
 			return s.send(packet{0xa6}.ints(id).short(0).ints(0), packet{0x29}.ints(id, id, c.PosX, c.PosY, c.PosZ, 0))
 		}
+		if peer, known := s.peers[id]; known && b[0] == 4 && b[17] == 0 {
+			return s.selectPeer(peer)
+		}
 		n = s.visible[id]
 		if n == nil || b[17] > 1 {
 			return fail()

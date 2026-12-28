@@ -10,6 +10,7 @@ import (
 const regenPeriod = 3 * time.Second
 
 type life struct {
+	peers map[int32]knownPeer
 	journal
 	skillReuse map[int32]time.Time
 	learned    []skillDefinition
@@ -71,6 +72,7 @@ func (s *play) enter() {
 }
 func (s *play) leave() {
 	if s.actor != nil {
+		s.actor.view.Store(nil)
 		s.actor.here.Store(nil)
 		s.game.mu.Lock()
 		delete(s.game.chat, s.actor)

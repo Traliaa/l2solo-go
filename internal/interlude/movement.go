@@ -199,6 +199,9 @@ func (r routeReader) Read(buf []byte) (int, error) {
 		if err := s.tick(now); err != nil {
 			return 0, err
 		}
+		if err := s.syncPeers(); err != nil {
+			return 0, err
+		}
 		end := now.Add(100 * time.Millisecond)
 		if len(s.pending) > 0 && s.pending[0].at.Before(end) {
 			end = s.pending[0].at

@@ -27,6 +27,7 @@ type presence struct {
 	level int32
 }
 type participant struct {
+	view       atomic.Pointer[peerView]
 	name       string
 	profession int32
 	id         int32

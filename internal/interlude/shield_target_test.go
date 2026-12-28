@@ -7,8 +7,7 @@ import (
 	"time"
 )
 
-// Characterize the current selection boundary. Replace the live-peer rejection
-// case with recipient-side assertions when player targeting is implemented.
+// Player selection is independent of permission to transfer buffs.
 func TestShieldTargetBoundary(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -47,12 +46,21 @@ func checkShieldSelection(t *testing.T, class int32, skill skillDefinition) {
 	if len(game.chat) != 2 || peer.health <= 0 {
 		t.Fatal("missing live peer")
 	}
-	for _, id := range []int32{999, peer.selected.ObjectID} {
-		selectID(id)
-		act(cast)
-		if caster.target != 0 || caster.mp != 100 || len(caster.pending) != 0 || len(caster.skillReuse) != 0 || len(caster.boosts) != 0 || len(peer.boosts) != 0 {
-			t.Fatalf("unresolved selection %d consumed resources or applied an effect", id)
-		}
+	if err := peer.syncPeers(); err != nil {
+		t.Fatal(err)
+	}
+	if err := caster.syncPeers(); err != nil {
+		t.Fatal(err)
+	}
+	selectID(999)
+	act(cast)
+	if caster.target != 0 || caster.mp != 100 || len(caster.pending) != 0 {
+		t.Fatal("unknown target")
+	}
+	selectID(peer.selected.ObjectID)
+	act(cast)
+	if caster.target != peer.selected.ObjectID || caster.mp != 100 || len(caster.pending) != 0 || len(caster.skillReuse) != 0 || len(caster.boosts) != 0 || len(peer.boosts) != 0 {
+		t.Fatal("player selection incorrectly allowed buff transfer")
 	}
 	before, _, _ := caster.attributes()
 	selectID(caster.selected.ObjectID)
