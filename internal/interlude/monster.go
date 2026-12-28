@@ -8,7 +8,18 @@ import (
 	"time"
 )
 
+type homeLeg struct {
+	steps   int
+	heading int32
+}
+
 type battle struct {
+	homeLegs                []homeLeg
+	facing                  int32
+	turned                  bool
+	bowEffects              *activeBowTraits // Owned by this spawn, guarded by npc.mu.
+	running                 bool             // Active ground chase, guarded by npc.mu.
+	homePath                []point
 	weakness                attackModifier
 	weakUntil               time.Time
 	resolving               bool
@@ -17,6 +28,20 @@ type battle struct {
 	fraction, travel        float64
 	victim                  *participant
 	amount                  int32
+}
+
+// Called under npc.mu when starting an attack or moving along a segment.
+func (n *npc) face(from, to point) {
+	n.facing, n.turned = combatHeading(from, to), true
+}
+
+func (n *npc) pose() (point, int32) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.turned {
+		return n.location(), n.facing
+	}
+	return n.location(), n.heading
 }
 
 func (n *npc) location() point {
@@ -66,6 +91,11 @@ func (s *play) landSkill(n *npc, now time.Time, damage int32, overHit bool) erro
 		n.regen = now.Add(regenPeriod)
 	}
 	if damage < n.hp {
+		if n.homePath != nil {
+			n.homePath, n.homeLegs = nil, nil
+			n.step = time.Time{}
+			n.travel = 0
+		}
 		n.hp -= damage
 		n.mu.Unlock()
 		return nil
@@ -92,6 +122,7 @@ func (s *play) landSkill(n *npc, now time.Time, damage int32, overHit bool) erro
 		n.mu.Unlock()
 		return err
 	}
+	n.homePath, n.homeLegs = nil, nil
 	n.hp = 0
 	n.revive = now.Add(n.respawn)
 	n.mu.Unlock()
@@ -135,7 +166,13 @@ func (s *play) respond(n *npc, now time.Time) error {
 		return nil
 	}
 	n.mu.Lock()
-	if n.resolving || n.hp == 0 || len(n.hate) == 0 {
+	if n.resolving || n.hp == 0 || (len(n.hate) == 0 && n.homePath == nil) {
+		n.mu.Unlock()
+		return nil
+	}
+	enemy := n.enemy()
+	if len(n.hate) == 0 {
+		s.walkHome(n, now)
 		n.mu.Unlock()
 		return nil
 	}
@@ -144,21 +181,25 @@ func (s *play) respond(n *npc, now time.Time) error {
 		dmg = n.amount
 		n.victim = nil
 	}
-	var msg packet
-	if n.enemy() == s.actor && !now.Before(n.ready) && s.health > float64(dmg) {
-		msg = s.counter(n, now)
+	var msg, block packet
+	if enemy == s.actor && !now.Before(n.ready) && s.health > float64(dmg) {
+		msg, block = s.counterWithRoll(n, now, rand.Int32N)
 	}
 	n.mu.Unlock()
 	var out []packet
 	if dmg > 0 {
+		// PlayerStatus.reduceHp reports the full hit before clamping HP.
+		out = append(out, packet{0x64}.ints(36, 2, 0).text(n.data.Name).ints(1, dmg))
 		s.health = max(0, s.health-float64(dmg))
 		out = append(out, s.vitals())
 		if s.health == 0 {
 			s.actor.here.Store(nil)
 			s.picking = 0
 			s.auto = nil
+			s.autoNext = time.Time{}
 			s.pending = nil
 			s.cry = nil
+			s.stances = nil
 			s.boosts = nil
 			s.potion.next = time.Time{}
 			s.move.path = nil
@@ -166,12 +207,15 @@ func (s *play) respond(n *npc, now time.Time) error {
 			out = append(out, packet{6}.ints(s.selected.ObjectID, 1).zero(20))
 		}
 	}
+	if block != nil {
+		out = append(out, block)
+	}
 	if msg != nil {
 		out = append(out, msg)
 	}
 	return s.send(out...)
 }
-func (s *play) counter(n *npc, now time.Time) packet {
+func (s *play) counterWithRoll(n *npc, now time.Time, roll func(int32) int32) (packet, packet) {
 	c := s.selected
 	p, from := position(c), n.location()
 	t, _, _ := s.attributes()
@@ -181,36 +225,43 @@ func (s *play) counter(n *npc, now time.Time) packet {
 	reach := float64(a.Reach) + t.radius[c.Sex] + n.data.Radius.Value
 	if distance3(from, p) > reach {
 		if n.step.IsZero() {
+			n.running = false
 			n.step = now
-			return nil
+			return nil, nil
 		}
 		if now.Sub(n.step) < 100*time.Millisecond {
-			return nil
+			return nil, nil
 		}
+		n.running = false
 		elapsed := now.Sub(n.step).Seconds()
 		n.step = now
 		route := s.game.geo.destinations(from, p)
 		if len(route) == 0 {
-			return nil
+			return nil, nil
 		}
 		path := s.game.geo.segment(from, route[0])
 		if len(path) < 2 {
-			return nil
+			return nil, nil
 		}
 		n.travel += elapsed * float64(d.Run.Speed) * dex
 		i := min(len(path)-1, int(n.travel))
 		n.travel -= math.Trunc(n.travel)
 		if i == 0 {
-			return nil
+			return nil, nil
 		}
 		to := path[i]
+		n.face(from, route[0])
+		n.running = i < len(path)-1
 		n.moved.Store(&to)
-		return nil // syncNPCs broadcasts the movement to every observer.
+		return nil, nil // syncNPCs broadcasts the movement to every observer.
 	}
+	n.running = false
 	n.step = time.Time{}
 	if !s.game.geo.canMoveToTarget(from, p, geoPolicy{avoidObstructed: true, pathfinding: true}) {
-		return nil
+		return nil, nil
 	}
+	// Creature.doAttack turns before the miss roll.
+	n.face(from, p)
 	period := 500000 / max(1, int32(math.Round(float64(a.Speed)*dex)))
 	n.ready = now.Add(time.Duration(period) * time.Millisecond)
 	n.hit = now.Add(time.Duration(period/2) * time.Millisecond)
@@ -218,16 +269,174 @@ func (s *play) counter(n *npc, now time.Time) packet {
 	n.amount = 0
 	mod, bonus := s.game.bonus.condition(from, &npc{point: p, heading: c.Heading}, gameMinutes(s.game.reference, now) < 360)
 	flags := byte(0)
-	if hitRate(accuracy(d.Dex, n.data.Level, a.Hit), t.evasion, mod) < rand.IntN(1000) {
+	var block packet
+	if hitRate(accuracy(d.Dex, n.data.Level, a.Hit), t.evasion, mod) < int(roll(1000)) {
 		flags = 128
 	} else {
-		power := math.Trunc(a.Power) * factor(&s.game.mods.str, d.Str) * float64(n.data.Level+89) / 100
-		damage := 76 * n.attackPower(power, now) * bonus / math.Max(1, t.defence)
-		if int32(math.Round(float64(a.Critical)*dex*10)) > rand.Int32N(1000) {
-			flags = 32
-			damage *= 2
+		shield := s.bag().blockMelee(p, c.Heading, from, t, roll)
+		if int32(math.Round(float64(a.Critical)*dex*10)) > roll(1000) {
+			flags |= 32
 		}
-		n.amount = int32(damage * randomFactor(a.Spread))
+		if shield.perfect {
+			flags |= 0x40
+			block = packet{0x64}.ints(1281, 0)
+			n.amount = 1
+		} else {
+			if shield.success {
+				flags |= 0x40
+				block = packet{0x64}.ints(111, 0)
+			}
+			power := math.Trunc(a.Power) * factor(&s.game.mods.str, d.Str) * float64(n.data.Level+89) / 100
+			damage := 76 * n.attackPower(power, now) * bonus / math.Max(1, t.defence+float64(shield.defence))
+			if flags&32 != 0 {
+				damage *= 2
+			}
+			// CT0 0.1.27 Creature.getRandomDamageMultiplier. An armed NPC
+			// has no inventory stat functions, so unmodified RANDOM_DAMAGE is
+			// zero and Rnd.get(0, 0) consumes no draw. Player.ini enables two rolls.
+			if !n.data.armed {
+				spread := 5 + int32(math.Sqrt(float64(n.data.Level)))
+				damage *= rollFactor(spread, roll)
+				damage *= rollFactor(spread, roll)
+			}
+			n.amount = autoPhysicalDamage(damage)
+		}
 	}
-	return packet{5}.ints(n.id, c.ObjectID, n.amount).bytes(flags).ints(from.x, from.y, from.z).short(0).ints(p.x, p.y, p.z)
+	return packet{5}.ints(n.id, c.ObjectID, n.amount).bytes(flags).ints(from.x, from.y, from.z).short(0).ints(p.x, p.y, p.z), block
+}
+
+// CT0 AttackableAI.thinkActive and Attackable.returnHome. Normal monsters only.
+// Require a complete ground route. Caller holds n.mu across observer ticks.
+func (s *play) walkHome(n *npc, now time.Time) {
+	const maxDriftRange = 300 // 0.1.27 NPC.ini
+	if n.homePath == nil {
+		n.running = false
+		n.victim = nil
+		n.step = time.Time{}
+		n.travel = 0
+		from := n.location()
+		geo := s.game.geo
+		if distance2(from, n.point) <= maxDriftRange || n.data.Stats.Walk.Speed <= 0 || geo == nil {
+			return
+		}
+		n.homePath, n.homeLegs = geo.monsterHomePath(from, n.point)
+		if len(n.homePath) == 0 {
+			return
+		}
+		n.facing, n.turned = n.homeLegs[0].heading, true
+		n.step = now
+		return
+	}
+	if !now.After(n.step) {
+		return
+	}
+	d := n.data.Stats
+	n.travel += now.Sub(n.step).Seconds() * float64(d.Walk.Speed) * s.game.mods.dexAt(d.Dex)
+	n.step = now
+	if n.travel >= float64(len(n.homePath)-1) {
+		end := n.homePath[len(n.homePath)-1]
+		n.facing, n.turned = n.homeLegs[len(n.homeLegs)-1].heading, true
+		if end == n.point {
+			n.moved.Store(nil)
+		} else {
+			n.moved.Store(&end)
+		}
+		n.homePath, n.homeLegs = nil, nil
+		n.step = time.Time{}
+		n.travel = 0
+		return
+	}
+	if i := int(n.travel); i > 0 {
+		// Use actual waypoints, not the rounded one-unit samples.
+		left := i
+		for left >= n.homeLegs[0].steps {
+			left -= n.homeLegs[0].steps
+			n.homeLegs = n.homeLegs[1:]
+		}
+		n.homeLegs[0].steps -= left
+		n.facing, n.turned = n.homeLegs[0].heading, true
+		n.homePath = n.homePath[i:]
+		n.travel -= float64(i)
+		to := n.homePath[0]
+		n.moved.Store(&to)
+	}
+}
+
+// CT0 Creature.moveToLocation: a ground NPC searches after losing more
+// than 15 units to clipping. Keep the exact spawn instead of the cell centre.
+func (r *region) monsterHomePath(from, home point) ([]point, []homeLeg) {
+	policy := geoPolicy{avoidObstructed: true, pathfinding: true}
+	if r.canMoveToTarget(from, home, policy) {
+		path := r.segment(from, home)
+		if len(path) < 2 {
+			return nil, nil
+		}
+		return path, []homeLeg{{len(path) - 1, combatHeading(from, home)}}
+	}
+	// Ledge movement is outside this ground case.
+	if absDelta(from.z, home.z) > 100 {
+		return nil, nil
+	}
+	clipped := r.getValidLocation(from, home, policy)
+	if distance2(from, home)-distance2(from, clipped) <= 15 {
+		return nil, nil
+	}
+	turns := r.findPath(from, home, false)
+	if len(turns) < 2 {
+		turns = r.nearestHomeTurns(from, home)
+		if len(turns) < 2 {
+			return nil, nil
+		}
+	} else {
+		turns[len(turns)-1] = home
+	}
+	path := []point{from}
+	legs := make([]homeLeg, 0, len(turns))
+	for _, to := range turns {
+		segment := r.segment(from, to)
+		if len(segment) < 2 {
+			return nil, nil
+		}
+		// Check the actual cell crossings after rounding, including the
+		// last leg to the exact spawn rather than the centre of its cell.
+		prev := from
+		for _, pos := range segment[1:] {
+			if pos.x>>4 != prev.x>>4 || pos.y>>4 != prev.y>>4 {
+				if !r.canMoveToTarget(prev, pos, geoPolicy{}) || !r.anyDirection(pos.x>>4, pos.y>>4, pos.z) {
+					return nil, nil
+				}
+			}
+			prev = pos
+		}
+		legs = append(legs, homeLeg{len(segment) - 1, combatHeading(from, to)})
+		path = append(path, segment[1:]...)
+		from = to
+	}
+	return path, legs
+}
+
+// Creature.moveToLocation samples a 500-unit grid for Attackables. Strict
+// improvement preserves X-then-Y order on ties. Use the final node's height.
+func (r *region) nearestHomeTurns(from, home point) []point {
+	const stride = 500
+	margin := int32(min(stride, max(absDelta(from.x, home.x), absDelta(from.y, home.y))))
+	best := math.Inf(1)
+	var chosen []point
+	for x := min(from.x, home.x) - margin; x < max(from.x, home.x)+margin; x += stride {
+		for y := min(from.y, home.y) - margin; y < max(from.y, home.y)+margin; y += stride {
+			dest := point{x, y, home.z}
+			dist := distance2(dest, home)
+			if dist >= best || dist == 0 {
+				continue
+			}
+			turns := r.findPath(from, dest, false)
+			if len(turns) > 1 {
+				best = dist
+				chosen = turns
+				last := &chosen[len(chosen)-1]
+				last.x, last.y = x, y
+			}
+		}
+	}
+	return chosen
 }

@@ -17,12 +17,13 @@ import (
 )
 
 type itemDef struct {
+	archery                              bowStats
 	weaponType                           string
 	price, ss, sps, shotSkill, shotLevel int32
 	grade, handler                       string
 	noSale                               bool
 	potion                               *potionEffect
-	stackable, bow, pole                 bool
+	stackable, bow, pole, arrow, sigil   bool
 	herb                                 []herbEffect
 	robe, light, heavy                   bool
 	hit                                  float64
@@ -109,6 +110,8 @@ func (items itemBatch) lookup(root string, id int32) (itemDef, error) {
 				}
 			case "is_stackable":
 				d.stackable = attr.Value == "true"
+			case "etcitem_type":
+				d.arrow = i.Type == "EtcItem" && attr.Value == "ARROW"
 			case "weapon_type":
 				d.weaponType = attr.Value
 				d.bow = attr.Value == "BOW"
@@ -127,6 +130,7 @@ func (items itemBatch) lookup(root string, id int32) (itemDef, error) {
 					}
 				}
 			case "armor_type":
+				d.sigil = attr.Value == "SIGIL"
 				d.robe = attr.Value == "MAGIC"
 				d.light = attr.Value == "LIGHT"
 				d.heavy = attr.Value == "HEAVY"
@@ -171,7 +175,7 @@ func (items itemBatch) lookup(root string, id int32) (itemDef, error) {
 					return d, e
 				}
 				d.hit = n
-			case "pAtk", "mAtk", "pDef", "mDef", "pAtkSpd", "pAtkRange", "critRate", "randomDamage":
+			case "pAtk", "mAtk", "pDef", "mDef", "pAtkSpd", "pAtkRange", "critRate", "randomDamage", "rShld", "sDef", "rEvas":
 				n, e := strconv.ParseInt(s.Value, 10, 32)
 				if e != nil {
 					return d, e
@@ -180,6 +184,11 @@ func (items itemBatch) lookup(root string, id int32) (itemDef, error) {
 					return d, fmt.Errorf("invalid damage spread %d", id)
 				}
 				d.stats[s.Key] = int32(n)
+			}
+		}
+		if d.bow {
+			if err := d.archery.load(i); err != nil {
+				return d, err
 			}
 		}
 		if id == 1060 {
@@ -303,6 +312,13 @@ func (s *play) loadBags(ctx context.Context) error {
 		return nil
 	}
 	for _, c := range s.chars {
+		if c.ClassID == 4 || c.ClassID == 5 {
+			if _, ok := s.game.classes[c.ClassID]; !ok {
+				return errors.New("promoted character requires fighter pack")
+			}
+			// Promoted characters already have bags. Never claim a starter kit again.
+			continue
+		}
 		if err := s.game.q.InitInterludeBag(ctx, storage.InitInterludeBagParams{OwnerName: s.user, ObjectID: c.ObjectID, Kit: s.game.kits[c.ClassID]}); err != nil {
 			return err
 		}
@@ -371,7 +387,7 @@ func (s *play) changeGear(ctx context.Context, b []byte) error {
 	if target != nil && target.def.potion != nil && b[0] == 0x14 {
 		return s.drink(ctx, target, time.Now())
 	}
-	if target == nil || target.def.slot < 0 || target.def.bow || target.def.slot == 8 {
+	if target == nil || target.def.slot < 0 || (target.def.slot == 8 && !target.def.isShield()) {
 		return s.send(packet{0x25})
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -397,11 +413,42 @@ func (s *play) changeGear(ctx context.Context, b []byte) error {
 			}
 		}
 	}
+	var arrow *held
+	switchBow := slot == 7 && (target.def.bow || bag.hasBow())
+	wear := target.EquippedSlot < 0
+	clearOther := int32(-1)
+	if wear && slot == 8 {
+		for _, v := range bag {
+			if v.EquippedSlot == 7 && v.def.mask == 16384 {
+				clearOther = 7
+			}
+		}
+	} else if wear && slot == 7 && target.def.mask == 16384 && !switchBow {
+		clearOther = 8
+	}
+	if switchBow || slot == 8 || clearOther >= 0 {
+		if switchBow {
+			arrow, err = s.switchQuiver(ctx, q, target)
+		} else {
+			err = s.lockHands(ctx, q, target)
+			if err == nil && clearOther >= 0 {
+				_, err = q.ClearInterludeSlot(ctx, storage.ClearInterludeSlotParams{OwnerName: s.user, CharacterID: s.selected.ObjectID, EquippedSlot: clearOther})
+			}
+		}
+		if errors.Is(err, errRefused) {
+			if rollbackErr := tx.Rollback(); rollbackErr != nil {
+				return rollbackErr
+			}
+			return s.send(packet{0x25})
+		}
+		if err != nil {
+			return err
+		}
+	}
 	n, err := q.ClearInterludeSlot(ctx, storage.ClearInterludeSlotParams{OwnerName: s.user, CharacterID: s.selected.ObjectID, EquippedSlot: slot})
 	if err != nil {
 		return err
 	}
-	wear := target.EquippedSlot < 0
 	if wear {
 		n, err = q.WearInterludeItem(ctx, storage.WearInterludeItemParams{OwnerName: s.user, CharacterID: s.selected.ObjectID, ObjectID: target.ObjectID, EquippedSlot: slot})
 		if err != nil {
@@ -415,14 +462,17 @@ func (s *play) changeGear(ctx context.Context, b []byte) error {
 		return err
 	}
 	for i := range bag {
-		if bag[i].EquippedSlot == slot {
+		if bag[i].EquippedSlot == slot || (clearOther >= 0 && bag[i].EquippedSlot == clearOther) || (switchBow && bag[i].EquippedSlot == 8) {
 			bag[i].EquippedSlot = -1
 		}
+	}
+	if arrow != nil {
+		arrow.EquippedSlot = 8
 	}
 	if wear {
 		target.EquippedSlot = slot
 	}
-	if slot == 7 {
+	if slot == 7 || clearOther == 7 {
 		for _, id := range s.shots.auto {
 			if id != 0 {
 				if err := s.send(autoShot(id, 0)); err != nil {
@@ -437,6 +487,7 @@ func (s *play) changeGear(ctx context.Context, b []byte) error {
 
 func (b bag) attributes(t template) (template, int32, int32) {
 	var hit float64
+	var shieldEvasion int32
 	baseSpeed := t.pSpeed
 	var load int32
 	weapon := int32(20)
@@ -449,9 +500,14 @@ func (b bag) attributes(t template) (template, int32, int32) {
 		case 7:
 			weapon = 40
 			t.pole = i.def.pole
+			t.swordOrBlunt = i.def.weaponType == "SWORD" || i.def.weaponType == "BLUNT"
 			hit = i.def.hit
 			t.reach, t.spread = stats["pAtkRange"], stats["randomDamage"]
 			t.pAtk, t.mAtk, t.pSpeed, t.crit = stats["pAtk"], stats["mAtk"], stats["pAtkSpd"], stats["critRate"]
+		case 8:
+			if i.def.isShield() {
+				shieldEvasion = stats["rEvas"]
+			}
 		case 6:
 			t.pDef += stats["pDef"] - t.head
 		case 9:
@@ -468,5 +524,6 @@ func (b bag) attributes(t template) (template, int32, int32) {
 		}
 	}
 	t.calculate(hit, baseSpeed)
+	t.evasion += shieldEvasion
 	return t, load, weapon
 }

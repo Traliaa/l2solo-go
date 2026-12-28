@@ -2,14 +2,14 @@ package main
 
 import (
 	"bytes"
-	"database/sql"
 	"encoding/json"
-	"l2solo/internal/gamedata"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
+
+	"l2solo/internal/gamedata"
 )
 
 func TestWorldSiteBoundary(t *testing.T) {
@@ -24,49 +24,43 @@ func TestWorldSiteBoundary(t *testing.T) {
 }
 
 func TestWorldSiteCatalog(t *testing.T) {
-	dsn := os.Getenv("TEST_OBSERVER_CATALOG")
-	if dsn == "" {
-		t.Skip("requires temporary catalog")
+	root := os.Getenv("TEST_OBSERVER_JSON")
+	if root == "" {
+		t.Skip("requires private JSON pack")
 	}
-	db, e := sql.Open("pgx", dsn)
+	data, e := loadWorldCatalog(t.Context(), root, os.Getenv("TEST_ITEMS_JSON"))
 	if e != nil {
 		t.Fatal(e)
 	}
-	defer func() { _ = db.Close() }()
 	baseline := c4Index(os.Getenv("TEST_C4_INDEX"))
-	var items *gamedata.Catalog
-	if path := os.Getenv("TEST_ITEMS_JSON"); path != "" {
-		items, e = gamedata.Load(path)
-		if e != nil {
-			t.Fatal(e)
-		}
-		if e = verifyItemIndex(t.Context(), db, items); e != nil {
-			t.Fatal(e)
-		}
-	}
-	if items != nil {
-		page, err := itemPage(json.RawMessage(`{"total":2,"items":[{"code":"6579","source":"stats/items/06500-06599.xml","props":{"price":"wrong"}},{"code":"6579","source":"stats/items/custom/test.xml","name":"custom","props":{"price":"custom"}}]}`), items)
-		if err != nil || !strings.Contains(string(page), "Arcana Mace") || strings.Contains(string(page), "wrong") || !strings.Contains(string(page), `"price":"custom"`) {
-			t.Fatal(err, string(page))
-		}
-		dir := t.TempDir()
-		if err := os.WriteFile(dir+"/item6579.json", []byte(`{"stats":{"pAtk":"wrong"},"sources":[{"id":123}]}`), 0600); err != nil {
+	items := data.items
+	sample := worldCatalog{items: items, rows: map[string][]catalogRow{}}
+	for _, file := range []string{"stats/items/06500-06599.xml", "stats/items/custom/test.xml"} {
+		if err := sample.addRow(file, "items", 1, gamedata.Element{Attrs: map[string]string{"id": "6579", "name": "custom", "price": "custom"}}); err != nil {
 			t.Fatal(err)
 		}
-		w := httptest.NewRecorder()
-		atlasMedia(dir, items)(w, httptest.NewRequest("GET", "/world/api/media?file=item6579.json", nil))
-		var got struct {
-			Stats   map[string]string
-			Sources []struct{ ID int }
-		}
-		i, _ := items.Lookup(6579)
-		if json.Unmarshal(w.Body.Bytes(), &got) != nil || got.Stats["pAtk"] == "" || got.Stats["pAtk"] != i.StatsMap()["pAtk"] || len(got.Sources) != 1 || got.Sources[0].ID != 123 {
-			t.Fatal(w.Body.String())
-		}
 	}
-	h := siteData(db, baseline, items)
+	result := sample.rows["items"]
+	if result[0].Name != "Arcana Mace" || result[0].Stats["pAtk"] == "" || result[1].Stats != nil || result[1].Name != "custom" {
+		t.Fatal("standard stats must not leak into a custom row with the same ID")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(dir+"/item6579.json", []byte(`{"stats":{"pAtk":"wrong"},"sources":[{"id":123}]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	atlasMedia(dir, items)(w, httptest.NewRequest("GET", "/world/api/media?file=item6579.json", nil))
+	var got struct {
+		Stats   map[string]string
+		Sources []struct{ ID int }
+	}
+	i, _ := items.Lookup(6579)
+	if json.Unmarshal(w.Body.Bytes(), &got) != nil || got.Stats["pAtk"] == "" || got.Stats["pAtk"] != i.StatsMap()["pAtk"] || len(got.Sources) != 1 || got.Sources[0].ID != 123 {
+		t.Fatal(w.Body.String())
+	}
+	h := siteData(nil, baseline, data)
 	for _, suffix := range []string{"", "&compare=c4"} {
-		if suffix != "" && baseline == "" {
+		if suffix != "" && baseline == nil {
 			continue
 		}
 		type response struct {
@@ -92,7 +86,7 @@ func TestWorldSiteCatalog(t *testing.T) {
 			n := 0
 			for grade, count := range grades {
 				n += count
-				if validItemFilter("items", key, grade) && query(key+"&grade="+grade).Total != count {
+				if validCatalogFilter("items", key, grade) && query(key+"&grade="+grade).Total != count {
 					t.Fatal(key, grade)
 				}
 			}
@@ -126,7 +120,7 @@ func TestWorldSiteCatalog(t *testing.T) {
 			}
 		}
 	}
-	for path, want := range map[string]string{"meta": "items", "catalog?kind=items&page=1&q=Short%20Sword": "Short Sword", "catalog?kind=raids&page=1&q=29001": "Queen Ant", "heroes": "[", "catalog?kind=classes&page=1&q=HumanFighter": "HumanFighter", "catalog?kind=items&page=1&q=%27%3B": "\"total\":0", "catalog?kind=items&page=0": "", "catalog?kind=items&page=-1": ""} {
+	for path, want := range map[string]string{"meta": "items", "catalog?kind=items&page=1&q=Short%20Sword": "Short Sword", "catalog?kind=raids&page=1&q=29001": "Queen Ant", "catalog?kind=classes&page=1&q=HumanFighter": "HumanFighter", "catalog?kind=items&page=1&q=%27%3B": "\"total\":0", "catalog?kind=items&page=0": "", "catalog?kind=items&page=-1": ""} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/world/api/"+path, nil))
 		if want == "" {
@@ -195,8 +189,8 @@ func TestWorldSiteComparison(t *testing.T) {
 	if err := os.WriteFile(f, []byte("[1]"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	h := siteData(nil, c4Index(f), nil)
-	for query, status := range map[string]int{"items&compare=c4": 503, "items&compare=c5": 400, "skills&compare=c4": 400, "items&grade=S": 400, "skills&category=groups": 400, "items&category=recipes&grade=S": 400, "items&category=weapons&grade=X": 400, "items&category=bad": 400} {
+	h := siteData(nil, c4Index(f), &worldCatalog{})
+	for query, status := range map[string]int{"items&compare=c4": 503, "items&compare=c5": 400, "skills&compare=c4": 400, "items&grade=S": 400, "skills&category=groups": 400, "skills&category=service&grade=A": 400, "skills&category=bad": 400, "items&category=all": 400, "items&category=recipes&grade=S": 400, "items&category=weapons&grade=X": 400, "items&category=bad": 400} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("GET", "/world/api/catalog?page=1&kind="+query, nil))
 		if w.Code != status {

@@ -24,6 +24,7 @@ type levelGain struct {
 	CPRegen float64 `xml:"cpRegen"`
 }
 type template struct {
+	swordOrBlunt                                    bool
 	jewelry                                         [4]int32
 	training                                        []skillLearn
 	head, gloves, feet                              int32
@@ -32,6 +33,7 @@ type template struct {
 	defence                                         float64
 	curve                                           *experienceData
 	level                                           int32
+	stances                                         []activeStance
 	soul                                            float64
 	magicArmor, lightArmor, heavyArmor, night, pole bool
 	mpFactor                                        float64

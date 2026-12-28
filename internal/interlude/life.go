@@ -10,12 +10,18 @@ import (
 const regenPeriod = 3 * time.Second
 
 type life struct {
+	stances    []activeStance
+	shieldWalk *shieldApproach
+	peers      map[int32]knownPeer
 	journal
 	skillReuse map[int32]time.Time
 	learned    []skillDefinition
 	npcMenu
 	shots        shots
 	followCheck  time.Time
+	bowOffset    int32
+	bowRepath    time.Time
+	bowPursuit   bool // Valid only while closingOn is set. Waiting for reuse is not pursuit.
 	destination  point
 	closingOn    *npc
 	closingSpell *attackSkill
@@ -52,6 +58,7 @@ func (s *play) base() template {
 func (s *play) attributes() (template, int32, int32) {
 	t := s.base()
 	t.night = gameMinutes(s.game.reference, time.Now()) < 360
+	t.stances = s.stances
 	t.boosts = s.boosts
 	if s.cry != nil {
 		t.soul = s.cry.Bonus
@@ -71,6 +78,7 @@ func (s *play) enter() {
 }
 func (s *play) leave() {
 	if s.actor != nil {
+		s.actor.publishView(nil)
 		s.actor.here.Store(nil)
 		s.game.mu.Lock()
 		delete(s.game.chat, s.actor)
@@ -104,6 +112,28 @@ func (s *play) updateLife(now time.Time) error {
 	}
 	oldLevel := s.base().level
 	changed := s.expireBoosts(now)
+	if s.actor != nil {
+		for _, incoming := range s.actor.shields.take() {
+			if !now.Before(incoming.until) {
+				continue
+			}
+			if err := s.send(packet{0x76}.ints(incoming.from, incoming.id, incoming.level, 1, s.selected.ObjectID)); err != nil {
+				return err
+			}
+			if s.applyModifier(now, incoming.herbEffect) {
+				changed = true
+			}
+		}
+	}
+	oldMP := s.mp
+	if lost := s.tickStances(now, oldLevel); lost > 0 {
+		changed = true
+		for range lost {
+			if err := s.send(packet{0x64}.ints(140, 0)); err != nil {
+				return err
+			}
+		}
+	}
 	if changed {
 		if err := s.send(s.effects(now)); err != nil {
 			return err
@@ -118,7 +148,7 @@ func (s *play) updateLife(now time.Time) error {
 	if old := s.actor.here.Load(); old == nil || *old != pos {
 		s.actor.here.Store(&pos)
 	}
-	oldHP, oldMP := int32(math.Round(s.health)), s.mp
+	oldHP := int32(math.Round(s.health))
 	s.healOverTime(now, t.hp)
 	if d := s.cry; d != nil {
 		for !now.Before(s.cryTick) {

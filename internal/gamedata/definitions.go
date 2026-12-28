@@ -91,8 +91,17 @@ func DecodeDefinition(b []byte, out any) error {
 const manifestSHA = "2d0c0383f4ac945c3532a7814186828b140925ca30ce2af7ced9c42628b675bf"
 
 func VerifyDefinitions(root string) (int, error) {
+	return WalkDefinitions(root, nil)
+}
+
+// WalkDefinitions passes only verified JSON to visit. Publish the result only
+// after the entire pinned manifest (including extra definitions) succeeds.
+func WalkDefinitions(root string, visit func(string, []byte) error) (int, error) {
+	if root == "" && os.Getenv("CT0_REQUIRE_JSON") != "" {
+		return 0, errors.New("CT0_DATAPACK required")
+	}
 	b, err := os.ReadFile(filepath.Join(root, "definitions.json"))
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, os.ErrNotExist) && os.Getenv("CT0_REQUIRE_JSON") == "" {
 		return 0, nil
 	}
 	if err != nil {
@@ -150,6 +159,11 @@ func VerifyDefinitions(root string) (int, error) {
 		}
 		if fmt.Sprintf("%x", sha256.Sum256(raw)) != entry.SHA256 {
 			return 0, fmt.Errorf("CT0 checksum mismatch: %s", path)
+		}
+		if visit != nil {
+			if err := visit(key, raw); err != nil {
+				return 0, fmt.Errorf("%s: %w", key, err)
+			}
 		}
 	}
 	return len(manifest.Files), nil

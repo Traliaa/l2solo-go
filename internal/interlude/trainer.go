@@ -40,7 +40,7 @@ func (s *play) resumeTraining(ctx context.Context) error {
 	s.learned = nil
 	for _, row := range rows {
 		for _, v := range s.game.classes[s.selected.ClassID].training {
-			if v.ID == row.SkillID && v.Level == row.SkillLevel {
+			if v.Def.ID != 0 && v.ID == row.SkillID && v.Level == row.SkillLevel {
 				s.learned = append(s.learned, v.Def)
 				break
 			}
@@ -58,7 +58,11 @@ func (s *play) available() []skillLearn {
 	for _, v := range t.training {
 		// Only offer ranks whose effects are executable. Never charge for a placeholder.
 		switch v.ID {
-		case 1040, 1068, 1164:
+		case 147, 153, 217, 232, 318, 322:
+			if (t.class != 4 && t.class != 5) || v.Def.ID != v.ID || v.Def.DisplayLevel != v.Level || !v.NPC || v.Auto || v.Cost <= 0 {
+				continue
+			}
+		case 1010, 1040, 1068, 1164:
 			if v.Level != 1 || v.Def.Attack == nil || v.Def.Attack.modifier == nil || len(v.Books) != 1 || v.Books[0].Count != 1 || v.Cost <= 0 {
 				continue
 			}
@@ -104,6 +108,15 @@ func (s *play) learn(b []byte) error {
 		var gain storage.SpendSPRow
 		before := s.actor.progress.Load()
 		err := s.exchange(func(ctx context.Context, q *storage.Queries) error {
+			if c.ClassID == 4 || c.ClassID == 5 {
+				class, e := q.LockFighterTraining(ctx, storage.LockFighterTrainingParams{OwnerName: s.user, ObjectID: c.ObjectID, MinXp: s.game.experience.ToLevel[v.Required]})
+				if e != nil {
+					return e
+				}
+				if class != c.ClassID {
+					return errRefused
+				}
+			}
 			for _, book := range v.Books {
 				if e := s.spend(ctx, q, s.findItem(book.ID), book.Count); e != nil {
 					return e

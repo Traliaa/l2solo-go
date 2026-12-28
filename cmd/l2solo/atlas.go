@@ -62,7 +62,7 @@ func liveAtlas(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(frame)
 }
 
-var mediaFile = regexp.MustCompile(`^(overview\.json|logo\.png|tiles\.json|icons\.json|atlas\.png|relief\.jpg|places\.json|skill[0-9]{1,6}\.json|item[0-9]{1,6}\.json)$`)
+var mediaFile = regexp.MustCompile(`^(overview\.json|logo\.png|tiles\.json|icons\.json|training\.json|atlas\.png|relief\.jpg|places\.json|skill[0-9]{1,6}\.json|item[0-9]{1,6}\.json)$`)
 
 func atlasMedia(dir string, items *gamedata.Catalog) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

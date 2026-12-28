@@ -43,6 +43,11 @@ func main() {
 }
 func execute(cmd *cobra.Command, args []string) error {
 	dsn := os.Getenv("DATABASE_URL")
+	if dsn == "" && cmd.Name() == "observer" {
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		return runWorldSite(ctx, nil)
+	}
 	if dsn == "" {
 		return errors.New("DATABASE_URL required")
 	}

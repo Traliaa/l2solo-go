@@ -96,7 +96,7 @@ func (s *play) trade(b []byte) error {
 			if !d.stackable && count != 1 {
 				return fail()
 			}
-			if !d.stackable || s.count(v.id) == 0 {
+			if !d.stackable || s.receivingStack(v.id) == nil {
 				slots++
 			}
 			weight += int64(count) * int64(d.weight)

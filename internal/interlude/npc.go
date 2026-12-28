@@ -15,6 +15,12 @@ import (
 )
 
 type npcData struct {
+	SkillList  []npcSkillRef `xml:"skillList>skill"`
+	bowDefence bowResistance
+	armed      bool
+	Equipment  struct {
+		RightHand int32 `xml:"rhand,attr"`
+	} `xml:"equipment"`
 	fractionalWalk float64 // Only set for fractional local JSON values.
 	Name           string  `xml:"name,attr"`
 	pages          map[int]string
@@ -178,6 +184,28 @@ type spawnList struct {
 	} `xml:"spawn"`
 }
 
+// Npc.getActiveWeaponItem uses the template's right hand, not its visual override.
+// Resolve once per definition without adding NPC equipment to the player's item set.
+func (p *gamePack) monsterArmed(root string, id int32) (bool, error) {
+	if id < 1 {
+		return false, nil
+	}
+	if p.catalog != nil {
+		item, ok := p.catalog.Lookup(id)
+		return ok && item.Type == "Weapon", nil
+	}
+	batch, err := p.itemBatch(root, id)
+	if err != nil {
+		return false, err
+	}
+	for _, item := range batch.Items {
+		if item.ID == id {
+			return item.Type == "Weapon", nil
+		}
+	}
+	return false, nil
+}
+
 func (p *gamePack) loadNPCs(root string) error {
 	read, count, err := localNPCSource()
 	if err != nil {
@@ -232,6 +260,8 @@ func (p *gamePack) loadNPCs(root string) error {
 	}
 	p.defs[57] = money
 	data := map[int32]*npcData{}
+	var resist bowResistanceTable
+	weapons := map[int32]bool{}
 	p.npcs = cells{}
 	for index, file := range files {
 		extra := index >= first404
@@ -276,9 +306,23 @@ func (p *gamePack) loadNPCs(root string) error {
 				if err := d.loadPages(dir); err != nil {
 					return err
 				}
+				if err := resist.apply(dir, d); err != nil {
+					return fmt.Errorf("NPC %d: %w", d.ID, err)
+				}
 				if d.Type == "Monster" {
 					if !d.validMonster() || p.mods == nil {
 						return fmt.Errorf("unsupported monster %d", d.ID)
+					}
+					if id := d.Equipment.RightHand; id > 0 {
+						armed, ok := weapons[id]
+						if !ok {
+							armed, err = p.monsterArmed(root, id)
+							if err != nil {
+								return fmt.Errorf("monster %d equipment %d: %w", d.ID, id, err)
+							}
+							weapons[id] = armed
+						}
+						d.armed = armed
 					}
 					for _, g := range d.Groups {
 						for _, it := range g.Items {
@@ -351,13 +395,13 @@ func (n *npc) info(m *statMods) packet {
 	speed := max(d.Stats.Attack.Speed, 1)
 	dex := m.dexAt(d.Stats.Dex)
 	atk := int32(math.Round(float64(speed) * dex))
-	pos := n.location()
+	pos, heading := n.pose()
 	walk := d.Stats.Walk.Speed
 	if d.fractionalWalk != 0 {
 		// CT0 AbstractNpcInfo: round at the packet boundary. See NOTICE.
 		walk = int32(math.Round(d.fractionalWalk))
 	}
-	p := packet{0x16}.ints(n.id, id+1000000, attackable, pos.x, pos.y, pos.z, n.heading, 0, 333, atk, d.Stats.Run.Speed, walk, 0, 0, 0, 0, 0, 0)
+	p := packet{0x16}.ints(n.id, id+1000000, attackable, pos.x, pos.y, pos.z, heading, 0, 333, atk, d.Stats.Run.Speed, walk, 0, 0, 0, 0, 0, 0)
 	p = p.doubles(dex, float64(float32(1.1*float64(atk)/float64(speed))), d.Radius.Value, d.Height.Value).zero(12).bytes(1, 0, 0, 0, 0).text("").text(d.Title)
 	return p.zero(34).doubles(d.Radius.Value, d.Height.Value).zero(8)
 }

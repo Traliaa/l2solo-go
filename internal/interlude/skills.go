@@ -32,6 +32,8 @@ func (s skillLearn) initial() bool {
 }
 
 type skillDefinition struct {
+	stance     *stanceSpec
+	block      blockModifier
 	Activation string          `xml:"activateRate"`
 	LevelBonus string          `xml:"lvlBonusRate"`
 	Property   string          `xml:"basicProperty"`
@@ -77,12 +79,22 @@ type skillDefinition struct {
 		Add   struct {
 			Stat   string `xml:"stat,attr"`
 			Nested string `xml:"value"`
-			Value  string `xml:",chardata"`
+			Using  struct {
+				Kind string `xml:"kind,attr"`
+			} `xml:"using"`
+			Value string `xml:",chardata"`
 		} `xml:"add"`
 		Sub struct {
 			Value float64 `xml:"value"`
 		} `xml:"sub"`
+		Set struct {
+			Stat string `xml:"stat,attr"`
+			Raw  string `xml:",chardata"`
+		} `xml:"set"`
 		Mul []struct {
+			Using struct {
+				Kind string `xml:"kind,attr"`
+			} `xml:"using"`
 			Stat  string `xml:"stat,attr"`
 			Raw   string `xml:",chardata"`
 			Value string `xml:"value"`
@@ -309,6 +321,13 @@ func (d skillDefinition) resolveAttack(rank int32) (*attackSkill, error) {
 // Resolve only the CT0 starting levels. Unrelated skills can have nonnumeric
 // table references and must not be interpreted as literals.
 func (d *skillDefinition) resolve() error {
+	switch d.ID {
+	case 288, 318, 322:
+		return d.resolveStance()
+	}
+	if err := d.resolveBlock(); err != nil {
+		return err
+	}
 	if d.ID == 1001 || d.ID == 1216 {
 		for dst, ref := range map[*int32]string{&d.Hit: d.RawHit, &d.Delay: d.RawDelay, &d.Initial: d.RawInitial, &d.Cost: d.RawCost} {
 			if ref == "" {
@@ -386,6 +405,27 @@ func (d *skillDefinition) resolve() error {
 			if !finitePositive(d.Bonus) {
 				return errors.New("invalid mastery bonus")
 			}
+			return nil
+		case 147, 217, 232:
+			stat, kind := "mDef", ""
+			switch d.ID {
+			case 217:
+				stat, kind = "pAtk", "SWORD,BLUNT"
+			case 232:
+				stat, kind = "pDef", "HEAVY"
+			}
+			if d.Mode != "P" || e.Name != "Buff" || e.Add.Stat != stat || e.Add.Using.Kind != kind {
+				return errors.New("unexpected fighter mastery")
+			}
+			ref := strings.TrimSpace(e.Add.Value)
+			if ref == "" {
+				ref = e.Add.Nested
+			}
+			value, err := d.scalar(ref)
+			if err != nil || !finitePositive(value) {
+				return errors.New("invalid fighter mastery bonus")
+			}
+			d.Bonus = value
 			return nil
 		case 146, 150, 251, 252, 253, 294:
 			if e.Name != "Buff" {
@@ -470,7 +510,7 @@ func (d *skillDefinition) resolve() error {
 		}
 	}
 	switch d.ID {
-	case 146, 150, 251, 252, 253, 294, 141, 142, 244, 249, 250, 1216, 1001, 214, 118, 163:
+	case 147, 217, 232, 146, 150, 251, 252, 253, 294, 141, 142, 244, 249, 250, 1216, 1001, 214, 118, 163:
 		return fmt.Errorf("missing effect for %d", d.ID)
 	}
 	return nil

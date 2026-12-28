@@ -1,5 +1,9 @@
 <script lang="ts">
  import {onMount} from 'svelte'
+ import SkillTraining from './SkillTraining.svelte'
+ import NpcSkillUsers from './NpcSkillUsers.svelte'
+ import {symbols,npcSymbol} from './skillArt'
+ import type {ComponentProps} from 'svelte'
  import WorldMap from './WorldMap.svelte'
  const sprite=new URL('./world-icons.svg',import.meta.url).href
  let en=$state(localStorage.getItem('world.lang')==='en')
@@ -8,17 +12,23 @@
  const glyph=['history','map','users','trophy','search','skull']
  let mapOffline=$state(false)
  let preview=$state(''),logo=$state(''),towns=$state.raw<{name:string,x:number,y:number}[]>([])
- let bank=$state.raw<{images:string[],ids:Record<string,number>,names:Record<string,number>}>()
+ let bank=$state.raw<{images:string[],ids:Record<string,number>,names:Record<string,number>,skillArt?:Record<string,{index:number,level?:number,items?:string[]}>}>()
+ let training=$state.raw<ComponentProps<typeof SkillTraining>['data'] & {summaries:Record<string,string>,npc?:ComponentProps<typeof NpcSkillUsers>['index']}>()
+ let trainingError=$state(false),descriptionError=$state(false)
  let descriptions=$state.raw<string[]>([])
  let detail=$state(false),search=$state(''),globalSearch=$state(''),searchOpen=$state(false)
- type Source={id:number,name:string,level:number,raid:boolean,kind:string,chance:number,low:number,high:number}
+ type Source={id:number,name:string,level:number,raid:boolean,kind:string,chance:number,javaChance?:number,rollThreshold?:number,low:number,high:number}
  let extra=$state.raw<{stats:Record<string,string>,sources:Source[]}>(),extraError=$state(false)
  let theme=$state(localStorage.getItem('world.theme')??'light')
  $effect(()=>{document.documentElement.dataset.theme=theme;document.documentElement.lang=en?'en':'ru';localStorage.setItem('world.lang',en?'en':'ru');localStorage.setItem('world.theme',theme)})
 
  const api=location.origin==='https://l2-world.etk3.xyz'?'https://l2-admin.etk3.xyz':''
  type Hero={name:string,profession:string,level:number,skills:number,equipped:number,xp:number,sp:number}
- type Row={source:string,seq:number,tag:string,code:string,name:string,props:Record<string,unknown>}
+ type Odds={javaChance?:string,group?:number,groupChance?:string,baseChance?:string}
+ const decimal=(n:string|number)=>Number(n).toLocaleString(en?'en-US':'ru-RU',{maximumFractionDigits:12})
+ const percent=(n:string|number)=>decimal(n)+'%'
+ const thresholdLabel=(n:string|number)=>t('Порог броска','Roll threshold')+' '+decimal(n)
+ type Row={role?:string,loot?:Record<string,Odds[]>,source:string,seq:number,tag:string,code:string,name:string,props:Record<string,unknown>,stats?:Record<string,string>}
  type Result={total:number,items:Row[],groups?:Record<string,Record<string,number>>}
  const grades=['NG','D','C','B','A','S']
  const graded=['weapons','armor','jewelry']
@@ -32,6 +42,12 @@
   ['quest',t('Квестовые предметы','Quest items'),t('Предметы для заданий и событий','Quest and event items')],
   ['other',t('Прочие предметы','Other items'),t('Остальные предметы сервера','Miscellaneous items from the server datapack')]
  ])
+ let skillRole=$state('')
+ const skillRoles=$derived<Record<string,string>>({
+  player:t('Игроки','Players'),npc:'NPC',pet:t('Питомцы и призывы','Pets and summons'),
+  item:t('Эффекты предметов','Item effects'),effect:t('Эффекты навыков','Skill effects'),
+  unconfirmed:t('Получение не подтверждено','Acquisition unconfirmed'),service:t('Служебные','Service')
+ })
  let section=$state(''),grade=$state('')
  let sectionTitle=$derived(sections.find(row=>row[0]===section)?.[1]??t('Все предметы','All items'))
  let categories=$derived<Record<string,string>>(en?{items:'Items',npcs:'NPCs and monsters',raids:'Raid bosses',skills:'Skills',classes:'Classes',training:'Training',experience:'Experience',recipes:'Recipes',spawns:'Spawns',teleports:'Teleports',shops:'Shops',exchange:'Exchange',zones:'Zones',regions:'Regions',doors:'Doors',other:'Other'}:{items:'Предметы',npcs:'NPC и монстры',raids:'Рейдовые боссы',skills:'Навыки',classes:'Классы',training:'Обучение',experience:'Опыт',recipes:'Рецепты',spawns:'Точки появления',teleports:'Телепорты',shops:'Магазины',exchange:'Обмен',zones:'Зоны',regions:'Регионы',doors:'Двери',other:'Другие справочники'})
@@ -42,6 +58,9 @@
  let page=$state('overview'),kind=$state('items'),q=$state(''),number=$state(1),selected=$state(0)
  let meta=$state<Record<string,number>>(),heroes=$state<Hero[]>([]),result=$state<Result>(),failure=$state(''),signedOut=$state(false),loading=$state(false),retry=$state(0)
  let entry=$derived(result?.items[selected])
+ let compareRolls=$state(false)
+ let hasGroups=$derived(!!entry?.loot?.drop?.some(r=>r.javaChance!==undefined)||!!extra?.sources?.some(r=>r.javaChance!==undefined))
+ let itemStats=$derived(kind==='items'?entry?.stats??extra?.stats:undefined)
  let catalog=$derived(page==='database'||page==='raids')
  let stats=$state<{online:number,ground:number,regions:number,at:string,cells:{npcs:number,alive:number}[]}>()
  let compare=$state(false)
@@ -55,7 +74,7 @@
  if(compare)parts.shift()
  section=p==='database'&&k==='items'&&(parts[0]==='all'||sections.some(row=>row[0]===parts[0]))?parts[0]:''
  grade=graded.includes(section)&&grades.includes(parts[1])?parts[1]:''
- q='';number=1;selected=0;detail=false;search='';searchOpen=false
+ skillRole='';q='';number=1;selected=0;detail=false;search='';searchOpen=false
  }
  function jump(k:string,code=''){
  const hash='#database/'+k
@@ -79,7 +98,7 @@
   void retry
   const stop=new AbortController(),s=stop.signal
   const mode=page, search=encodeURIComponent(q.trim()),url=catalog?'catalog?kind='+kind+'&page='+number+'&q='+search+(compare?'&compare=c4':'')
-   +(overview?'&category=groups':section&&section!=='all'?'&category='+section+(grade?'&grade='+grade:''):''):'heroes?q='+search
+   +(kind==='skills'&&skillRole?'&category='+skillRole:overview?'&category=groups':section&&section!=='all'?'&category='+section+(grade?'&grade='+grade:''):''):'heroes?q='+search
   failure='';loading=true;selected=0;detail=false;result=undefined;heroes=[]
   let timer:number
   async function load(){
@@ -98,11 +117,27 @@
  })
  function label(key:string){return en?key.replaceAll('_',' '):labels[key]??key}
  function display(v:unknown){return typeof v==='object'&&v?Object.entries(v).map(([k,x])=>label(k)+' '+String(x)).join(' · '):String(v)}
+ function titleFor(r:Row){
+  if(kind==='skills'&&!r.name)return t('Навык без названия','Unnamed skill')+' · '+r.code
+  return r.name
+ }
+ function previewLabel(r:Row,full=false){
+  if(kind==='skills'&&icon(r).startsWith('data:image/svg+xml'))return t('Значок Observer','Observer symbol')
+  const art=kind==='skills'?bank?.skillArt?.[r.code]:undefined
+  if(art?.level)return t('Иконка уровня ','Icon for level ')+art.level
+  if(art?.items?.length){
+   if(!full)return t('Иконка предмета','Item icon')
+   return t('Иконка связанных предметов','Linked item icon')+' · '+art.items.join(', ')
+  }
+  return ''
+ }
  function icon(r:Row){
   if(!bank||!['items','skills'].includes(kind))return ''
-  const idx=kind==='skills'?bank.ids['skill'+Number(r.code)]:bank.names[String(r.props.icon).toLowerCase().replace(/^icon\./,'')]??bank.ids[r.code]
+  const ref=String(r.props.icon??'').toLowerCase().replace(/^icon\./,'')
+  const alias=/^skill[0-9]+$/.test(ref)&&Number(ref.slice(5))>0?bank.ids['skill'+Number(ref.slice(5))]:undefined
+  const idx=kind==='skills'?bank.ids['skill'+Number(r.code)]??bank.skillArt?.[r.code]?.index??alias??(ref==='skill0000'?undefined:bank.names[ref]):bank.names[ref]??bank.ids[r.code]
   const data=bank.images[idx]
-  return data?'data:image/'+(data.startsWith('/9j')?'jpeg':'png')+';base64,'+data:''
+  return data?'data:image/'+(data.startsWith('/9j')?'jpeg':'png')+';base64,'+data:kind==='skills'?(r.role==='npc'?npcSymbol(r.name,training?.npc?.effects[r.code]??[]):symbols[r.code]??''):''
  }
  $effect(()=>{
   if(!meta)return
@@ -119,10 +154,19 @@
   return ()=>stop.abort()
  })
  $effect(()=>{
-  extra=undefined;extraError=false;descriptions=[]
+  if(!meta||kind!=='skills'||training)return
+  void retry
+  const stop=new AbortController()
+  trainingError=false
+  read('media?file=training.json',stop.signal).then(r=>{if(!stop.signal.aborted)training=r})
+   .catch(()=>{if(!stop.signal.aborted)trainingError=true})
+  return ()=>stop.abort()
+ })
+ $effect(()=>{
+  extra=undefined;extraError=false;descriptions=[];descriptionError=false
   if(detail&&entry&&kind==='skills'){
    const stop=new AbortController()
-   read('media?file=skill'+entry.code+'.json',stop.signal).then(r=>{if(!stop.signal.aborted)descriptions=r}).catch(()=>{})
+   read('media?file=skill'+entry.code+'.json',stop.signal).then(r=>{if(!stop.signal.aborted)descriptions=r}).catch(()=>{if(!stop.signal.aborted)descriptionError=true})
    return ()=>stop.abort()
   }
   if(!detail||!entry||kind!=='items')return
@@ -222,6 +266,15 @@
       {#if compare}<span>{t('Стандартные предметы Interlude, ID которых нет в справочнике L2Solo C4. Включает дополнения C5.','Standard Interlude items missing by ID from the L2Solo C4 catalog. Includes C5 additions.')}</span>{/if}
      </div>
     {/if}
+    {#if page==='database'&&kind==='skills'}
+     <label class="skill-filter">{t('Назначение','Role')}
+      <select value={skillRole} onchange={e=>{skillRole=e.currentTarget.value;number=1}}>
+       <option value="">{t('Без служебных и неподтверждённых','Exclude service and unconfirmed')}</option>
+       {#each Object.entries(skillRoles) as [key,label]}<option value={key}>{label}</option>{/each}
+       <option value="all">{t('Все, включая скрытые','All including hidden')}</option>
+      </select>
+     </label>
+    {/if}
     <div class="find"><input type="search" maxlength="64" placeholder={catalog?t('Название, тип или ID','Name, type or ID'):t('Имя персонажа','Character name')} value={q} oninput={e=>{q=e.currentTarget.value;number=1}}/>
      <span>{loading?t('Поиск…','Searching…'):catalog?t('Найдено ','Found ')+fmt(result?.total??0):t('Топ 100 по опыту','Top 100 by XP')}</span></div>
    {/if}
@@ -229,8 +282,11 @@
     {#if detail&&entry}
      <button class="back" onclick={()=>{detail=false;if(q===entry?.code)q=''}}>← {categories[kind]}</button>
      <div class="identity">
-      {#if icon(entry)}<img width="96" height="96" alt={entry.name} src={icon(entry)}/>{/if}
-      <div><code>{entry.tag} · {entry.code}</code><h2>{entry.name}</h2><span>{[entry.props.weapon_type,entry.props.crystal_type,entry.props.level].filter(Boolean).join(' · ')}</span></div>
+      {#if icon(entry)}<img width="96" height="96" alt={titleFor(entry)} src={icon(entry)}/>{/if}
+      <div><code>{skillRoles[entry.role??'']??entry.tag} · {entry.code}</code><h2>{titleFor(entry)}</h2>
+       {#if previewLabel(entry)}<p>{previewLabel(entry,true)}</p>{/if}
+       {#if kind==='skills'&&!entry.props.name}<p>{t('В игровых данных нет названия. Навык можно найти по ID.','No name in the game data. Search by skill ID.')}</p>{/if}
+       {#if (kind==='skills'||kind==='items')&&bank&&!icon(entry)}<p>{t('Иконка отсутствует в медиатеке Observer','No icon in the Observer library')}</p>{/if}<span>{[entry.props.weapon_type,entry.props.crystal_type,entry.props.level].filter(Boolean).join(' · ')}</span></div>
      </div>
      <div class="columns">
       <div>
@@ -240,32 +296,86 @@
         <div><dt>{label(key)}</dt><dd>{typeof value==='string'&&/^\d+$/.test(value)?fmt(Number(value)):display(value)}{key==='price'?' Adena':''}</dd></div>
         {/if}
        {/each}</dl>
-       {#if extra&&Object.keys(extra.stats).length}<small>{t('Боевые характеристики','Combat stats')}</small><dl>
-        {#each Object.entries(extra.stats) as [key,v]}<div><dt>{label(key)}</dt><dd>{v}</dd></div>{/each}
+       {#if itemStats&&Object.keys(itemStats).length}<small>{t('Боевые характеристики','Combat stats')}</small><dl>
+        {#each Object.entries(itemStats) as [key,v]}<div><dt>{label(key)}</dt><dd>{v}</dd></div>{/each}
        </dl>{/if}
-       <details><summary>{t('Все параметры','All fields')}</summary>{#each Object.entries(entry.props) as [key,v]}{#if !Array.isArray(v)}<p>{label(key)} · {display(v)}</p>{/if}{/each}<code>{entry.source}</code></details>
+       <details><summary>{t('Все параметры','All fields')}</summary>{#each Object.entries(entry.props) as [key,v]}{#if !Array.isArray(v)}<p>{label(key)} · {display(v)}</p>{/if}{/each}<code>{entry.source}.json</code></details>
       </div>
       <div>
+       {#if hasGroups}
+        <section class="roll-mode">
+         <label><input type="checkbox" bind:checked={compareRolls}/> {t('Сравнить с Java 0.1.27 при ×1','Compare with Java 0.1.27 at ×1')}</label>
+         <p>{t('Go проверяет каждый предмет независимо.','Go rolls each item independently.')}</p>
+         {#if compareRolls}
+          <p>{t('Java идёт от меньшего шанса к большему, складывает пороги и делает новый бросок до первого успеха. Показан шанс выбора в группе до штрафа уровня и общего лимита выдачи (2 для монстров, 7 для рейдов).','Java starts with the lowest chance, accumulates thresholds and rolls again until the first success. Group selection is shown before level penalties and the overall drop limit (2 for monsters, 7 for raids).')}</p>
+         {/if}
+        </section>
+       {/if}
        {#if kind==='skills'}
-        <small>{t('Описание по уровням · оригинал','Descriptions by level')}</small>
-        {#each descriptions as desc}<p>{desc.replace(/^Level /,t('Уровень ','Level '))}</p>{/each}
+        {#if entry.role==='npc'}
+         {#if training?.npc}
+          {#key entry.code}<NpcSkillUsers index={training.npc} code={entry.code} {en} open={jump}/>{/key}
+         {:else if trainingError||training}<p>{t('Справочник NPC недоступен','NPC index unavailable')}</p>
+         {:else}<p>{t('Загрузка NPC…','Loading NPCs…')}</p>{/if}
+        {:else if training}
+         {#key entry.code}<SkillTraining openSkill={id=>jump('skills',id)} data={training} code={entry.code} {en}/>{/key}
+        {:else if trainingError}<p>{t('Деревья обучения недоступны','Learning trees unavailable')}</p>
+        {:else}<p>{t('Загрузка обучения…','Loading training…')}</p>{/if}
+        <small>{training?.summaries[entry.code]?t('Описание по данным CT0','Summary from CT0 data'):t('Описание CT0','CT0 description')}</small>
+        {#if !en&&training?.summaries[entry.code]}<p>{training.summaries[entry.code]}</p>
+        {:else if descriptionError}<p>{t('Описание недоступно','Description unavailable')}</p>
+        {:else}{#each descriptions as desc}<p>{desc.replace(/^Level /,t('Уровень ','Level '))}</p>{/each}{/if}
         <p><a target="_blank" rel="noopener noreferrer" href="https://l2db.ru/skills/tree/_/interlude">{t('Дерево навыков Interlude','Interlude skill tree')} · L2DB ↗</a></p>
        {/if}
        {#if kind==='items'}
         {#if extra}{#each ['drop','spoil'] as method}
-         <small>{method==='drop'?t('Добыча','Dropped by'):t('Спойл','Spoiled from')} · {t('Базовый шанс за один розыгрыш группы','Base chance per group roll')}</small>
+         <small>{method==='drop'?t('Добыча','Dropped by'):t('Спойл','Spoiled from')} · {t('Базовый шанс за один розыгрыш','Base chance per roll')}</small>
          <div class="sources">{#each extra.sources.filter(r=>r.kind===method) as r}
-          <button class="source" onclick={()=>jump(r.raid?'raids':'npcs',String(r.id))}><i>{r.level}</i><span>{r.name}<em>ID {r.id}</em></span><b>{r.chance}%</b><span>× {r.low}{r.high!==r.low?'–'+r.high:''}</span>›</button>
+          {@const threshold=r.rollThreshold??r.chance}
+          <button class="source" onclick={()=>jump(r.raid?'raids':'npcs',String(r.id))}>
+           <i>{r.level}</i><span>{r.name}<em>ID {r.id}</em>{#if threshold>100}<em>{thresholdLabel(threshold)}</em>{/if}</span>
+           <b>{#if compareRolls&&r.javaChance!==undefined}Go {percent(r.chance)}<br/>Java {percent(r.javaChance)}{:else}{percent(Math.min(100,r.chance))}{/if}</b><span>× {r.low}{r.high!==r.low?'–'+r.high:''}</span>›
+          </button>
          {:else}<p>{t('Источники не указаны.','No known sources.')}</p>{/each}</div>
-        {/each}{:else}<p>{extraError?t('Нет сведений','Unavailable'):t('Загрузка…','Loading…')}</p>{/if}
+        {/each}{:else}<p>{extraError?t('Источники добычи недоступны','Loot sources unavailable'):t('Загрузка…','Loading…')}</p>{/if}
        {/if}
        {#each Object.entries(entry.props) as [key,v]}
         {#if Array.isArray(v)&&v.length}
          <small>{label(key)}</small>
-         {#each v as value}
-          {#if ['drop','spoil','ingredient','production'].includes(key)&&value.id}<button class="stat" onclick={()=>jump('items',String(value.id))}>{display(value)} ↗</button>
-          {:else}<p>{display(value)}</p>{/if}
-         {/each}
+         {#if (kind==='npcs'||kind==='raids')&&(key==='drop'||key==='spoil')}
+          <p class="loot-note">{t('Базовый шанс для каждой строки до поправок уровня и серверных множителей.','Base chance per row before level adjustments and server multipliers.')}</p>
+          {#each v as value,i}
+           {@const odds=entry.loot?.[key]?.[i]}
+           <button class="stat loot" onclick={()=>jump('items',String(value.id))}>
+            <span>ID {value.id} · ×{value.min}{value.max!==value.min?'–'+value.max:''}
+             {#if odds?.group}
+              <span>{t('Группа','Group')} №{odds.group} · {odds.groupChance&&Number(odds.groupChance)<=100?percent(odds.groupChance):'—'} ·
+               {#if Number(value.chance)>100}
+                {thresholdLabel(value.chance)}
+               {:else if odds.baseChance===undefined}
+                {t('исходное значение','source value')} {value.chance??'—'}
+               {:else}
+                {t('внутри группы','within group')} {percent(value.chance)}
+               {/if}
+              </span>
+              {#if Number(value.chance)>100&&odds.baseChance==='100'}
+               <span>{t('Один бросок при ×1. Количество не удваивается.','One roll at ×1. Quantity is not doubled.')}</span>
+              {/if}
+             {:else if odds?.baseChance===undefined}
+              <span>{t('Исходное значение строки','Original row value')} · {value.chance??'—'}</span>
+             {/if}
+            </span>
+            <b>{#if compareRolls&&odds?.javaChance!==undefined&&odds.baseChance!==undefined}
+              Go {percent(odds.baseChance)}<br/>Java {percent(odds.javaChance)}
+             {:else}{odds?.baseChance!==undefined?percent(odds.baseChance):t('Шанс неизвестен','Chance unknown')}{/if} ↗</b>
+           </button>
+          {/each}
+         {:else}
+          {#each v as value}
+           {#if ['drop','spoil','ingredient','production'].includes(key)&&value.id}<button class="stat" onclick={()=>jump('items',String(value.id))}>{display(value)} ↗</button>
+           {:else}<p>{display(value)}</p>{/if}
+          {/each}
+         {/if}
         {/if}
        {/each}
       </div>
@@ -295,8 +405,9 @@
      {:else}
      {#each result.items as row,i}
       <button class="record" onclick={()=>{selected=i;detail=true;window.scrollTo(0,0)}}>
-       {#if icon(row)}<img src={icon(row)} alt="" width="34" height="34"/>{/if}
-       <span>{row.name}</span><code>{row.code}</code><em>{row.tag}</em> ›
+       {#if icon(row)}<img src={icon(row)} alt="" width="34" height="34"/>
+       {:else if kind==='items'||kind==='skills'}<i class="no-icon" title={t('Нет иконки в Observer','No Observer icon')} aria-hidden="true">—</i>{/if}
+       <span>{titleFor(row)}{#if previewLabel(row)}<small class="preview-label">{previewLabel(row)}</small>{/if}</span><code>{row.code}</code><em>{skillRoles[row.role??'']??row.tag}</em> ›
       </button>
      {:else}<p>{t('Ничего не найдено.','No results.')}</p>{/each}
      <div class="pager"><button disabled={number===1} onclick={()=>number--}>← {t('Назад','Back')}</button>{number} / {Math.max(1,Math.ceil(result.total/30))}<button disabled={number*30>=result.total} onclick={()=>number++}>{t('Далее','Next')} →</button></div>
@@ -313,6 +424,22 @@
 </main>
 
 <style>
+ .skill-filter{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:16px 0;color:var(--muted)}
+ .skill-filter select{max-width:100%;font:inherit;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:7px}
+ .preview-label{display:block;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+ .no-icon{display:grid;place-items:center;width:34px;height:34px;border:1px dashed var(--line);font-style:normal;color:var(--muted);flex-shrink:0}
+ .roll-mode{border:1px solid var(--line);padding:14px;margin-bottom:20px}
+ .roll-mode label{display:flex;align-items:center;gap:8px;cursor:pointer}
+ .roll-mode input{width:16px;height:16px;accent-color:var(--gold)}
+ .roll-mode p,.identity p{font-size:13px;line-height:1.55;color:var(--muted);margin:7px 0 0}
+ .source b{text-align:right;overflow-wrap:normal}
+ @media(max-width:620px){.source{flex-wrap:wrap;gap:8px}.source b{font-size:13px}.source span:first-of-type{min-width:110px}}
+ .loot-note,.loot span span{font-size:13px;color:var(--muted);line-height:1.5}
+ .loot span span{display:block;margin-top:4px}
+ .loot>span{color:var(--text)}
+ .loot b{text-align:right}
+ .loot:hover>span{color:var(--gold)}
+ @media(max-width:520px){.loot{flex-wrap:wrap;gap:4px}}
  .comparison{display:flex;align-items:baseline;gap:1rem;margin-top:1rem;font-size:13px;flex-wrap:wrap}
  .comparison a{color:inherit;text-decoration:underline;text-underline-offset:4px}
 .item-section,.section-title,.grades{display:flex;align-items:center}

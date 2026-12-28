@@ -17,7 +17,7 @@ const letters = "Q00001_LettersOfLove"
 const women = "Q00002_WhatWomenWant"
 
 type stories map[string]string
-type journal [3]int32
+type journal [5]int32
 
 func (p *gamePack) loadStories(root string) error {
 	dir := filepath.Join(root, "data", "scripts", "quests")
@@ -52,7 +52,7 @@ func (p *gamePack) loadStories(root string) error {
 		}
 		p.defs[id] = d
 	}
-	return nil
+	return p.loadPaagrio(root, dir)
 }
 
 func (s *play) resumeStories(ctx context.Context) error {
@@ -66,7 +66,7 @@ func (s *play) resumeStories(ctx context.Context) error {
 		return e
 	}
 	for _, r := range rows {
-		if r.QuestID == 1 || r.QuestID == 2 {
+		if r.QuestID == 1 || r.QuestID == 2 || r.QuestID == 4 && s.game.stories["30578-00"] != "" {
 			s.journal[r.QuestID] = r.Stage
 		}
 	}
@@ -211,6 +211,11 @@ func (s *play) storyAction(cmd string) error {
 	var id int32
 	var name string
 	switch n.data.ID {
+	case nakusin, 30566, 30585, 30562, 30560, 30559, 30587:
+		if s.game.stories["30578-00"] == "" {
+			return s.send(packet{37})
+		}
+		id, name = 4, paagrio
 	case 30048, 30006, 30033:
 		id, name = 1, letters
 	case 30223, 30146, 30150, 30157:
@@ -228,7 +233,12 @@ func (s *play) storyAction(cmd string) error {
 		event = strings.TrimSuffix(event, ".htm")
 	}
 	t := s.base()
-	step := storyTalk(id, n.data.ID, s.journal[id], t.level, t.race, event)
+	var step storyStep
+	if id == 4 {
+		step = s.paagrioTalk(n.data.ID, t.level, t.race, event)
+	} else {
+		step = storyTalk(id, n.data.ID, s.journal[id], t.level, t.race, event)
+	}
 	if step.next != 0 {
 		if err := s.advanceStory(id, step); err != nil {
 			return s.exchangeResult(err)
@@ -237,6 +247,9 @@ func (s *play) storyAction(cmd string) error {
 		switch step.next {
 		case 1:
 			sound = "accept"
+			if id == 4 && step.give != 0 {
+				sound = "itemget"
+			}
 		case -1:
 			sound = "finish"
 		}
@@ -264,6 +277,11 @@ func (s *play) advanceStory(id int32, v storyStep) error {
 		if count != 1 {
 			return errRefused
 		}
+		if id == 4 {
+			if err := s.checkPaagrioBag(ctx, q, v.next); err != nil {
+				return err
+			}
+		}
 		if v.take != 0 {
 			if e = s.spend(ctx, q, s.findItem(v.take), 1); e != nil {
 				return e
@@ -284,10 +302,10 @@ func (s *play) abortStory(b []byte) error {
 		return errPacket
 	}
 	id := int32(le.Uint32(b[1:]))
-	if id < 1 || id > 2 || s.journal[id] <= 0 {
+	if (id != 1 && id != 2 && id != 4) || s.journal[id] <= 0 {
 		return s.send(packet{37})
 	}
-	items := [][]int32{nil, {0, 687, 688, 1079, 1080}, {0, 1092, 1093, 1094, 689, 693}}
+	items := [][]int32{nil, {0, 687, 688, 1079, 1080}, {0, 1092, 1093, 1094, 689, 693}, nil, {0, 0, 0}}
 	stage := s.journal[id]
 	if int(stage) >= len(items[id]) {
 		return s.send(packet{37})

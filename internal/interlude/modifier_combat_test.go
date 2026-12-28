@@ -219,3 +219,80 @@ func TestShieldBeforeFlatArmorMastery(t *testing.T) {
 		t.Fatalf("defence %.4f, displayed %d", base.defence, base.pDef)
 	}
 }
+
+func checkSoulShield(t *testing.T, s *play) {
+	t.Helper()
+	now := time.Now()
+	s.mp = 50
+	before, _, _ := s.attributes()
+	if before.defence <= 0 {
+		t.Fatal("missing base defence")
+	}
+	if err := s.action(packet{4}.ints(s.selected.ObjectID, 0, 0, 0).bytes(0), now); err != nil {
+		t.Fatal(err)
+	}
+	cast := packet{0x2f}.ints(1010, 0).bytes(0)
+	if err := s.action(cast, now); err != nil || len(s.pending) != 1 || s.mp != 48 {
+		t.Fatal("start Soul Shield", err, s.mp, len(s.pending))
+	}
+	w := s.pending[0].spell
+	if w.rank != 1 || w.hit != 2500 || w.reuse != 5000 || w.modifier.group != "PD_UP" {
+		t.Fatal("cast parameters", w)
+	}
+	now = s.ready
+	if err := s.tick(now); err != nil {
+		t.Fatal(err)
+	}
+	buffed, _, _ := s.attributes()
+	until := now.Add(20 * time.Minute)
+	if s.mp != 40 || !s.boosts[1010].until.Equal(until) || math.Abs(buffed.defence-before.defence*1.08) > 1e-8 || buffed.attack != before.attack || buffed.mDef != before.mDef {
+		t.Fatal("Soul Shield", s.mp, before.defence, buffed.defence)
+	}
+	if err := s.action(cast, now); err != nil || len(s.pending) != 0 || s.mp != 40 {
+		t.Fatal("reuse", err)
+	}
+	if s.expireBoosts(until.Add(-time.Nanosecond)) {
+		t.Fatal("early expiry")
+	}
+	if err := s.updateLife(until); err != nil {
+		t.Fatal(err)
+	}
+	if after, _, _ := s.attributes(); after.defence != before.defence || len(s.boosts) != 0 {
+		t.Fatal("expired Soul Shield")
+	}
+}
+
+// Same group, different skill IDs. No book, class or targeting permissions
+// are granted here: this exercises only the effect replacement rule.
+func TestSoulShieldGroup(t *testing.T) {
+	mods := &statMods{}
+	p := gamePack{classes: roster{49: {hp: 100, mp: 100, pDef: 100, pSpeed: 300, mSpeed: 333, mods: mods}}, mods: mods}
+	s := testFighter(p, 49, &npc{id: 2, data: &npcData{}})
+	defer s.leave()
+	s.target = s.selected.ObjectID
+	start := time.Now()
+	base, _, _ := s.attributes()
+	apply := func(id, priority int32, group string, factor float64, offset time.Duration) {
+		t.Helper()
+		w := &attackSkill{id: id, rank: priority, modifier: &attackModifier{group: group, priority: priority, factor: factor, duration: 20 * time.Minute}}
+		if err := s.modifierImpact(start.Add(offset), impact{spell: w, shot: 1}, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply(1068, 1, "PA_UP", 1.08, 0)
+	apply(1040, 1, "PD_UP", 1.08, 0)
+	apply(1010, 1, "PD_UP", 1.08, time.Second)
+	got, _, _ := s.attributes()
+	if len(s.boosts) != 2 || s.boosts[1068].id != 1068 || s.boosts[1010].id != 1010 || math.Abs(got.defence-base.defence*1.08) > 1e-8 {
+		t.Fatal("defence stacked or unrelated buff removed", got.defence, s.boosts)
+	}
+	apply(1040, 2, "PD_UP", 1.12, 2*time.Second)
+	apply(1010, 1, "PD_UP", 1.08, 3*time.Second)
+	if len(s.boosts) != 2 || s.boosts[1040].priority != 2 {
+		t.Fatal("weaker replacement", s.boosts)
+	}
+	apply(1010, 1, "PD_UP", 1.08, 20*time.Minute+2*time.Second)
+	if s.boosts[1010].id != 1010 || s.boosts[1040].id != 0 {
+		t.Fatal("expired effect blocked recast", s.boosts)
+	}
+}
