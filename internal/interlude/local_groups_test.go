@@ -1,0 +1,158 @@
+//go:build localdev && botworldtest
+
+package interlude
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"testing"
+	"time"
+
+	"l2solo/internal/login"
+	"l2solo/internal/storage"
+)
+
+func TestBotWorldLifecycle(t *testing.T) {
+	db := botWorldDB(t, "TEST_BOT_LIFECYCLE_DB")
+	ctx := t.Context()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	q := storage.New(db)
+	service, err := login.New(db)
+	must(err)
+	r, err := parseRegion(flatMap(spawnZ))
+	must(err)
+	classes := fixtureRoster()
+	mods := &statMods{}
+	for _, id := range []int32{0, 10} {
+		tpl := classes[id]
+		tpl.hp, tpl.mp, tpl.mSpeed, tpl.pSpeed, tpl.reach, tpl.mods = 100, 100, 333, 300, 60, mods
+		if id == 10 {
+			tpl.skills = []skillDefinition{{ID: 1016, Cost: 10, Hit: 200, Delay: 30000, RawRange: "400", DisplayLevel: 1}}
+		}
+		classes[id] = tpl
+	}
+	for i := 1; i <= 2; i++ {
+		for j, role := range []string{"dps", "tank", "healer"} {
+			owner := fmt.Sprintf("localbot%d%s", i, role)
+			_, err = db.ExecContext(ctx, "INSERT INTO player_accounts(username,password_hash,disabled) VALUES ($1,'fixture',true)", owner)
+			must(err)
+			class, x := int32(0), int32(spawnX)
+			if j == 2 {
+				class = 10
+				x += 150
+			}
+			created, e := q.CreateInterludeCharacter(ctx, storage.CreateInterludeCharacterParams{OwnerName: owner, Name: owner, ClassID: class, PosX: x, PosY: spawnY, PosZ: spawnZ})
+			must(e)
+			if created != 1 {
+				t.Fatal(owner)
+			}
+		}
+	}
+	listen := func() net.Listener {
+		ln, e := net.Listen("tcp4", "127.0.0.1:0")
+		must(e)
+		t.Cleanup(func() { _ = ln.Close() })
+		return ln
+	}
+	world := func() *Game {
+		return &Game{ln: listen(), db: db, q: q, active: map[string]bool{}, pending: map[string]pass{}, gamePack: gamePack{classes: classes, geo: r, mods: mods}}
+	}
+	g := world()
+	t.Setenv("L2SOLO_LOCAL_BOT_GROUPS", "")
+	if loop, e := g.localGroups(listen()); loop != nil || e != nil {
+		t.Fatal("default enabled")
+	}
+	w := localWorld{game: g, parties: make([]botParty, 2)}
+	defer func() { must(w.close(ctx)) }()
+	must(w.enter(ctx))
+	duplicate := localWorld{game: g, parties: make([]botParty, 1)}
+	if duplicate.enter(ctx) == nil || len(duplicate.owned) != 0 {
+		t.Fatal("duplicate ownership")
+	}
+	for _, p := range w.parties {
+		if len(p.members) != 3 || p.roster[0].Role != "dps" || p.roster[1].Role != "tank" || p.roster[2].Role != "healer" {
+			t.Fatal("bad roster")
+		}
+	}
+	fighter, tank, heal := w.owned[0], w.owned[1], w.owned[2]
+	now := time.Now()
+	n := &npc{point: position(tank.selected), data: &npcData{Type: "Monster", Level: 1}, hp: 100, maxHP: 100, battle: battle{victim: tank.actor, amount: 200, hate: map[*participant]int64{tank.actor: 1}, ready: now.Add(time.Minute)}}
+	must(tank.respond(n, now))
+	must(w.pulse(now))
+	must(w.pulse(now))
+	if tank.health != 0 || len(heal.pending) != 1 || heal.target != tank.actor.id {
+		t.Fatal("duplicate or missing revival")
+	}
+	old := tank.actor
+	must(tank.process(ctx, packet{0x46}))
+	if old.here.Load() != nil || len(g.chat) != 5 {
+		t.Fatal("left presence")
+	}
+	must(w.pulse(now.Add(300 * time.Millisecond)))
+	if tank.actor == old || tank.actor.id != old.id || len(g.chat) != 6 || heal.mp != 100 || len(heal.pending) != 0 {
+		t.Fatal("stale impact after reconnect")
+	}
+	n.victim = tank.actor
+	n.hate = map[*participant]int64{tank.actor: 1}
+	must(tank.respond(n, now))
+	if len(heal.move.path) == 0 {
+		t.Fatal("missing regroup movement")
+	}
+	must(w.pulse(now.Add(400 * time.Millisecond)))
+	if len(heal.move.path) != 0 || len(heal.pending) != 1 {
+		t.Fatal("revive did not interrupt movement", len(heal.move.path), len(heal.pending))
+	}
+	must(w.pulse(now.Add(700 * time.Millisecond)))
+	if tank.health != 70 || heal.mp != 90 || fighter.health != 100 {
+		t.Fatal("wrong life state", tank.health, heal.mp)
+	}
+	must(w.close(ctx))
+	if len(g.chat) != 0 || len(g.active) != 0 || len(w.owned) != 0 {
+		t.Fatal("owner leak")
+	}
+	t.Log("two rosters, duplicate rejected, disconnect invalidated pending cast, fresh revival cost 10 MP")
+	t.Setenv("L2SOLO_LOCAL_BOT_GROUPS", "2")
+	for cycle := 1; cycle <= 2; cycle++ {
+		game, ln := world(), listen()
+		run, stop := context.WithTimeout(ctx, 8*time.Second)
+		start := time.Now()
+		done := make(chan error, 1)
+		go func() { done <- Run(run, ln, service, game) }()
+		ready := false
+		for !ready && run.Err() == nil {
+			game.mu.Lock()
+			ready = len(game.chat) == 6 && len(game.active) == 6
+			game.mu.Unlock()
+			if !ready {
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
+		if ready {
+			time.Sleep(1700 * time.Millisecond)
+		}
+		stop()
+		select {
+		case e := <-done:
+			must(e)
+		case <-time.After(5 * time.Second):
+			t.Fatal("shutdown timeout")
+		}
+		if !ready || len(game.active) != 0 || len(game.chat) != 0 {
+			t.Fatal("server lifecycle", ready)
+		}
+		for _, user := range []string{"localbot1healer", "localbot2healer"} {
+			rows, e := q.InterludeCharacters(ctx, user)
+			must(e)
+			if len(rows) != 1 || distance3(position(&rows[0]), point{spawnX, spawnY, spawnZ}) > 16 {
+				t.Fatal("group did not assemble", user, rows)
+			}
+		}
+		t.Logf("Run cycle %d: six sessions, both groups assembled, shutdown clean, elapsed %v", cycle, time.Since(start))
+	}
+}

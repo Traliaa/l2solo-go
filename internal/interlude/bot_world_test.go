@@ -36,8 +36,9 @@ func submitProbeCast(s *play, intent pop.PartyCast) (bool, error) {
 
 // Exercise the regular session handlers, never siegepreview. Only a new,
 // disposable loopback cluster is supported. Character writes are rolled back.
-func TestBotWorldBoundary(t *testing.T) {
-	dsn := os.Getenv("TEST_BOT_WORLD_DB")
+func botWorldDB(t *testing.T, env string) *sql.DB {
+	t.Helper()
+	dsn := os.Getenv(env)
 	if dsn == "" {
 		t.Skip("empty disposable local PostgreSQL required")
 	}
@@ -54,7 +55,7 @@ func TestBotWorldBoundary(t *testing.T) {
 	}
 	db, err := sql.Open("pgx", dsn)
 	must(err)
-	defer func() { must(db.Close()) }()
+	t.Cleanup(func() { must(db.Close()) })
 	var tables int
 	must(db.QueryRowContext(ctx, "SELECT count(*) FROM pg_tables WHERE schemaname=current_schema()").Scan(&tables))
 	if tables != 0 {
@@ -63,6 +64,17 @@ func TestBotWorldBoundary(t *testing.T) {
 	goose.SetBaseFS(l2solo.Assets)
 	must(goose.SetDialect("postgres"))
 	must(goose.Up(db, "migrations"))
+	return db
+}
+func TestBotWorldBoundary(t *testing.T) {
+	db := botWorldDB(t, "TEST_BOT_WORLD_DB")
+	ctx := t.Context()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	tx, err := db.BeginTx(ctx, nil)
 	must(err)
 	defer func() { must(tx.Rollback()) }()

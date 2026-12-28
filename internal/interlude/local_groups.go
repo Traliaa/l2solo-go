@@ -1,0 +1,187 @@
+//go:build localdev && botworldtest
+
+package interlude
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"strconv"
+	"time"
+
+	pop "l2solo/internal/bots/population"
+)
+
+// Only the local world loop accesses these sessions. Discard outbound
+// packets immediately; never retain an unbounded client transcript.
+type botSink struct{ net.Conn }
+
+func (botSink) Write(b []byte) (int, error) { return len(b), nil }
+
+type localWorld struct {
+	game    *Game
+	parties []botParty
+	owned   []*play
+}
+
+func (g *Game) localGroups(login net.Listener) (func(context.Context) error, error) {
+	value := os.Getenv("L2SOLO_LOCAL_BOT_GROUPS")
+	if value == "" || value == "0" {
+		return nil, nil
+	}
+	count, err := strconv.Atoi(value)
+	if err != nil || count < 1 || count > 4 || g.db == nil || g.geo == nil {
+		return nil, errors.New("invalid local group configuration")
+	}
+	for _, ln := range []net.Listener{login, g.ln} {
+		addr, ok := ln.Addr().(*net.TCPAddr)
+		if !ok || !addr.IP.IsLoopback() {
+			return nil, errors.New("local groups require loopback listeners")
+		}
+	}
+	w := &localWorld{game: g, parties: make([]botParty, count)}
+	return w.run, nil
+}
+
+func (w *localWorld) enter(ctx context.Context) error {
+	g := w.game
+	for i := range w.parties {
+		p := &w.parties[i]
+		p.members = map[int64]*play{}
+		p.assembling = make(map[int64]bool)
+		for _, role := range []string{"dps", "tank", "healer"} {
+			user := fmt.Sprintf("localbot%d%s", i+1, role)
+			var allowed bool
+			err := g.db.QueryRowContext(ctx, `SELECT disabled AND password_hash='fixture' AND inet_server_addr() = '127.0.0.1'::inet AND inet_server_port() <> 5432 FROM player_accounts WHERE username=$1`, user).Scan(&allowed)
+			if err != nil {
+				return err
+			}
+			if !allowed {
+				return errors.New("local groups require dedicated offline fixtures")
+			}
+			g.mu.Lock()
+			_, ticket := g.pending[user]
+			if g.active[user] || ticket {
+				g.mu.Unlock()
+				return errors.New("local bot account already reserved")
+			}
+			g.active[user] = true
+			g.mu.Unlock()
+			s := &play{ctx: ctx, game: g, user: user, stream: &stream{Conn: botSink{}}}
+			w.owned = append(w.owned, s)
+			if err := s.list(ctx); err != nil {
+				return err
+			}
+			if len(s.chars) != 1 {
+				return errors.New("expected one local bot character")
+			}
+			if err := s.process(ctx, packet{13}.ints(0)); err != nil {
+				return err
+			}
+			if err := s.process(ctx, packet{3}); err != nil {
+				return err
+			}
+			id := int64(s.actor.id)
+			p.members[id] = s
+			p.assembling[id] = true
+			p.roster = append(p.roster, pop.PartyCandidate{Hunter: pop.Hunter{ID: id, Role: role, Level: int(s.base().level)}})
+		}
+	}
+	return nil
+}
+
+func (w *localWorld) close(ctx context.Context) error {
+	var result error
+	for _, s := range w.owned {
+		s.pending = nil
+		s.auto = nil
+		s.leave()
+		if s.selected != nil {
+			result = errors.Join(result, s.savePosition(ctx))
+		}
+		s.inside = false
+		w.game.mu.Lock()
+		delete(w.game.active, s.user)
+		w.game.mu.Unlock()
+	}
+	w.owned = nil
+	w.parties = nil
+	return result
+}
+
+func (w *localWorld) pulse(now time.Time) error {
+	for _, s := range w.owned {
+		// A completed Restart returns to the character list. Re-enter only
+		// the reserved single-character slot, never a replacement object.
+		if !s.inside && s.selected == nil && len(s.chars) == 1 {
+			id := int64(s.chars[0].ObjectID)
+			owned := false
+			for i := range w.parties {
+				if w.parties[i].members[id] == s {
+					w.parties[i].assembling[id] = true
+					owned = true
+					break
+				}
+			}
+			if !owned {
+				return errors.New("local bot identity changed")
+			}
+			if err := s.process(s.ctx, packet{13}.ints(0)); err != nil {
+				return err
+			}
+			if err := s.process(s.ctx, packet{3}); err != nil {
+				return err
+			}
+		}
+		if !s.inside || s.actor == nil {
+			return errors.New("local session left world")
+		}
+		s.advance(now)
+		if len(s.move.path) == 0 && len(s.move.remaining) > 0 {
+			s.nextSegment(now)
+		}
+		if err := s.syncNPCs(); err != nil {
+			return err
+		}
+	}
+	for _, s := range w.owned {
+		if err := s.tick(now); err != nil {
+			return err
+		}
+	}
+	for i := range w.parties {
+		if err := w.parties[i].step(now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (w *localWorld) run(ctx context.Context) (err error) {
+	defer func() {
+		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+			err = nil
+		}
+		err = errors.Join(err, w.close(ctx))
+	}()
+	if err = w.enter(ctx); err != nil {
+		return err
+	}
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case now := <-ticker.C:
+			if ctx.Err() != nil {
+				return nil
+			}
+			if err = w.pulse(now); err != nil {
+				return err
+			}
+		}
+	}
+}

@@ -11,9 +11,10 @@ import (
 // Only for bot sessions exclusively owned by one world loop. Never attach
 // network sessions: their play state belongs to their connection goroutine.
 type botParty struct {
-	roster  pop.Party
-	members map[int64]*play
-	anchor  int64
+	roster     pop.Party
+	members    map[int64]*play
+	anchor     int64
+	assembling map[int64]bool
 }
 
 func (p botParty) view(now time.Time) pop.FightView {
@@ -78,6 +79,12 @@ func (p botParty) support(now time.Time, cast pop.PartyCast, hp float64) error {
 		if err := s.stopAttack(); err != nil {
 			return err
 		}
+		if len(s.move.path) > 0 {
+			if err := s.send(s.stopMoving()); err != nil {
+				return err
+			}
+			s.closingOn, s.closingSpell = nil, nil
+		}
 		c := to.selected
 		s.target = c.ObjectID
 		s.ready = now.Add(time.Duration(d.Hit) * time.Millisecond)
@@ -132,7 +139,24 @@ func (p *botParty) step(now time.Time) error {
 	if leader != nil {
 		p.anchor = int64(leader.actor.id)
 	}
-	if plan, ok := p.roster.Revival(v, "world", now.UnixMilli()); ok {
+	// An in-range resurrection can interrupt regroup movement. Keep the
+	// original movement block for ordinary healing and attacks.
+	revival := v
+	for _, b := range p.roster {
+		if v[b.ID].HP > 0 {
+			continue
+		}
+		revival = make(pop.FightView, len(v))
+		for id, f := range v {
+			s := p.members[id]
+			if len(s.move.path) > 0 && len(s.pending) == 0 && !now.Before(s.ready) {
+				f.CombatBlocked = false
+			}
+			revival[id] = f
+		}
+		break
+	}
+	if plan, ok := p.roster.Revival(revival, "world", now.UnixMilli()); ok {
 		if err := p.support(now, plan.PartyCast, plan.RestoredHP); err != nil || len(p.members[plan.Caster].pending) > 0 {
 			return err
 		}
@@ -175,7 +199,11 @@ func (p *botParty) step(now time.Time) error {
 			continue
 		}
 		from := position(s.selected)
-		if distance3(from, at) > 100 {
+		distance := distance3(from, at)
+		if distance <= 16 {
+			delete(p.assembling, b.ID)
+		}
+		if distance > 100 || p.assembling[b.ID] {
 			if err := s.process(s.ctx, packet{1}.ints(at.x, at.y, at.z, from.x, from.y, from.z, 1)); err != nil {
 				return err
 			}

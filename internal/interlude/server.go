@@ -47,11 +47,21 @@ func Run(parent context.Context, ln net.Listener, accounts *login.Service, game 
 	}
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	done := make(chan error, 2)
+	groups, err := game.localGroups(ln)
+	if err != nil {
+		return err
+	}
+	done := make(chan error, 3)
+	if groups != nil {
+		go func() { done <- groups(ctx) }()
+	}
 	go func() { done <- accept(ctx, game.ln, "game", game.handle) }()
 	go func() { done <- accept(ctx, ln, "login", srv.handle) }()
 	first := <-done
 	cancel()
+	if groups != nil {
+		return errors.Join(first, <-done, <-done)
+	}
 	return errors.Join(first, <-done)
 }
 
