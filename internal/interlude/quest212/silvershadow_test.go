@@ -31,7 +31,7 @@ func TestSilvershadowAssignment(t *testing.T) {
 	if s != (Opening{Stage: 13, SecondClassChange35: true}) || o != (Outcome{Page: "30655-04.htm", Articles: -20, LoyaltyTears: 1}) {
 		t.Fatal("exchange", s, o)
 	}
-	for id, page := range map[int32]string{30655: "30655-05.htm", 30654: "30654-06.htm", 30653: "30653-04.htm", 30116: ""} {
+	for id, page := range map[int32]string{30655: "30655-05.htm", 30654: "30654-06.htm", 30653: "30653-04.htm", 30116: "30116-01.htm"} {
 		if n, o := s.Talk(id, 35); n != s || o != (Outcome{Page: page}) {
 			t.Fatal("repeat", id, n, o)
 		}
