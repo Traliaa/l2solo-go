@@ -7,9 +7,9 @@ import (
 
 func TestKielFromAron(t *testing.T) {
 	s, _ := Opening{}.Accept(30109, 4, 35)
-	s, _ = s.Talk(30653)
+	s, _ = s.Talk(30653, 35)
 	s, _ = s.Kill(27119, 3027, 0)
-	s, _ = s.Talk(30653)
+	s, _ = s.Talk(30653, 35)
 	check := func(next Opening, out Outcome, stage Stage, pieces int, want Outcome) {
 		t.Helper()
 		expected := Opening{Stage: stage, Fragments: pieces, SecondClassChange35: true}
@@ -20,7 +20,7 @@ func TestKielFromAron(t *testing.T) {
 	}
 	talk := func(id int32, stage Stage, want Outcome) {
 		t.Helper()
-		next, out := s.Talk(id)
+		next, out := s.Talk(id, 35)
 		check(next, out, stage, 0, want)
 	}
 	talk(30654, 5, Outcome{Page: "30654-01.htm"})
@@ -29,7 +29,7 @@ func TestKielFromAron(t *testing.T) {
 		n, o := s.Kill(int32(20200+i%2), 0, 99)
 		check(n, o, 5, i, Outcome{Fragments: 1})
 	}
-	n, o := s.Talk(30654)
+	n, o := s.Talk(30654, 35)
 	check(n, o, 5, 9, Outcome{Page: "30654-02.htm"})
 	n, o = s.Kill(20200, 0, 99)
 	check(n, o, 6, 0, Outcome{Fragments: -9, Reports: 1})
@@ -47,7 +47,7 @@ func TestKielFromAron(t *testing.T) {
 	talk(30656, 9, Outcome{})
 	talk(30654, 10, Outcome{Page: "30654-05.htm", Confessions: -1})
 	talk(30654, 10, Outcome{Page: "30654-06.htm"})
-	talk(30655, 10, Outcome{})
+	talk(30655, 11, Outcome{Page: "30655-02.htm"})
 }
 
 func TestKielKillBoundaries(t *testing.T) {
@@ -72,7 +72,7 @@ func TestKielKillBoundaries(t *testing.T) {
 			}
 		}
 		if stage != 8 {
-			if n, o := s.Talk(30656); n != s || o != (Outcome{}) {
+			if n, o := s.Talk(30656, 35); n != s || o != (Outcome{}) {
 				t.Fatal(stage, n, o)
 			}
 		}

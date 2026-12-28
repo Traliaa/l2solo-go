@@ -27,6 +27,9 @@ const (
 	SpeakToTalianus
 	ReturnToKiel
 	MeetSilvershadow
+	CollectArticles
+	ReturnToSilvershadow
+	MeetDustin
 )
 
 // Opening snapshots quest progress and the character-wide secondClassChange35
@@ -34,6 +37,7 @@ const (
 type Opening struct {
 	Stage               Stage
 	Fragments           int
+	Articles            int
 	Completed           bool
 	SecondClassChange35 bool
 }
@@ -44,6 +48,7 @@ type Outcome struct {
 	Page                                     string
 	Diamonds, Swords, Tears                  int
 	Fragments, Reports, Mirrors, Confessions int
+	Articles, LoyaltyTears                   int
 	DespawnSpeaker                           bool
 	Spawn                                    int32
 	Lifetime                                 time.Duration
@@ -65,7 +70,7 @@ func (s Opening) Offer(class, level int32) string {
 	switch {
 	case s.Completed:
 		return ""
-	case s.Stage >= MeetAron && s.Stage <= MeetSilvershadow:
+	case s.Stage >= MeetAron && s.Stage <= MeetDustin:
 		return "30109-04a.htm"
 	case s.Stage != Created:
 		return ""
@@ -92,9 +97,12 @@ func (s Opening) Accept(npc, class, level int32) (Opening, Outcome) {
 	return s, Outcome{Page: "30109-04a.htm", Diamonds: diamonds(class)}
 }
 
-func (s Opening) Talk(npc int32) (Opening, Outcome) {
+func (s Opening) Talk(npc, level int32) (Opening, Outcome) {
 	if s.Completed {
 		return s, Outcome{}
+	}
+	if npc == Silvershadow {
+		return s.silvershadowTalk(level)
 	}
 	if npc == Kiel || npc == Talianus {
 		return s.kielTalk(npc)
@@ -111,7 +119,7 @@ func (s Opening) Talk(npc int32) (Opening, Outcome) {
 	case ReturnToAron:
 		s.Stage = MeetKiel
 		return s, Outcome{Page: "30653-03.htm", Swords: -1, Tears: -1}
-	case MeetKiel, CollectReport, ShowReport, SeekTalianus, SpeakToTalianus, ReturnToKiel, MeetSilvershadow:
+	case MeetKiel, CollectReport, ShowReport, SeekTalianus, SpeakToTalianus, ReturnToKiel, MeetSilvershadow, CollectArticles, ReturnToSilvershadow, MeetDustin:
 		return s, Outcome{Page: "30653-04.htm"}
 	}
 	return s, Outcome{}
@@ -122,6 +130,9 @@ func (s Opening) Talk(npc int32) (Opening, Outcome) {
 func (s Opening) Kill(npc, rightHand, roll int32) (Opening, Outcome) {
 	if s.Completed {
 		return s, Outcome{}
+	}
+	if s.Stage == CollectArticles {
+		return s.articleKill(npc)
 	}
 	if s.Stage != HuntHerod {
 		return s.kielKill(npc, roll)

@@ -34,7 +34,7 @@ func (s Opening) kielTalk(npc int32) (Opening, Outcome) {
 	case ReturnToKiel:
 		s.Stage = MeetSilvershadow
 		return s, Outcome{Page: "30654-05.htm", Confessions: -1}
-	case MeetSilvershadow:
+	case MeetSilvershadow, CollectArticles, ReturnToSilvershadow, MeetDustin:
 		return s, Outcome{Page: "30654-06.htm"}
 	}
 	// The script has no Kiel dialog at condition 8.

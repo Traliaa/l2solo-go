@@ -59,14 +59,14 @@ func TestNoShortcuts(t *testing.T) {
 
 func TestAron(t *testing.T) {
 	s, _ := Opening{}.Accept(30109, 4, 35)
-	if n, o := s.Talk(30654); n != s || o != (Outcome{}) {
+	if n, o := s.Talk(30654, 35); n != s || o != (Outcome{}) {
 		t.Fatal("wrong NPC")
 	}
-	s, o := s.Talk(30653)
+	s, o := s.Talk(30653, 35)
 	if s.Stage != HuntHerod || o != (Outcome{Page: "30653-01.htm", Swords: 1}) {
 		t.Fatal(s, o)
 	}
-	if n, o := s.Talk(30653); n != s || o != (Outcome{Page: "30653-02.htm"}) {
+	if n, o := s.Talk(30653, 35); n != s || o != (Outcome{Page: "30653-02.htm"}) {
 		t.Fatal("duplicate sword")
 	}
 	for _, id := range []int32{20190, 20191, 20192} {
@@ -92,18 +92,18 @@ func TestAron(t *testing.T) {
 	if n, o := s.Kill(27119, 3027, 0); n != s || o != (Outcome{}) {
 		t.Fatal("duplicate tear")
 	}
-	s, o = s.Talk(30653)
+	s, o = s.Talk(30653, 35)
 	if s != (Opening{Stage: MeetKiel, SecondClassChange35: true}) || o != (Outcome{Page: "30653-03.htm", Tears: -1, Swords: -1}) {
 		t.Fatal(s, o)
 	}
-	if n, o := s.Talk(30653); n != s || o != (Outcome{Page: "30653-04.htm"}) {
+	if n, o := s.Talk(30653, 35); n != s || o != (Outcome{Page: "30653-04.htm"}) {
 		t.Fatal("duplicate exchange")
 	}
 }
 
 func TestAronBeforeStart(t *testing.T) {
 	for _, s := range []Opening{{}, {Completed: true}, {Stage: 99}} {
-		if n, o := s.Talk(30653); n != s || o != (Outcome{}) {
+		if n, o := s.Talk(30653, 35); n != s || o != (Outcome{}) {
 			t.Fatal("unexpected exchange", s, n, o)
 		}
 	}
