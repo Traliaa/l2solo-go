@@ -37,3 +37,43 @@ func TestBotPartyViewRefresh(t *testing.T) {
 		t.Fatal("stale snapshot", f)
 	}
 }
+
+func TestBotSharedFocus(t *testing.T) {
+	now := time.Unix(1000, 0)
+	g := new(Game)
+	g.classes = map[int32]template{0: {hp: 100, mp: 80}}
+	p := botParty{members: map[int64]*play{}}
+	makeNPC := func(id, x int32) *npc {
+		return &npc{id: id, point: point{x: x}, hp: 100, maxHP: 100, data: &npcData{Type: "Monster"}}
+	}
+	closeMob, free := makeNPC(100, 20), makeNPC(101, 40)
+	for id := int64(1); id <= 2; id++ {
+		s := &play{game: g, inside: true, selected: &storage.InterludeCharacter{ObjectID: int32(id)}}
+		s.actor = &participant{id: int32(id)}
+		s.health, s.mp, s.ready = 100, 80, now.Add(time.Second)
+		s.visible = map[int32]*npc{100: closeMob, 101: free}
+		p.members[id] = s
+		p.roster = append(p.roster, pop.PartyCandidate{Hunter: pop.Hunter{ID: id}})
+	}
+	claims := map[*npc]*botParty{closeMob: new(botParty)}
+	check := func(want *npc) {
+		t.Helper()
+		if err := p.hunt(now, claims); err != nil || p.focus != want {
+			t.Fatalf("focus=%p want=%p err=%v", p.focus, want, err)
+		}
+	}
+	check(free)
+	clear(claims)
+	check(free)
+	delete(p.members[2].visible, free.id)
+	check(closeMob)
+	p.focus = nil
+	stranger := &participant{id: 88}
+	stranger.here.Store(&presence{})
+	closeMob.hate = map[*participant]int64{stranger: 1}
+	check(nil)
+	stranger.here.Store(nil)
+	check(closeMob)
+	closeMob.hp = 0
+	check(nil)
+}

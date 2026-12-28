@@ -195,6 +195,10 @@ func (p *botParty) ready(v pop.FightView, at point) bool {
 // Decide once per world pulse, after session ticks. Movement, attacks and
 // town restarts go through play.process. Support impacts run in play.tick.
 func (p *botParty) step(now time.Time) error {
+	return p.hunt(now, nil)
+}
+
+func (p *botParty) hunt(now time.Time, claims map[*npc]*botParty) error {
 	v := p.view(now)
 	if len(v) == 0 {
 		return nil
@@ -288,6 +292,9 @@ func (p *botParty) step(now time.Time) error {
 	canPull := p.ready(v, at)
 	var focus *npc
 	var best float64
+	const campRadius = 200
+	var camp *npc
+	var nearest float64
 	for _, n := range leader.visible {
 		if !n.monster() || n.health(now, 0) <= 0 {
 			continue
@@ -307,9 +314,50 @@ func (p *botParty) step(now time.Time) error {
 			break
 		}
 		dist := distance3(at, n.location())
-		if canPull && (focus == nil || dist < best || dist == best && n.id < focus.id) {
+		if !canPull {
+			continue
+		}
+		if claims != nil {
+			if claims[n] == nil {
+				if enemy := botEnemy(n); enemy != nil && p.members[int64(enemy.id)] == nil {
+					continue
+				}
+			}
+			if camp == nil || dist < nearest || dist == nearest && n.id < camp.id {
+				camp, nearest = n, dist
+			}
+			if claims[n] != nil {
+				continue
+			}
+		}
+		if focus == nil || dist < best || dist == best && n.id < focus.id {
 			focus, best = n, dist
 		}
+	}
+	// Prefer a free spawn. When all are busy, follow the closest camp
+	// without taking a reservation away from a party already in combat.
+	if focus != nil && focus != p.focus {
+		camp, nearest = focus, best
+	}
+	if claims != nil && camp != nil && nearest > campRadius && (focus == nil || focus != p.focus) {
+		p.focus = nil
+		dest := camp.location()
+		for _, b := range p.roster {
+			if v[b.ID].CombatBlocked {
+				return nil
+			}
+		}
+		for _, b := range p.roster {
+			s := p.members[b.ID]
+			from := position(s.selected)
+			if err := s.process(s.ctx, packet{1}.ints(dest.x, dest.y, dest.z, from.x, from.y, from.z, 1)); err != nil {
+				return err
+			}
+			if len(s.move.path) > 0 {
+				s.move.start = now
+			}
+		}
+		return nil
 	}
 	var defender *participant
 	if focus != nil {

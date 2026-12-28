@@ -25,6 +25,8 @@ type localWorld struct {
 	parties []botParty
 	owned   []*play
 	writes  pulseWrites
+	claims  map[*npc]*botParty
+	first   int
 }
 
 func (g *Game) localGroups(login net.Listener) (func(context.Context) error, error) {
@@ -116,6 +118,8 @@ func (w *localWorld) close(ctx context.Context) error {
 	w.owned = nil
 	w.parties = nil
 	w.writes = pulseWrites{}
+	w.claims = nil
+	w.first = 0
 	return result
 }
 
@@ -172,10 +176,34 @@ func (w *localWorld) pulse(now time.Time) error {
 	if err := w.writes.flushRewards(ctx, w.game); err != nil {
 		return err
 	}
+	// Reserve ongoing fights first, including parties currently casting.
+	// The next unserved party gets first choice after a successful pull.
+	if w.claims == nil {
+		w.claims = make(map[*npc]*botParty)
+	}
+	clear(w.claims)
 	for i := range w.parties {
-		if err := w.parties[i].step(now); err != nil {
+		p := &w.parties[i]
+		if n := p.focus; n != nil {
+			if n.health(now, 0) <= 0 {
+				p.focus = nil
+				continue
+			}
+			w.claims[n] = p
+		}
+	}
+	start := w.first
+	for offset := range w.parties {
+		i := (start + offset) % len(w.parties)
+		p := &w.parties[i]
+		prev := p.focus
+		if err := p.hunt(now, w.claims); err != nil {
 			w.writes.clearPotions()
 			return err
+		}
+		if p.focus != prev && p.focus != nil {
+			w.claims[p.focus] = p
+			w.first = (i + 1) % len(w.parties)
 		}
 	}
 	return w.writes.flushPotions(ctx, w.game)
