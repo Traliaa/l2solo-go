@@ -116,6 +116,13 @@ func (g siegeTerrain) layerStep(from, to point, limit int) (sp.Point, bool) {
 		stride = 32
 	}
 	for len(queue) > 0 && limit > 0 {
+		if limit%128 == 0 {
+			select {
+			case <-g.stop:
+				return sp.Point{}, false
+			default:
+			}
+		}
 		limit--
 		cur := heap.Pop(&queue).(*node)
 		cur.closed = true

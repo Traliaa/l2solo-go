@@ -107,13 +107,45 @@ func (w *World) encounter(at int64, terrain Terrain) (*encounter, error) {
 	return e, nil
 }
 
+type combatNavigator interface {
+	PollCombat(Point, Point) ([]Point, RouteState)
+}
+type combatSurface struct {
+	Surface
+	nav   combatNavigator
+	stats *NavigationStats
+}
+
+func (g combatSurface) Next(a, b Point, _ int) (Point, bool) {
+	path, state := g.nav.PollCombat(a, b)
+	if state == RouteSubmitted {
+		g.stats.CombatSearches++
+	}
+	if state != RouteReady && state != RouteClosed {
+		g.stats.CombatDeferred++
+	}
+	if len(path) == 0 {
+		return a, false
+	}
+	return path[0], true
+}
+func (e *encounter) movementSurface(action string) Surface {
+	switch action {
+	case "approach_heal", "pursue", "defend", "pursue_pet", "seek_corpse", "kite", "flank", "raid_intercept", "raid_guard", "raid_retreat", "escape":
+		if nav, ok := e.geo.(combatNavigator); ok {
+			return combatSurface{e.geo, nav, &e.march.stats}
+		}
+	}
+	return e.geo
+}
+
 func (e *encounter) move(c *combatant, to Point, action string) bool {
 	if c.rooted() {
 		return false
 	}
 	_, speed := c.rideStats(c.member.Level)
 	speed *= c.factor("slow")
-	q, ok := advance(e.geo, c.Actor.Position, to, speed*float64(e.elapsed)/1000)
+	q, ok := advance(e.movementSurface(action), c.Actor.Position, to, speed*float64(e.elapsed)/1000)
 	if !ok || !e.inBounds(q, c.PetPlan != nil || c.raid != nil || c.side == "wild") || c.side == "attacker" && e.world.Layout.Inside(q) && !e.world.Layout.Inside(c.Actor.Position) && !e.world.breached() {
 		return false
 	}

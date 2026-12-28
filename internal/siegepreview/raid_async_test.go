@@ -22,8 +22,8 @@ func (f *blockedRoute) QuestRoute(_, b Point, _ float64) []Point {
 		return []Point{b}
 	}
 }
-func (f *blockedRoute) PollRoute(a, b Point, r float64, urgent bool) ([]Point, RouteState) {
-	return f.pool.Poll(f, "a", a, b, r, urgent)
+func (f *blockedRoute) PollRoute(a, b Point, r float64, priority RoutePriority) ([]Point, RouteState) {
+	return f.pool.Poll(f, "a", a, b, r, priority)
 }
 
 func TestAsyncShutdown(t *testing.T) {
@@ -32,7 +32,7 @@ func TestAsyncShutdown(t *testing.T) {
 	f := &blockedRoute{pool: pool, started: make(chan Point, 4), release: make(chan struct{})}
 	workers := pool.Stats().Workers
 	for i := range workers + 1 {
-		f.PollRoute(Point{}, Point{X: float64(i)}, 80, false)
+		f.PollRoute(Point{}, Point{X: float64(i)}, 80, MarchRoute)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -58,38 +58,38 @@ func TestAsyncPressure(t *testing.T) {
 	f := &blockedRoute{pool: pool, started: make(chan Point, 4), release: make(chan struct{})}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	ask := func(x float64, urgent bool, want RouteState) {
+	ask := func(x float64, priority RoutePriority, want RouteState) {
 		t.Helper()
-		_, state := f.PollRoute(Point{}, Point{X: x}, 80, urgent)
+		_, state := f.PollRoute(Point{}, Point{X: x}, 80, priority)
 		if state != want {
 			t.Fatalf("goal %g state %d want %d", x, state, want)
 		}
 	}
-	ask(1, false, RouteSubmitted)
+	ask(1, MarchRoute, RouteSubmitted)
 	select {
 	case <-f.started:
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	ask(1, false, RoutePending)
-	ask(2, false, RouteSubmitted)
-	ask(3, false, RouteBusy)
-	ask(3, true, RouteSubmitted)
+	ask(1, MarchRoute, RoutePending)
+	ask(2, MarchRoute, RouteSubmitted)
+	ask(3, MarchRoute, RouteBusy)
+	ask(3, ForgeRoute, RouteSubmitted)
 	close(f.release)
 	if err := pool.WaitIdle(ctx); err != nil {
 		t.Fatal(err)
 	}
-	ask(3, false, RouteReady)
-	ask(1, false, RouteReady)
+	ask(3, MarchRoute, RouteReady)
+	ask(1, MarchRoute, RouteReady)
 	if s := pool.Stats(); s.Preempted != 1 || s.Rejected != 1 || s.Completed != 2 || s.Peak != 1 {
 		t.Fatal(s)
 	}
-	ask(2, false, RouteSubmitted)
-	if _, state := pool.Poll(f, "b", Point{}, Point{X: 1}, 80, false); state == RouteReady {
+	ask(2, MarchRoute, RouteSubmitted)
+	if _, state := pool.Poll(f, "b", Point{}, Point{X: 1}, 80, MarchRoute); state == RouteReady {
 		t.Fatal("stale geometry")
 	}
 	pool.Close()
-	ask(1, false, RouteClosed)
+	ask(1, MarchRoute, RouteClosed)
 }
 
 func TestAsyncMarch(t *testing.T) {

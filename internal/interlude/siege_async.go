@@ -38,8 +38,28 @@ func (g siegeTerrain) asyncSurface() sp.Surface {
 	}
 	return asyncSurface{g, q, fmt.Sprint(q.layout.Gates)}
 }
-func (g asyncSurface) PollRoute(from, to sp.Point, radius float64, urgent bool) ([]sp.Point, sp.RouteState) {
-	return g.pool.Poll(g.frozen, g.geometry, from, to, radius, urgent)
+func (g asyncSurface) MarchBudget() int { return g.pool.Stats().MarchBudget() }
+func (g asyncSurface) PollRoute(from, to sp.Point, radius float64, priority sp.RoutePriority) ([]sp.Point, sp.RouteState) {
+	return g.pool.Poll(g.frozen, g.geometry, from, to, radius, priority)
+}
+
+// Local combat needs a reachable partial step even when the target is
+// behind a barrier. Keep the layerStep algorithm and cache namespace separate.
+type combatStep struct{ terrain siegeTerrain }
+
+func (s combatStep) QuestRoute(a, b sp.Point, _ float64) []sp.Point {
+	g := s.terrain
+	if g.geo.lookup != nil {
+		g.geo = localTiles(g.geo.lookup)
+	}
+	q, ok := g.Next(a, b, 54000)
+	if !ok {
+		return nil
+	}
+	return []sp.Point{q}
+}
+func (g asyncSurface) PollCombat(a, b sp.Point) ([]sp.Point, sp.RouteState) {
+	return g.pool.Poll(combatStep{g.frozen}, "step:"+g.geometry, a, b, 0, sp.CombatRoute)
 }
 
 // A search usually spans only one or two tiles. Avoid taking the global

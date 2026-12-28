@@ -19,6 +19,7 @@ type QuestPath struct {
 	Radius     float64
 	Via, Steps []Point
 	Retry      int64
+	Town       bool  `json:",omitempty"`
 	Leading    bool  `json:",omitempty"`
 	WaitSince  int64 `json:",omitempty"`
 }
@@ -89,6 +90,7 @@ func (e *encounter) questWalk(c *combatant, to Point, radius float64, action str
 		p = &QuestPath{Goal: to, Radius: radius, Via: questVia(a, to)}
 		c.Bag.Route = p
 	}
+	p.Town = action == "gatekeeper_walk" || action == "ivory_gate"
 	if p.Retry > e.at {
 		return false
 	}
@@ -298,7 +300,7 @@ func (e *encounter) forgePassage(clan int64, p *RaidPlan, boss *combatant, h hig
 				var path []Point
 				if async, yes := nav.(asyncNavigator); yes {
 					var state RouteState
-					path, state = async.PollRoute(from, to, r, true)
+					path, state = async.PollRoute(from, to, r, ForgeRoute)
 					if state == RouteSubmitted {
 						e.march.stats.ForgeSearches++
 					}

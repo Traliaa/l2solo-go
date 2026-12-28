@@ -15,6 +15,7 @@ const (
 )
 
 type NavigationStats struct {
+	Budget, CombatSearches, CombatDeferred                 int
 	Searches, Shared, Deferred, Failed, Moving, Regrouping int
 	ForgeSearches                                          int
 }
@@ -94,6 +95,15 @@ func (e *encounter) joinMarch(key questLeg) ([]Point, bool) {
 	return nil, waiting
 }
 
+func (e *encounter) marchBudget() int {
+	if e.march.stats.Budget == 0 {
+		e.march.stats.Budget = walkSearchLimit
+		if nav, ok := e.geo.(interface{ MarchBudget() int }); ok {
+			e.march.stats.Budget = nav.MarchBudget()
+		}
+	}
+	return e.march.stats.Budget
+}
 func (e *encounter) planMarch(nav QuestNavigator, key questLeg, p *QuestPath) bool {
 	m := &e.march
 	if last, found := m.waiting[p]; found && last == key {
@@ -123,12 +133,16 @@ func (e *encounter) planMarch(nav QuestNavigator, key questLeg, p *QuestPath) bo
 	if ok {
 		m.stats.Shared++
 	} else {
-		if m.stats.Searches >= walkSearchLimit {
+		if m.stats.Searches >= e.marchBudget() {
 			return deferPath()
 		}
 		if async, yes := nav.(asyncNavigator); yes {
 			var state RouteState
-			steps, state = async.PollRoute(key.From, key.To, key.Radius, false)
+			priority := MarchRoute
+			if p.Town {
+				priority = TownRoute
+			}
+			steps, state = async.PollRoute(key.From, key.To, key.Radius, priority)
 			switch state {
 			case RouteSubmitted, RoutePending:
 				p.Leading = true
@@ -200,7 +214,7 @@ func (e *encounter) prepareMarch() {
 		return cmp.Or(cmp.Compare(x.WaitSince, y.WaitSince), cmp.Compare(a.id, b.id))
 	})
 	for _, c := range pending {
-		if e.march.stats.Searches >= walkSearchLimit {
+		if e.march.stats.Searches >= e.marchBudget() {
 			break
 		}
 		p := c.Bag.Route

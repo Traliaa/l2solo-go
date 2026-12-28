@@ -29,6 +29,75 @@ func TestAsyncGateSnapshot(t *testing.T) {
 	}
 }
 
+// Exercise the shared scheduler separately from the world tick. The
+// repeated requests model actors polling the same legs during a burst.
+func TestMixedRoutesCT0(t *testing.T) {
+	root := os.Getenv("SIEGE_DATA")
+	if root == "" {
+		t.Skip("requires CT0")
+	}
+	tr, pool, err := OpenAsyncRegionalTerrain(os.DirFS(root), filepath.Join(root, "Geodata"), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	g := tr.Bind(sp.CastleMap{}, nil).(asyncSurface)
+	origin := sp.Point{X: 131176, Y: 114676, Z: -3720}
+	goal := sp.Point{X: 154695, Y: 121097, Z: -3752}
+	var starts []sp.Point
+	for i := -6; i <= 6; i++ {
+		for j := -6; j <= 6; j++ {
+			a := origin
+			a.X += float64(i * 12)
+			a.Y += float64(j * 12)
+			if q, ok := g.Floor(origin, a); ok && q != origin && g.Straight(q, origin) {
+				starts = append(starts, q)
+			}
+		}
+	}
+	if len(starts) < 96 {
+		t.Fatal(len(starts))
+	}
+	poll := func(i int) ([]sp.Point, sp.RouteState) {
+		if i >= 96 {
+			return g.PollCombat(starts[i-96], goal)
+		}
+		priority := sp.MarchRoute
+		if i%2 == 0 {
+			priority = sp.TownRoute
+		}
+		return g.PollRoute(starts[i], origin, 32, priority)
+	}
+	start := time.Now()
+	for i := range 10000 {
+		if _, state := poll(i % 112); state == sp.RouteBusy || state == sp.RouteClosed {
+			t.Fatal(i, state)
+		}
+	}
+	elapsed := time.Since(start)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	if err := pool.WaitIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 112 {
+		path, state := poll(i)
+		if state != sp.RouteReady || len(path) == 0 {
+			t.Fatal(i, state, path)
+		}
+		if i >= 96 {
+			if _, ok := g.Floor(starts[i-96], path[0]); !ok {
+				t.Fatal("invalid combat step", i)
+			}
+		}
+	}
+	s := pool.Stats()
+	if s.Completed != 112 || s.Combat != 16 || s.Submitted != 112 || s.Queued != 0 {
+		t.Fatal(s)
+	}
+	t.Logf("polls=10000 polling=%s total=%s pool=%+v", elapsed, time.Since(start), s)
+}
+
 func BenchmarkCT0QuestRoute(b *testing.B) {
 	root := os.Getenv("SIEGE_DATA")
 	if root == "" {
@@ -76,7 +145,7 @@ func TestMassMarchCT0(t *testing.T) {
 	for _, scenario := range []struct {
 		count, regions int
 		async          bool
-	}{{300, 1, false}, {1000, 1, false}, {3000, 1, false}, {3000, 3, false}, {3000, 3, true}} {
+	}{{300, 1, false}, {1000, 1, false}, {3000, 1, false}, {3000, 3, false}, {3000, 3, true}, {5000, 3, true}, {10000, 3, true}} {
 		var pool *sp.RoutePool
 		if scenario.async {
 			tr, pool, err = OpenAsyncRegionalTerrain(os.DirFS(root), filepath.Join(root, "Geodata"), 0)
