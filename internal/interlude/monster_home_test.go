@@ -212,10 +212,30 @@ func TestMonsterHomeDetour(t *testing.T) {
 			if len(route) <= int(tc.offset)+1 || route[0] != from || route[len(route)-1] != home {
 				t.Fatalf("missing detour: %d points", len(route))
 			}
+			if len(n.homeLegs) < 2 {
+				t.Fatal("missing turns")
+			}
+			expected := make([]int32, 0, len(route))
+			start := 0
+			for _, leg := range n.homeLegs {
+				end := start + leg.steps
+				angle := combatHeading(route[start], route[end])
+				for range leg.steps {
+					expected = append(expected, angle)
+				}
+				start = end
+			}
+			expected = append(expected, expected[len(expected)-1])
+			if len(expected) != len(route) {
+				t.Fatal("route lengths")
+			}
 			prev := from
 			for i := 1; i < len(route); i++ {
 				step(i)
-				pos := n.location()
+				pos, heading := n.pose()
+				if heading != expected[i] {
+					t.Fatalf("step %d heading %d want %d", i, heading, expected[i])
+				}
 				if pos != route[i] || !r.canMoveToTarget(prev, pos, geoPolicy{}) {
 					t.Fatalf("step %d: %v to %v, want %v", i, prev, pos, route[i])
 				}
@@ -223,7 +243,7 @@ func TestMonsterHomeDetour(t *testing.T) {
 					if err := s.land(n, now.Add(400*time.Millisecond), 1); err != nil {
 						t.Fatal(err)
 					}
-					if n.homePath != nil || !n.step.IsZero() || n.travel != 0 || n.hate[s.actor] == 0 {
+					if n.homePath != nil || n.homeLegs != nil || !n.step.IsZero() || n.travel != 0 || n.hate[s.actor] == 0 {
 						t.Fatal("stale detour")
 					}
 					return
@@ -256,7 +276,7 @@ func TestMonsterHomeNoExit(t *testing.T) {
 	if r.canMoveToTarget(from, home, geoPolicy{}) || len(r.findPath(from, home, false)) != 0 {
 		t.Fatal("expected isolated cell")
 	}
-	if path := r.monsterHomePath(from, home); path != nil {
+	if path, _ := r.monsterHomePath(from, home); path != nil {
 		t.Fatal("route through a closed cell")
 	}
 }

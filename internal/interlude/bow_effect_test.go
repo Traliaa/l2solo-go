@@ -151,3 +151,58 @@ func TestBossBowToggle(t *testing.T) {
 		t.Fatal("concurrent removal")
 	}
 }
+
+// A parameter referenced by a summon command is not an NPC AI skill.
+func TestBowActivationCatalog(t *testing.T) {
+	root := os.Getenv("TEST_CT0_0127")
+	if root == "" {
+		t.Skip("requires operator pack")
+	}
+	files, err := definitionGlob(filepath.Join(root, "data", "stats", "npcs", "*.xml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	type param struct {
+		ID   int32  `xml:"id,attr"`
+		Name string `xml:"name,attr"`
+		Rank int32  `xml:"level,attr"`
+	}
+	seen := map[int32][2]bool{}
+	for _, path := range files {
+		var doc struct {
+			Rows []struct {
+				ID     int32         `xml:"id,attr"`
+				Skills []npcSkillRef `xml:"skillList>skill"`
+				Params []param       `xml:"parameters>skill"`
+			} `xml:"npc"`
+		}
+		if err := readDataXML(path, &doc); err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range doc.Rows {
+			for _, s := range row.Skills {
+				if s.ID == 4519 || s.ID == 4520 || s.ID == 5098 {
+					t.Fatalf("review new AI skill %d on %d", s.ID, row.ID)
+				}
+			}
+			for _, p := range row.Params {
+				switch p.ID {
+				case 4519, 4520:
+					t.Fatalf("review boss parameter %v on %d", p, row.ID)
+				case 5098:
+					ranks := seen[row.ID]
+					if row.ID < 22215 || row.ID > 22217 || p.Rank < 1 || p.Rank > 2 || p.Name != [2]string{"DeBuff1", "DeBuff2"}[p.Rank-1] || ranks[p.Rank-1] {
+						t.Fatal(row.ID, p)
+					}
+					ranks[p.Rank-1] = true
+					seen[row.ID] = ranks
+				}
+			}
+		}
+	}
+	for id := int32(22215); id <= 22217; id++ {
+		if seen[id] != [2]bool{true, true} {
+			t.Fatal(id, seen[id])
+		}
+	}
+}

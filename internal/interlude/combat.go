@@ -218,13 +218,20 @@ func (s *play) stopAttack() error {
 	s.autoNext = time.Time{}
 	return s.send(packet{0x2c}.ints(s.selected.ObjectID))
 }
-func (b hitBonus) condition(p point, n *npc, night bool) (int, float64) {
-	loc := n.location()
-	a := math.Atan2(float64(loc.y-p.y), float64(loc.x-p.x))
-	if a < 0 {
-		a += 2 * math.Pi
+
+// LocationUtil.calculateHeadingFrom truncates after scaling degrees.
+// Replacing the decimal constant with 65536/360 changes sector boundaries.
+func combatHeading(from, to point) int32 {
+	degrees := math.Atan2(float64(to.y-from.y), float64(to.x-from.x)) * (180 / math.Pi)
+	if degrees < 0 {
+		degrees += 360
 	}
-	diff := absDelta(int32(a*32768/math.Pi), n.heading)
+	return int32(degrees * 182.044444444)
+}
+
+func (b hitBonus) condition(p point, n *npc, night bool) (int, float64) {
+	loc, heading := n.pose()
+	diff := absDelta(combatHeading(p, loc), heading)
 	bonus, proximity := b.Back.Value, 1.2
 	switch {
 	case diff >= 0x2000 && diff <= 0x6000 || diff >= 0xa000 && diff <= 0xe000:

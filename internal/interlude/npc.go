@@ -357,13 +357,13 @@ func (n *npc) info(m *statMods) packet {
 	speed := max(d.Stats.Attack.Speed, 1)
 	dex := m.dexAt(d.Stats.Dex)
 	atk := int32(math.Round(float64(speed) * dex))
-	pos := n.location()
+	pos, heading := n.pose()
 	walk := d.Stats.Walk.Speed
 	if d.fractionalWalk != 0 {
 		// CT0 AbstractNpcInfo: round at the packet boundary. See NOTICE.
 		walk = int32(math.Round(d.fractionalWalk))
 	}
-	p := packet{0x16}.ints(n.id, id+1000000, attackable, pos.x, pos.y, pos.z, n.heading, 0, 333, atk, d.Stats.Run.Speed, walk, 0, 0, 0, 0, 0, 0)
+	p := packet{0x16}.ints(n.id, id+1000000, attackable, pos.x, pos.y, pos.z, heading, 0, 333, atk, d.Stats.Run.Speed, walk, 0, 0, 0, 0, 0, 0)
 	p = p.doubles(dex, float64(float32(1.1*float64(atk)/float64(speed))), d.Radius.Value, d.Height.Value).zero(12).bytes(1, 0, 0, 0, 0).text("").text(d.Title)
 	return p.zero(34).doubles(d.Radius.Value, d.Height.Value).zero(8)
 }
