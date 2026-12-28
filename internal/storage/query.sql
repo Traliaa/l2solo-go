@@ -307,3 +307,10 @@ WHERE object_id=$1 AND owner_name=$2 AND class_id=10 AND xp>=sqlc.arg(min_xp)::b
 DELETE FROM interlude_items i USING interlude_characters c
 WHERE c.object_id=i.character_id AND c.object_id=$1 AND c.owner_name=$2
 AND c.class_id=11 AND i.item_id=1292 AND i.equipped_slot=-1;
+
+-- name: LockBowItems :many
+SELECT i.* FROM interlude_items i
+JOIN interlude_characters c ON c.object_id=i.character_id
+WHERE c.owner_name=$1 AND i.character_id=$2
+AND (i.equipped_slot IN (7,8) OR i.object_id=$3)
+ORDER BY i.object_id FOR UPDATE OF i;

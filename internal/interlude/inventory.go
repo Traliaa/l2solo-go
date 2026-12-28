@@ -22,7 +22,7 @@ type itemDef struct {
 	grade, handler                       string
 	noSale                               bool
 	potion                               *potionEffect
-	stackable, bow, pole                 bool
+	stackable, bow, pole, arrow          bool
 	herb                                 []herbEffect
 	robe, light, heavy                   bool
 	hit                                  float64
@@ -109,6 +109,8 @@ func (items itemBatch) lookup(root string, id int32) (itemDef, error) {
 				}
 			case "is_stackable":
 				d.stackable = attr.Value == "true"
+			case "etcitem_type":
+				d.arrow = i.Type == "EtcItem" && attr.Value == "ARROW"
 			case "weapon_type":
 				d.weaponType = attr.Value
 				d.bow = attr.Value == "BOW"

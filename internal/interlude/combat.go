@@ -3,6 +3,7 @@
 package interlude
 
 import (
+	"errors"
 	"log/slog"
 	"math"
 	"math/rand/v2"
@@ -488,6 +489,9 @@ func (s *play) action(b []byte, now time.Time) error {
 	return s.attackOrFollow(now, n, t, weapon, w)
 }
 func (s *play) begin(now time.Time, n *npc, t template, weapon int32, w *attackSkill) error {
+	return s.beginWithRoll(now, n, t, weapon, w, rand.Int32N)
+}
+func (s *play) beginWithRoll(now time.Time, n *npc, t template, weapon int32, w *attackSkill, roll func(int32) int32) error {
 	c := s.selected
 	fail := func() error { return s.send(packet{0x25}) }
 	if n == nil || !n.monster() || n.health(now, 0) == 0 || now.Before(s.ready) || len(s.pending) > 0 || len(s.move.path) > 0 {
@@ -521,11 +525,29 @@ func (s *play) begin(now time.Time, n *npc, t template, weapon int32, w *attackS
 		}
 		return s.cast(now, n, t, w, weapon != 20)
 	}
+	for _, item := range s.bag() {
+		if item.EquippedSlot != 7 || !item.def.bow {
+			continue
+		}
+		if err := s.consumeArrow(item); err != nil {
+			if !errors.Is(err, errRefused) {
+				return err
+			}
+			if err := s.stopAttack(); err != nil {
+				return err
+			}
+			return fail()
+		}
+		if err := s.send(s.bag().list(0)); err != nil {
+			return err
+		}
+		break
+	}
 	if s.auto == nil {
 		s.auto = n
 		if err := s.send(packet{0x2b}.ints(s.selected.ObjectID)); err != nil {
 			return err
 		}
 	}
-	return s.strike(now, n, t, rand.Int32N)
+	return s.strike(now, n, t, roll)
 }
