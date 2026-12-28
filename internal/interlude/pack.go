@@ -67,6 +67,7 @@ func loadExperience(root string) (*experienceData, error) {
 }
 
 type PackReport struct {
+	JSONNPCs                 int  `json:",omitempty"`
 	JSONItems                int  `json:",omitempty"`
 	HumanWizardPreview       bool `json:",omitempty"`
 	AttackModifierRanks      int
@@ -75,6 +76,9 @@ type PackReport struct {
 	GainRows                 int
 	PlayerCap, PetCap        int
 }
+
+type npcBatchReader func(string) ([]*npcData, error)
+
 type gamePack struct {
 	catalog *gamedata.Catalog
 	stories

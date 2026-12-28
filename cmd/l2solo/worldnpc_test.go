@@ -38,6 +38,13 @@ func TestNPCObserverProjection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if path := os.Getenv("TEST_NPC_JSON"); path != "" {
+		snapshot, e := os.ReadFile(path)
+		if e != nil || !bytes.Equal(snapshot, raw) {
+			t.Fatal("local NPC snapshot differs from XML", e)
+		}
+		raw = snapshot
+	}
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatal(err)
