@@ -339,6 +339,26 @@ func (q *Queries) ClearInterludeSlot(ctx context.Context, arg ClearInterludeSlot
 	return result.RowsAffected()
 }
 
+const consumeFighterProof = `-- name: ConsumeFighterProof :execrows
+DELETE FROM interlude_items i USING interlude_characters c
+WHERE c.object_id=i.character_id AND c.object_id=$1 AND c.owner_name=$2
+AND i.item_id=$3 AND i.equipped_slot=-1
+`
+
+type ConsumeFighterProofParams struct {
+	ObjectID  int32  `json:"object_id"`
+	OwnerName string `json:"owner_name"`
+	ItemID    int32  `json:"item_id"`
+}
+
+func (q *Queries) ConsumeFighterProof(ctx context.Context, arg ConsumeFighterProofParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, consumeFighterProof, arg.ObjectID, arg.OwnerName, arg.ItemID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const consumeInterludePotion = `-- name: ConsumeInterludePotion :execrows
 UPDATE interlude_items i SET quantity=quantity-1
 FROM interlude_characters c WHERE c.object_id=i.character_id AND i.character_id=$1
@@ -915,6 +935,24 @@ func (q *Queries) LockBowItems(ctx context.Context, arg LockBowItemsParams) ([]I
 	return items, nil
 }
 
+const lockFighterTraining = `-- name: LockFighterTraining :one
+SELECT class_id FROM interlude_characters WHERE owner_name=$1 AND object_id=$2
+AND xp>=$3::bigint FOR UPDATE
+`
+
+type LockFighterTrainingParams struct {
+	OwnerName string `json:"owner_name"`
+	ObjectID  int32  `json:"object_id"`
+	MinXp     int64  `json:"min_xp"`
+}
+
+func (q *Queries) LockFighterTraining(ctx context.Context, arg LockFighterTrainingParams) (int32, error) {
+	row := q.db.QueryRowContext(ctx, lockFighterTraining, arg.OwnerName, arg.ObjectID, arg.MinXp)
+	var class_id int32
+	err := row.Scan(&class_id)
+	return class_id, err
+}
+
 const nearby = `-- name: Nearby :many
 SELECT a.name,a.x,a.y FROM avatars a
 JOIN player_sessions s ON s.avatar=a.name AND s.username=a.owner_name
@@ -1006,6 +1044,34 @@ func (q *Queries) PickInterludeAdena(ctx context.Context, arg PickInterludeAdena
 		&i.EquippedSlot,
 	)
 	return i, err
+}
+
+const promoteFighter = `-- name: PromoteFighter :execrows
+UPDATE interlude_characters SET class_id=$3::integer
+WHERE object_id=$1 AND owner_name=$2 AND class_id=$4::integer
+AND xp>=$5::bigint
+`
+
+type PromoteFighterParams struct {
+	ObjectID      int32  `json:"object_id"`
+	OwnerName     string `json:"owner_name"`
+	NextClass     int32  `json:"next_class"`
+	PreviousClass int32  `json:"previous_class"`
+	MinXp         int64  `json:"min_xp"`
+}
+
+func (q *Queries) PromoteFighter(ctx context.Context, arg PromoteFighterParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, promoteFighter,
+		arg.ObjectID,
+		arg.OwnerName,
+		arg.NextClass,
+		arg.PreviousClass,
+		arg.MinXp,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const promoteHumanWizard = `-- name: PromoteHumanWizard :execrows

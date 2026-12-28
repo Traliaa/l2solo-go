@@ -137,6 +137,11 @@ func (s *play) talk(n *npc, page int) error {
 		return s.send(packet{37})
 	}
 	html := n.data.pages[page]
+	s.master = 0
+	if m, ok := s.game.fighters[n.data.ID]; ok && page == 0 && n.data.Type == "VillageMasterFighter" {
+		html = m.root
+		s.master = n.id
+	}
 	if page == 0 && s.game.levian != nil && isLevian(n) {
 		html = s.game.levian[0]
 	}
@@ -178,6 +183,9 @@ func (s *play) interact(n *npc, now time.Time) error {
 
 func (s *play) bypass(b []byte) error {
 	cmd, rest := readText(b, 128)
+	if len(rest) == 0 && strings.HasPrefix(cmd, "Script ElfHumanFighterChange") {
+		return s.fighterAction(cmd)
+	}
 	if len(rest) == 0 && strings.HasPrefix(cmd, levianScript) && s.game.levian != nil {
 		return s.levianMenu(cmd)
 	}

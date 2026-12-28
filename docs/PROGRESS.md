@@ -724,3 +724,7 @@ TestStancePack проверяет 11 базовых рангов из XML и р�
 ### Паладин · граница обучения Aegis Stance
 
 Проверка с локальным пакетом 0.1.27 при заданном TEST_CT0_0127 — `go test -race -count=1 -run '^Test(AegisStanceStarterRefusal|Stance.*)$' ./internal/interlude`. У Auron открывается меню Human Fighter уровня 46 с 55 000 SP. Навык 318 отсутствует в списке. Запросы информации и обучения рангам I и II отклоняются без списания SP. Проверка не требует БД. Положительная выдача паладину заблокирована зависимостями из FEATURE_PARITY.md. Схема, импортёр и рабочая логика не менялись.
+
+### Рыцарь и паладин · серверный сценарий
+
+Для локальной проверки нужны заново импортированный пакет 0.1.27 либо проверенный JSON с 40 страницами двух сценариев ElfHumanFighterChange в data/scripts/village_master. Указать его путь в TEST_CT0_FIGHTERS и TEST_CT0_0127. Для TestKnightPostgres задать TEST_CT0_REWARD_DB только на временную PostgreSQL с миграциями до 017 включительно. Команда — `go test -race -count=1 -run '^Test(KnightPostgres|Fighter.*|AegisStanceStarterRefusal)$' ./internal/interlude`. Сценарий использует предметы из тестовой фикстуры, реальные страницы Pabris и Hannavalt, меню Auron, повторные входы и отказ при потере последнего знака. Он не подтверждает прохождение квестов и проверку клиентом Interlude. Проверка схемы и безопасного отказа отката входит в TestPostgres.
