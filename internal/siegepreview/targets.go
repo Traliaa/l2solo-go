@@ -92,10 +92,32 @@ func rankGuard(a, b candidate) int {
 	}
 	return cmp.Or(prefer(a.count < 2, b.count < 2), prefer(a.threat, b.threat), n, prefer(a.focused, b.focused), cmp.Compare(a.distance, b.distance), cmp.Compare(-a.id, -b.id))
 }
+func rivalPriority(a, b candidate) int {
+	if a.sealing != b.sealing {
+		return prefer(a.sealing, b.sealing)
+	}
+	if a.summoning != b.summoning {
+		return prefer(a.summoning, b.summoning)
+	}
+	if a.threat != b.threat {
+		return prefer(a.threat, b.threat)
+	}
+	if a.priority != b.priority {
+		return cmp.Compare(b.priority, a.priority)
+	}
+	if (a.count < 4) != (b.count < 4) {
+		return prefer(a.count < 4, b.count < 4)
+	}
+	if a.attacked != b.attacked {
+		return prefer(a.attacked, b.attacked)
+	}
+	if a.focused != b.focused {
+		return prefer(a.focused, b.focused)
+	}
+	return cmp.Compare(a.health, b.health)
+}
 func rankRival(a, b candidate) int {
-	return cmp.Or(prefer(a.sealing, b.sealing), prefer(a.summoning, b.summoning), prefer(a.threat, b.threat),
-		cmp.Compare(b.priority, a.priority), prefer(a.count < 4, b.count < 4), prefer(a.attacked, b.attacked),
-		prefer(a.focused, b.focused), cmp.Compare(a.health, b.health), cmp.Compare(a.distance, b.distance), cmp.Compare(a.id, b.id))
+	return cmp.Or(rivalPriority(a, b), cmp.Compare(a.distance, b.distance), cmp.Compare(a.id, b.id))
 }
 
 func (e *encounter) target(c *combatant) *combatant {
@@ -109,6 +131,12 @@ func (e *encounter) target(c *combatant) *combatant {
 		return nil
 	}
 	e.ai.Scans++
+	return e.pickTarget(c, false)
+}
+
+// Test the best rival first. If geometry rejects it, use the full visible
+// ranking once, bounding the cost even behind a wall.
+func (e *encounter) pickTarget(c *combatant, checkAll bool) *combatant {
 	counts := map[int64]int{}
 	recent := map[int64]bool{}
 	for _, a := range e.clanRoster(c) {
@@ -124,6 +152,10 @@ func (e *encounter) target(c *combatant) *combatant {
 		}
 	}
 	var guard, rival candidate
+	var leader *combatant
+	if s := e.world.Squads[c.clan]; s != nil {
+		leader = e.byID[s.Clan.Leader]
+	}
 	for _, o := range e.nearby(c.Actor.Position, 950) {
 		if o.id < 0 && e.world.Guards[-o.id] != nil && e.world.Guards[-o.id].Raid != nil && c.Aggressor != o.id {
 			continue
@@ -131,11 +163,7 @@ func (e *encounter) target(c *combatant) *combatant {
 		if !o.present() || !c.enemy(o) || o.protected() {
 			continue
 		}
-		d := distance(c.Actor.Position, o.Actor.Position)
-		if d > 950 {
-			continue
-		}
-		v := candidate{id: o.id, health: o.HP + o.CP, distance: d, count: counts[o.id], priority: o.priority(), focused: c.Focus == o.id, attacked: recent[o.id],
+		v := candidate{id: o.id, health: o.HP + o.CP, count: counts[o.id], priority: o.priority(), focused: c.Focus == o.id, attacked: recent[o.id],
 			sealing: o.Actor.CastingSeal != 0 && c.side == "defender", summoning: o.Actor.Summoning == 13 || o.Actor.Summoning == 299}
 		if o.id < 0 {
 			if victim := e.byID[o.Focus]; victim != nil && victim.clan == c.clan && o.FocusUntil >= e.at {
@@ -144,21 +172,37 @@ func (e *encounter) target(c *combatant) *combatant {
 			if hit := e.byID[o.LastVictim]; hit != nil && hit.clan == c.clan && e.at-o.LastStrike <= 10000 {
 				v.threat = true
 			}
-			if (guard.id == 0 || rankGuard(v, guard) < 0) && e.visible(c, o) {
+			v.distance = distance(c.Actor.Position, o.Actor.Position)
+			if v.distance <= 950 && (guard.id == 0 || rankGuard(v, guard) < 0) && e.visible(c, o) {
 				guard = v
 			}
 		} else {
-			if leader := e.byID[e.world.Squads[c.clan].Clan.Leader]; leader != nil {
+			if leader != nil {
 				v.threat = o.Focus == leader.id && o.FocusUntil >= e.at || leader.Aggressor == o.id && leader.recent(e.at, 4000)
 			}
-			if (rival.id == 0 || rankRival(v, rival) < 0) && e.visible(c, o) {
+			rank := -1
+			if rival.id != 0 {
+				rank = rivalPriority(v, rival)
+			}
+			if rank > 0 {
+				continue
+			}
+			v.distance = distance(c.Actor.Position, o.Actor.Position)
+			if rank == 0 && (v.distance > rival.distance || v.distance == rival.distance && v.id >= rival.id) {
+				continue
+			}
+			if v.distance <= 950 && (!checkAll || e.visible(c, o)) {
 				rival = v
 			}
 		}
 	}
 	c.NextScan = 0
 	if rival.id != 0 {
-		return e.byID[rival.id]
+		best := e.byID[rival.id]
+		if !checkAll && !e.visible(c, best) {
+			return e.pickTarget(c, true)
+		}
+		return best
 	}
 	if guard.id != 0 {
 		return e.byID[guard.id]

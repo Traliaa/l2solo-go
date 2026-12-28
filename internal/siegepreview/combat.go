@@ -446,6 +446,7 @@ func (w *World) round(at int64, terrain Terrain) (Report, error) {
 	e.upkeep()
 	e.periodic()
 	e.magic()
+	e.grid = nil // Flights and raid teleports can change cell membership.
 	e.flights()
 	e.cubicActions()
 	e.raises()

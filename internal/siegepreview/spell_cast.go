@@ -227,6 +227,9 @@ func (e *encounter) magic() {
 		}
 		c.Casting = nil
 		if o := e.byID[cast.Target]; o != nil && (cast.Skill.Kind != "corpse" || cast.CorpseAt == o.Actor.DeadAt) {
+			if e.grid == nil && len(e.all) >= 64 && (cast.Skill.Aura || cast.Skill.Radius > 0) {
+				e.indexCombat()
+			}
 			e.land(c, o, cast.Skill, cast.Charge)
 		}
 	}

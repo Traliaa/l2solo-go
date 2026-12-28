@@ -124,7 +124,7 @@ func (e *encounter) arrival(pos Point) (Point, bool) {
 }
 func (e *encounter) relocate(c *combatant, pos Point, action string, cost int64) {
 	e.used[c.id] = true
-	c.Actor.Position = pos
+	e.place(c, pos)
 	c.Actor.Last = nil
 	c.Focus, c.FocusUntil = 0, 0
 	if p := c.Companion; p != nil {

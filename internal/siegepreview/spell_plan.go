@@ -8,6 +8,12 @@ import (
 )
 
 func (e *encounter) skillRange(c *combatant, s Skill) []*combatant {
+	if s.Aura && (s.Kind == "taunt" || s.Kind == "control" || s.Kind == "debuff") {
+		return e.areaNPCs(c.Actor.Position, s.Radius)
+	}
+	if (s.Kind == "buff" || s.Kind == "recharge") && c.raid == nil {
+		return e.clanRoster(c)
+	}
 	r := s.Range
 	if s.Aura {
 		r = s.Radius
@@ -136,18 +142,17 @@ func (e *encounter) hostileSkill(c *combatant) bool {
 	if main == nil {
 		return false
 	}
+	// Pure damage rotations never need a sorted list of control targets.
+	if !slices.ContainsFunc(c.Skills, func(s Skill) bool { return s.Kind == "control" || s.Kind == "debuff" || s.Kind == "taunt" }) {
+		return e.tryDispel(c, main) || e.attackSkill(c, main)
+	}
 	var foes []*combatant
 	for _, o := range e.nearby(c.Actor.Position, 950) {
 		if o.present() && c.enemy(o) && !o.disabled() && distance(c.Actor.Position, o.Actor.Position) <= 950 {
 			foes = append(foes, o)
 		}
 	}
-	slices.SortStableFunc(foes, func(a, b *combatant) int {
-		if a == main || b == main {
-			return prefer(a != main, b != main)
-		}
-		return int(math.Round(distance(c.Actor.Position, a.Actor.Position))) - int(math.Round(distance(c.Actor.Position, b.Actor.Position)))
-	})
+	foeCount := len(foes)
 	for _, s := range c.Skills {
 		if s.Kind != "taunt" || c.role() != "tank" || !c.ready(s, e.at, .08) {
 			continue
@@ -165,14 +170,21 @@ func (e *encounter) hostileSkill(c *combatant) bool {
 	if e.tryDispel(c, main) {
 		return true
 	}
-	for _, o := range foes {
-		// Only divert control from the main target to an actual threat to our group.
-		if o != main {
-			victim := e.byID[o.Focus]
-			if (victim == nil || !c.party(victim) || o.FocusUntil < e.at) && (c.Aggressor != o.id || !c.recent(e.at, 4000)) {
-				continue
-			}
+	// Only divert control from the main target to an actual threat to our group.
+	foes = slices.DeleteFunc(foes, func(o *combatant) bool {
+		if o == main {
+			return false
 		}
+		victim := e.byID[o.Focus]
+		return (victim == nil || !c.party(victim) || o.FocusUntil < e.at) && (c.Aggressor != o.id || !c.recent(e.at, 4000))
+	})
+	slices.SortStableFunc(foes, func(a, b *combatant) int {
+		if a == main || b == main {
+			return prefer(a != main, b != main)
+		}
+		return int(math.Round(distance(c.Actor.Position, a.Actor.Position))) - int(math.Round(distance(c.Actor.Position, b.Actor.Position)))
+	})
+	for _, o := range foes {
 		for _, s := range c.controlOrder(o) {
 			if s.Kind != "control" && s.Kind != "debuff" {
 				continue
@@ -194,7 +206,7 @@ func (e *encounter) hostileSkill(c *combatant) bool {
 					continue
 				}
 				victim := e.byID[o.Focus]
-				if len(foes) < 2 && (victim == nil || victim.role() != "healer" && victim.role() != "buffer" && victim.id != e.world.Squads[c.clan].Clan.Leader) {
+				if foeCount < 2 && (victim == nil || victim.role() != "healer" && victim.role() != "buffer" && victim.id != e.world.Squads[c.clan].Clan.Leader) {
 					continue
 				}
 				keep = .10
@@ -227,7 +239,7 @@ func (e *encounter) victims(c, target *combatant, s Skill) []*combatant {
 		center = c
 	}
 	var list []*combatant
-	for _, o := range e.nearby(center.Actor.Position, s.Radius) {
+	for _, o := range e.areaNPCs(center.Actor.Position, s.Radius) {
 		if !o.present() || o.id > 0 || !c.enemy(o) || distance(center.Actor.Position, o.Actor.Position) > s.Radius || !e.visible(c, o) {
 			continue
 		}

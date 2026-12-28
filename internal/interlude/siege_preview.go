@@ -30,6 +30,7 @@ func OpenSiegeTerrain(dir string, tiles ...[2]int32) (sp.Terrain, error) {
 }
 
 type siegeTerrain struct {
+	rays   *siegeRays
 	pool   *sp.RoutePool
 	stop   <-chan struct{}
 	geo    *region
@@ -38,6 +39,7 @@ type siegeTerrain struct {
 }
 
 func (g siegeTerrain) Bind(m sp.CastleMap, b *p.SiegeBattle) sp.Surface {
+	g.rays = &siegeRays{}
 	g.layout = m
 	g.battle = b
 	if g.pool != nil {
@@ -74,14 +76,7 @@ func (g siegeTerrain) Floor(a, b sp.Point) (sp.Point, bool) {
 }
 func (g siegeTerrain) Straight(a, b sp.Point) bool { _, ok := g.Floor(a, b); return ok }
 func (g siegeTerrain) Visible(a, b sp.Point) bool  { return g.Sight(a, b, 0) }
-func (g siegeTerrain) Sight(a, b sp.Point, door int64) bool {
-	x, ok := g.locate(a)
-	if !ok {
-		return false
-	}
-	y, ok := g.locate(b)
-	return ok && !g.layout.Blocks(g.battle, a, b, door) && g.geo.canSeeTarget(x, y)
-}
+
 func (g siegeTerrain) Next(a, b sp.Point, limit int) (sp.Point, bool) {
 	x, ok := g.locate(a)
 	if !ok || limit <= 0 {

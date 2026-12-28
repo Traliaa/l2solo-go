@@ -16,6 +16,7 @@ func cellAt(p Point) combatCell {
 
 type combatGrid struct {
 	cells map[combatCell][]*combatant
+	npcs  []*combatant
 	clans map[int64][]*combatant
 }
 type AIStats struct {
@@ -26,6 +27,9 @@ func (e *encounter) indexCombat() {
 	g := &combatGrid{cells: map[combatCell][]*combatant{}, clans: map[int64][]*combatant{}}
 	for i, c := range e.all {
 		c.ordinal = i
+		if c.id < 0 {
+			g.npcs = append(g.npcs, c)
+		}
 		k := cellAt(c.Actor.Position)
 		g.cells[k] = append(g.cells[k], c)
 		g.clans[c.clan] = append(g.clans[c.clan], c)
@@ -44,6 +48,16 @@ func (e *encounter) place(c *combatant, q Point) {
 		e.grid.cells[old] = slices.Delete(bucket, i, i+1)
 		e.grid.cells[next] = append(e.grid.cells[next], c)
 	}
+}
+
+// A small group of guards inside a crowd needs no scan of player cells.
+func (e *encounter) areaNPCs(center Point, r float64) []*combatant {
+	if e.grid != nil && len(e.grid.npcs) <= 128 {
+		e.ai.Queries++
+		e.ai.Candidates += len(e.grid.npcs)
+		return e.grid.npcs
+	}
+	return e.nearby(center, r)
 }
 
 func (e *encounter) clanRoster(c *combatant) []*combatant {
