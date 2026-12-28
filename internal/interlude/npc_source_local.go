@@ -35,6 +35,7 @@ func localNPCSource() (npcBatchReader, int, error) {
 			}
 			d.Name, d.Title, d.Type, d.Display, d.Level = n.Name, n.Title, n.Type, n.Display, n.Level
 			d.AI.Aggressive = n.AI.Aggressive
+			d.AI.AggroRange = n.AI.AggroRange
 			d.Radius.Value, d.Height.Value = n.Radius.Value, n.Height.Value
 			a, b := &d.Stats, n.Stats
 			a.Str, a.Dex, a.Con, a.Men = b.Str, b.Dex, b.Con, b.Men

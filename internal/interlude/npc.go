@@ -35,7 +35,8 @@ type npcData struct {
 	} `xml:"acquire"`
 	Groups []dropGroup `xml:"dropLists>drop>group"`
 	AI     struct {
-		Aggressive bool `xml:"isAggressive,attr"`
+		Aggressive bool  `xml:"isAggressive,attr"`
+		AggroRange int32 `xml:"aggroRange,attr"`
 	} `xml:"ai"`
 	Stats struct {
 		Str int32 `xml:"str,attr"`

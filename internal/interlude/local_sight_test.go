@@ -133,3 +133,83 @@ func TestLocalSightReactions(t *testing.T) {
 		t.Fatal("new attack hidden by cache")
 	}
 }
+
+func TestLocalSightIncremental(t *testing.T) {
+	g := new(Game)
+	n := &npc{id: 100, hp: 1, maxHP: 1, data: &npcData{Type: "Monster"}}
+	other := &npc{id: 101, hp: 1, maxHP: 1, data: n.data}
+	g.npcs = cells{point{}: {n, other}}
+	g.mobiles = []*npc{n, other}
+	a, b := sightSession(g, 1), sightSession(g, 2)
+	b.selected.PosX = 20000
+	var x localSight
+	refresh := func() {
+		x.begin(g)
+		x.attach(a)
+		x.attach(b)
+	}
+	refresh()
+	near, far := x.views[a.cell], x.views[b.cell]
+	n.moved.Store(&point{x: 100})
+	refresh()
+	if x.views[a.cell] != near || a.observed[n.id].x != 100 {
+		t.Fatal("in-cell move rebuilt or lost")
+	}
+	n.moved.Store(&point{x: 4096})
+	x.refreshMoves([]*play{a, b})
+	if x.views[b.cell] != far || a.visible[n.id] != nil || x.slots[other] != 0 || len(x.mobile[cellID(other.point)]) != 1 {
+		t.Fatal("cell crossing invalidated unrelated observers or slots")
+	}
+	g.mobiles = nil
+	refresh()
+	if len(x.positions)+len(x.slots)+len(x.mobile) != 0 {
+		t.Fatal("despawn retained")
+	}
+}
+
+func TestLocalPursuitLosesObserver(t *testing.T) {
+	now := time.Unix(1000, 0)
+	g := new(Game)
+	g.mods = &statMods{}
+	var err error
+	g.geo, err = parseRegion(flatMap(spawnZ))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := sightSession(g, 1)
+	s.selected.PosX, s.selected.PosY, s.selected.PosZ = spawnX, spawnY, spawnZ
+	at := position(s.selected)
+	s.actor.here.Store(&presence{point: at})
+	n := &npc{id: 100, point: at, hp: 50, maxHP: 50, data: &npcData{Type: "Monster"}}
+	n.data.AI.Aggressive = true
+	n.data.AI.AggroRange = 500
+	n.data.Stats.Run.Speed = 150
+	n.data.Stats.Walk.Speed = 100
+	g.mobiles = []*npc{n}
+	g.npcs = cells{cellID(at): {n}}
+	var x localSight
+	tick := func() {
+		x.begin(g)
+		x.attach(s)
+		x.prepare(now)
+		x.snapshot(now)
+	}
+	tick()
+	if botEnemy(n) != s.actor || len(n.damage) > 0 {
+		t.Fatal("proximity gave damage or missed target")
+	}
+	moved := at
+	moved.x += 450
+	n.moved.Store(&moved)
+	s.selected.PosX += 8000
+	s.actor.here.Store(&presence{point: position(s.selected)})
+	tick()
+	if len(s.visible) != 0 || n.homePath == nil || botEnemy(n) != nil {
+		t.Fatal("unseen monster did not disengage")
+	}
+	now = now.Add(5 * time.Second)
+	tick()
+	if n.location() != at || len(x.pursuing) != 0 {
+		t.Fatal("home movement stopped outside view")
+	}
+}

@@ -188,6 +188,7 @@ func (w *localWorld) pulse(now time.Time) error {
 		return err
 	}
 	if indexed {
+		w.sight.refreshMoves(w.owned)
 		w.sight.snapshot(now)
 	}
 	// Reserve ongoing fights first, including parties currently casting.

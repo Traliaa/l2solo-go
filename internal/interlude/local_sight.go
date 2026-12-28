@@ -5,17 +5,22 @@ package interlude
 import "time"
 
 // Local bot sinks have no client HP or movement packets to deliver. Publish
-// immutable visibility maps per occupied cell, while keeping target state,
+// shared visibility maps per occupied cell, while keeping target state,
 // delayed hits and NPC reactions private to the appropriate actor.
 type localSight struct {
-	mobile    cells
-	temporary map[*npc]bool
-	positions map[*npc]point
-	views     map[point]*localView
-	targets   huntCells
-	seen      map[*npc]*play
-	reactions map[*participant][]*npc
-	states    map[*npc]huntTarget
+	mobile     cells
+	slots      map[*npc]int
+	present    map[*npc]bool
+	actors     map[point][]*play
+	pursuing   map[*npc]*play
+	aggressive int
+	temporary  map[*npc]bool
+	positions  map[*npc]point
+	views      map[point]*localView
+	targets    huntCells
+	seen       map[*npc]*play
+	reactions  map[*participant][]*npc
+	states     map[*npc]huntTarget
 }
 
 type localView struct {
@@ -28,6 +33,12 @@ type localView struct {
 func (x *localSight) begin(g *Game) {
 	if x.views == nil {
 		x.views = make(map[point]*localView)
+		x.mobile = make(cells)
+		x.slots = make(map[*npc]int)
+		x.present = make(map[*npc]bool)
+		x.temporary = make(map[*npc]bool)
+		x.actors = make(map[point][]*play)
+		x.pursuing = make(map[*npc]*play)
 		x.targets = make(huntCells)
 		x.positions = make(map[*npc]point)
 		x.seen = make(map[*npc]*play)
@@ -40,37 +51,32 @@ func (x *localSight) begin(g *Game) {
 	for _, v := range x.views {
 		v.observer = nil
 	}
+	for k, list := range x.actors {
+		if len(list) == 0 {
+			delete(x.actors, k)
+		} else {
+			clear(list)
+			x.actors[k] = list[:0]
+		}
+	}
 	mobiles := g.mobiles
 	var ghosts []*npc
 	if g.duty != nil {
 		ghosts = g.spirits.snapshot(time.Now())
 		mobiles = append(mobiles[:len(mobiles):len(mobiles)], ghosts...)
 	}
-	dirty := x.mobile == nil || len(x.positions) != len(mobiles)
-	for _, n := range mobiles {
-		if at, ok := x.positions[n]; !ok || at != n.location() {
-			dirty = true
-			break
-		}
-	}
-	if dirty {
-		clear(x.positions)
-		x.mobile = make(cells)
-		x.temporary = make(map[*npc]bool, len(ghosts))
-		for _, n := range ghosts {
-			x.temporary[n] = true
-		}
-		for _, n := range mobiles {
-			at := n.location()
-			x.positions[n] = at
-			k := cellID(at)
-			x.mobile[k] = append(x.mobile[k], n)
-		}
-		clear(x.views)
-	}
+	x.update(mobiles, len(g.mobiles))
 }
 
 func (x *localSight) attach(s *play) {
+	if x.aggressive > 0 && s.health > 0 && s.actor != nil && s.actor.here.Load() != nil {
+		tile := aggroTile(position(s.selected))
+		x.actors[tile] = append(x.actors[tile], s)
+	}
+	x.bind(s)
+}
+
+func (x *localSight) bind(s *play) {
 	k := cellID(position(s.selected))
 	v := x.views[k]
 	if v == nil {
@@ -109,18 +115,34 @@ func (x *localSight) attach(s *play) {
 // Dispatch only to possible recipients, including a previous victim of
 // a launched attack after aggro changes. Home movement runs once per tick.
 func (x *localSight) prepare(now time.Time) {
+	for n, s := range x.pursuing {
+		if x.seen[n] == nil {
+			x.seen[n] = s
+		}
+	}
 	for n, s := range x.seen {
 		if n.health(now, 0) == 0 {
+			delete(x.pursuing, n)
 			continue
 		}
 		n.mu.Lock()
-		hadHate := len(n.hate) > 0
+		hadHate := len(n.hate) > 0 || x.pursuing[n] != nil && n.homePath == nil
 		if hadHate {
 			n.enemy()
+		}
+		if n.data.AI.Aggressive && !n.resolving {
+			x.aggro(n, s, hadHate)
 		}
 		home := len(n.hate) == 0 && (hadHate || n.homePath != nil)
 		if home && !n.resolving {
 			s.walkHome(n, now)
+		}
+		if n.data.AI.Aggressive {
+			if len(n.hate) > 0 || n.homePath != nil {
+				x.pursuing[n] = s
+			} else {
+				delete(x.pursuing, n)
+			}
 		}
 		for a := range n.hate {
 			x.reactions[a] = append(x.reactions[a], n)
