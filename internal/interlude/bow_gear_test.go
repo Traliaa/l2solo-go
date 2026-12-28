@@ -105,7 +105,7 @@ func TestBowGearPostgres(t *testing.T) {
 			t.Fatalf("hands %d/%d arrows %d, want %d/%d %d", r, l, total, right, left, qty)
 		}
 	}
-	shoot := func(wantDamage int32, atBoundary bool, defence float32) {
+	shoot := func(wantDamage int32, atBoundary bool, defence bowResistance) {
 		t.Helper()
 		n := &npc{id: 2, hp: 100, maxHP: 100, point: point{regionX + 24, regionY + 8, 0}, data: &npcData{Type: "Monster", Level: 11}}
 		n.data.Stats.Defence.Physical = 76
@@ -179,18 +179,24 @@ func TestBowGearPostgres(t *testing.T) {
 	must(s.process(ctx, packet{0x11}.ints(7)))
 	login()
 	check(0, 0, 1)
-	// Same attacker and target stats, now with Marsh Zombie's 4071 passive.
+	// Same attacker and target stats, now with Marsh Zombie's combined 4071 and 4416 passives.
 	use(14)
-	shoot(14, false, packBowDefence(t, root, 20015))
+	shoot(13, false, packBowDefence(t, root, 20015))
 	check(14, 0, 0)
 	login()
 	check(14, 0, 0)
 
-	exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,17,4)")
+	exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,17,6)")
 	login()
 	use(1)
 	use(14)
-	left := int32(4)
+	left := int32(6)
+	for _, tc := range []struct{ id, damage int32 }{{21012, 31}, {25430, 7}} {
+		login()
+		shoot(tc.damage, false, packBowDefence(t, root, tc.id))
+		left--
+		check(14, 17, left)
+	}
 	for _, tc := range []struct {
 		distance        int32
 		blocked, accept bool

@@ -16,7 +16,7 @@ import (
 
 type npcData struct {
 	SkillList      []npcSkillRef `xml:"skillList>skill"`
-	bowDefence     float32
+	bowDefence     bowResistance
 	fractionalWalk float64 // Only set for fractional local JSON values.
 	Name           string  `xml:"name,attr"`
 	pages          map[int]string

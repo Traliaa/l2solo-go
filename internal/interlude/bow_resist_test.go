@@ -9,8 +9,8 @@ import (
 	"time"
 )
 
-// Isolate 4071 from every other passive, including the race trait.
-func checkResistedStrike(t *testing.T, defence float32, weapon itemDef, attack float64, want int32) {
+// Hold all combat inputs except the bow trait and equipped weapon fixed.
+func checkResistedStrike(t *testing.T, defence bowResistance, weapon itemDef, attack float64, want int32) {
 	t.Helper()
 	now := time.Unix(100, 0)
 	n := &npc{id: 2, point: point{x: 16}, heading: 0x8000, data: &npcData{Type: "Monster", Level: 11, bowDefence: defence}}
@@ -49,7 +49,7 @@ func TestBowResist(t *testing.T) {
 		}
 	}
 	var table bowResistanceTable
-	d := &npcData{Type: "Monster", SkillList: []npcSkillRef{{4444, "2"}}}
+	d := &npcData{Type: "Monster", SkillList: []npcSkillRef{{4410, "2"}}}
 	if err := table.apply(dir, d); err != nil || d.bowDefence != 0 {
 		t.Fatal("other skill", err)
 	}
@@ -60,12 +60,12 @@ func TestBowResist(t *testing.T) {
 	}
 	for _, bad := range []string{"<list/>", strings.Replace(fixture, ">P<", ">A2<", 1), strings.Replace(fixture, "30", "NaN", 1), strings.Replace(fixture, "40 50", "40", 1)} {
 		write(bad)
-		if err := table.apply(dir, d); err == nil || table[0] != 0 {
+		if err := table.apply(dir, d); err == nil || len(table) != 0 {
 			t.Fatal("accepted invalid table")
 		}
 	}
 	write(fixture)
-	for _, refs := range [][]npcSkillRef{{{4071, "0"}}, {{4071, "6"}}, {{4071, "3"}, {4071, "5"}}} {
+	for _, refs := range [][]npcSkillRef{{{4071, "0"}}, {{4071, "6"}}, {{4416, "25"}}, {{4276, "-1"}}, {{4444, "invalid"}}} {
 		d.SkillList = refs
 		if err := table.apply(dir, d); err == nil {
 			t.Fatal("accepted rank", refs)
@@ -87,7 +87,7 @@ func TestBowResist(t *testing.T) {
 	}
 }
 
-func packBowDefence(t *testing.T, root string, id int32) float32 {
+func packBowDefence(t *testing.T, root string, id int32) bowResistance {
 	t.Helper()
 	dir := filepath.Join(root, "data")
 	lo := id / 100 * 100
@@ -124,14 +124,151 @@ func TestBowResistPack(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		id   int32
-		def  float32
+		def  float64
 		want int32
-	}{{20003, 0, 37}, {21018, 1.3, 26}, {20015, 1.5, 18}} {
+	}{
+		{18345, 1, 37}, // no bow traits
+		{20003, 1.0099999904632568, 37},
+		{20021, 1.0084999799728394, 37},
+		{21018, 1.312999963760376, 25},
+		{20015, 1.5149999856948853, 18},
+		{21012, 0.8988999724388123, 41},
+		{25430, 1.7170000076293945, 10},
+		{22196, 1.0099999904632568, 37}, // repeated 4416
+	} {
 		def := packBowDefence(t, root, tc.id)
-		if def != tc.def {
-			t.Fatalf("monster %d defence %v", tc.id, def)
+		if float64(def) != tc.def-1 {
+			t.Fatalf("monster %d defence %v want %v", tc.id, float64(def)+1, tc.def)
 		}
 		checkResistedStrike(t, def, bow, 37.9, tc.want)
 		checkResistedStrike(t, def, sword, 37.9, 37)
+	}
+}
+
+func TestBowTraitDefinitions(t *testing.T) {
+	dir := t.TempDir()
+	folder := filepath.Join(dir, "stats", "skills")
+	if err := os.MkdirAll(folder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	skill := func(id int, rows int, key, values string) string {
+		return fmt.Sprintf(`<skill id="%d" levels="%d"><operateType>P</operateType><targetType>SELF</targetType><table name="#%s">%s</table><effects><effect name="DefenceTrait"><BOW>#%s</BOW></effect></effects></skill>`, id, rows, key, values, key)
+	}
+	write := func(name, skills string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(folder, name), []byte("<list>"+skills+"</list>"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("04200-04299.xml", skill(4276, 5, "traits", "-25 -50 -60 -70 -100"))
+	write("04400-04499.xml", skill(4416, 24, "pDefBows", "25 "+strings.Repeat("0 ", 23))+skill(4444, 5, "traits", "50 60 70 80 100"))
+	var table bowResistanceTable
+	d := &npcData{Type: "Monster", SkillList: []npcSkillRef{{4276, "1"}, {4416, "1"}}}
+	if err := table.apply(dir, d); err != nil || d.bowDefence.multiplier() != 1.0625 {
+		t.Fatal("combined XML traits", err, d.bowDefence)
+	}
+	d.SkillList = []npcSkillRef{{4416, "1"}, {4444, "1"}}
+	if err := table.apply(dir, d); err != nil || d.bowDefence.multiplier() != 0.125 {
+		t.Fatal("two definitions in one batch", err, d.bowDefence)
+	}
+	d.SkillList = []npcSkillRef{{4416, "2"}, {4276, "5"}}
+	if err := table.apply(dir, d); err != nil || d.bowDefence.multiplier() != 2 {
+		t.Fatal("zero defence", err, d.bowDefence)
+	}
+}
+
+// Exercise edge cases independently of the private operator pack.
+func TestCombinedBowTraits(t *testing.T) {
+	table := bowResistanceTable{
+		4071: {1.1, 1.2, 1.3, 1.4, 1.5},
+		4276: {0.89, 0.75, 0.57, 0.33, 0},
+		4416: {1.01, 1.01, 1.01, 1.0085},
+		4444: {1.6, 1.7, 1.8, 1.9, 2},
+	}
+	for _, tc := range []struct {
+		name string
+		refs []npcSkillRef
+		want float64
+	}{
+		{"neutral", nil, 1},
+		{"vulnerable", []npcSkillRef{{4276, "1"}, {4416, "2"}}, 1.1011000275611877},
+		{"armored", []npcSkillRef{{4416, "1"}, {4444, "2"}}, 0.28299999237060547},
+		{"last rank replaces first", []npcSkillRef{{4416, "1"}, {4416, "4"}}, 0.9915000200271606},
+		{"zero defence", []npcSkillRef{{4276, "5"}, {4416, "1"}}, 2},
+		{"separate invulnerability counter", []npcSkillRef{{4444, "5"}, {4416, "2"}}, 0.9900000095367432},
+		{"lower clamp", []npcSkillRef{{4071, "5"}, {4444, "2"}}, 0.05},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := &npcData{Type: "Monster", SkillList: tc.refs}
+			for range 2 {
+				if err := table.apply("", d); err != nil {
+					t.Fatal(err)
+				}
+				if got := d.bowDefence.multiplier(); got != tc.want {
+					t.Fatalf("got %.17g want %.17g", got, tc.want)
+				}
+			}
+		})
+	}
+	if bowResistance(1).multiplier() != 0 {
+		t.Fatal("exact zero must bypass clamp")
+	}
+}
+
+// Read only skill lists. The legacy NPC stats parser cannot represent
+// fractional walk speeds in some unrelated NPC templates.
+func TestBowTraitCatalog(t *testing.T) {
+	root := os.Getenv("TEST_CT0_0127")
+	if root == "" {
+		t.Skip("requires operator pack")
+	}
+	dir := filepath.Join(root, "data")
+	files, err := definitionGlob(filepath.Join(dir, "stats", "npcs", "*.xml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var table bowResistanceTable
+	var total, weak, strong, normal, duplicate int
+	for _, path := range files {
+		var doc struct {
+			Rows []struct {
+				Type   string        `xml:"type,attr"`
+				ID     int32         `xml:"id,attr"`
+				Skills []npcSkillRef `xml:"skillList>skill"`
+			} `xml:"npc"`
+		}
+		if err := readDataXML(path, &doc); err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range doc.Rows {
+			if row.Type != "Monster" {
+				continue
+			}
+			d := npcData{Type: row.Type, SkillList: row.Skills}
+			if err := table.apply(dir, &d); err != nil {
+				t.Fatal(row.ID, err)
+			}
+			total++
+			race := false
+			for _, ref := range row.Skills {
+				if ref.ID == 4416 {
+					if race {
+						duplicate++
+					}
+					race = true
+				}
+			}
+			switch k := d.bowDefence.multiplier(); {
+			case k > 1:
+				weak++
+			case k < 1:
+				strong++
+			default:
+				normal++
+			}
+		}
+	}
+	if total != 2535 || weak != 104 || strong != 2421 || normal != 10 || duplicate != 30 || len(table) != 4 {
+		t.Fatalf("total=%d weak=%d resistant=%d neutral=%d duplicates=%d tables=%d", total, weak, strong, normal, duplicate, len(table))
 	}
 }
