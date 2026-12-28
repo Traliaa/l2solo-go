@@ -524,3 +524,9 @@ TestWorldObserverPack с данными 0.1.27 сверяет суммы NPC и 
 Проверены пять независимых вершин 2b325ea, f27ba41, 970fa99, a56efcb и 0d47921. Объединены маршруты квеста №4 и тестового меню Левиана. При загрузке купона профессии используется общий каталог предметов. Более ранний тест схемы совмещён с тестом повторного входа через загрузчик Wizard.
 
 На временной PostgreSQL 17 проверены базовый TestPostgres, смена 015 → 016 → 015 и отказ отката при наличии Wizard, квесты №4 и №404, переход и повторный вход. Пройдены make web, make check, сборка Linux, тесты контроллера, scripts/check_monster_return.py, scripts/check_paagrio.py и scripts/check_shared_pack.py. Счётчики JSON и XML совпали. Оригинальный клиент в этих проверках не участвовал.
+
+### Ответный удар монстра · Living Worlds CT0 0.1.27
+
+Сверены Npc.getActiveWeaponItem, Creature.getRandomDamageMultiplier, CreatureStat.calcStat, Formulas.calcPhysDam, Rnd.get и Player.ini. При базовом уроне 76 и уровне 11 изолированный Java-расчёт с нейтральными модификаторами и тест Go дали 64 при двух −8%, 88 при двух +8% и 75 при −8% и +8%. Вооружённый монстр без модификаторов дал 76 во всех трёх случаях. Проверка использует заданные броски и подставляет нейтральные значения зависимостей Java.
+
+Воспроизведение — `go test -race -count=100 -run '^Test(MonsterCounterSpread|MonsterCounterHitFloor|MonsterHitFloor|MonsterWeaponType)$' ./internal/interlude`. TestMonsterSpreadPack проверяет Gremlin и Goblin в частном пакете TEST_CT0_0127. Атрибут правой руки берётся из полного определения NPC, как награды и дроп. Компактная проекция для localdev этих полей не содержит.

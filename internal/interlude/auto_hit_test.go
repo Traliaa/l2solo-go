@@ -138,7 +138,11 @@ func TestMonsterCounterHitFloor(t *testing.T) {
 	n.data.Stats.Attack.Speed = 300
 	s := testFighter(gamePack{geo: geo, mods: mods, classes: roster{0: cls}}, 0, n)
 	defer s.leave()
-	for _, tc := range []struct{ roll, damage int32 }{{800, 1}, {801, 0}} {
+	for _, tc := range []struct {
+		armed        bool
+		roll, damage int32
+	}{{false, 800, 1}, {true, 800, 1}, {false, 801, 0}, {true, 801, 0}} {
+		n.data.armed = tc.armed
 		msg := s.counterWithRoll(n, time.Unix(100, 0), func(bound int32) int32 {
 			if bound == 1000 {
 				return tc.roll

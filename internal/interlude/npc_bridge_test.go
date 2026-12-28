@@ -120,7 +120,7 @@ func TestNPCGameBatchParity(t *testing.T) {
 		for j, v := range legacy.Rows {
 			// Keep non-core fields from the legacy record for this comparison.
 			next := got[j]
-			next.Reward, next.Groups = v.Reward, v.Groups
+			next.Reward, next.Groups, next.Equipment = v.Reward, v.Groups, v.Equipment
 			if !reflect.DeepEqual(next, v) {
 				t.Fatalf("NPC %d changed", v.ID)
 			}

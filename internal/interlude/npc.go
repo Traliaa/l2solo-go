@@ -15,6 +15,10 @@ import (
 )
 
 type npcData struct {
+	armed     bool
+	Equipment struct {
+		RightHand int32 `xml:"rhand,attr"`
+	} `xml:"equipment"`
 	fractionalWalk float64 // Only set for fractional local JSON values.
 	Name           string  `xml:"name,attr"`
 	pages          map[int]string
@@ -178,6 +182,28 @@ type spawnList struct {
 	} `xml:"spawn"`
 }
 
+// Npc.getActiveWeaponItem uses the template's right hand, not its visual override.
+// Resolve once per definition without adding NPC equipment to the player's item set.
+func (p *gamePack) monsterArmed(root string, id int32) (bool, error) {
+	if id < 1 {
+		return false, nil
+	}
+	if p.catalog != nil {
+		item, ok := p.catalog.Lookup(id)
+		return ok && item.Type == "Weapon", nil
+	}
+	batch, err := p.itemBatch(root, id)
+	if err != nil {
+		return false, err
+	}
+	for _, item := range batch.Items {
+		if item.ID == id {
+			return item.Type == "Weapon", nil
+		}
+	}
+	return false, nil
+}
+
 func (p *gamePack) loadNPCs(root string) error {
 	read, count, err := localNPCSource()
 	if err != nil {
@@ -232,6 +258,7 @@ func (p *gamePack) loadNPCs(root string) error {
 	}
 	p.defs[57] = money
 	data := map[int32]*npcData{}
+	weapons := map[int32]bool{}
 	p.npcs = cells{}
 	for index, file := range files {
 		extra := index >= first404
@@ -279,6 +306,17 @@ func (p *gamePack) loadNPCs(root string) error {
 				if d.Type == "Monster" {
 					if !d.validMonster() || p.mods == nil {
 						return fmt.Errorf("unsupported monster %d", d.ID)
+					}
+					if id := d.Equipment.RightHand; id > 0 {
+						armed, ok := weapons[id]
+						if !ok {
+							armed, err = p.monsterArmed(root, id)
+							if err != nil {
+								return fmt.Errorf("monster %d equipment %d: %w", d.ID, id, err)
+							}
+							weapons[id] = armed
+						}
+						d.armed = armed
 					}
 					for _, g := range d.Groups {
 						for _, it := range g.Items {

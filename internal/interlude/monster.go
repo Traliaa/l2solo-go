@@ -244,7 +244,15 @@ func (s *play) counterWithRoll(n *npc, now time.Time, roll func(int32) int32) pa
 			flags = 32
 			damage *= 2
 		}
-		n.amount = autoPhysicalDamage(damage * rollFactor(a.Spread, roll))
+		// CT0 0.1.27 Creature.getRandomDamageMultiplier. An armed NPC
+		// has no inventory stat functions, so unmodified RANDOM_DAMAGE is
+		// zero and Rnd.get(0, 0) consumes no draw. Player.ini enables two rolls.
+		if !n.data.armed {
+			spread := 5 + int32(math.Sqrt(float64(n.data.Level)))
+			damage *= rollFactor(spread, roll)
+			damage *= rollFactor(spread, roll)
+		}
+		n.amount = autoPhysicalDamage(damage)
 	}
 	return packet{5}.ints(n.id, c.ObjectID, n.amount).bytes(flags).ints(from.x, from.y, from.z).short(0).ints(p.x, p.y, p.z)
 }
