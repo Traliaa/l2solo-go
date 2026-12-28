@@ -27,8 +27,8 @@ func TestServicesPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	for _, class := range []int32{10, 0, 44, 18} {
-		if class != 10 && p.stories == nil {
+	for _, class := range []int32{10, 0, 44, 18, 49} {
+		if class != 10 && class != 49 && p.stories == nil {
 			continue
 		}
 		t.Run(fmt.Sprint(class), func(t *testing.T) { checkServices(t, p, db, class) })
@@ -94,6 +94,31 @@ func checkServices(t *testing.T, p gamePack, db *sql.DB, class int32) {
 	s.actor.progress.Store(&gain)
 	click := func(cmd string) { must(s.bypass(packet{}.text(fmt.Sprintf("npc_%d_%s", s.target, cmd)))) }
 	send := func(b packet) { must(s.process(ctx, b)) }
+	if class == 49 {
+		train := func() {
+			talk(30571)
+			click("SkillList")
+			send(packet{0x6c}.ints(1010, 1, 0))
+			login()
+		}
+		talk(30560)
+		click("Buy 3056001")
+		send(packet{0x1f}.ints(3056001, 1, 1524, 1))
+		train()
+		if s.selected.Sp != 500 || s.count(1524) != 1 || len(s.learned) != 0 {
+			t.Fatal("insufficient SP", s.selected.Sp, s.count(1524), len(s.learned))
+		}
+		_, err = q.AwardInterlude(ctx, storage.AwardInterludeParams{ObjectID: id, OwnerName: user, GainSp: 20})
+		must(err)
+		login()
+		train()
+		train()
+		if s.selected.Sp != 0 || s.count(1524) != 0 || len(s.learned) != 1 || s.learned[0].ID != 1010 {
+			t.Fatal("Soul Shield after reconnect", s.selected.Sp, s.count(1524), len(s.learned))
+		}
+		checkSoulShield(t, s)
+		return
+	}
 	if class != 10 {
 		if class == 0 || class == 18 {
 			checkStories(t, s, talk, login, class == 0)
@@ -280,6 +305,7 @@ func TestModifierTrainingPack(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ class, skill, level, cost, book int32 }{
+		{49, 1010, 7, 520, 1524}, {44, 1010, 7, 0, 0}, {10, 1010, 7, 0, 0},
 		{10, 1040, 7, 470, 1058}, {25, 1040, 7, 520, 1058}, {38, 1040, 7, 470, 1058}, {0, 1040, 7, 0, 0},
 		{10, 1068, 7, 470, 1048}, {25, 1068, 7, 520, 1048}, {38, 1068, 7, 470, 1048},
 		{10, 1164, 14, 2100, 1056}, {25, 1164, 14, 2100, 1056},

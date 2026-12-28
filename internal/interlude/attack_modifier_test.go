@@ -96,7 +96,7 @@ func TestAttackModifiersPack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.report.AttackModifierRanks != 25 {
+	if p.report.AttackModifierRanks != 28 {
 		t.Fatal(p.report)
 	}
 	for _, tc := range []struct {

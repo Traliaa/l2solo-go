@@ -36,7 +36,9 @@ func (n *npc) attackPower(power float64, now time.Time) float64 {
 	return power
 }
 
-func (w *attackSkill) selfBuff() bool { return w.modifier != nil && (w.id == 1040 || w.id == 1068) }
+func (w *attackSkill) selfBuff() bool {
+	return w.modifier != nil && (w.id == 1010 || w.id == 1040 || w.id == 1068)
+}
 
 func (s *play) canCastModifier(now time.Time, t template, w *attackSkill) bool {
 	return s.actor != nil && s.health > 0 && len(s.pending) == 0 && !now.Before(s.ready) &&
@@ -102,10 +104,19 @@ func (s *play) modifierImpact(now time.Time, h impact, roll int) error {
 		if s.boosts == nil {
 			s.boosts = map[int32]herbEffect{}
 		}
-		if old := s.boosts[w.id]; !now.Before(old.until) || old.priority <= m.priority {
-			s.boosts[w.id] = herbEffect{id: w.id, level: w.rank, priority: m.priority, stat: modifierStat(w.id), amount: m.factor, until: now.Add(m.duration)}
-			out = append(out, s.effects(now), s.info())
+		// CT0 EffectList replaces ordinary buffs of equal or lower abnormal level.
+		for key, old := range s.boosts {
+			if key != w.id && (m.group == "" || old.group != m.group) {
+				continue
+			}
+			if now.Before(old.until) && old.priority > m.priority {
+				return s.send(out...)
+			}
+			delete(s.boosts, key)
 		}
+
+		s.boosts[w.id] = herbEffect{group: m.group, id: w.id, level: w.rank, priority: m.priority, stat: modifierStat(w.id), amount: m.factor, until: now.Add(m.duration)}
+		out = append(out, s.effects(now), s.info())
 	}
 	return s.send(out...)
 }

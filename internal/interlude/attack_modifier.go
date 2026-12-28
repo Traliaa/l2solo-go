@@ -18,7 +18,7 @@ type attackModifier struct {
 }
 
 func modifierStat(id int32) string {
-	if id == 1040 {
+	if id == 1010 || id == 1040 {
 		return "pDef"
 	}
 	return "pAtk"
@@ -27,7 +27,7 @@ func modifierStat(id int32) string {
 func (d skillDefinition) attackModifier(rank int32) (*attackModifier, error) {
 	kind, group := "Buff", "PA_UP"
 	switch d.ID {
-	case 1040:
+	case 1010, 1040:
 		group = "PD_UP"
 	case 1068:
 	case 1164:

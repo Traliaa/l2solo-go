@@ -75,6 +75,7 @@ func (d *npcData) rollRated(level int32, random func() float64, multiplier float
 }
 
 type herbEffect struct {
+	group                 string
 	priority              int32
 	id, level, hit, reuse int32
 	stat                  string
