@@ -24,7 +24,7 @@ func modifierStat(id int32) string {
 	if id == 1304 {
 		return "sDef"
 	}
-	if id == 1010 || id == 1040 {
+	if id == 1010 || id == 1040 || id == 91 {
 		return "pDef"
 	}
 	return "pAtk"
@@ -33,13 +33,13 @@ func modifierStat(id int32) string {
 func (d skillDefinition) attackModifier(rank int32) (*attackModifier, error) {
 	kind, group := "Buff", "PA_UP"
 	switch d.ID {
-	case 1010, 1040:
+	case 1010, 1040, 91:
 		group = "PD_UP"
 	case 1243:
 		group = "SHIELD_PROB_UP"
 	case 1304:
 		group = "SHIELD_DEFENCE_UP"
-	case 1068:
+	case 1068, 77, 1007:
 	case 1164:
 		kind, group = "Debuff", "PA_DOWN"
 	default:

@@ -37,7 +37,7 @@ func (n *npc) attackPower(power float64, now time.Time) float64 {
 }
 
 func (w *attackSkill) selfBuff() bool {
-	return w.modifier != nil && (w.id == 1010 || w.id == 1040 || w.id == 1068 || w.id == 1243 || w.id == 1304)
+	return w.modifier != nil && (w.selfOnly() || w.id == 1010 || w.id == 1040 || w.id == 1068 || w.id == 1243 || w.id == 1304)
 }
 
 func (s *play) canCastModifier(now time.Time, t template, w *attackSkill) bool {
@@ -105,7 +105,7 @@ func (s *play) modifierImpact(now time.Time, h impact, roll int) error {
 			return cancel()
 		}
 		id = n.id
-	} else if s.target != id || !w.selfBuff() || n != nil {
+	} else if s.target != id && !w.selfOnly() || !w.selfBuff() || n != nil {
 		return cancel()
 	}
 	s.mp -= w.cost

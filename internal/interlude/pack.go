@@ -83,6 +83,9 @@ type PackReport struct {
 type npcBatchReader func(string) ([]*npcData, error)
 
 type gamePack struct {
+	recipes     map[int32]craftRecipe
+	scrolls     map[int32]int32
+	damageArea  *damageArea
 	trials      map[string]string
 	duty        *dutyData
 	knightPages map[string]string
@@ -242,6 +245,14 @@ func buildGamePack(root, dir string, catalog *gamedata.Catalog) (gamePack, error
 	}
 	if p.trials != nil {
 		if err = p.checkTrials(root); err != nil {
+			return p, err
+		}
+	}
+	if os.Getenv("CT0_STARTER_ZONES") == "1" {
+		if err = p.loadRecipes(root); err != nil {
+			return p, err
+		}
+		if err = p.loadDamageZone(root); err != nil {
 			return p, err
 		}
 	}

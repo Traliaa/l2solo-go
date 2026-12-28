@@ -66,6 +66,22 @@ func (s *play) available() []skillLearn {
 			if v.Level != 1 || v.Def.Attack == nil || v.Def.Attack.modifier == nil || len(v.Books) != 1 || v.Books[0].Count != 1 || v.Cost <= 0 {
 				continue
 			}
+		case 172, 1368:
+			if t.class != 53 || len(s.game.recipes) == 0 || v.Required > 20 || v.Def.ID != v.ID || !v.NPC || v.Auto || v.ID == 1368 && len(v.Books) != 1 {
+				continue
+			}
+		case 295:
+			if s.game.damageArea == nil || v.Def.Bonus <= 0 {
+				continue
+			}
+		case 226:
+			if v.Def.Period <= 0 {
+				continue
+			}
+		case 1012, 42, 254, 1092, 1095, 1097, 1100, 1168, 1184, 1206, 16, 56, 58, 70, 77, 91, 1007, 1011, 1015, 1027, 1090, 1147:
+			if v.Def.Attack == nil || v.Cost <= 0 || v.Auto || !v.NPC {
+				continue
+			}
 		case 3, 29, 146, 150, 251, 252, 253, 294, 141, 142, 244, 249, 250, 1001, 1177:
 		default:
 			continue

@@ -33,6 +33,7 @@ type npcData struct {
 		XP int64 `xml:"exp,attr"`
 		SP int32 `xml:"sp,attr"`
 	} `xml:"acquire"`
+	Spoil  []dropEntry `xml:"dropLists>spoil>item"`
 	Groups []dropGroup `xml:"dropLists>drop>group"`
 	AI     struct {
 		Aggressive bool  `xml:"isAggressive,attr"`
@@ -280,6 +281,15 @@ func (p *gamePack) loadWorldNPCs(root string, include func(int32) bool) error {
 			files = append(files, filepath.Join(dir, "spawns", file+".xml"))
 		}
 	}
+	firstStarter := len(files)
+	if os.Getenv("CT0_STARTER_ZONES") == "1" {
+		for _, file := range []string{"TalkingIsland/TalkingIslandMonsters", "ElvenTerritory/ElvenStarting", "DarkElfTerritory/DarkElfStarting", "OrcTerritory/OrcStarting", "DwarvenTerritory/DwarvenStarting", "DwarvenTerritory/MithrilMines", "Dion/ExecutionGrounds"} {
+			files = append(files, filepath.Join(dir, "spawns", file+".xml"))
+		}
+		for _, tile := range []string{"17_20", "17_21", "17_22", "17_23", "18_19", "18_20", "18_21", "18_22", "18_23", "18_24", "19_18", "19_19", "19_20", "19_21", "19_22", "19_24", "20_14", "20_20", "20_22", "21_25", "24_12"} {
+			files = append(files, filepath.Join(dir, "spawns", "Others", tile+".xml"))
+		}
+	}
 	water, err := loadSpawnWater(dir)
 	if err != nil {
 		return err
@@ -298,8 +308,9 @@ func (p *gamePack) loadWorldNPCs(root string, include func(int32) bool) error {
 	weapons := map[int32]bool{}
 	p.npcs = cells{}
 	for index, file := range files {
-		trialZone := index >= firstTrials
-		dutyZone := index >= firstDuty && !trialZone
+		starterZone := index >= firstStarter
+		trialZone := index >= firstTrials && !starterZone
+		dutyZone := index >= firstDuty && index < firstTrials
 		extra := index >= first404 && index < firstDuty
 		parent := filepath.Base(filepath.Dir(file))
 		if parent == "SevenSigns" || parent == "Others" && strings.HasSuffix(file, "NPCs.xml") {
@@ -315,6 +326,9 @@ func (p *gamePack) loadWorldNPCs(root string, include func(int32) bool) error {
 		}
 		for _, group := range doc.Groups {
 			for _, row := range group.NPCs {
+				if starterZone && (row.ID < 20000 || row.ID >= 27000 || quest404Spawn(row.ID) || include != nil && include(row.ID) || p.trials != nil && trialField(row.ID) || p.duty != nil && dutyHunt(row.ID)) {
+					continue
+				}
 				if trialZone && !trialField(row.ID) {
 					continue
 				}
@@ -348,7 +362,11 @@ func (p *gamePack) loadWorldNPCs(root string, include func(int32) bool) error {
 				if dutyZone && (d.Type != "Monster" || row.Delay <= 0 || len(group.Zone.Nodes) == 0) {
 					return fmt.Errorf("invalid duty spawn %d", row.ID)
 				}
-				if field && !extra && !dutyZone && !trialZone {
+				if starterZone {
+					if d.Type != "Monster" || d.Level > 20 || d.Level <= 4 || row.Delay <= 0 {
+						continue
+					}
+				} else if field && !extra && !dutyZone && !trialZone {
 					if p.trials != nil && trialField(row.ID) {
 						continue
 					}
@@ -377,6 +395,18 @@ func (p *gamePack) loadWorldNPCs(root string, include func(int32) bool) error {
 							weapons[id] = armed
 						}
 						d.armed = armed
+					}
+					for _, item := range d.Spoil {
+						if item.Min < 1 || item.Max < item.Min || item.Max > 1000000 || !(item.Chance > 0 && item.Chance <= 100) {
+							return fmt.Errorf("invalid spoil %d/%d", d.ID, item.ID)
+						}
+						if _, ok := p.defs[item.ID]; !ok {
+							def, e := p.readItem(root, item.ID)
+							if e != nil {
+								return fmt.Errorf("spoil %d: %w", item.ID, e)
+							}
+							p.defs[item.ID] = def
+						}
 					}
 					for _, g := range d.Groups {
 						for _, it := range g.Items {

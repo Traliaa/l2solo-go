@@ -383,6 +383,9 @@ func (s *play) changeGear(ctx context.Context, b []byte) error {
 			break
 		}
 	}
+	if target != nil && b[0] == 0x14 && s.game.scrolls[target.ItemID] != 0 {
+		return s.recipeAction(0x14, s.game.scrolls[target.ItemID], target)
+	}
 	if target != nil && b[0] == 0x14 && target.def.shot() != 0 {
 		return s.charge(target.ItemID, false)
 	}

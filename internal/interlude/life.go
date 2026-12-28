@@ -10,9 +10,12 @@ import (
 const regenPeriod = 3 * time.Second
 
 type life struct {
-	stances    []activeStance
-	shieldWalk *shieldApproach
-	peers      map[int32]knownPeer
+	sitting             bool
+	relax               *skillDefinition
+	relaxTick, zoneNext time.Time
+	stances             []activeStance
+	shieldWalk          *shieldApproach
+	peers               map[int32]knownPeer
 	journal
 	skillReuse map[int32]time.Time
 	learned    []skillDefinition
@@ -111,9 +114,23 @@ func (s *play) updateLife(now time.Time) error {
 	if s.health <= 0 {
 		return nil
 	}
+	if err := s.zoneTick(now); err != nil || s.health <= 0 {
+		return err
+	}
 	oldLevel := s.base().level
 	changed := s.expireBoosts(now)
 	if s.actor != nil {
+		amount, cure := s.actor.shields.takeHealing()
+		if s.curePoison(cure) {
+			changed = true
+		}
+		if amount > 0 {
+			t, _, _ := s.attributes()
+			s.health = min(t.hp, s.health+amount)
+			if err := s.send(s.vitals()); err != nil {
+				return err
+			}
+		}
 		for _, incoming := range s.actor.shields.take() {
 			if !now.Before(incoming.until) {
 				continue
@@ -151,6 +168,7 @@ func (s *play) updateLife(now time.Time) error {
 	}
 	oldHP := int32(math.Round(s.health))
 	s.healOverTime(now, t.hp)
+	bonus := s.relaxBonus(now, t.hp)
 	if d := s.cry; d != nil {
 		for !now.Before(s.cryTick) {
 			charge := d.Drain * float64(float32(d.Period.Milliseconds())/1000)
@@ -171,6 +189,9 @@ func (s *play) updateLife(now time.Time) error {
 		g := t.gains[int(t.level)]
 		level := float64(t.level+89) / 100
 		mult := 1.1
+		if s.sitting {
+			mult = 1.5
+		}
 		if len(s.move.path) > 0 {
 			mult = 1
 			if !s.walking {
@@ -178,7 +199,7 @@ func (s *play) updateLife(now time.Time) error {
 			}
 		}
 		for !now.Before(s.regen) {
-			s.health = min(t.hp, s.health+max(1, g.HPRegen*level*t.mods.conAt(t.con))*mult)
+			s.health = min(t.hp, s.health+max(1, g.HPRegen*level*t.mods.conAt(t.con)+bonus)*mult)
 			s.setMana(min(t.mp, float64(s.mp)+s.mpPart+max(1, g.MPRegen*level*factor(&t.mods.men, t.men))*mult*t.mpFactor))
 			s.regen = s.regen.Add(regenPeriod)
 		}

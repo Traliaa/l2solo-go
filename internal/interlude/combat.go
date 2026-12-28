@@ -119,6 +119,12 @@ func (s *play) tickWithNPCs(now time.Time, observe func(*play, time.Time) error)
 			}
 			continue
 		}
+		if h.spell != nil && (h.spell.heal > 0 || h.spell.cure > 0) {
+			if err := s.finishRestoration(h); err != nil {
+				return err
+			}
+			continue
+		}
 		if h.spell != nil && h.spell.modifier != nil {
 			if err := s.modifierImpact(now, h, rand.IntN(100)); err != nil {
 				return err
@@ -147,6 +153,12 @@ func (s *play) tickWithNPCs(now time.Time, observe func(*play, time.Time) error)
 		if n == nil || n != s.visible[s.target] {
 			continue
 		}
+		if h.spell != nil && (h.spell.id == 42 || h.spell.id == 254) {
+			if err := s.spoilImpact(h, now); err != nil {
+				return err
+			}
+			continue
+		}
 		if n.health(now, 0) == 0 {
 			if h.spell == nil {
 				out = append(out, packet{0x25})
@@ -157,6 +169,12 @@ func (s *play) tickWithNPCs(now time.Time, observe func(*play, time.Time) error)
 			if err := s.reportHit(h); err != nil {
 				return err
 			}
+		}
+		if h.spell != nil && h.spell.curse != nil {
+			if err := s.curseHit(n, h, now); err != nil {
+				return err
+			}
+			continue
 		}
 		if h.spell != nil && h.spell.physical() {
 			if err := s.physicalImpact(now, h, n); err != nil {
@@ -175,10 +193,16 @@ func (s *play) tickWithNPCs(now time.Time, observe func(*play, time.Time) error)
 					return err
 				}
 			}
-			out = append(out, packet{0x76}.ints(s.selected.ObjectID, 1177, h.spell.rank, 1, n.id), s.mana())
+			out = append(out, packet{0x76}.ints(s.selected.ObjectID, h.spell.id, h.spell.rank, 1, n.id), s.mana())
 		}
-		if err := s.land(n, now, h.damage); err != nil {
+		var applied int32
+		if err := s.landMeasured(n, now, h.damage, false, &applied); err != nil {
 			return err
+		}
+		if applied > 0 && h.spell != nil && h.spell.drain > 0 && s.health > 0 {
+			t, _, _ := s.attributes()
+			s.health = min(t.hp, s.health+float64(applied)*h.spell.drain)
+			out = append(out, s.vitals())
 		}
 	}
 	visible := s.visible
@@ -411,12 +435,15 @@ func (s *play) strike(now time.Time, n *npc, t template, roll func(int32) int32)
 	return nil
 }
 func (s *play) cast(now time.Time, n *npc, t template, w *attackSkill, armed bool) error {
-	if s.mp < w.initial+w.cost || now.Before(s.reuse) || t.mSpeed <= 0 {
+	if s.mp < w.initial+w.cost || now.Before(s.skillReuse[w.id]) || t.mSpeed <= 0 {
 		return s.send(packet{0x25})
 	}
 	hit, mult := s.magicCharge(int32(float64(w.hit) * 333 / float64(t.mSpeed)))
 	reuse := int32(float32(w.reuse) * 333 / float32(t.mSpeed))
-	s.reuse = now.Add(time.Duration(reuse) * time.Millisecond)
+	s.startReuse(w.id, now, reuse)
+	if w.id == 1177 {
+		s.reuse = now.Add(time.Duration(reuse) * time.Millisecond)
+	}
 	s.ready = now.Add(time.Duration(hit) * time.Millisecond)
 	s.mp -= w.initial
 	def := math.Trunc(n.data.Stats.Defence.Magic) * factor(&t.mods.men, n.data.Stats.Men) * (float64(n.data.Level+89) / 100)
@@ -436,11 +463,14 @@ func (s *play) cast(now time.Time, n *npc, t template, w *attackSkill, armed boo
 	if crit > float64(rand.IntN(1000)) {
 		d *= 4
 	}
-	s.pending = []impact{{target: n, at: s.ready, damage: int32(d * randomFactor(t.spread)), spell: w, charged: mult > 1}}
+	if w.power == 0 {
+		d = 0
+	}
+	s.pending = []impact{{target: n, at: s.ready, damage: int32(d * randomFactor(t.spread)), spell: w, charged: mult > 1, shot: mult}}
 	c := s.selected
 	loc := n.location()
 	c.Heading = combatHeading(position(c), loc)
-	return s.send(packet{0x48}.ints(c.ObjectID, n.id, 1177, w.rank, hit, reuse, c.PosX, c.PosY, c.PosZ, 0, loc.x, loc.y, loc.z), s.mana())
+	return s.send(packet{0x48}.ints(c.ObjectID, n.id, w.id, w.rank, hit, reuse, c.PosX, c.PosY, c.PosZ, 0, loc.x, loc.y, loc.z), s.mana())
 }
 func (s *play) action(b []byte, now time.Time) error {
 	c := s.selected
@@ -448,6 +478,9 @@ func (s *play) action(b []byte, now time.Time) error {
 		if err := s.send(s.effects(now), s.info()); err != nil {
 			return err
 		}
+	}
+	if s.sitting && (len(b) != 10 || b[0] != 0x2f || le.Uint32(b[1:]) != 226) {
+		return s.send(packet{37})
 	}
 	s.advance(now)
 	if s.picking != 0 && len(b) == 18 && b[0] == 4 && b[17] == 0 && int32(le.Uint32(b[1:])) == s.picking {
@@ -487,6 +520,9 @@ func (s *play) action(b []byte, now time.Time) error {
 				if d.ID == 1321 || d.ID == 1322 {
 					return s.send(packet{0xd6}.ints(d.ID-1321, int32(t.mp), 0))
 				}
+				if d.ID == 226 {
+					return s.rest(now, &d)
+				}
 				if d.stance != nil {
 					return s.toggleStance(now, d)
 				}
@@ -497,7 +533,23 @@ func (s *play) action(b []byte, now time.Time) error {
 				if w != nil && w.modifier != nil && !s.canCastModifier(now, t, w) {
 					return fail()
 				}
-				if w != nil && w.selfBuff() {
+				if w != nil && w.id == 42 {
+					if n == nil || !n.monster() || n.health(now, 0) != 0 || distance2(n.location(), position(c)) > s.attackLimit(t, n, w) || s.mp < w.cost || now.Before(s.ready) || now.Before(s.skillReuse[w.id]) || len(s.pending) > 0 {
+						return fail()
+					}
+					if err := s.stopAttack(); err != nil {
+						return err
+					}
+					s.startReuse(w.id, now, w.reuse)
+					s.ready = now.Add(time.Duration(w.hit) * time.Millisecond)
+					s.pending = []impact{{target: n, at: s.ready, spell: w}}
+					loc := n.location()
+					return s.send(packet{0x48}.ints(c.ObjectID, n.id, w.id, w.rank, w.hit, w.reuse, c.PosX, c.PosY, c.PosZ, 0, loc.x, loc.y, loc.z))
+				}
+				if w != nil && (w.selfBuff() || w.heal > 0 || w.cure > 0) {
+					if w.selfOnly() {
+						return s.castModifier(now, nil, t, w)
+					}
 					if s.target != c.ObjectID {
 						return s.startPeerShield(now, t, w, s.peers[s.target])
 					}
@@ -597,7 +649,7 @@ func (s *play) beginWithRoll(now time.Time, n *npc, t template, weapon int32, w 
 		if err := s.stopAttack(); err != nil {
 			return err
 		}
-		if w.physical() {
+		if w.physical() || w.id == 254 {
 			return s.castPhysical(now, n, t, w)
 		}
 		if w.modifier != nil {

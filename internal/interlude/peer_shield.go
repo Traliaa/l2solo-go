@@ -15,6 +15,8 @@ type shieldDelivery struct {
 }
 type shieldInbox struct {
 	mu      sync.Mutex
+	cure    int32
+	healing float64
 	pending []shieldDelivery
 }
 
@@ -23,6 +25,8 @@ func (a *participant) publishView(v *peerView) {
 	defer a.shields.mu.Unlock()
 	if v == nil || v.dead {
 		a.shields.pending = nil
+		a.shields.healing = 0
+		a.shields.cure = 0
 	}
 	a.view.Store(v)
 }
@@ -40,10 +44,21 @@ type shieldApproach struct {
 }
 
 func (w *attackSkill) peerShield() bool {
-	if w == nil || w.modifier == nil || w.rank < 1 {
+	if w == nil || w.rank < 1 {
+		return false
+	}
+	if w.cure > 0 {
+		return w.id == 1012
+	}
+	if w.heal > 0 {
+		return w.id == 1011 || w.id == 1015
+	}
+	if w.modifier == nil {
 		return false
 	}
 	switch w.id {
+	case 1068:
+		return w.rank == 1 && w.modifier.group == "PA_UP"
 	case 1010, 1040:
 		return w.rank == 1 && w.modifier.group == "PD_UP"
 	case 1243:

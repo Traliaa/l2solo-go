@@ -34,6 +34,7 @@ func (s skillLearn) initial() bool {
 type skillDefinition struct {
 	stance     *stanceSpec
 	block      blockModifier
+	Blow       string          `xml:"blowChance"`
 	Activation string          `xml:"activateRate"`
 	LevelBonus string          `xml:"lvlBonusRate"`
 	Property   string          `xml:"basicProperty"`
@@ -73,10 +74,11 @@ type skillDefinition struct {
 		Values string `xml:",chardata"`
 	} `xml:"table"`
 	Effects []struct {
-		Name  string `xml:"name,attr"`
-		Ticks int    `xml:"ticks,attr"`
-		Power string `xml:"power"`
-		Add   struct {
+		Dispel string `xml:"dispel"`
+		Name   string `xml:"name,attr"`
+		Ticks  int    `xml:"ticks,attr"`
+		Power  string `xml:"power"`
+		Add    struct {
 			Stat   string `xml:"stat,attr"`
 			Nested string `xml:"value"`
 			Using  struct {
@@ -85,6 +87,8 @@ type skillDefinition struct {
 			Value string `xml:",chardata"`
 		} `xml:"add"`
 		Sub struct {
+			Stat  string  `xml:"stat,attr"`
+			Raw   string  `xml:",chardata"`
 			Value float64 `xml:"value"`
 		} `xml:"sub"`
 		Set struct {
@@ -189,7 +193,7 @@ func (r roster) loadSkills(root string) error {
 			if d.DisplayLevel == 0 {
 				d.DisplayLevel = s.Level
 			}
-			if d.Modifier != nil || d.ID == 1177 || d.ID == 3 || d.ID == 29 {
+			if d.Modifier != nil || starterAttack(d.ID) {
 				w, err := d.resolveAttack(s.Level)
 				if err != nil {
 					return err
@@ -253,6 +257,9 @@ func (t template) skillList() packet {
 }
 
 type attackSkill struct {
+	cure                                                                        int32
+	curse                                                                       *npcCurse
+	heal, drain, blow                                                           float64
 	modifier                                                                    *attackModifier
 	activation, levelBonus                                                      int32
 	id, rank, magicLevel, power, initial, cost, reach, hit, cool, reuse, escape int32
@@ -264,14 +271,36 @@ func (d skillDefinition) resolveAttack(rank int32) (*attackSkill, error) {
 	w := &attackSkill{id: d.ID, rank: rank}
 	params := map[*int32]string{&w.magicLevel: d.RawMagic, &w.power: d.RawPower, &w.cost: d.RawCost, &w.reach: d.RawRange, &w.hit: d.RawHit, &w.reuse: d.RawDelay}
 	effect := "MagicalDamage"
-	if d.Modifier != nil {
-		if d.MagicKind != "1" || d.TargetKind != "ONE" {
+	if d.ID == 42 || d.ID == 254 {
+		delete(params, &w.power)
+		params[&w.escape] = d.RawEffectRange
+		effect = "Spoil"
+		if d.ID == 42 {
+			effect = "Sweeper"
+		}
+	} else if hostileMagic(d.ID) {
+		if err := d.resolveCurse(w); err != nil {
+			return nil, err
+		}
+		if w.id != 1184 {
+			delete(params, &w.power)
+		}
+		params[&w.initial] = d.RawInitial
+		params[&w.escape] = d.RawEffectRange
+		params[&w.activation] = d.Activation
+		params[&w.levelBonus] = d.LevelBonus
+	} else if d.Modifier != nil {
+		if d.MagicKind != "1" || d.TargetKind != "ONE" && !w.selfOnly() {
 			return nil, fmt.Errorf("unsupported modifier cast %d", d.ID)
 		}
 		w.modifier = d.Modifier
 		delete(params, &w.power)
 		params[&w.initial] = d.RawInitial
-		params[&w.escape] = d.RawEffectRange
+		if w.selfOnly() {
+			delete(params, &w.reach)
+		} else {
+			params[&w.escape] = d.RawEffectRange
+		}
 		effect = "Buff"
 		if d.ID == 1164 {
 			if d.Property != "MEN" {
@@ -281,10 +310,68 @@ func (d skillDefinition) resolveAttack(rank int32) (*attackSkill, error) {
 			params[&w.activation] = d.Activation
 			params[&w.levelBonus] = d.LevelBonus
 		}
+	} else if d.ID == 1012 {
+		effect = "DispelBySlot"
+		if len(d.Effects) != 1 {
+			return nil, fmt.Errorf("invalid cure")
+		}
+		ref := d.Effects[0].Dispel
+		for _, table := range d.Tables {
+			if table.Name == ref && rank > 0 && int(rank) <= len(strings.Fields(table.Values)) {
+				ref = strings.Fields(table.Values)[rank-1]
+				break
+			}
+		}
+		slot, limit, _ := strings.Cut(ref, ",")
+		priority, err := strconv.ParseInt(limit, 10, 32)
+		if err != nil || slot != "POISON" || priority < 1 {
+			return nil, fmt.Errorf("unsupported cure %q", ref)
+		}
+		w.cure = int32(priority)
+		delete(params, &w.power)
+		params[&w.initial] = d.RawInitial
+		params[&w.escape] = d.RawEffectRange
+	} else if restorative(d.ID) {
+		effect = "Heal"
+		if len(d.Effects) != 1 {
+			return nil, fmt.Errorf("missing heal %d", d.ID)
+		}
+		var err error
+		w.heal, err = d.scalar(d.Effects[0].Power)
+		if err != nil {
+			return nil, err
+		}
+		delete(params, &w.power)
+		params[&w.initial] = d.RawInitial
+		if w.selfOnly() {
+			delete(params, &w.reach)
+		} else {
+			params[&w.escape] = d.RawEffectRange
+		}
+	} else if d.ID == 70 || d.ID == 1090 || d.ID == 1147 {
+		effect = "HpDrain"
+		if len(d.Effects) != 1 {
+			return nil, fmt.Errorf("missing drain %d", d.ID)
+		}
+		var err error
+		w.drain, err = d.scalar(d.Effects[0].Power)
+		if err != nil || w.drain > 1 {
+			return nil, fmt.Errorf("invalid drain %d", d.ID)
+		}
+		params[&w.initial] = d.RawInitial
+		params[&w.escape] = d.RawEffectRange
 	} else if d.ID == 1177 {
 		params[&w.initial] = d.RawInitial
 	} else {
 		effect = "PhysicalDamage"
+		if d.ID == 16 {
+			effect = "FatalBlow"
+			var err error
+			w.blow, err = d.scalar(d.Blow)
+			if err != nil {
+				return nil, err
+			}
+		}
 		params[&w.cool] = d.RawCool
 		params[&w.escape] = d.RawEffectRange
 		w.overHit = d.OverHit == "true"
@@ -294,7 +381,10 @@ func (d skillDefinition) resolveAttack(rank int32) (*attackSkill, error) {
 		}
 		w.weapons = strings.Split(d.Conditions.Using.Kind, ",")
 	}
-	if len(d.Effects) != 1 || d.Effects[0].Name != effect {
+	if w.id == 42 && (len(d.Effects) != 2 || d.Effects[1].Name != "ConsumeBody") {
+		return nil, fmt.Errorf("invalid sweeper")
+	}
+	if w.curse == nil && (len(d.Effects) == 0 || d.Effects[0].Name != effect || w.id != 42 && len(d.Effects) != 1) {
 		return nil, fmt.Errorf("invalid effect for skill %d", d.ID)
 	}
 	for dst, key := range params {
@@ -328,7 +418,7 @@ func (d *skillDefinition) resolve() error {
 	if err := d.resolveBlock(); err != nil {
 		return err
 	}
-	if d.ID == 1001 || d.ID == 1216 {
+	if d.ID == 1001 || d.ID == 1216 || d.ID == 226 {
 		for dst, ref := range map[*int32]string{&d.Hit: d.RawHit, &d.Delay: d.RawDelay, &d.Initial: d.RawInitial, &d.Cost: d.RawCost} {
 			if ref == "" {
 				continue
@@ -461,6 +551,25 @@ func (d *skillDefinition) resolve() error {
 				}
 			}
 			return nil
+		case 226:
+			if e.Name != "Relax" || e.Ticks <= 0 || e.Add.Stat != "regHp" || d.Cost <= 0 {
+				return errors.New("invalid Relax")
+			}
+			var err error
+			d.Drain, err = d.scalar(e.Power)
+			if err != nil {
+				return err
+			}
+			d.Bonus, err = d.scalar(e.Add.Value)
+			d.Period = time.Duration(e.Ticks) * 666 * time.Millisecond
+			return err
+		case 295:
+			if e.Sub.Stat != "damageZoneVuln" {
+				return errors.New("invalid Iron Body")
+			}
+			var err error
+			d.Bonus, err = d.scalar(e.Sub.Raw)
+			return err
 		case 1216:
 			if e.Name != "Heal" {
 				continue

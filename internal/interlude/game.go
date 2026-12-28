@@ -419,13 +419,21 @@ func (s *play) process(ctx context.Context, b []byte) error {
 			return s.list(ctx)
 		case 0x0f:
 			return s.send(s.bag().list(1))
+		case 0xac, 0xad, 0xae, 0xaf:
+			return s.recipeRequest(b)
 		case 0x11, 0x14:
 			return s.changeGear(ctx, b)
 		case 0x3f:
 			return s.send(s.base().skillList())
 		case 0x1c, 0x45:
+			if b[0] == 0x45 && len(b) == 10 && le.Uint32(b[1:]) == 0 {
+				return s.rest(time.Now(), nil)
+			}
 			return s.send(s.changeSpeed(b, time.Now()))
 		case 1, 0x48:
+			if s.sitting && b[0] == 1 {
+				return s.send(packet{37})
+			}
 			if b[0] == 1 {
 				s.shieldWalk = nil
 				s.closingOn, s.closingSpell = nil, nil

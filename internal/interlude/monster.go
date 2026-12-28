@@ -14,6 +14,8 @@ type homeLeg struct {
 }
 
 type battle struct {
+	spoil                   *spoilClaim
+	curses                  map[string]appliedCurse
 	homeLegs                []homeLeg
 	facing                  int32
 	turned                  bool
@@ -68,6 +70,12 @@ func (s *play) land(n *npc, now time.Time, damage int32) error {
 	return s.landSkill(n, now, damage, false)
 }
 func (s *play) landSkill(n *npc, now time.Time, damage int32, overHit bool) error {
+	return s.landMeasured(n, now, damage, overHit, nil)
+}
+
+// Capture effective damage while owning the target lock. A lost race for
+// the last hit must not heal a second caster.
+func (s *play) landMeasured(n *npc, now time.Time, damage int32, overHit bool, applied *int32) error {
 	if s.actor == nil {
 		n.health(now, damage)
 		return nil
@@ -81,6 +89,10 @@ func (s *play) landSkill(n *npc, now time.Time, damage int32, overHit bool) erro
 		return nil
 	}
 	n.regenerate(now)
+	if applied != nil {
+		*applied = min(damage, n.hp)
+	}
+	delete(n.curses, "SLEEP")
 	if n.damage == nil {
 		n.damage = map[*participant]int64{}
 		n.hate = map[*participant]int64{}
@@ -124,6 +136,9 @@ func (s *play) landSkill(n *npc, now time.Time, damage int32, overHit bool) erro
 		}
 		n.homePath, n.homeLegs = nil, nil
 		n.hp = 0
+		if n.spoil != nil {
+			n.rollSpoil(s.base().level, rand.Float64, rand.Int32N)
+		}
 		if n.respawn > 0 {
 			n.revive = now.Add(n.respawn)
 		}
@@ -189,6 +204,12 @@ func (s *play) respond(n *npc, now time.Time) error {
 		n.mu.Unlock()
 		return nil
 	}
+	n.tickCurses(now)
+	if _, sleep := n.curses["SLEEP"]; sleep {
+		n.running = false
+		n.mu.Unlock()
+		return nil
+	}
 	enemy := n.enemy()
 	if len(n.hate) == 0 {
 		s.walkHome(n, now)
@@ -211,22 +232,7 @@ func (s *play) respond(n *npc, now time.Time) error {
 	if dmg > 0 {
 		// PlayerStatus.reduceHp reports the full hit before clamping HP.
 		out = append(out, packet{0x64}.ints(36, 2, 0).text(n.data.Name).ints(1, dmg))
-		s.health = max(0, s.health-float64(dmg))
-		out = append(out, s.vitals())
-		if s.health == 0 {
-			s.actor.here.Store(nil)
-			s.picking = 0
-			s.auto = nil
-			s.autoNext = time.Time{}
-			s.pending = nil
-			s.cry = nil
-			s.stances = nil
-			s.boosts = nil
-			s.potion.next = time.Time{}
-			s.move.path = nil
-			s.move.remaining = nil
-			out = append(out, packet{6}.ints(s.selected.ObjectID, 1).zero(20))
-		}
+		out = append(out, s.takeDamage(float64(dmg))...)
 	}
 	if block != nil {
 		out = append(out, block)
@@ -249,6 +255,22 @@ func (s *play) counterWithRoll(n *npc, now time.Time, roll func(int32) int32) (p
 	d := n.data.Stats
 	a := d.Attack
 	dex := s.game.mods.dexAt(d.Dex)
+	if fear, ok := n.curses["TURN_FLEE"]; ok {
+		if now.Sub(n.step) >= 100*time.Millisecond {
+			path := s.game.geo.segment(from, fear.away)
+			n.travel += now.Sub(n.step).Seconds() * float64(d.Run.Speed) * dex * n.curseFactor("SPEED_DOWN")
+			n.step = now
+			i := min(len(path)-1, int(n.travel))
+			n.travel -= math.Trunc(n.travel)
+			if i > 0 {
+				to := path[i]
+				n.face(from, to)
+				n.moved.Store(&to)
+				n.running = i < len(path)-1
+			}
+		}
+		return nil, nil
+	}
 	reach := float64(a.Reach) + t.radius[c.Sex] + n.data.Radius.Value
 	if distance3(from, p) > reach {
 		if n.step.IsZero() {
@@ -270,7 +292,7 @@ func (s *play) counterWithRoll(n *npc, now time.Time, roll func(int32) int32) (p
 		if len(path) < 2 {
 			return nil, nil
 		}
-		n.travel += elapsed * float64(d.Run.Speed) * dex
+		n.travel += elapsed * float64(d.Run.Speed) * dex * n.curseFactor("SPEED_DOWN")
 		i := min(len(path)-1, int(n.travel))
 		n.travel -= math.Trunc(n.travel)
 		if i == 0 {
@@ -289,7 +311,7 @@ func (s *play) counterWithRoll(n *npc, now time.Time, roll func(int32) int32) (p
 	}
 	// Creature.doAttack turns before the miss roll.
 	n.face(from, p)
-	period := 500000 / max(1, int32(math.Round(float64(a.Speed)*dex)))
+	period := 500000 / max(1, int32(math.Round(float64(a.Speed)*dex*n.curseFactor("ATTACK_TIME_UP"))))
 	n.ready = now.Add(time.Duration(period) * time.Millisecond)
 	n.hit = now.Add(time.Duration(period/2) * time.Millisecond)
 	n.victim = s.actor

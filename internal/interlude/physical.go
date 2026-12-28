@@ -4,15 +4,19 @@ package interlude
 
 import (
 	"math"
+	"math/rand/v2"
 	"slices"
 	"time"
 )
 
-func (w *attackSkill) physical() bool { return w.id == 3 || w.id == 29 }
+func (w *attackSkill) physical() bool { return w.id == 3 || w.id == 29 || w.id == 16 || w.id == 56 }
 
 func (s *play) canUsePhysical(now time.Time, w *attackSkill) bool {
 	if s.mp < w.cost || now.Before(s.skillReuse[w.id]) {
 		return false
+	}
+	if w.id == 254 {
+		return true
 	}
 	for _, v := range s.bag() {
 		if v.EquippedSlot == 7 {
@@ -30,6 +34,10 @@ func (s *play) castPhysical(now time.Time, n *npc, t template, w *attackSkill) e
 	s.startReuse(w.id, now, reuse)
 	s.ready = now.Add(time.Duration(duration) * time.Millisecond)
 	s.pending = []impact{{target: n, spell: w, launch: true, checkSight: duration > 550, at: s.ready.Add(-400 * time.Millisecond)}}
+	if w.id == 254 {
+		s.pending[0].at = s.ready
+		s.pending[0].launch = false
+	}
 	c := s.selected
 	to := n.location()
 	c.Heading = combatHeading(position(c), to)
@@ -72,7 +80,19 @@ func (s *play) physicalImpact(now time.Time, h impact, n *npc) error {
 	_, pos := s.game.bonus.condition(position(s.selected), n, gameMinutes(s.game.reference, now) < 360)
 	def := math.Trunc(n.data.Stats.Defence.Physical) * (float64(n.data.Level+89) / 100)
 	charged := s.shots.loaded[1] != 0
-	damage := physicalSkillDamage(t.attack, float64(w.power), pos, def, randomFactor(t.spread), charged)
+	var damage int32
+	switch w.id {
+	case 16:
+		damage = mortalBlow(w, t.attack, t.mods.dexAt(t.dex), pos, def, randomFactor(t.spread), charged, rand.IntN(100))
+	case 56:
+		attack := t.attack
+		if charged {
+			attack *= 2
+		}
+		damage = physicalSkillDamage(attack, float64(w.power), pos, def, randomFactor(t.spread)*n.bowMultiplier(now), false)
+	default:
+		damage = physicalSkillDamage(t.attack, float64(w.power), pos, def, randomFactor(t.spread), charged)
+	}
 	if err := s.landSkill(n, now, damage, w.overHit); err != nil {
 		return err
 	}

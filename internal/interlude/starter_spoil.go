@@ -1,0 +1,101 @@
+package interlude
+
+import (
+	"context"
+	"l2solo/internal/storage"
+	"math"
+	"math/rand/v2"
+	"time"
+)
+
+// One spoil claim per life, reset with battle on respawn. Resolve the
+// ungrouped x1 loot at death, never reroll on a failed inventory transaction.
+type spoilClaim struct {
+	owner int32
+	loot  map[int32]int32
+	busy  bool
+}
+
+func (n *npc) rollSpoil(level int32, draw func() float64, amount func(int32) int32) {
+	if n.spoil == nil {
+		return
+	}
+	drops := npcData{Level: n.data.Level, Groups: []dropGroup{{Chance: 100, Items: n.data.Spoil}}}
+	n.spoil.loot = map[int32]int32{}
+	for _, v := range drops.roll(level, draw) {
+		n.spoil.loot[v.ID] += v.Min + amount(v.Max-v.Min+1)
+	}
+}
+func (s *play) sweep(n *npc, now time.Time) error {
+	n.mu.Lock()
+	claim := n.spoil
+	if n.hp != 0 || claim == nil || claim.owner != s.selected.ObjectID || claim.busy || n.revive.IsZero() || !now.Before(n.revive) {
+		n.mu.Unlock()
+		return s.send(packet{37})
+	}
+	claim.busy = true
+	n.mu.Unlock()
+	defer func() { n.mu.Lock(); claim.busy = false; n.mu.Unlock() }()
+	slots := len(s.bag())
+	var weight int64
+	for _, v := range s.bag() {
+		weight += int64(v.Quantity) * int64(v.def.weight)
+	}
+	for id, count := range claim.loot {
+		d := s.game.defs[id]
+		if !d.stackable {
+			slots += int(count)
+		} else if s.receivingStack(id) == nil {
+			slots++
+		}
+		weight += int64(count) * int64(d.weight)
+	}
+	if slots > 100 || weight > int64(s.base().maxLoad) {
+		return s.send(packet{37})
+	}
+	err := s.exchange(func(ctx context.Context, q *storage.Queries) error {
+		for id, count := range claim.loot {
+			if s.game.defs[id].stackable {
+				if err := s.give(ctx, q, id, count); err != nil {
+					return err
+				}
+				continue
+			}
+			for range count {
+				if err := s.give(ctx, q, id, 1); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+	// exchange may report a bag refresh failure after a successful commit.
+	// Never make an ambiguous claim payable twice.
+	n.mu.Lock()
+	if n.spoil == claim && err != errRefused {
+		n.spoil = nil
+	}
+	n.mu.Unlock()
+	return s.exchangeResult(err)
+}
+func (s *play) spoilImpact(h impact, now time.Time) error {
+	w, n := h.spell, h.target
+	if n != s.visible[s.target] || s.health <= 0 || s.mp < w.cost || distance3(position(s.selected), n.location()) > float64(w.escape)+s.base().radius[s.selected.Sex] || s.game.geo == nil || !s.game.geo.canSeeTarget(position(s.selected), n.location()) {
+		return s.send(packet{37})
+	}
+	s.mp -= w.cost
+	if err := s.send(packet{0x76}.ints(s.selected.ObjectID, w.id, w.rank, 1, n.id), s.mana()); err != nil {
+		return err
+	}
+	if w.id == 42 {
+		return s.sweep(n, now)
+	}
+	n.mu.Lock()
+	if n.hp > 0 && !n.resolving && n.spoil == nil && rand.IntN(100) < 100-int(math.Round(math.Pow(1.3, float64(n.data.Level-w.magicLevel)))) {
+		n.spoil = &spoilClaim{owner: s.selected.ObjectID}
+		n.provoke(s.actor)
+	}
+	n.mu.Unlock()
+	t, _, weapon := s.attributes()
+	return s.attackOrFollow(now, n, t, weapon, nil)
+}
