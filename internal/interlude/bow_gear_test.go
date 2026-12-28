@@ -196,7 +196,7 @@ func TestBowGearPostgres(t *testing.T) {
 	login()
 	check(14, 0, 0)
 
-	exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,17,7)")
+	exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,17,9)")
 	login()
 	use(1)
 	use(14)
@@ -204,7 +204,7 @@ func TestBowGearPostgres(t *testing.T) {
 	must(err)
 	login()
 	shoot(36, false, packBowDefence(t, root, 22215), capture)
-	left := int32(6)
+	left := int32(8)
 	check(14, 17, left)
 	for _, tc := range []struct{ id, damage int32 }{{21012, 31}, {25430, 7}} {
 		login()
@@ -236,4 +236,16 @@ func TestBowGearPostgres(t *testing.T) {
 	check(14, 17, left-1)
 	login()
 	check(14, 17, left-1)
+
+	left--
+	use(1)
+	check(1, 0, left)
+	use(14)
+	check(14, 17, left)
+	checkMovingBowCombat(t, s, now)
+	check(14, 17, left-2)
+	use(1)
+	check(1, 0, left-2)
+	login()
+	check(1, 0, left-2)
 }
