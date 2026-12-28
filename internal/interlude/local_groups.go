@@ -29,6 +29,7 @@ type localWorld struct {
 	claims  map[*npc]*botParty
 	first   int
 	aid     map[*botParty]relief
+	exits   map[*botParty]*exitPlan
 }
 
 func (g *Game) localGroups(login net.Listener) (func(context.Context) error, error) {
@@ -180,6 +181,7 @@ func (w *localWorld) pulse(now time.Time) error {
 			s.writes = nil
 		}
 		w.writes.segment = nil
+		w.exits = nil
 	}()
 	for _, s := range w.owned {
 		s.writes = &w.writes
@@ -212,6 +214,7 @@ func (w *localWorld) pulse(now time.Time) error {
 			w.claims[n] = p
 		}
 	}
+	w.reserveCamps(now)
 	w.assignRelief()
 	start := w.first
 	for offset := range w.parties {

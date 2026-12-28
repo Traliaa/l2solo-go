@@ -11,15 +11,18 @@ import (
 // Only for bot sessions exclusively owned by one world loop. Never attach
 // network sessions: their play state belongs to their connection goroutine.
 type botParty struct {
-	roster      pop.Party
-	members     map[int64]*play
-	anchor      int64
-	assembling  map[int64]bool
-	resting     bool
-	focus       *npc
-	escape      *point
-	checkRoute  time.Time
-	lastRescuer int32
+	roster                    pop.Party
+	members                   map[int64]*play
+	anchor                    int64
+	assembling                map[int64]bool
+	resting                   bool
+	focus                     *npc
+	escape                    *point
+	checkRoute                time.Time
+	lastRescuer               int32
+	danger                    point
+	recoverUntil, searchAfter time.Time
+	camp                      *npc
 	// Private scratch space for one synchronous decision, never captured by impacts.
 	fighters pop.FightView
 	vitals   map[int64]pop.Recovery

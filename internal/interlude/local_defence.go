@@ -65,9 +65,22 @@ func (w *localWorld) decideParty(p *botParty, now time.Time) error {
 				return nil
 			}
 			p.escape = nil
+			if !dead && leader != nil {
+				p.recoverUntil = now.Add(20 * time.Second)
+				p.searchAfter = now.Add(time.Duration(leader.actor.id%8) * 100 * time.Millisecond)
+				p.anchor = int64(leader.actor.id)
+				for id := range p.members {
+					p.assembling[id] = true
+				}
+			}
+		}
+		if !dead && leader != nil && now.Before(p.recoverUntil) && p.focus == nil {
+			return w.regroup(p, leader, now)
 		}
 		return p.choose(now, w.claims, w.sight.targets)
 	}
+	p.camp = nil
+	p.recoverUntil = time.Time{}
 	v := p.view(now)
 	if len(v) == 0 {
 		return nil
@@ -82,7 +95,7 @@ func (w *localWorld) decideParty(p *botParty, now time.Time) error {
 	// Local policy: break contact on loss of a member or when three
 	// attackers coincide with critical HP. Keep the same rally point.
 	if p.escape != nil || dead || tank == nil || count >= 3 && critical {
-		return p.withdraw(now, leader, target, v, w.sight.targets[leader.cell])
+		return p.withdraw(now, leader, target, v, w.sight.targets[leader.cell], w.exits[p])
 	}
 	if best == 2 && count == 1 && !critical && p.focus == target {
 		return p.choose(now, w.claims, w.sight.targets)
@@ -144,9 +157,10 @@ func (p *botParty) triage(now time.Time, v pop.FightView, h, tank *play, critica
 	return p.support(now, cast, 0)
 }
 
-func (p *botParty) withdraw(now time.Time, leader *play, threat *npc, v pop.FightView, nearby []huntTarget) error {
+func (p *botParty) withdraw(now time.Time, leader *play, threat *npc, v pop.FightView, nearby []huntTarget, plan *exitPlan) error {
 	p.focus = nil
 	p.resting = true
+	p.danger = threat.point
 	origin := position(leader.selected)
 	replan := p.escape == nil || distance3(origin, *p.escape) < 16
 	if !replan && !now.Before(p.checkRoute) {
@@ -155,7 +169,13 @@ func (p *botParty) withdraw(now time.Time, leader *play, threat *npc, v pop.Figh
 	}
 	if replan {
 		p.checkRoute = now.Add(time.Second)
-		dest, ok := p.safeExit(leader, threat, nearby)
+		var dest point
+		ok := plan != nil && plan.leader == leader && plan.threat == threat
+		if ok {
+			dest = plan.dest
+		} else {
+			dest, ok = p.safeExit(leader, threat, nearby)
+		}
 		if ok {
 			p.escape = &dest
 		}
@@ -164,7 +184,7 @@ func (p *botParty) withdraw(now time.Time, leader *play, threat *npc, v pop.Figh
 		}
 	}
 	dest := *p.escape
-	for _, b := range p.roster {
+	for j, b := range p.roster {
 		s := p.members[b.ID]
 		if s.health <= 0 {
 			continue
@@ -174,6 +194,10 @@ func (p *botParty) withdraw(now time.Time, leader *play, threat *npc, v pop.Figh
 		}
 		if len(s.move.path) > 0 && s.closingOn == nil && (s.move.path[len(s.move.path)-1] == dest || len(s.move.remaining) > 0 && s.move.remaining[len(s.move.remaining)-1] == dest) {
 			continue
+		}
+		// nextSegment checks both endpoints after normal terrain validation.
+		if plan != nil && s.writes != nil && j < len(plan.paths) {
+			s.writes.segment = plan.paths[j]
 		}
 		if err := s.partyMove(now, dest); err != nil {
 			return err

@@ -19,7 +19,7 @@ type relief struct {
 }
 
 func (w *localWorld) available(p *botParty) bool {
-	if p.escape != nil || p.resting {
+	if p.escape != nil || p.resting || p.camp != nil {
 		return false
 	}
 	for _, s := range p.members {
@@ -79,6 +79,7 @@ func (w *localWorld) assignRelief() {
 	if len(requests) == 0 {
 		return
 	}
+	w.prepareExits(requests)
 	// Bound the search to nearby tanks. Do not pull a busy or depleted
 	// party out of its own encounter.
 	byTile := map[point][]*botParty{}
@@ -176,10 +177,13 @@ func (p *botParty) protect(now time.Time, r relief) error {
 // Ignore attackers already following this party and allow leaving an
 // existing danger circle when the segment moves strictly away.
 func (p *botParty) routeRisk(a, b point, nearby []huntTarget) float64 {
+	return p.routeRiskExcept(a, b, nearby, nil)
+}
+func (p *botParty) routeRiskExcept(a, b point, nearby []huntTarget, ignore *npc) float64 {
 	dx, dy := float64(b.x-a.x), float64(b.y-a.y)
 	var risk float64
 	for _, st := range nearby {
-		if !st.n.data.AI.Aggressive || st.n.data.AI.AggroRange <= 0 || st.enemy != nil && p.members[int64(st.enemy.id)] != nil {
+		if st.n == ignore || !st.n.data.AI.Aggressive || st.n.data.AI.AggroRange <= 0 || st.enemy != nil && p.members[int64(st.enemy.id)] != nil {
 			continue
 		}
 		radius := float64(st.n.data.AI.AggroRange) + 48

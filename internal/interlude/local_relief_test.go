@@ -93,18 +93,23 @@ func TestLocalAidRelease(t *testing.T) {
 }
 
 func TestBotRelief(t *testing.T) {
-	runRelief(t, "TEST_BOT_RELIEF_DB", os.Getenv("TEST_BOT_RELIEF") == "5000", 1)
+	runRelief(t, "TEST_BOT_RELIEF_DB", os.Getenv("TEST_BOT_RELIEF") == "5000", 1, false)
 }
 
 func TestBotReliefWaves(t *testing.T) {
-	runRelief(t, "TEST_BOT_WAVES_DB", os.Getenv("TEST_BOT_WAVES") == "5000", 12)
+	runRelief(t, "TEST_BOT_WAVES_DB", os.Getenv("TEST_BOT_WAVES") == "5000", 12, false)
 }
 
-func runRelief(t *testing.T, key string, large bool, waves int) {
+func TestBotRoam(t *testing.T) {
+	runRelief(t, "TEST_BOT_ROAM_DB", os.Getenv("TEST_BOT_ROAM") == "5000", 1, true)
+}
+
+func runRelief(t *testing.T, key string, large bool, waves int, roam bool) {
 	bots := 24
 	if large {
 		bots = 5000
 	}
+	lag := roam && os.Getenv("TEST_BOT_ROAM_SLOW") == "1"
 	groups := bots / 3
 	pairs := groups / 2
 	db := botWorldDB(t, key)
@@ -136,6 +141,9 @@ func runRelief(t *testing.T, key string, large bool, waves int) {
 		tpl.pDef, tpl.pAtk, tpl.pSpeed = 50, 50, 600
 		tpl.gains = map[int]levelGain{1: {HPRegen: 12, MPRegen: 12}}
 		if id == 10 {
+			if lag {
+				tpl.run = 80
+			}
 			tpl.skills = []skillDefinition{{ID: 1011, DisplayLevel: 7, Bonus: 100, Cost: 20, Hit: 300, Delay: 30000, RawRange: "600"}}
 		}
 		g.classes[id] = tpl
@@ -161,6 +169,15 @@ func runRelief(t *testing.T, key string, large bool, waves int) {
 			g.mobiles = append(g.mobiles, n)
 			camps[i][j] = n
 		}
+		if roam {
+			at := center(i)
+			at.x -= 36
+			at.y -= 760
+			n := &npc{id: 950000 + int32(i), point: at, hp: 10000, maxHP: 10000, data: &npcData{Type: "Monster", Level: 1}}
+			n.data.Stats = camps[i][0].data.Stats
+			g.npcs[cellID(at)] = append(g.npcs[cellID(at)], n)
+			g.mobiles = append(g.mobiles, n)
+		}
 	}
 	w := localWorld{game: g, parties: make([]botParty, groups)}
 	defer func() { must(w.close(ctx)) }()
@@ -173,6 +190,16 @@ func runRelief(t *testing.T, key string, large bool, waves int) {
 	}
 	now := time.Now()
 	ticks := 100
+	if roam {
+		ticks = 400
+	}
+	prev := make([]point, bots)
+	for i, s := range w.owned {
+		prev[i] = position(s.selected)
+	}
+	reunited, resumed := make([]bool, pairs), make([]bool, pairs)
+	waited, reserved := make([]bool, pairs), make([]bool, pairs)
+	var first time.Duration
 	if waves > 1 {
 		ticks = 330
 	}
@@ -237,6 +264,18 @@ func runRelief(t *testing.T, key string, large bool, waves int) {
 			start := time.Now()
 			must(w.pulse(now))
 			elapsed := time.Since(start)
+			if tick == 0 {
+				first = elapsed
+			}
+			if roam {
+				for i, s := range w.owned {
+					at := position(s.selected)
+					if distance3(at, prev[i]) > float64(s.speed())/10+3 {
+						t.Fatal("position jump", i, tick, prev[i], at)
+					}
+					prev[i] = at
+				}
+			}
 			if elapsed > longest {
 				longest, worst = elapsed, tick
 			}
@@ -289,6 +328,36 @@ func runRelief(t *testing.T, key string, large bool, waves int) {
 				if clearOfDanger {
 					safe[i] = true
 				}
+				if roam {
+					tank := w.owned[6*i+1]
+					if p.escape != nil && len(tank.move.path) == 0 && distance3(position(h.selected), position(tank.selected)) > 150 {
+						waited[i] = true
+					}
+					if p.camp != nil {
+						if w.claims[p.camp] != p || p.camp.id < 950000 {
+							t.Fatal("incorrect camp reservation", i, tick)
+						}
+						reserved[i] = true
+					}
+					if p.focus != nil && p.focus.id >= 950000 && !reunited[i] {
+						t.Fatal("pull before regroup", i, tick)
+					}
+				}
+				if roam && safe[i] {
+					tank := w.owned[6*i+1]
+					together := true
+					for _, s := range p.members {
+						if distance3(position(s.selected), position(tank.selected)) > 100 {
+							together = false
+						}
+					}
+					if together && p.escape == nil {
+						reunited[i] = true
+					}
+					if n := p.focus; n != nil && n.id >= 950000 && n.damage[tank.actor] > 0 && n.damage[w.owned[6*i].actor] > 0 && together && reunited[i] {
+						resumed[i] = true
+					}
+				}
 			}
 			for _, s := range w.owned {
 				if s.health <= 0 || len(s.pending) > 1 {
@@ -308,6 +377,24 @@ func runRelief(t *testing.T, key string, large bool, waves int) {
 		saves, casts, intercepts := count(safe), count(healed), count(blocked)
 		if saves != pairs || casts != pairs || intercepts < (pairs+1)/2 {
 			t.Fatal("incomplete", saves, casts, intercepts)
+		}
+		if roam {
+			t.Logf("reunited=%d resumed=%d waited=%d reserved=%d first=%v", count(reunited), count(resumed), count(waited), count(reserved), first)
+			if count(reserved) != pairs || lag && count(waited) != pairs {
+				t.Fatal("missing approach or wait")
+			}
+			if count(resumed) != pairs {
+				for i, ok := range resumed {
+					if !ok {
+						p := &w.parties[2*i]
+						id := int32(0)
+						if p.focus != nil {
+							id = p.focus.id
+						}
+						t.Fatalf("camp %d focus %d at %v start %v resting %t", i, id, position(w.owned[6*i].selected), center(i), p.resting)
+					}
+				}
+			}
 		}
 		totalSaves += saves
 		totalCasts += casts
