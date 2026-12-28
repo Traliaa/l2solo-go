@@ -62,7 +62,11 @@ func (t template) atXP(xp int64) template {
 	return t
 }
 func (s *play) base() template {
-	return s.withTraining(s.game.classes[s.selected.ClassID].atXP(s.selected.Xp))
+	t := s.game.classes[s.selected.ClassID].atXP(s.selected.Xp)
+	if len(s.learned) == 0 {
+		return t
+	}
+	return s.withTraining(t)
 }
 func (s *play) attributes() (template, int32, int32) {
 	t := s.base()
@@ -124,7 +128,10 @@ func (s *play) updateLife(now time.Time) error {
 	if err := s.zoneTick(now); err != nil || s.health <= 0 {
 		return err
 	}
-	oldLevel := s.base().level
+	// Stance upkeep uses the pre-award level. Reuse the class caps
+	// unless this tick delivers new progress.
+	t := s.game.classes[s.selected.ClassID].atXP(s.selected.Xp)
+	oldLevel := t.level
 	if s.tickDots(now) {
 		if err := s.send(s.vitals()); err != nil {
 			return err
@@ -184,9 +191,9 @@ func (s *play) updateLife(now time.Time) error {
 	}
 	if v := s.actor.progress.Load(); v != nil && (v.Xp > s.selected.Xp || v.Sp > s.selected.Sp) {
 		s.selected.Xp, s.selected.Sp = v.Xp, v.Sp
+		t = s.game.classes[s.selected.ClassID].atXP(v.Xp)
 		changed = true
 	}
-	t, _, _ := s.attributes()
 	pos := presence{position(s.selected), t.level}
 	if old := s.actor.here.Load(); old == nil || *old != pos {
 		s.actor.here.Store(&pos)
@@ -210,7 +217,9 @@ func (s *play) updateLife(now time.Time) error {
 		s.regen = time.Time{}
 	} else if s.regen.IsZero() {
 		s.regen = now.Add(regenPeriod)
-	} else {
+	} else if !now.Before(s.regen) {
+		// Read current armor and learned MP passives only when regeneration is due.
+		t, _, _ = s.attributes()
 		g := t.gains[int(t.level)]
 		level := float64(t.level+89) / 100
 		mult := 1.1

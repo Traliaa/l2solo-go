@@ -41,6 +41,7 @@ func (x *localSight) update(mobiles []*npc, static int) {
 	for i, n := range mobiles {
 		x.present[n] = true
 		if _, ok := x.positions[n]; !ok {
+			x.contacts[n] = &localContact{n: n}
 			if n.data.AI.Aggressive {
 				x.aggressive++
 			}
@@ -59,6 +60,7 @@ func (x *localSight) update(mobiles []*npc, static int) {
 		}
 		x.unlink(n, cellID(at))
 		delete(x.positions, n)
+		delete(x.contacts, n)
 		delete(x.pursuing, n)
 		delete(x.temporary, n)
 		if n.data.AI.Aggressive {
@@ -93,8 +95,8 @@ func (x *localSight) relocate(n *npc) bool {
 // pass. Publish those moves before parties choose targets in the same tick.
 func (x *localSight) refreshMoves(owned []*play) {
 	crossed := false
-	for n := range x.seen {
-		if x.relocate(n) {
+	for _, c := range x.seen {
+		if x.relocate(c.n) {
 			crossed = true
 		}
 	}

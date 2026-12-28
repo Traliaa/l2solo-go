@@ -19,13 +19,25 @@ type localSight struct {
 	positions  map[*npc]point
 	views      map[point]*localView
 	targets    huntCells
-	seen       map[*npc]*play
+	contacts   map[*npc]*localContact
+	seen       []*localContact
 	reactions  map[*participant][]*npc
 	states     map[*npc]huntTarget
 	threats    map[*participant][]*npc
 }
 
+// Each mobile has one contact shared by all neighboring cell views.
+// The observer and combat state are valid for one pulse only.
+type localContact struct {
+	n        *npc
+	observer *play
+	state    huntTarget
+}
+
 type localView struct {
+	// Membership changes invalidate the view in changed(). Only cache
+	// identities here. Health, position and hate are read each pulse.
+	monsters    []*localContact
 	visible     map[int32]*npc
 	observed    map[int32]point
 	observer    *play
@@ -43,12 +55,17 @@ func (x *localSight) begin(g *Game) {
 		x.pursuing = make(map[*npc]*play)
 		x.targets = make(huntCells)
 		x.positions = make(map[*npc]point)
-		x.seen = make(map[*npc]*play)
+		x.contacts = make(map[*npc]*localContact)
 		x.states = make(map[*npc]huntTarget)
 		x.threats = make(map[*participant][]*npc)
 		x.reactions = make(map[*participant][]*npc)
 	}
+	for _, c := range x.seen {
+		c.observer = nil
+		c.state = huntTarget{}
+	}
 	clear(x.seen)
+	x.seen = x.seen[:0]
 	clear(x.states)
 	clear(x.threats)
 	clear(x.reactions)
@@ -93,6 +110,9 @@ func (x *localSight) bind(s *play) {
 		x.mobile.near(k, func(n *npc) {
 			v.visible[n.id] = n
 			v.observed[n.id] = x.positions[n]
+			if n.monster() {
+				v.monsters = append(v.monsters, x.contacts[n])
+			}
 			if x.temporary[n] {
 				v.spiritCount++
 			}
@@ -101,10 +121,11 @@ func (x *localSight) bind(s *play) {
 	}
 	if v.observer == nil {
 		v.observer = s
-		for id := range v.observed {
-			if n := v.visible[id]; n.monster() {
-				x.seen[n] = s
+		for _, c := range v.monsters {
+			if c.observer == nil {
+				x.seen = append(x.seen, c)
 			}
+			c.observer = s
 		}
 	}
 	if s.visible[s.target] != nil && s.visible[s.target] != v.visible[s.target] {
@@ -120,11 +141,13 @@ func (x *localSight) bind(s *play) {
 // a launched attack after aggro changes. Home movement runs once per tick.
 func (x *localSight) prepare(now time.Time) {
 	for n, s := range x.pursuing {
-		if x.seen[n] == nil {
-			x.seen[n] = s
+		if c := x.contacts[n]; c != nil && c.observer == nil {
+			c.observer = s
+			x.seen = append(x.seen, c)
 		}
 	}
-	for n, s := range x.seen {
+	for _, c := range x.seen {
+		n, s := c.n, c.observer
 		if n.health(now, 0) == 0 {
 			delete(x.pursuing, n)
 			continue
@@ -191,13 +214,15 @@ func (x *localSight) respond(s *play, now time.Time) error {
 }
 
 func (x *localSight) snapshot(now time.Time) {
-	for n := range x.seen {
+	for _, c := range x.seen {
+		n := c.n
 		if !x.settling[n] && n.health(now, 0) > 0 {
 			enemy := botEnemy(n)
 			if enemy != nil {
 				x.threats[enemy] = append(x.threats[enemy], n)
 			}
-			x.states[n] = huntTarget{n, n.location(), enemy}
+			c.state = huntTarget{n, n.location(), enemy}
+			x.states[n] = c.state
 		}
 	}
 	for k := range x.targets {
@@ -214,8 +239,8 @@ func (x *localSight) snapshot(now time.Time) {
 		candidates := x.targets[k]
 		clear(candidates)
 		candidates = candidates[:0]
-		for id := range v.observed {
-			if st, ok := x.states[v.visible[id]]; ok {
+		for _, c := range v.monsters {
+			if st := c.state; st.n != nil {
 				candidates = append(candidates, st)
 			}
 		}

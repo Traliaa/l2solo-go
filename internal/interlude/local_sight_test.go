@@ -134,6 +134,38 @@ func TestLocalSightReactions(t *testing.T) {
 	}
 }
 
+func TestSharedContact(t *testing.T) {
+	now := time.Unix(1000, 0)
+	g := new(Game)
+	a, b := sightSession(g, 1), sightSession(g, 2)
+	b.selected.PosX = 2048
+	n := &npc{id: 100, hp: 50, maxHP: 50, data: &npcData{Type: "Monster"}}
+	n.hate = map[*participant]int64{a.actor: 1}
+	g.mobiles = []*npc{n}
+	var x localSight
+	step := func() {
+		x.begin(g)
+		x.attach(a)
+		x.attach(b)
+		x.prepare(now)
+		x.snapshot(now)
+	}
+	step()
+	if a.cell == b.cell || len(x.seen) != 1 || len(x.reactions[a.actor]) != 1 || len(x.threats[a.actor]) != 1 || len(x.targets[a.cell]) != 1 || len(x.targets[b.cell]) != 1 {
+		t.Fatal("duplicate or missing contact")
+	}
+	x.settling = map[*npc]bool{n: true}
+	step()
+	if len(x.targets[a.cell])+len(x.targets[b.cell]) != 0 {
+		t.Fatal("stale state during settlement")
+	}
+	g.mobiles = nil
+	step()
+	if len(x.contacts)+len(x.seen) != 0 {
+		t.Fatal("removed contact retained")
+	}
+}
+
 func TestLocalSightIncremental(t *testing.T) {
 	g := new(Game)
 	n := &npc{id: 100, hp: 1, maxHP: 1, data: &npcData{Type: "Monster"}}

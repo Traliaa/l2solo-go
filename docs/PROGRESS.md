@@ -1075,3 +1075,7 @@ TestBotContinuous на 5 000 персонажей без сброса мира �
 ## Профилирование непрерывной охоты Interlude
 
 [Сравнение 600 тактов и длинный прогон](BOT_HUNT_PROFILE.md). В локальном мире общая транзакция для наград, адены и зелий сократила число COMMIT с 1 404 до 563 на первых 600 тактах. Проверены откат и однократный подбор, общая охота и защита. На 5 000 ботах за 3 600 тактов p50 56,3 мс, p95 118 мс, 370 превышений 100 мс. Проверка состояния всех персонажей в отдельном PostgreSQL прошла. Использованы тестовые шаблоны. Пройдены web build, go build, vet и lint Interlude, Go-тесты с localdev и botworldtest на Windows за исключением TestDownload, TestOIDC, TestRollingExchange и TestPersistentLoginLimit.
+
+## Обновление характеристик и общая видимость
+
+[Два прогона по 3 600 тактов](BOT_HUNT_VITALS.md) с 5 000 ботами. Расчёт брони при регенерации перенесён на момент начисления, записи монстров используются соседними ячейками совместно. На HDD P95 вне SQL снизился с 70,0 до 45,5 мс, полный P95 составил 122,4 мс. С отдельным PostgreSQL на SSD полный P95 составил 54,2 мс. Пройдены TestRegenCurrentArmorAndLevel, TestSharedContact, TestLocalSightTransitions и проверка сохранений. Локальный набор Go с localdev и botworldtest прошёл на Windows с прежними исключениями TestDownload, TestOIDC, TestRollingExchange и TestPersistentLoginLimit.
