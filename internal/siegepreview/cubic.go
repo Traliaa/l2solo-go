@@ -160,6 +160,12 @@ func (e *encounter) periodic() {
 			}
 			for a.Tick <= min(e.at, a.Until) {
 				a.Tick += a.Period
+				if a.Skill.Kind == "potion_hot" {
+					n := min(o.MaxHP-o.HP, a.Skill.Power)
+					o.HP += n
+					e.events = append(e.events, CombatEvent{"potion_heal", o.id, o.id, n})
+					continue
+				}
 				if a.Skill.Kind == "raid_hot" {
 					o.HP = min(o.MaxHP, o.HP+a.Skill.Power)
 					continue

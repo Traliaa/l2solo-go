@@ -142,8 +142,7 @@ func (a *Academy) train(u *Fighter, level int) error {
 		return nil
 	}
 	id := t.ClassID
-	chain := lineage(id)
-	if len(chain) == 0 || level < 1 {
+	if id < 0 || id >= len(parents) || id >= 58 && id < 88 || level < 1 {
 		return fmt.Errorf("invalid class %d or level %d", id, level)
 	}
 	weapon, ok := a.weapons[t.WeaponID]
@@ -163,7 +162,7 @@ func (a *Academy) train(u *Fighter, level int) error {
 	}
 	var order []int
 	ranks := map[int]map[int]int{}
-	for _, class := range chain {
+	for _, class := range lineage(id) {
 		for _, entry := range a.tree[class] {
 			key := entry.SelfID
 			if ranks[key] == nil {

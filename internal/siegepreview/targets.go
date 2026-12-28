@@ -25,18 +25,20 @@ type combatant struct {
 	member        p.SiegeMember
 }
 type encounter struct {
-	grid        *combatGrid
-	ai          AIStats
-	march       marchPlanner
-	regions     *RegionIndex
-	academy     *Academy
-	world       *World
-	at, elapsed int64
-	geo         Surface
-	all         []*combatant
-	byID        map[int64]*combatant
-	used        map[int64]bool
-	events      []CombatEvent
+	elementalSources []elementalSource
+	foes             []*combatant // scratch for one sequential skill decision
+	grid             *combatGrid
+	ai               AIStats
+	march            marchPlanner
+	regions          *RegionIndex
+	academy          *Academy
+	world            *World
+	at, elapsed      int64
+	geo              Surface
+	all              []*combatant
+	byID             map[int64]*combatant
+	used             map[int64]bool
+	events           []CombatEvent
 }
 
 func (c *combatant) present() bool { return c.Actor.Alive && c.Actor.OnField }

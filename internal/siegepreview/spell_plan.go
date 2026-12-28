@@ -146,12 +146,13 @@ func (e *encounter) hostileSkill(c *combatant) bool {
 	if !slices.ContainsFunc(c.Skills, func(s Skill) bool { return s.Kind == "control" || s.Kind == "debuff" || s.Kind == "taunt" }) {
 		return e.tryDispel(c, main) || e.attackSkill(c, main)
 	}
-	var foes []*combatant
+	foes := e.foes[:0]
 	for _, o := range e.nearby(c.Actor.Position, 950) {
 		if o.present() && c.enemy(o) && !o.disabled() && distance(c.Actor.Position, o.Actor.Position) <= 950 {
 			foes = append(foes, o)
 		}
 	}
+	e.foes = foes[:0]
 	foeCount := len(foes)
 	for _, s := range c.Skills {
 		if s.Kind != "taunt" || c.role() != "tank" || !c.ready(s, e.at, .08) {

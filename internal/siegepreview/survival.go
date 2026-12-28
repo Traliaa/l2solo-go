@@ -97,6 +97,9 @@ func (e *encounter) survive() {
 			c.Escape = Escape{}
 			continue
 		}
+		if e.drink(c, o) {
+			continue
+		}
 		x := &c.Escape
 		hp := float64(c.HP) / float64(c.MaxHP)
 		if o.id < 0 {
@@ -150,20 +153,54 @@ func (e *encounter) survive() {
 	}
 }
 
+type elementalSource struct {
+	actor *combatant
+	keys  []string
+}
+
+// Learned skills are fixed within the encounter. Positions, hostility,
+// life state and line of sight still belong to the individual decision.
+func (e *encounter) elementalRoster() []elementalSource {
+	if e.elementalSources == nil {
+		e.elementalSources = []elementalSource{}
+		for _, o := range e.all {
+			var keys []string
+			for _, s := range o.Skills {
+				if s.Kind == "damage" {
+					if k := element(s.ID); k != "" {
+						keys = append(keys, k)
+					}
+				}
+			}
+			if len(keys) > 0 {
+				e.elementalSources = append(e.elementalSources, elementalSource{o, keys})
+			}
+		}
+	}
+	return e.elementalSources
+}
+
 func (e *encounter) incoming(c *combatant) map[string]bool {
 	if c.dangers != nil {
 		return c.dangers
 	}
 	c.dangers = map[string]bool{}
-	for _, o := range e.all {
-		if !c.enemy(o) || !o.present() || distance(c.Actor.Position, o.Actor.Position) > 950 || !e.geo.Visible(c.Actor.Position, o.Actor.Position) {
+	for _, src := range e.elementalRoster() {
+		o := src.actor
+		if !c.enemy(o) || !o.present() {
 			continue
 		}
-		for _, s := range o.Skills {
-			if key := element(s.ID); key != "" && s.Kind == "damage" {
-				c.dangers[key] = true
+		for _, key := range src.keys {
+			if c.dangers[key] {
+				continue
+			}
+			if distance(c.Actor.Position, o.Actor.Position) <= 950 && e.geo.Visible(c.Actor.Position, o.Actor.Position) {
+				for _, k := range src.keys {
+					c.dangers[k] = true
+				}
 				c.dangers["elemental"] = true
 			}
+			break
 		}
 	}
 	return c.dangers

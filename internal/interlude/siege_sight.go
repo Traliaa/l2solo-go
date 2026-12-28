@@ -46,7 +46,8 @@ func (g siegeTerrain) Sight(a, b sp.Point, door int64) bool {
 		if cache.results == nil {
 			cache.results = make(map[[2]sp.Point]bool)
 		}
-		if len(cache.results) >= 8192 {
+		// Limit growth on long, dense battles. Cold misses simply retrace.
+		if len(cache.results) >= 1024 {
 			clear(cache.results)
 		}
 		cache.results[key] = visible

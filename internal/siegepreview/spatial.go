@@ -77,19 +77,25 @@ func (e *encounter) nearby(center Point, r float64) []*combatant {
 	}
 	lo := cellAt(Point{X: center.X - r, Y: center.Y - r})
 	hi := cellAt(Point{X: center.X + r, Y: center.Y + r})
-	var out []*combatant
+	// Count first so a crowded query spanning multiple cells can reuse
+	// the roster without first copying nearly all of it.
+	count := 0
+	for x := lo.x; x <= hi.x; x++ {
+		for y := lo.y; y <= hi.y; y++ {
+			count += len(e.grid.cells[combatCell{x, y}])
+		}
+	}
+	e.ai.Candidates += count
+	if count == len(e.all) {
+		return e.all
+	}
+	out := make([]*combatant, 0, count)
 	for x := lo.x; x <= hi.x; x++ {
 		for y := lo.y; y <= hi.y; y++ {
 			bucket := e.grid.cells[combatCell{x, y}]
-			// A dense fight can occupy a single cell. Avoid copying and sorting the whole roster.
-			if len(out)+len(bucket) == len(e.all) {
-				e.ai.Candidates += len(e.all)
-				return e.all
-			}
 			out = append(out, bucket...)
 		}
 	}
-	e.ai.Candidates += len(out)
 	slices.SortFunc(out, func(a, b *combatant) int { return cmp.Compare(a.ordinal, b.ordinal) })
 	return out
 }

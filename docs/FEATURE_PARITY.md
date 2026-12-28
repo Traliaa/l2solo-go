@@ -47,6 +47,7 @@
 |Физический бой в осаде|CalculateStats, C4SkillRules, Attack, HitRules|[Пассивные эффекты, криты, уклонение, блок и приёмы](BOT_SIEGE_PHYSICAL.md) проверены в симуляции на 144 примерах. 35 активных умений с учётом предыдущих этапов.|
 |Тактика осадных групп|BotPvpPositioning, BotRetreatPlanner, BotCombatUtility, ChargeLifecycle, Attack|[Обход, кайтинг лучников, комбо, копья и прерывания](BOT_SIEGE_TACTICS.md) проверены в симуляторе. 100 сравнений отдельных правил. Маршрут обхода адаптирован для Go.|
 |Защита в осаде|HitRules, C4SkillEffects, BotPvpDefense, PvpAggression|[Защита, отражение, вампиризм, стихии, снятие бафов, летальные удары и отход](BOT_SIEGE_DEFENSE.md) в симуляторе. 150 сравнений отдельных правил.|
+|Длительный бой|BotPvpDefense, HealingPotionStock, PartyHealPolicy|[Сценарий Глудио](BOT_ENDURANCE.md) с обучением по классам, поддержкой, контролем, зарядами и зельями.|
 |Плотный бой|BotAssault.fightRivals, FloorAwareActivationPolicy|[PvP на CT0](BOT_SPATIAL_COMBAT.md#плотный-бой-на-ct0) у Глудио, 500 и 1000 бойцов, кеш видимости и групповые бафы. Массовый урон проверен на NPC.|
 |Поиск целей и частота ИИ|ActorSpatialQueries, HotActorLodPolicy, BotSiegeTargets|[Клетки, выбор целей и фазы поиска](BOT_SPATIAL_COMBAT.md) в симуляторе. До 10 000 бойцов на отдельных участках и 1000 в одном бою.|
 |Групповое движение|PartySupportMovement, PathfindingWorkerPool|[Общие маршруты и очередь](BOT_MASS_NAVIGATION.md) в симуляторе. Проверен марш 300–10 000 ботов на CT0, динамический бюджет, приоритет боя и ограничение нагрузки городских маршрутов.|
