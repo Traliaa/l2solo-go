@@ -233,9 +233,12 @@ func hitRate(accuracy, evasion int32, mod int) int {
 	return min(980, max(275, int(88+2*(accuracy-evasion))*10*mod/100))
 }
 func randomFactor(spread int32) float64 {
-	return 1 + float64(rand.Int32N(spread*2+1)-spread)/100
+	return rollFactor(spread, rand.Int32N)
 }
-func (s *play) strike(now time.Time, n *npc, t template, dual bool) error {
+func rollFactor(spread int32, roll func(int32) int32) float64 {
+	return 1 + float64(roll(spread*2+1)-spread)/100
+}
+func (s *play) strike(now time.Time, n *npc, t template, dual bool, roll func(int32) int32) error {
 	p := position(s.selected)
 	period := 500000 / max(1, t.pSpeed)
 	s.ready = now.Add(time.Duration(period) * time.Millisecond)
@@ -253,7 +256,7 @@ func (s *play) strike(now time.Time, n *npc, t template, dual bool) error {
 		if charged {
 			h.flags = 0x10 | shotGrade[s.game.defs[s.shots.loaded[1]].grade]
 		}
-		if chance < rand.IntN(1000) {
+		if chance < int(roll(1000)) {
 			h.flags |= 0x80
 		} else {
 			d := 76 * t.attack * proximity / def
@@ -261,11 +264,16 @@ func (s *play) strike(now time.Time, n *npc, t template, dual bool) error {
 				d *= 2
 				used = true
 			}
-			if t.crit > rand.Int32N(1000) {
+			if t.crit > roll(1000) {
 				h.flags |= 0x20
 				d *= 2
 			}
-			h.damage = int32(d*randomFactor(t.spread)) / int32(count)
+			// CT0 0.1.27 calcPhysDam applies the enabled auto-attack
+			// roll before its unconditional weapon roll. Truncate only once.
+			if n.monster() {
+				d *= rollFactor(t.spread, roll)
+			}
+			h.damage = int32(d*rollFactor(t.spread, roll)) / int32(count)
 		}
 		s.pending = append(s.pending, h)
 		msg = msg.ints(n.id, h.damage).bytes(h.flags)
@@ -481,5 +489,5 @@ func (s *play) begin(now time.Time, n *npc, t template, weapon int32, w *attackS
 			return err
 		}
 	}
-	return s.strike(now, n, t, dual)
+	return s.strike(now, n, t, dual, rand.Int32N)
 }
