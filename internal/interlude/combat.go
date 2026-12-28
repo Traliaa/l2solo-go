@@ -377,6 +377,7 @@ func (s *play) cast(now time.Time, n *npc, t template, w *attackSkill, armed boo
 	s.pending = []impact{{target: n, at: s.ready, damage: int32(d * randomFactor(t.spread)), spell: w, charged: mult > 1}}
 	c := s.selected
 	loc := n.location()
+	c.Heading = combatHeading(position(c), loc)
 	return s.send(packet{0x48}.ints(c.ObjectID, n.id, 1177, w.rank, hit, reuse, c.PosX, c.PosY, c.PosZ, 0, loc.x, loc.y, loc.z), s.mana())
 }
 func (s *play) action(b []byte, now time.Time) error {

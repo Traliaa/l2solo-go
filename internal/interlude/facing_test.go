@@ -118,3 +118,53 @@ func TestPlayerAttackFacing(t *testing.T) {
 		})
 	}
 }
+
+func TestPlayerSkillFacing(t *testing.T) {
+	now := time.Unix(100, 0)
+	for _, tc := range []struct {
+		name  string
+		skill attackSkill
+	}{
+		{"power strike", attackSkill{id: 3, weapons: []string{"SWORD"}}},
+		{"wind strike", attackSkill{id: 1177, magicLevel: 1, power: 10}},
+		{"weakness", attackSkill{id: 1164, modifier: &attackModifier{}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, _ := shieldPair(t, shieldSkill(1040), 32)
+			n := &npc{id: 29, hp: 100, point: position(a.selected), data: &npcData{Type: "Monster", Level: 1}}
+			n.y += 32
+			n.data.Stats.Defence.Magic = 50
+			equipTestWeapon(a, itemDef{weaponType: "SWORD"})
+			w := tc.skill
+			w.cost, w.hit, w.reach = 5, 1000, 100
+			stats := template{mSpeed: 333, pSpeed: 333, mods: &statMods{}, magic: 30}
+			a.selected.Heading = 1234
+			for _, mp := range []int32{0, 80} {
+				a.mp = mp
+				if err := a.begin(now, n, stats, 1, &w); err != nil {
+					t.Fatal(err)
+				}
+				if mp == 0 {
+					if a.selected.Heading != 1234 || len(a.pending) != 0 {
+						t.Fatal("rejected skill turned player")
+					}
+				} else if a.selected.Heading != 16383 || len(a.pending) != 1 {
+					t.Fatal("skill facing", a.selected.Heading, len(a.pending))
+				}
+			}
+		})
+	}
+	for _, self := range []bool{false, true} {
+		a, _ := shieldPair(t, shieldSkill(1040), 32)
+		a.selected.Heading = 32767
+		want := int32(0)
+		if self {
+			a.target = a.selected.ObjectID
+			want = 32767
+		}
+		castShield(t, a, now)
+		if len(a.pending) != 1 || a.selected.Heading != want {
+			t.Fatal("shield", self, a.selected.Heading, len(a.pending))
+		}
+	}
+}

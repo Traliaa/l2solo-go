@@ -74,6 +74,10 @@ func (s *play) castAt(now time.Time, n *npc, t template, w *attackSkill, peer kn
 		h.checkSight = hit > 550
 	}
 	s.pending = []impact{h}
+	// Creature.beginCast preserves the heading on self-casts.
+	if id != c.ObjectID {
+		c.Heading = combatHeading(position(c), to)
+	}
 	return s.send(packet{0x48}.ints(c.ObjectID, id, w.id, w.rank, hit, reuse, c.PosX, c.PosY, c.PosZ, 0, to.x, to.y, to.z), s.mana())
 }
 
