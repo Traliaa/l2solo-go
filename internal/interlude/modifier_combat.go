@@ -36,7 +36,9 @@ func (n *npc) attackPower(power float64, now time.Time) float64 {
 	return power
 }
 
-func (w *attackSkill) selfBuff() bool { return w.modifier != nil && (w.id == 1040 || w.id == 1068) }
+func (w *attackSkill) selfBuff() bool {
+	return w.modifier != nil && (w.id == 1010 || w.id == 1040 || w.id == 1068)
+}
 
 func (s *play) canCastModifier(now time.Time, t template, w *attackSkill) bool {
 	return s.actor != nil && s.health > 0 && len(s.pending) == 0 && !now.Before(s.ready) &&
@@ -44,6 +46,9 @@ func (s *play) canCastModifier(now time.Time, t template, w *attackSkill) bool {
 }
 
 func (s *play) castModifier(now time.Time, n *npc, t template, w *attackSkill) error {
+	return s.castAt(now, n, t, w, knownPeer{})
+}
+func (s *play) castAt(now time.Time, n *npc, t template, w *attackSkill, peer knownPeer) error {
 	if !s.canCastModifier(now, t, w) {
 		return s.send(packet{37})
 	}
@@ -54,13 +59,21 @@ func (s *play) castModifier(now time.Time, n *npc, t template, w *attackSkill) e
 	id, to := c.ObjectID, position(c)
 	if n != nil {
 		id, to = n.id, n.location()
+	} else if peer.actor != nil {
+		id, to = peer.actor.id, peer.view.point
 	}
 	hit, shot := s.magicCharge(int32(float64(w.hit) * 333 / float64(t.mSpeed)))
 	reuse := int32(float32(w.reuse) * 333 / float32(t.mSpeed))
 	s.startReuse(w.id, now, reuse)
 	s.mp -= w.initial
 	s.ready = now.Add(time.Duration(hit) * time.Millisecond)
-	s.pending = []impact{{target: n, at: s.ready, spell: w, shot: shot}}
+	h := impact{recipient: peer, target: n, at: s.ready, spell: w, shot: shot}
+	if peer.actor != nil {
+		h.at = s.ready.Add(-shieldFlight)
+		h.launch = true
+		h.checkSight = hit > 550
+	}
+	s.pending = []impact{h}
 	return s.send(packet{0x48}.ints(c.ObjectID, id, w.id, w.rank, hit, reuse, c.PosX, c.PosY, c.PosZ, 0, to.x, to.y, to.z), s.mana())
 }
 
@@ -74,7 +87,12 @@ func (s *play) modifierImpact(now time.Time, h impact, roll int) error {
 	n := h.target
 	id := c.ObjectID
 	t, _, _ := s.attributes()
-	if w.id == 1164 {
+	if h.recipient.actor != nil {
+		if !s.deliverShield(now, h) {
+			return cancel()
+		}
+		id = h.recipient.actor.id
+	} else if w.id == 1164 {
 		if n == nil || n != s.visible[s.target] || n.health(now, 0) == 0 {
 			return cancel()
 		}
@@ -98,14 +116,31 @@ func (s *play) modifierImpact(now time.Time, h impact, roll int) error {
 		if float64(roll) < w.weaknessChance(n.data, s.game.mods, t.magic, h.shot) {
 			n.weaken(now, *m)
 		}
-	} else {
-		if s.boosts == nil {
-			s.boosts = map[int32]herbEffect{}
-		}
-		if old := s.boosts[w.id]; !now.Before(old.until) || old.priority <= m.priority {
-			s.boosts[w.id] = herbEffect{id: w.id, level: w.rank, priority: m.priority, stat: modifierStat(w.id), amount: m.factor, until: now.Add(m.duration)}
-			out = append(out, s.effects(now), s.info())
-		}
+	} else if h.recipient.actor == nil && s.applyModifier(now, w.buff(now)) {
+		out = append(out, s.effects(now), s.info())
 	}
 	return s.send(out...)
+}
+
+func (w *attackSkill) buff(now time.Time) herbEffect {
+	m := w.modifier
+	return herbEffect{group: m.group, id: w.id, level: w.rank, priority: m.priority, stat: modifierStat(w.id), amount: m.factor, until: now.Add(m.duration)}
+}
+
+func (s *play) applyModifier(now time.Time, b herbEffect) bool {
+	if s.boosts == nil {
+		s.boosts = map[int32]herbEffect{}
+	}
+	// Normal effects of equal or higher abnormal level replace the previous one.
+	for key, old := range s.boosts {
+		if key != b.id && (b.group == "" || old.group != b.group) {
+			continue
+		}
+		if now.Before(old.until) && (old.priority > b.priority || old.priority == b.priority && old.until.After(b.until) && b.group == "PD_UP") {
+			return false
+		}
+		delete(s.boosts, key)
+	}
+	s.boosts[b.id] = b
+	return true
 }

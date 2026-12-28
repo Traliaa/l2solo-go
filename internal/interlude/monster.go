@@ -9,6 +9,7 @@ import (
 )
 
 type battle struct {
+	homePath                []point
 	weakness                attackModifier
 	weakUntil               time.Time
 	resolving               bool
@@ -66,6 +67,11 @@ func (s *play) landSkill(n *npc, now time.Time, damage int32, overHit bool) erro
 		n.regen = now.Add(regenPeriod)
 	}
 	if damage < n.hp {
+		if n.homePath != nil {
+			n.homePath = nil
+			n.step = time.Time{}
+			n.travel = 0
+		}
 		n.hp -= damage
 		n.mu.Unlock()
 		return nil
@@ -92,6 +98,7 @@ func (s *play) landSkill(n *npc, now time.Time, damage int32, overHit bool) erro
 		n.mu.Unlock()
 		return err
 	}
+	n.homePath = nil
 	n.hp = 0
 	n.revive = now.Add(n.respawn)
 	n.mu.Unlock()
@@ -135,7 +142,13 @@ func (s *play) respond(n *npc, now time.Time) error {
 		return nil
 	}
 	n.mu.Lock()
-	if n.resolving || n.hp == 0 || len(n.hate) == 0 {
+	if n.resolving || n.hp == 0 || (len(n.hate) == 0 && n.homePath == nil) {
+		n.mu.Unlock()
+		return nil
+	}
+	enemy := n.enemy()
+	if len(n.hate) == 0 {
+		s.walkHome(n, now)
 		n.mu.Unlock()
 		return nil
 	}
@@ -145,7 +158,7 @@ func (s *play) respond(n *npc, now time.Time) error {
 		n.victim = nil
 	}
 	var msg packet
-	if n.enemy() == s.actor && !now.Before(n.ready) && s.health > float64(dmg) {
+	if enemy == s.actor && !now.Before(n.ready) && s.health > float64(dmg) {
 		msg = s.counter(n, now)
 	}
 	n.mu.Unlock()
@@ -230,4 +243,123 @@ func (s *play) counter(n *npc, now time.Time) packet {
 		n.amount = int32(damage * randomFactor(a.Spread))
 	}
 	return packet{5}.ints(n.id, c.ObjectID, n.amount).bytes(flags).ints(from.x, from.y, from.z).short(0).ints(p.x, p.y, p.z)
+}
+
+// CT0 AttackableAI.thinkActive and Attackable.returnHome. Normal monsters only.
+// Require a complete ground route. Caller holds n.mu across observer ticks.
+func (s *play) walkHome(n *npc, now time.Time) {
+	const maxDriftRange = 300 // 0.1.27 NPC.ini
+	if n.homePath == nil {
+		n.victim = nil
+		n.step = time.Time{}
+		n.travel = 0
+		from := n.location()
+		geo := s.game.geo
+		if distance2(from, n.point) <= maxDriftRange || n.data.Stats.Walk.Speed <= 0 || geo == nil {
+			return
+		}
+		n.homePath = geo.monsterHomePath(from, n.point)
+		if len(n.homePath) == 0 {
+			return
+		}
+		n.step = now
+		return
+	}
+	if !now.After(n.step) {
+		return
+	}
+	d := n.data.Stats
+	n.travel += now.Sub(n.step).Seconds() * float64(d.Walk.Speed) * s.game.mods.dexAt(d.Dex)
+	n.step = now
+	if n.travel >= float64(len(n.homePath)-1) {
+		end := n.homePath[len(n.homePath)-1]
+		if end == n.point {
+			n.moved.Store(nil)
+		} else {
+			n.moved.Store(&end)
+		}
+		n.homePath = nil
+		n.step = time.Time{}
+		n.travel = 0
+		return
+	}
+	if i := int(n.travel); i > 0 {
+		n.homePath = n.homePath[i:]
+		n.travel -= float64(i)
+		to := n.homePath[0]
+		n.moved.Store(&to)
+	}
+}
+
+// CT0 Creature.moveToLocation: a ground NPC searches after losing more
+// than 15 units to clipping. Keep the exact spawn instead of the cell centre.
+func (r *region) monsterHomePath(from, home point) []point {
+	policy := geoPolicy{avoidObstructed: true, pathfinding: true}
+	if r.canMoveToTarget(from, home, policy) {
+		return r.segment(from, home)
+	}
+	// Ledge movement is outside this ground case.
+	if absDelta(from.z, home.z) > 100 {
+		return nil
+	}
+	clipped := r.getValidLocation(from, home, policy)
+	if distance2(from, home)-distance2(from, clipped) <= 15 {
+		return nil
+	}
+	turns := r.findPath(from, home, false)
+	if len(turns) < 2 {
+		turns = r.nearestHomeTurns(from, home)
+		if len(turns) < 2 {
+			return nil
+		}
+	} else {
+		turns[len(turns)-1] = home
+	}
+	path := []point{from}
+	for _, to := range turns {
+		segment := r.segment(from, to)
+		if len(segment) < 2 {
+			return nil
+		}
+		// Check the actual cell crossings after rounding, including the
+		// last leg to the exact spawn rather than the centre of its cell.
+		prev := from
+		for _, pos := range segment[1:] {
+			if pos.x>>4 != prev.x>>4 || pos.y>>4 != prev.y>>4 {
+				if !r.canMoveToTarget(prev, pos, geoPolicy{}) || !r.anyDirection(pos.x>>4, pos.y>>4, pos.z) {
+					return nil
+				}
+			}
+			prev = pos
+		}
+		path = append(path, segment[1:]...)
+		from = to
+	}
+	return path
+}
+
+// Creature.moveToLocation samples a 500-unit grid for Attackables. Strict
+// improvement preserves X-then-Y order on ties. Use the final node's height.
+func (r *region) nearestHomeTurns(from, home point) []point {
+	const stride = 500
+	margin := int32(min(stride, max(absDelta(from.x, home.x), absDelta(from.y, home.y))))
+	best := math.Inf(1)
+	var chosen []point
+	for x := min(from.x, home.x) - margin; x < max(from.x, home.x)+margin; x += stride {
+		for y := min(from.y, home.y) - margin; y < max(from.y, home.y)+margin; y += stride {
+			dest := point{x, y, home.z}
+			dist := distance2(dest, home)
+			if dist >= best || dist == 0 {
+				continue
+			}
+			turns := r.findPath(from, dest, false)
+			if len(turns) > 1 {
+				best = dist
+				chosen = turns
+				last := &chosen[len(chosen)-1]
+				last.x, last.y = x, y
+			}
+		}
+	}
+	return chosen
 }

@@ -10,6 +10,8 @@ import (
 const regenPeriod = 3 * time.Second
 
 type life struct {
+	shieldWalk *shieldApproach
+	peers      map[int32]knownPeer
 	journal
 	skillReuse map[int32]time.Time
 	learned    []skillDefinition
@@ -71,6 +73,7 @@ func (s *play) enter() {
 }
 func (s *play) leave() {
 	if s.actor != nil {
+		s.actor.publishView(nil)
 		s.actor.here.Store(nil)
 		s.game.mu.Lock()
 		delete(s.game.chat, s.actor)
@@ -104,6 +107,16 @@ func (s *play) updateLife(now time.Time) error {
 	}
 	oldLevel := s.base().level
 	changed := s.expireBoosts(now)
+	if s.actor != nil {
+		if incoming := s.actor.shields.take(); incoming != nil && now.Before(incoming.until) {
+			if err := s.send(packet{0x76}.ints(incoming.from, incoming.id, incoming.level, 1, s.selected.ObjectID)); err != nil {
+				return err
+			}
+			if s.applyModifier(now, incoming.herbEffect) {
+				changed = true
+			}
+		}
+	}
 	if changed {
 		if err := s.send(s.effects(now)); err != nil {
 			return err
