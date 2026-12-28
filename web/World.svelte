@@ -8,7 +8,7 @@
  const glyph=['history','map','users','trophy','search','skull']
  let mapOffline=$state(false)
  let preview=$state(''),logo=$state(''),towns=$state.raw<{name:string,x:number,y:number}[]>([])
- let bank=$state.raw<{images:string[],ids:Record<string,number>,names:Record<string,number>}>()
+ let bank=$state.raw<{images:string[],ids:Record<string,number>,names:Record<string,number>,skillArt?:Record<string,{index:number,level?:number,items?:string[]}>}>()
  let descriptions=$state.raw<string[]>([])
  let detail=$state(false),search=$state(''),globalSearch=$state(''),searchOpen=$state(false)
  type Source={id:number,name:string,level:number,raid:boolean,kind:string,chance:number,javaChance?:number,rollThreshold?:number,low:number,high:number}
@@ -109,11 +109,20 @@
   if(kind==='skills'&&!r.props.name)return t('Навык без названия','Unnamed skill')+' · '+r.code
   return r.name
  }
+ function previewLabel(r:Row,full=false){
+  const art=kind==='skills'?bank?.skillArt?.[r.code]:undefined
+  if(art?.level)return t('Иконка уровня ','Icon for level ')+art.level
+  if(art?.items?.length){
+   if(!full)return t('Иконка предмета','Item icon')
+   return t('Иконка связанных предметов','Linked item icon')+' · '+art.items.join(', ')
+  }
+  return ''
+ }
  function icon(r:Row){
   if(!bank||!['items','skills'].includes(kind))return ''
   const ref=String(r.props.icon??'').toLowerCase().replace(/^icon\./,'')
   const alias=/^skill[0-9]+$/.test(ref)&&Number(ref.slice(5))>0?bank.ids['skill'+Number(ref.slice(5))]:undefined
-  const idx=kind==='skills'?bank.ids['skill'+Number(r.code)]??alias??(ref==='skill0000'?undefined:bank.names[ref]):bank.names[ref]??bank.ids[r.code]
+  const idx=kind==='skills'?bank.ids['skill'+Number(r.code)]??bank.skillArt?.[r.code]?.index??alias??(ref==='skill0000'?undefined:bank.names[ref]):bank.names[ref]??bank.ids[r.code]
   const data=bank.images[idx]
   return data?'data:image/'+(data.startsWith('/9j')?'jpeg':'png')+';base64,'+data:''
  }
@@ -244,6 +253,7 @@
      <div class="identity">
       {#if icon(entry)}<img width="96" height="96" alt={titleFor(entry)} src={icon(entry)}/>{/if}
       <div><code>{entry.tag} · {entry.code}</code><h2>{titleFor(entry)}</h2>
+       {#if previewLabel(entry)}<p>{previewLabel(entry,true)}</p>{/if}
        {#if kind==='skills'&&!entry.props.name}<p>{t('В XML нет названия. Запись сохранена для поиска по ID.','No name in the XML. This entry is searchable by ID.')}</p>{/if}
        {#if (kind==='skills'||kind==='items')&&bank&&!icon(entry)}<p>{t('Иконка отсутствует в медиатеке Observer','No icon in the Observer library')}</p>{/if}<span>{[entry.props.weapon_type,entry.props.crystal_type,entry.props.level].filter(Boolean).join(' · ')}</span></div>
      </div>
@@ -355,7 +365,7 @@
       <button class="record" onclick={()=>{selected=i;detail=true;window.scrollTo(0,0)}}>
        {#if icon(row)}<img src={icon(row)} alt="" width="34" height="34"/>
        {:else if kind==='items'||kind==='skills'}<i class="no-icon" title={t('Нет иконки в Observer','No Observer icon')} aria-hidden="true">—</i>{/if}
-       <span>{titleFor(row)}</span><code>{row.code}</code><em>{row.tag}</em> ›
+       <span>{titleFor(row)}{#if previewLabel(row)}<small class="preview-label">{previewLabel(row)}</small>{/if}</span><code>{row.code}</code><em>{row.tag}</em> ›
       </button>
      {:else}<p>{t('Ничего не найдено.','No results.')}</p>{/each}
      <div class="pager"><button disabled={number===1} onclick={()=>number--}>← {t('Назад','Back')}</button>{number} / {Math.max(1,Math.ceil(result.total/30))}<button disabled={number*30>=result.total} onclick={()=>number++}>{t('Далее','Next')} →</button></div>
@@ -372,6 +382,7 @@
 </main>
 
 <style>
+ .preview-label{display:block;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
  .no-icon{display:grid;place-items:center;width:34px;height:34px;border:1px dashed var(--line);font-style:normal;color:var(--muted);flex-shrink:0}
  .roll-mode{border:1px solid var(--line);padding:14px;margin-bottom:20px}
  .roll-mode label{display:flex;align-items:center;gap:8px;cursor:pointer}

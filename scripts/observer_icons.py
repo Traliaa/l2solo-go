@@ -17,13 +17,13 @@ def key(name):
     return name.strip().lower().removeprefix('icon.')
 
 
-def skill_icon(skill):
+def skill_icons(skill):
     ref = skill.findtext('icon', '').strip()
     if ref.startswith('#'):
         table = next((t for t in skill.findall('table') if t.get('name') == ref), None)
         levels = (table.text or '').split() if table is not None else []
-        ref = levels[0] if levels else ''
-    return key(ref)
+        return [key(level) for level in levels]
+    return [key(ref)] if ref else []
 
 
 # cleidsonh/l2-icones-nome at 44dccb6, private media only.
@@ -81,6 +81,31 @@ def supplement(pack, bank, records):
     return matched
 
 
+def skill_art(bank, levels, sources, item_refs, resources):
+    # Keep previews separate from native IDs. Multiple items are safe only
+    # when every linked item resolves to the same image.
+    names, ids, images = bank['names'], bank['ids'], bank['images']
+    previews = {}
+    for code, refs in levels.items():
+        if 'skill'+code in ids:
+            continue
+        for level, ref in enumerate(refs, 1):
+            if not ref or ref == 'skill0000':
+                continue
+            if ref not in names and ref in resources:
+                names[ref] = len(images)
+                images.append(base64.b64encode(resources[ref]).decode())
+            if ref in names:
+                previews[code] = dict(index=names[ref], level=level)
+                break
+        if code in previews or code not in sources:
+            continue
+        indexes = {names.get(ref, ids.get(item)) for item in sources[code] for ref in item_refs[item]}
+        if len(indexes) == 1 and None not in indexes:
+            previews[code] = dict(index=indexes.pop(), items=sorted(sources[code], key=int))
+    bank['skillArt'] = previews
+
+
 def resolve(archive, bank, client=None, pack=None):
     names, ids, images = bank['names'], bank['ids'], bank['images']
     previous_names, previous_ids = names.copy(), ids.copy()
@@ -90,6 +115,7 @@ def resolve(archive, bank, client=None, pack=None):
     resources = {}
     records = []
     used = {}
+    levels, sources, item_refs = {}, {}, {}
     total = 0
 
     def add(name, raw):
@@ -123,8 +149,17 @@ def resolve(archive, bank, client=None, pack=None):
         if kind in ('skills', 'items'):
             for node in root:
                 code = node.attrib['id']
-                icon = skill_icon(node) if kind == 'skills' else key(next(
-                    (x.get('val', '') for x in node.findall('set') if x.get('name') == 'icon'), ''))
+                if kind == 'skills':
+                    levels[code] = skill_icons(node)
+                    icon = levels[code][0] if levels[code] else ''
+                else:
+                    icon = key(next((x.get('val', '') for x in node.findall('set')
+                                     if x.get('name') == 'icon'), ''))
+                    item_refs.setdefault(code, set()).add(icon)
+                    for link in node.iter('skill'):
+                        target = link.get('skillId') or link.get('id')
+                        if target:
+                            sources.setdefault(target, set()).add(code)
                 records.append((kind, code, node.get('name', ''), icon, path))
         if kind in ('items', 'npcs', 'players'):
             for skill in root.iter('skill'):
@@ -168,6 +203,7 @@ def resolve(archive, bank, client=None, pack=None):
             lookup = ('skill' if row[0] == 'Навык' else '') + row[1]
             ref = matched.get(lookup, '')
             report[i] = (*row[:-1], 'Найдено' if ref else row[-1], ref)
+    skill_art(bank, levels, sources, item_refs, resources)
     return report
 
 
@@ -187,8 +223,14 @@ if __name__ == '__main__':
         columns = ['Раздел', 'ID', 'Название CT0', 'Иконка XML', 'Файл CT0', 'Ссылки на навык', 'Результат']
         if args.icon_pack:
             columns.append('Связь из дополнительного пакета')
-        writer.writerow(columns)
-        writer.writerows(report)
+        writer.writerow(columns + ['Иллюстрация в Observer'])
+        for row in report:
+            art = bank['skillArt'].get(row[1]) if row[0] == 'Навык' else None
+            note = ''
+            if art:
+                note = ('Уровень ' + str(art['level']) if 'level' in art else
+                        'Предметы ' + ', '.join(art['items']))
+            writer.writerow((*row, note))
     tmp = args.bank.with_suffix('.json.tmp')
     tmp.write_text(json.dumps(bank))
     tmp.replace(args.bank)

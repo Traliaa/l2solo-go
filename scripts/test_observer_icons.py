@@ -61,3 +61,22 @@ class IconTest(unittest.TestCase):
             self.assertEqual(bank['ids'], {'1': 0, '2': 1, '9162': 2, 'skill2': 1})
             self.assertNotIn('foo', bank['names'])
             self.assertEqual([r[7] for r in rows], ['foo', 'etc_sign_i00', 'foo', '', ''])
+
+    def test_preview_provenance(self):
+        bank = dict(ids={'1': 0, '2': 0, '3': 1, 'skill8': 1}, names={}, images=['a', 'b'])
+        with ZipFile(BytesIO(), 'w') as archive:
+            archive.writestr('dist/game/data/stats/items/i.xml', """
+            <list>
+              <item id="1"><skills><skill id="5"/><skill id="6"/><skill id="7"/><skill id="8"/></skills></item>
+              <item id="2"><skills><skill id="5"/></skills></item>
+              <item id="3"><skills><skill id="6"/></skills></item>
+              <item id="4"><skills><skill id="7"/></skills></item>
+            </list>""")
+            archive.writestr('dist/game/data/stats/skills/s.xml', """
+            <list><skill id="5"/><skill id="6"/><skill id="7"/><skill id="8"/>
+              <skill id="9"><table name="#i">icon.skill0000 icon.unknown icon.late</table><icon>#i</icon></skill>
+            </list>""")
+            archive.writestr('dist/game/data/skill icons/Texture/late.png', PNG+b'late')
+            resolve(archive, bank)
+            self.assertEqual(bank['skillArt'], {'5': dict(index=0, items=['1', '2']), '9': dict(index=2, level=3)})
+            self.assertNotIn('skill5', bank['ids'])
