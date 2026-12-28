@@ -15,6 +15,8 @@ type botParty struct {
 	members    map[int64]*play
 	anchor     int64
 	assembling map[int64]bool
+	resting    bool
+	focus      *npc
 }
 
 // Accept only a fully resolved, learned rank. Do not guess missing values
@@ -89,7 +91,7 @@ func (p botParty) support(now time.Time, cast pop.PartyCast, hp float64) error {
 			if p.members[cast.Caster] != s || p.members[cast.Target] != to || !s.inside || !to.inside || s.actor != actor || to.actor != recipient {
 				return false
 			}
-			if s.health <= 0 || s.mp < d.Cost || (d.ID == 1016) != (to.health == 0) {
+			if s.health <= 0 || s.mp < d.Cost || (d.ID == 1016) != (to.health == 0) || (s != to && supportDanger(s, t.hp)) {
 				return false
 			}
 			from, dest := position(s.selected), position(to.selected)
@@ -137,6 +139,48 @@ func (p botParty) support(now time.Time, cast pop.PartyCast, hp float64) error {
 	return nil
 }
 
+// Read the server's actual hate list. A selected NPC alone is not aggro.
+func botEnemy(n *npc) *participant {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.hp <= 0 {
+		return nil
+	}
+	return n.enemy()
+}
+
+func supportDanger(s *play, maxHP float64) bool {
+	if s.health > maxHP*.35 {
+		return false
+	}
+	for _, n := range s.visible {
+		if !n.monster() {
+			continue
+		}
+		n.mu.Lock()
+		danger := n.hp > 0 && (n.victim == s.actor || n.enemy() == s.actor)
+		n.mu.Unlock()
+		if danger {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *botParty) ready(v pop.FightView, at point) bool {
+	vitals := make(map[int64]pop.Recovery, len(v))
+	together := true
+	for id, f := range v {
+		dist := distance3(at, position(p.members[id].selected))
+		if dist > 100 || p.assembling[id] && dist > 16 {
+			together = false
+		}
+		vitals[id] = pop.Recovery{HP: f.HP, MaxHP: f.MaxHP, MP: f.MP, MaxMP: f.MaxMP, Resting: p.resting}
+	}
+	p.resting = p.roster.Readiness(vitals) == "rest"
+	return together && !p.resting
+}
+
 // Decide once per world pulse, after session ticks. Movement, attacks and
 // town restarts go through play.process. Support impacts run in play.tick.
 func (p *botParty) step(now time.Time) error {
@@ -149,7 +193,23 @@ func (p *botParty) step(now time.Time) error {
 	for _, b := range p.roster {
 		s := p.members[b.ID]
 		if len(s.pending) > 0 && s.pending[0].support != nil {
-			return nil
+			if s.target != s.actor.id && supportDanger(s, v[b.ID].MaxHP) {
+				if err := s.process(s.ctx, packet{0x37}.short(0)); err != nil {
+					return err
+				}
+			} else {
+				return nil
+			}
+		}
+		if s.health > 0 && s.health < .25*v[b.ID].MaxHP && len(s.pending) == 0 && s.potion.next.IsZero() && !now.Before(s.potion.ready) {
+			for _, item := range s.bag() {
+				if item.ItemID == 1060 && item.def.potion != nil && item.Quantity > 0 {
+					if err := s.process(s.ctx, packet{0x14}.ints(item.ObjectID, 0)); err != nil {
+						return err
+					}
+					break
+				}
+			}
 		}
 		if b.Role == "tank" {
 			tank = b.ID
@@ -191,12 +251,25 @@ func (p *botParty) step(now time.Time) error {
 	}
 	for _, b := range p.roster {
 		if cast := p.roster.Heal(v, b.ID, tank, now.UnixMilli()); cast.Skill != 0 {
+			// Keep the party mana reserve for emergencies.
+			f := v[b.ID]
+			preserve := false
+			for _, a := range f.Skills {
+				if a.ID == cast.Skill && f.MP-a.MP < .18*f.MaxMP && v[cast.Target].HP > .30*v[cast.Target].MaxHP {
+					preserve = true
+					break
+				}
+			}
+			if preserve || p.resting && v[cast.Target].HP > .30*v[cast.Target].MaxHP {
+				continue
+			}
 			if err := p.support(now, cast, 0); err != nil || len(p.members[cast.Caster].pending) > 0 {
 				return err
 			}
 		}
 	}
 	at := position(leader.selected)
+	canPull := p.ready(v, at)
 	var focus *npc
 	var best float64
 	for _, n := range leader.visible {
@@ -210,13 +283,31 @@ func (p *botParty) step(now time.Time) error {
 				break
 			}
 		}
+		if !common {
+			continue
+		}
+		if p.focus == n {
+			focus = n
+			break
+		}
 		dist := distance3(at, n.location())
-		if common && (focus == nil || dist < best || dist == best && n.id < focus.id) {
+		if canPull && (focus == nil || dist < best || dist == best && n.id < focus.id) {
 			focus, best = n, dist
 		}
 	}
+	p.focus = focus
+	var defender *participant
+	if focus != nil {
+		defender = botEnemy(focus)
+	}
 	for _, b := range p.roster {
 		s := p.members[b.ID]
+		assist := b.Role == "dps" && tank != 0
+		if assist && s.auto != nil && (focus == nil || s.auto != focus || defender != p.members[tank].actor) {
+			if err := s.stopAttack(); err != nil {
+				return err
+			}
+		}
 		if v[b.ID].CombatBlocked {
 			continue
 		}
@@ -236,12 +327,15 @@ func (p *botParty) step(now time.Time) error {
 		}
 		click := packet{4}.ints(focus.id, 0, 0, 0).bytes(0)
 		if s.target != focus.id {
-			if err := s.process(s.ctx, click); err != nil {
+			if err := s.action(click, now); err != nil {
 				return err
 			}
 		}
-		if b.Role != "healer" && s.target == focus.id && s.auto == nil {
-			if err := s.process(s.ctx, click); err != nil {
+		if assist && defender != p.members[tank].actor {
+			continue
+		}
+		if b.Role != "healer" && s.target == focus.id && s.auto == nil && s.closingOn == nil {
+			if err := s.action(click, now); err != nil {
 				return err
 			}
 		}

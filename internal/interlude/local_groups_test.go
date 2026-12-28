@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"runtime"
 	"testing"
 	"time"
 
@@ -158,6 +159,16 @@ func TestBotWorldLifecycle(t *testing.T) {
 	}
 	t.Log("two rosters, duplicate rejected, disconnect invalidated pending cast, fresh revival cost 10 MP")
 	t.Setenv("L2SOLO_LOCAL_BOT_GROUPS", "2")
+	snapshot := func(label int) {
+		runtime.GC()
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		t.Logf("after GC checkpoint %d: goroutines=%d live_heap=%d bytes DB_in_use=%d", label, runtime.NumGoroutine(), m.HeapAlloc, db.Stats().InUse)
+		if db.Stats().InUse != 0 {
+			t.Fatal("connection retained")
+		}
+	}
+	snapshot(0)
 	for cycle := 1; cycle <= 2; cycle++ {
 		game, ln := world(), listen()
 		run, stop := context.WithTimeout(ctx, 8*time.Second)
@@ -194,6 +205,8 @@ func TestBotWorldLifecycle(t *testing.T) {
 			}
 		}
 		t.Logf("Run cycle %d: six sessions, both groups assembled, shutdown clean, elapsed %v", cycle, time.Since(start))
+		testHuntWaves(t, world(), cycle)
+		snapshot(cycle)
 	}
 }
 
