@@ -17,25 +17,31 @@ func TestKnightGilbertPostgres(t *testing.T) { testKnightPath(t, 30039) }
 func TestKnightBiotinPostgres(t *testing.T)  { testKnightPath(t, 30031) }
 func TestKnightRaymondPostgres(t *testing.T) { testKnightPath(t, 30289) }
 
-func TestKnightSixCoinsPostgres(t *testing.T) { testKnightPath(t, allKnightJobs) }
+func TestKnightFourCoinsPostgres(t *testing.T) { testKnightPath(t, fourKnightJobs) }
+func TestKnightFiveCoinsPostgres(t *testing.T) { testKnightPath(t, fiveKnightJobs) }
+func TestKnightSixCoinsPostgres(t *testing.T)  { testKnightPath(t, allKnightJobs) }
 
-const allKnightJobs = 0
+const (
+	fourKnightJobs = 4
+	fiveKnightJobs = 5
+	allKnightJobs  = 6
+)
 
 type knightJob struct {
 	id, mob, item, coin int32
 	quota               int
 }
 
-func knightJobs(giver int32) []knightJob {
+func knightJobs(route int32) []knightJob {
 	bathis := knightJob{30332, 20775, 1169, 1162, 10}
 	levian := knightJob{30037, 20030, 1175, 1165, 20}
 	bezique := knightJob{30379, 20038, 1173, 1164, 20}
 	raymond := knightJob{30289, 27024, 1171, 1163, 12}
 	biotin := knightJob{30031, 20404, 1179, 1167, 10}
 	gilbert := knightJob{30039, 20103, 1177, 1166, 20}
-	switch giver {
-	case allKnightJobs:
-		return []knightJob{bathis, levian, bezique, raymond, biotin, gilbert}
+	switch route {
+	case fourKnightJobs, fiveKnightJobs, allKnightJobs:
+		return []knightJob{bathis, levian, bezique, raymond, biotin, gilbert}[:route]
 	case raymond.id:
 		return []knightJob{bathis, raymond, bezique}
 	case levian.id:
@@ -64,7 +70,7 @@ func huntApproach(g *region, n *npc) (point, bool) {
 	return point{}, false
 }
 
-func testKnightPath(t *testing.T, giver int32) {
+func testKnightPath(t *testing.T, route int32) {
 	root, dir, dsn := os.Getenv("TEST_CT0_0127"), os.Getenv("TEST_QUEST402_PAGES"), os.Getenv("TEST_CT0_REWARD_DB")
 	if root == "" || dsn == "" || dir == "" {
 		t.Skip("requires private CT0 pack, original quest pages and temporary database")
@@ -75,7 +81,7 @@ func testKnightPath(t *testing.T, giver int32) {
 			t.Fatal(err)
 		}
 	}
-	jobs := knightJobs(giver)
+	jobs := knightJobs(route)
 	pages, err := loadKnightPages(dir, jobs)
 	must(err)
 	p, err := loadGamePack(root, "")
@@ -332,16 +338,17 @@ func testKnightPath(t *testing.T, giver int32) {
 	login()
 	before := r.saved
 	wantSP := int32(1500)
-	if giver == allKnightJobs {
+	for _, job := range jobs {
+		if s.count(job.coin) != 1 {
+			t.Fatal("missing coin", job.coin)
+		}
+	}
+	if s.count(1271) != 1 || s.count(1161) != 0 {
+		t.Fatal("invalid pre-exchange inventory")
+	}
+	switch len(jobs) {
+	case allKnightJobs:
 		wantSP = 7260
-		for coin := int32(1162); coin <= 1167; coin++ {
-			if s.count(coin) != 1 {
-				t.Fatal("missing coin", coin)
-			}
-		}
-		if s.count(1271) != 1 || s.count(1161) != 0 {
-			t.Fatal("invalid pre-exchange inventory")
-		}
 		other, second := session()
 		defer other.leave()
 		if second.saved != before {
@@ -352,7 +359,29 @@ func testKnightPath(t *testing.T, giver int32) {
 			must(player.talk(actors[30417], 0))
 		}
 		raceKnightExchange(t, s, other, pages["30417-12.htm"])
-	} else {
+	case fourKnightJobs, fiveKnightJobs:
+		wantSP = 3420
+		if len(jobs) == fiveKnightJobs {
+			wantSP = 5340
+		}
+		// Continue collecting first. Neither this choice nor an old link may settle the quest.
+		visit(30417, 11, 15)
+		click(knightScript + "30417-13.htm")
+		login()
+		if r.saved != before {
+			t.Fatal("continuation changed the saved quest or reward")
+		}
+		visit(30417, 11)
+		click(knightScript + "30417-14.htm")
+		if r.saved != before {
+			t.Fatal("accepted the three-coin link")
+		}
+		visit(30417, 11, 13)
+		if s.count(1161) != 1 || r.saved.XP != before.XP+3200 || r.saved.SP != before.SP+wantSP {
+			t.Fatal("wrong confirmation payout", r.saved)
+		}
+		click(knightScript + "30417-13.htm")
+	default:
 		visit(30417, 10, 14)
 		click(knightScript + "30417-14.htm")
 	}
@@ -371,6 +400,7 @@ func testKnightPath(t *testing.T, giver int32) {
 		t.Fatal("missing proof dialog")
 	}
 	click(knightScript + "30417-14.htm")
+	click(knightScript + "30417-13.htm")
 	after, e := j.Load(ctx, db)
 	must(e)
 	if after != r.saved {

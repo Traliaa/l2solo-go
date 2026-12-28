@@ -117,6 +117,8 @@ func (r *route402) dialog(s *play, cmd string) (bool, error) {
 			case 6:
 				page = 12
 				e = q402.Event{Kind: q402.Conversation, NPC: id}
+			case 4, 5:
+				page = 11
 			case 3:
 				page = 10
 			default:
@@ -164,7 +166,7 @@ func (r *route402) dialog(s *play, cmd string) (bool, error) {
 				page = 4
 			}
 		}
-		if id == 30417 && (page == 8 || page == 14) || id != 30417 && page == knightAcceptPage(id) {
+		if id == 30417 && (page == 8 || page == 13 || page == 14) || id != 30417 && page == knightAcceptPage(id) {
 			e = q402.Event{Kind: q402.Choice, NPC: id, Page: page}
 		}
 	}
