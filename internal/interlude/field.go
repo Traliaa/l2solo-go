@@ -165,10 +165,13 @@ func (s *play) effects(now time.Time) packet {
 		ids = append(ids, int(id))
 	}
 	sort.Ints(ids)
-	p := packet{0x7f}.short(uint16(len(ids)))
+	p := packet{0x7f}.short(uint16(len(ids) + len(s.stances)))
 	for _, id := range ids {
 		h := s.boosts[int32(id)]
 		p = p.ints(h.id).short(uint16(h.level)).ints(int32(max(0, h.until.Sub(now)) / time.Second))
+	}
+	for _, a := range s.stances {
+		p = p.ints(a.id).short(uint16(a.rank)).ints(-int32(now.Sub(a.start) / time.Second))
 	}
 	return p
 }

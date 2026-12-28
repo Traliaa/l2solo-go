@@ -122,5 +122,15 @@ func (t template) blockStats(d *itemDef) (float64, int32, int32) {
 			defence *= b.amount
 		}
 	}
-	return rate * t.mods.dexAt(t.dex), int32(defence), angle
+	// CT0 applies MUL before ADD, regardless of activation order.
+	var extra float64
+	for _, a := range t.stances {
+		rate *= a.spec.rate
+		defence *= a.spec.scale
+		extra += a.spec.extra
+		if a.spec.angle > 0 {
+			angle = 120 + a.spec.angle
+		}
+	}
+	return rate * t.mods.dexAt(t.dex), int32(defence + extra), angle
 }

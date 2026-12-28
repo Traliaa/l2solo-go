@@ -1,6 +1,7 @@
 """Run standard Go services on loopback with two disposable PostgreSQL databases."""
 import argparse
 from contextlib import contextmanager, ExitStack
+import hashlib
 from decimal import Decimal, ROUND_HALF_UP
 import json
 import os
@@ -8,10 +9,12 @@ from pathlib import Path
 import shutil
 import socket
 import subprocess as sp
-import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ET
+from zipfile import ZipFile
+
+from convert_datapack import Definitions
 
 
 def run(*cmd, **kwargs):
@@ -55,6 +58,19 @@ def rejected(binary, name, env, message):
         require(proc.returncode != 0 and message in output, output)
 
 
+def verify_release(pack, source):
+    definitions = Definitions(pack).files.copy()
+    with ZipFile(source) as archive:
+        for entry in archive.infolist():
+            path = ('/'+entry.filename).partition('/dist/game/data/')[2]
+            if not path.endswith('.xml'):
+                continue
+            require(entry.file_size <= 16 << 20, path)
+            expected = definitions.pop(path)['source']
+            require(hashlib.sha256(archive.read(entry)).hexdigest() == expected, path)
+    require(not definitions, 'incomplete release archive')
+
+
 def test(tmp, args):
     binary = tmp/'solo'
     run('go', 'build', '-trimpath', '-o', binary, './cmd/l2solo')
@@ -71,7 +87,8 @@ def test(tmp, args):
                GAME_LISTEN=f'127.0.0.1:{port}')
     if args.items:
         shutil.copyfile(args.items, pack/'items.json')
-        env['CT0_ITEMS_JSON'] = str(pack/'items.json')
+    env['CT0_ITEMS_JSON'] = str(pack/'items.json')
+    require((pack/'items.json').is_file(), 'include items.json or pass --items')
     host = f'host={tmp} user=postgres sslmode=disable'
     psql = ['psql', '-XqAt', '-v', 'ON_ERROR_STOP=1']
     run(*psql, host+' dbname=postgres', input=b'CREATE ROLE l2solo_web LOGIN; CREATE DATABASE packed; CREATE DATABASE legacy;')
@@ -91,9 +108,8 @@ def test(tmp, args):
             sets = {x.get('name'): x.get('val') for x in node.findall('set')}
             for key in ('weapon_type', 'etcitem_type', 'bodypart', 'crystal_type', 'is_stackable', 'icon'):
                 require(props.get(key) == sets.get(key), (code, key))
-            if args.items:
-                stats = {x.get('type'): x.text for x in node.findall('stats/stat')}
-                require(card.get('stats') == stats, (code, 'stats'))
+            stats = {x.get('type'): x.text for x in node.findall('stats/stat')}
+            require(card.get('stats') == stats, (code, 'stats'))
         else:
             require(props.get('equipment', []) == [x.attrib for x in node.findall('equipment')], code)
             for key in ('drop', 'spoil'):
@@ -190,40 +206,62 @@ def test(tmp, args):
             require(request('catalog?kind=skills&page=1&q=00300-00399')['total'] == 0, 'filename leaked')
             return counts, meta
 
+    # XML and the release ZIP are independent test oracles only.
+    verify_release(pack, args.archive)
+    expected = dict(classes=89, doors=547, exchange=8704, experience=81, items=9215,
+                    npcs=6316, other=37248, raids=225, recipes=871, regions=42, shops=19202,
+                    skills=2700, spawns=23264, teleports=1407, training=13997, zones=2533)
+    offline = dict(env)
+    offline.pop('CT0_ITEMS_JSON')
+    with service(binary, 'observer', offline, sock.exists):
+        require(request('meta') == expected, 'catalog differs from release')
+        check_card('npcs', '20003', 'stats/npcs/20000-20099.xml')
+        status = run('curl', '-sS', '--unix-socket', sock, '-o', os.devnull, '-w', '%{http_code}',
+                     'http://observer/world/api/heroes', stdout=sp.PIPE).stdout
+        require(status == b'503', 'heroes must require a database')
+    rejected(binary, 'observer', dict(env, CT0_DATAPACK=str(args.xml), CT0_REQUIRE_JSON=''),
+             'requires definitions.json')
+    rejected(binary, 'observer', dict(env, CT0_ITEMS_JSON=str(pack/'definitions.json')),
+             'invalid Interlude item snapshot checksum')
     for name in ('packed', 'legacy'):
         dsn = host+' dbname='+name
+        web = dict(env, DATABASE_URL=dsn.replace('user=postgres', 'user=l2solo_web'))
         env['DATABASE_URL'] = dsn
         if name == 'legacy':
+            # Only the game has an XML rollback path.
             env.pop('CT0_REQUIRE_JSON')
-            if args.items:
-                env['CT0_ITEMS_JSON'] = str(args.items)
             env['CT0_DATAPACK'] = str(args.xml)
-        web = dict(env, DATABASE_URL=dsn.replace('user=postgres', 'user=l2solo_web'))
         run(binary, 'migrate', env=env)
         run(*psql, dsn, '-c', f"INSERT INTO game_servers VALUES (1,'Test','127.0.0.1',{port},true)")
-        source = ['--definitions', pack] if name == 'packed' else [args.archive]
-        with tempfile.TemporaryFile() as sql:
-            run(sys.executable, '-B', 'scripts/observer_catalog.py', *source, stdout=sql)
-            sql.seek(0)
-            run(*psql, dsn, stdin=sql)
-        digest = run(*psql, dsn, '-c', """SELECT encode(sha256(convert_to(string_agg(
-          encode(sha256(convert_to(to_jsonb(c)::text,'UTF8')),'hex'),'' ORDER BY path,seq),'UTF8')),'hex')
-          FROM world_observer.catalog c""", stdout=sp.PIPE).stdout
+        for _ in range(2):
+            run(*psql, dsn, '-f', 'scripts/observer_state.sql')
+        if name == 'legacy':
+            run(*psql, dsn, '-c', """CREATE TABLE world_observer.catalog(id int);
+                CREATE TABLE world_observer.source(id int);
+                CREATE VIEW world_observer.definition_hashes AS SELECT id FROM world_observer.source""")
+            for _ in range(2):
+                run(*psql, dsn, '-f', 'scripts/observer_retire_catalog.sql')
+        require(run(*psql, dsn, '-c', "SELECT table_name FROM information_schema.tables "
+                    "WHERE table_schema='world_observer'", stdout=sp.PIPE).stdout == b'heroes\n', 'unexpected static SQL')
         if name == 'packed':
-            baseline = observe(), digest
+            baseline = observe()
+            require(baseline[1] == expected, 'catalog differs with database')
+            run(*psql, dsn, '-c', """INSERT INTO player_accounts(username,password_hash) VALUES ('tester','unused');
+                INSERT INTO interlude_characters(owner_name,slot,name,class_id,sex,hair,color,face,xp)
+                VALUES ('tester',0,'Tester',0,0,0,0,0,68)""")
+            with service(binary, 'observer', web, sock.exists):
+                hero, = request('heroes?q=TEST')
+                require(hero['profession'] == 'HumanFighter' and hero['level'] == 2, hero)
+                run(*psql, dsn, '-c', 'UPDATE interlude_characters SET xp=363')
+                require(request('heroes')[0]['level'] == 3, 'stale hero')
             bad = next((pack/'extra').rglob('*.xml.json'))
             original = bad.read_bytes()
             bad.write_bytes(original+b' ')
             for cmd, config in [('observer', web), ('login-server', env)]:
                 rejected(binary, cmd, config, 'CT0 checksum mismatch')
             bad.write_bytes(original)
-            run(*psql, dsn, '-c', "DELETE FROM world_observer.catalog WHERE path='Recipes.xml'")
-            rejected(binary, 'observer', web, 'observer catalog checksum mismatch')
-            run(*psql, dsn, '-c', "UPDATE world_observer.source SET payload='bad' WHERE path='Recipes.xml'")
-            rejected(binary, 'observer', web, 'observer definition checksum mismatch')
         else:
-            require((observe(), digest) == baseline, 'rollback catalog or snapshot differs')
-            print('catalog SHA256', digest.decode().strip())
+            require(observe() == baseline, 'game rollback catalog or snapshot differs')
 
 
 if __name__ == '__main__':

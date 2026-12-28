@@ -3,16 +3,11 @@ package main
 import (
 	"encoding/json"
 	"encoding/xml"
-	"errors"
 	"fmt"
 	"math/big"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
-
-	"l2solo/internal/gamedata"
 )
 
 type lootItem struct {
@@ -167,82 +162,31 @@ func (idx lootIndex) add(source string, file lootFile) error {
 	return nil
 }
 
-// Only the standard batches contain drop tables in CT0 0.1.27.
-// Select the same representation as the verified pack, never mix XML and JSON.
-func loadLoot(root string) (lootIndex, error) {
-	if root == "" {
-		return nil, nil
+// The flattened list and the odds must agree for every occurrence,
+// including repeated IDs. Reject a broken projection before serving it.
+func (idx lootIndex) attach(row *catalogRow) error {
+	table := idx[lootKey{row.Source, row.Code}]
+	if len(table) == 0 {
+		return nil
 	}
-	suffix := ""
-	if _, err := os.Stat(filepath.Join(root, "definitions.json")); err == nil {
-		suffix = ".json"
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
+	var props map[string]json.RawMessage
+	if err := json.Unmarshal(row.Props, &props); err != nil {
+		return err
 	}
-	dir := filepath.Join(root, "data", "stats", "npcs")
-	files, err := os.ReadDir(dir)
-	if errors.Is(err, os.ErrNotExist) && suffix == "" {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	idx := lootIndex{}
-	for _, f := range files {
-		if f.IsDir() || !strings.HasSuffix(f.Name(), ".xml"+suffix) {
-			continue
+	for kind, odds := range table {
+		var items []lootItem
+		if err := json.Unmarshal(props[kind], &items); err != nil {
+			return err
 		}
-		raw, err := os.ReadFile(filepath.Join(dir, f.Name()))
-		if err != nil {
-			return nil, err
+		if len(items) != len(odds) {
+			return fmt.Errorf("NPC %s %s count mismatch", row.Code, kind)
 		}
-		var file lootFile
-		if suffix == "" {
-			err = xml.Unmarshal(raw, &file)
-		} else {
-			err = gamedata.DecodeDefinition(raw, &file)
-		}
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", f.Name(), err)
-		}
-		if err = idx.add("stats/npcs/"+strings.TrimSuffix(f.Name(), suffix), file); err != nil {
-			return nil, err
-		}
-	}
-	return idx, nil
-}
-
-// Odds are positional. Only attach them when the entire ordered list matches
-// the read-only index, including repeated item IDs with different quantities.
-func (idx lootIndex) page(body json.RawMessage) (json.RawMessage, error) {
-	var page catalogPage
-	if err := json.Unmarshal(body, &page); err != nil {
-		return nil, err
-	}
-	for i := range page.Items {
-		row := &page.Items[i]
-		table := idx[lootKey{row.Source, row.Code}]
-		if len(table) == 0 {
-			continue
-		}
-		var props map[string]json.RawMessage
-		if err := json.Unmarshal(row.Props, &props); err != nil {
-			return nil, err
-		}
-		row.Loot = lootTable{}
-	methods:
-		for kind, odds := range table {
-			var items []lootItem
-			if json.Unmarshal(props[kind], &items) != nil || len(items) != len(odds) {
-				continue
+		for j, item := range items {
+			if item != odds[j].Item {
+				return fmt.Errorf("NPC %s %s mismatch at %d", row.Code, kind, j)
 			}
-			for j, item := range items {
-				if item != odds[j].Item {
-					continue methods
-				}
-			}
-			row.Loot[kind] = odds
 		}
 	}
-	return json.Marshal(page)
+	row.Loot = table
+	return nil
 }

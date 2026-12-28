@@ -92,16 +92,15 @@ def training_index(classes, trees):
     return dict(classes=classes, parents=parents, skills=by_skill)
 
 
-def build(archive, dest, definitions=None):
+def build(archive, dest, definitions):
     dest.mkdir(exist_ok=False)
     sources = collections.defaultdict(list)
     stats, towns, icons = {}, [], []
     classes, trees, summaries = {}, [], {}
     npcs, skills = [], {}
-    total = 0
     for entry in archive.infolist():
         path = ('/'+entry.filename).partition('/dist/game/data/')[2]
-        if not path or entry.is_dir() or not path.endswith(('.xml', '.png')):
+        if not path or entry.is_dir() or not path.endswith('.png'):
             continue
         if entry.file_size > 16 << 20:
             raise ValueError(path)
@@ -117,12 +116,9 @@ def build(archive, dest, definitions=None):
                 continue
             (dest/f'skill{code}.png').write_bytes(raw)
             icons.append(code)
-        elif re.fullmatch(r'(stats/items/[^/]+|stats/npcs/(custom/)?[^/]+|stats/skills/(custom/)?[^/]+|stats/players/(classList|skillTrees/.+)|mapregion/[^/]*town[^/]*)\.xml', path):
-            total += entry.file_size
-            raw = archive.read(entry)
-            if total > 128 << 20 or re.search(br'<!\s*(DOCTYPE|ENTITY)', raw, re.I):
-                raise ValueError(path)
-            root = definitions.read(path, raw, comments=True) if definitions else ET.fromstring(raw, parser=ET.XMLParser(target=ET.TreeBuilder(insert_comments=True)))
+    for path in definitions.files:
+        if re.fullmatch(r'(stats/items/[^/]+|stats/npcs/(custom/)?[^/]+|stats/skills/(custom/)?[^/]+|stats/players/(classList|skillTrees/.+)|mapregion/[^/]*town[^/]*)\.xml', path):
+            root = definitions.read(path, comments=True)
             if path == 'stats/players/classList.xml':
                 classes = {x.attrib['classId']: x.attrib['name'] for x in root.findall('class')}
                 continue
@@ -189,9 +185,9 @@ def build(archive, dest, definitions=None):
 if __name__ == '__main__':
     from convert_datapack import Definitions
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--definitions', help='verified JSON pack matching the private archive')
+    parser.add_argument('--definitions', required=True, help='verified JSON pack matching the private archive')
     parser.add_argument('archive')
     parser.add_argument('dest', type=Path)
     args = parser.parse_args()
     with ZipFile(args.archive) as source:
-        build(source, args.dest, Definitions(args.definitions) if args.definitions else None)
+        build(source, args.dest, Definitions(args.definitions))

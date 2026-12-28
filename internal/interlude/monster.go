@@ -199,6 +199,7 @@ func (s *play) respond(n *npc, now time.Time) error {
 			s.autoNext = time.Time{}
 			s.pending = nil
 			s.cry = nil
+			s.stances = nil
 			s.boosts = nil
 			s.potion.next = time.Time{}
 			s.move.path = nil

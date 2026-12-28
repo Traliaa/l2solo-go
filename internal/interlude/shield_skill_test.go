@@ -8,12 +8,13 @@ import (
 	"time"
 )
 
-func TestShieldSkillsPack(t *testing.T) {
+func packShieldSkill(t *testing.T) func(int32, int32) skillDefinition {
+	t.Helper()
 	root := os.Getenv("TEST_CT0_0127")
 	if root == "" {
 		t.Skip("requires operator pack")
 	}
-	load := func(id, level int32) skillDefinition {
+	return func(id, level int32) skillDefinition {
 		t.Helper()
 		var batch struct {
 			Skills []skillDefinition `xml:"skill"`
@@ -46,6 +47,10 @@ func TestShieldSkillsPack(t *testing.T) {
 		t.Fatal(id)
 		return skillDefinition{}
 	}
+}
+func TestShieldSkillsPack(t *testing.T) {
+	load := packShieldSkill(t)
+	root := os.Getenv("TEST_CT0_0127")
 	for i, want := range []float64{1.5, 1.7, 1.85, 2} {
 		if got := load(153, int32(i+1)).block.value; got != want {
 			t.Fatal(i, got)

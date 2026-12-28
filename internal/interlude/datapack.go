@@ -32,6 +32,7 @@ type template struct {
 	defence                                         float64
 	curve                                           *experienceData
 	level                                           int32
+	stances                                         []activeStance
 	soul                                            float64
 	magicArmor, lightArmor, heavyArmor, night, pole bool
 	mpFactor                                        float64

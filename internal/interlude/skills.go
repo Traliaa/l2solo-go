@@ -32,6 +32,7 @@ func (s skillLearn) initial() bool {
 }
 
 type skillDefinition struct {
+	stance     *stanceSpec
 	block      blockModifier
 	Activation string          `xml:"activateRate"`
 	LevelBonus string          `xml:"lvlBonusRate"`
@@ -317,6 +318,10 @@ func (d skillDefinition) resolveAttack(rank int32) (*attackSkill, error) {
 // Resolve only the CT0 starting levels. Unrelated skills can have nonnumeric
 // table references and must not be interpreted as literals.
 func (d *skillDefinition) resolve() error {
+	switch d.ID {
+	case 288, 318, 322:
+		return d.resolveStance()
+	}
 	if err := d.resolveBlock(); err != nil {
 		return err
 	}

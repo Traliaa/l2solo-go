@@ -1,6 +1,7 @@
 package interlude
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -52,14 +53,15 @@ func TestBowGearPostgres(t *testing.T) {
 	p.geo, err = parseRegion(flatMap(0))
 	must(err)
 	for _, id := range []int32{1, 8, 14, 17, 18, 19, 1341} {
-		d, e := p.readItem(root, id)
-		must(e)
-		p.defs[id] = d
+		if _, ok := p.defs[id]; !ok {
+			t.Fatalf("ordinary game pack missing item %d", id)
+		}
 	}
 	t.Setenv("TEST_QUEST404_DB", dsn)
 	ctx, open, db, c := quest404Database(t)
 	exec := func(query string) { t.Helper(); _, e := db.ExecContext(ctx, query, c.id); must(e) }
-	exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,1,1),($1,14,1)")
+	exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,1,1)")
+	exec("UPDATE interlude_items SET quantity=50000 WHERE character_id=$1 AND item_id=57")
 	now := time.Unix(100, 0)
 	var s *play
 	login := func() {
@@ -70,13 +72,37 @@ func TestBowGearPostgres(t *testing.T) {
 		q := storage.New(conn)
 		rows, e := q.InterludeCharacters(ctx, c.owner)
 		must(e)
-		s = &play{ctx: ctx, user: c.owner, game: &Game{db: conn, q: q, gamePack: p, reference: now}, stream: &stream{Conn: &packetSink{}}, chars: rows, selected: &rows[0], inside: true, bowGearTrial: true}
+		s = &play{ctx: ctx, user: c.owner, game: &Game{db: conn, q: q, gamePack: p, reference: now}, stream: &stream{Conn: &packetSink{}}, chars: rows, selected: &rows[0], inside: true}
 		s.selected.PosX, s.selected.PosY = regionX+8, regionY+8
 		must(s.loadBags(ctx))
 		s.enter()
 	}
 	login()
 	defer func() { s.leave() }()
+	buy := func(merchant, list, item, count int32) {
+		t.Helper()
+		for _, group := range p.npcs {
+			for _, n := range group {
+				if n.data.ID != merchant {
+					continue
+				}
+				s.target = n.id
+				s.visible = map[int32]*npc{n.id: n}
+				s.selected.PosX, s.selected.PosY, s.selected.PosZ = n.x, n.y, n.z
+				money := s.count(57)
+				must(s.talk(n, 0))
+				must(s.bypass(packet{}.text(fmt.Sprintf("npc_%d_Buy %d", n.id, list))))
+				must(s.process(ctx, packet{0x1f}.ints(list, 1, item, count)))
+				if money <= s.count(57) {
+					t.Fatal("purchase refused", merchant, item)
+				}
+				login()
+				return
+			}
+		}
+		t.Fatal("missing merchant", merchant)
+	}
+	buy(30001, 3000100, 14, 1)
 	use := func(id int32) {
 		t.Helper()
 		v := s.findItem(id)
@@ -98,7 +124,7 @@ func TestBowGearPostgres(t *testing.T) {
 			if v.ItemID == 17 {
 				total += v.Quantity
 			}
-			if v.ItemID == 1341 && (v.Quantity != 5 || v.EquippedSlot != -1) {
+			if v.ItemID == 1341 && (v.Quantity != 5 || (left != 1341 && v.EquippedSlot != -1)) {
 				t.Fatal("wrong grade changed")
 			}
 		}
@@ -160,9 +186,9 @@ func TestBowGearPostgres(t *testing.T) {
 	check(14, 0, 0)
 	shoot(0, false, 0)
 	use(1)
-	exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,18,1),($1,19,1),($1,8,1),($1,17,3)")
+	exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,18,1),($1,19,1),($1,8,1)")
+	buy(30004, 3000400, 17, 3)
 	login()
-	s.bowGearTrial = false
 	before, _, _ := s.attributes()
 	use(18)
 	check(1, 18, 3)
@@ -272,12 +298,12 @@ func TestBowGearPostgres(t *testing.T) {
 	left--
 	use(1)
 	check(1, 0, left)
-	// Confirm refusal with real arrows and a persisted sword before the trial.
-	s.bowGearTrial = false
 	use(14)
-	check(1, 0, left)
+	check(14, 17, left)
 	login()
-	check(1, 0, left)
+	check(14, 17, left)
+	use(18)
+	check(0, 18, left)
 	use(14)
 	check(14, 17, left)
 	checkMovingBowCombat(t, s, now)
@@ -286,17 +312,28 @@ func TestBowGearPostgres(t *testing.T) {
 	check(1, 0, left-2)
 	login()
 	check(1, 0, left-2)
-}
-
-// A normal session must refuse the bow before opening an inventory transaction.
-func TestBowEquipmentDisabledByDefault(t *testing.T) {
-	item := storage.InterludeItem{ObjectID: 21, CharacterID: 1, ItemID: 14, Quantity: 1, EquippedSlot: -1}
-	s := &play{selected: &character{ObjectID: 1}, stream: &stream{Conn: &packetSink{}}, bags: map[int32]bag{1: {{InterludeItem: item, def: itemDef{bow: true, slot: 7, mask: 16384}}}}}
-	if err := s.changeGear(t.Context(), packet{0x14}.ints(item.ObjectID, 0)); err != nil {
-		t.Fatal(err)
+	// Use only definitions from the normal game loader. Change grades in both directions.
+	exec("INSERT INTO interlude_items(character_id,item_id,quantity) SELECT $1,id,1 FROM unnest(ARRAY[13,271,272,273,274,275,276,277,278,279]) AS id")
+	login()
+	for _, id := range []int32{13, 14, 271, 272, 273, 274, 275, 276, 277, 278, 279, 13} {
+		d := p.defs[id]
+		if !d.bow || d.mask != 16384 || d.stats["pAtkRange"] <= 0 || d.stats["pAtkSpd"] <= 0 {
+			t.Fatal("invalid bow", id)
+		}
+		arrow := int32(17)
+		if id >= 274 {
+			arrow = 1341
+		}
+		use(id)
+		login()
+		check(id, arrow, left-2)
 	}
-	peerPackets(t, s, 0x25)
-	if s.bag()[0].InterludeItem != item {
-		t.Fatal("bow equipped outside trial")
+	buy(30004, 3000400, 17, 5)
+	check(13, 17, left+3)
+	if s.count(17) != 0 {
+		t.Fatal("purchase split the arrow stack")
 	}
+	must(s.process(ctx, packet{0x11}.ints(7)))
+	login()
+	check(0, 0, left+3)
 }

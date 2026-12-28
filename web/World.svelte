@@ -285,7 +285,7 @@
       {#if icon(entry)}<img width="96" height="96" alt={titleFor(entry)} src={icon(entry)}/>{/if}
       <div><code>{skillRoles[entry.role??'']??entry.tag} · {entry.code}</code><h2>{titleFor(entry)}</h2>
        {#if previewLabel(entry)}<p>{previewLabel(entry,true)}</p>{/if}
-       {#if kind==='skills'&&!entry.props.name}<p>{t('В XML нет названия. Запись сохранена для поиска по ID.','No name in the XML. This entry is searchable by ID.')}</p>{/if}
+       {#if kind==='skills'&&!entry.props.name}<p>{t('В игровых данных нет названия. Навык можно найти по ID.','No name in the game data. Search by skill ID.')}</p>{/if}
        {#if (kind==='skills'||kind==='items')&&bank&&!icon(entry)}<p>{t('Иконка отсутствует в медиатеке Observer','No icon in the Observer library')}</p>{/if}<span>{[entry.props.weapon_type,entry.props.crystal_type,entry.props.level].filter(Boolean).join(' · ')}</span></div>
      </div>
      <div class="columns">
@@ -299,7 +299,7 @@
        {#if itemStats&&Object.keys(itemStats).length}<small>{t('Боевые характеристики','Combat stats')}</small><dl>
         {#each Object.entries(itemStats) as [key,v]}<div><dt>{label(key)}</dt><dd>{v}</dd></div>{/each}
        </dl>{/if}
-       <details><summary>{t('Все параметры','All fields')}</summary>{#each Object.entries(entry.props) as [key,v]}{#if !Array.isArray(v)}<p>{label(key)} · {display(v)}</p>{/if}{/each}<code>{entry.source}</code></details>
+       <details><summary>{t('Все параметры','All fields')}</summary>{#each Object.entries(entry.props) as [key,v]}{#if !Array.isArray(v)}<p>{label(key)} · {display(v)}</p>{/if}{/each}<code>{entry.source}.json</code></details>
       </div>
       <div>
        {#if hasGroups}
@@ -353,7 +353,7 @@
                {#if Number(value.chance)>100}
                 {thresholdLabel(value.chance)}
                {:else if odds.baseChance===undefined}
-                {t('значение XML','XML value')} {value.chance??'—'}
+                {t('исходное значение','source value')} {value.chance??'—'}
                {:else}
                 {t('внутри группы','within group')} {percent(value.chance)}
                {/if}
@@ -362,7 +362,7 @@
                <span>{t('Один бросок при ×1. Количество не удваивается.','One roll at ×1. Quantity is not doubled.')}</span>
               {/if}
              {:else if odds?.baseChance===undefined}
-              <span>{t('Значение строки в XML','XML row value')} · {value.chance??'—'}</span>
+              <span>{t('Исходное значение строки','Original row value')} · {value.chance??'—'}</span>
              {/if}
             </span>
             <b>{#if compareRolls&&odds?.javaChance!==undefined&&odds.baseChance!==undefined}

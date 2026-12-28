@@ -380,7 +380,7 @@ func (s *play) changeGear(ctx context.Context, b []byte) error {
 	if target != nil && target.def.potion != nil && b[0] == 0x14 {
 		return s.drink(ctx, target, time.Now())
 	}
-	if target == nil || target.def.slot < 0 || (target.def.bow && !s.bowGearTrial) || (target.def.slot == 8 && !target.def.isShield()) {
+	if target == nil || target.def.slot < 0 || (target.def.slot == 8 && !target.def.isShield()) {
 		return s.send(packet{0x25})
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -407,7 +407,7 @@ func (s *play) changeGear(ctx context.Context, b []byte) error {
 		}
 	}
 	var arrow *held
-	switchBow := s.bowGearTrial && slot == 7 && (target.def.bow || bag.hasBow())
+	switchBow := slot == 7 && (target.def.bow || bag.hasBow())
 	wear := target.EquippedSlot < 0
 	clearOther := int32(-1)
 	if wear && slot == 8 {
