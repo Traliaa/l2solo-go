@@ -156,6 +156,13 @@ def test(tmp, args):
             for role, code in roles.items():
                 url = 'catalog?kind=skills&category='+role+'&page='
                 first = request(url+'1')
+                if role == 'npc':
+                    from observer_npc_skills import is_npc_skill
+                    pages = [first] + [request(url+str(i)) for i in range(2, (first['total']+29)//30+1)]
+                    rows = [row for page in pages for row in page['items']]
+                    require(len({x['code'] for x in rows}) == first['total'] == 1097, 'NPC skill count')
+                    require(all(is_npc_skill(int(x['code'])) and x['name'].strip() and x['role'] == role
+                                for x in rows), 'NPC skill names and roles')
                 if role == 'player':
                     require(first['total'] == 673, 'player skill count')
                 if role in ('effect', 'unconfirmed'):
@@ -174,7 +181,10 @@ def test(tmp, args):
             for code in ('392', '1377', '2100', '4468', '7029'):
                 require(not any(x['code'] == code for x in request('catalog?kind=skills&page=1&q='+code)['items']), code)
                 require(request('catalog?kind=skills&page=1&category=service&q='+code)['items'][0]['code'] == code, code)
-            for code in ('392', '1377', '2062', '4217', '4235'):
+            for code, query in [('4217', 'mass%20teleport'), ('4235', 'gustav')]:
+                rows = request('catalog?kind=skills&page=1&category=npc&q='+query)['items']
+                require(any(row['code'] == code and row['name'] for row in rows), ('script name', code))
+            for code in ('392', '1377', '2062'):
                 row = request('catalog?kind=skills&page=1&category=all&q='+code)['items'][0]
                 require(row['code'] == code and row['name'] == '', ('unnamed skill', code))
             require(request('catalog?kind=skills&page=1&q=00300-00399')['total'] == 0, 'filename leaked')

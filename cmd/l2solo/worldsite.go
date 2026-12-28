@@ -124,14 +124,19 @@ const skillClassSQL = `CASE
  WHEN skill_id BETWEEN 4000 AND 5299 THEN 'npc'
  ELSE 'player' END`
 
+// These two unnamed CT0 spells are identified by their scripted casts in
+// Zaken.java and DevastatedCastle.java. Keep raw props intact.
+const skillNameSQL = `coalesce(nullif(props->>'name',''), CASE code
+ WHEN '4217' THEN 'Zaken’s Mass Teleport' WHEN '4235' THEN 'Gustav’s Recall' END)`
+
 const catalogSQL = `WITH candidates AS (
- SELECT path,seq,code,CASE WHEN kind='skills' THEN nullif(props->>'name','') ELSE name END AS name,tag,
+ SELECT path,seq,code,CASE WHEN kind='skills' THEN ` + skillNameSQL + ` ELSE name END AS name,tag,
  CASE WHEN kind='skills' THEN ` + skillClassSQL + ` WHEN $5::text<>'' THEN ` + itemClassSQL + ` END AS category,
  coalesce(props->>'crystal_type','NG') AS grade FROM world_observer.catalog
  CROSS JOIN LATERAL (SELECT CASE WHEN kind='skills' AND code ~ '^[0-9]{1,6}$' THEN code::int END AS skill_id) ids
  WHERE kind=$1 AND ($4::text='' OR (path NOT LIKE 'stats/items/custom/%'
  AND code NOT IN (SELECT jsonb_array_elements_text(NULLIF($4,'')::jsonb))))
- AND ($2='' OR code=$2 OR strpos(lower(CASE WHEN kind='skills' THEN props->>'name' ELSE name END),lower($2))>0 OR strpos(lower(tag),lower($2))>0)),
+ AND ($2='' OR code=$2 OR strpos(lower(CASE WHEN kind='skills' THEN ` + skillNameSQL + ` ELSE name END),lower($2))>0 OR strpos(lower(tag),lower($2))>0)),
  hits AS MATERIALIZED (SELECT * FROM candidates
  WHERE (CASE WHEN $1='skills' AND $5='' THEN category NOT IN ('service','unconfirmed')
  ELSE $5 IN ('','groups','all') OR category=$5 END) AND ($6::text='' OR grade=$6)),

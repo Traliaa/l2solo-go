@@ -9,6 +9,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from zipfile import ZipFile
 
+from observer_npc_skills import is_npc_skill, npc_index, npc_summary
+
 
 def java_group_odds(group):
     """ZIP 0.1.27 at x1, before the level check and NPC-wide cap."""
@@ -95,6 +97,7 @@ def build(archive, dest, definitions=None):
     sources = collections.defaultdict(list)
     stats, towns, icons = {}, [], []
     classes, trees, summaries = {}, [], {}
+    npcs, skills = [], {}
     total = 0
     for entry in archive.infolist():
         path = ('/'+entry.filename).partition('/dist/game/data/')[2]
@@ -114,7 +117,7 @@ def build(archive, dest, definitions=None):
                 continue
             (dest/f'skill{code}.png').write_bytes(raw)
             icons.append(code)
-        elif re.fullmatch(r'(stats/(items|npcs)/[^/]+|stats/skills/(custom/)?[^/]+|stats/players/(classList|skillTrees/.+)|mapregion/[^/]*town[^/]*)\.xml', path):
+        elif re.fullmatch(r'(stats/items/[^/]+|stats/npcs/(custom/)?[^/]+|stats/skills/(custom/)?[^/]+|stats/players/(classList|skillTrees/.+)|mapregion/[^/]*town[^/]*)\.xml', path):
             total += entry.file_size
             raw = archive.read(entry)
             if total > 128 << 20 or re.search(br'<!\s*(DOCTYPE|ENTITY)', raw, re.I):
@@ -128,9 +131,13 @@ def build(archive, dest, definitions=None):
                 continue
             for skill in root.findall('skill'):
                 code = int(skill.get('id'))
+                skills[code] = skill
                 text = skill_text(skill)
                 if not text and code in SUMMARIES:
                     english, summaries[code] = SUMMARIES[code]
+                    text = [english]
+                if not text and is_npc_skill(code):
+                    english, summaries[code] = npc_summary(skill)
                     text = [english]
                 (dest/f'skill{code}.json').write_text(json.dumps(text))
             if path.startswith('mapregion/'):
@@ -142,6 +149,8 @@ def build(archive, dest, definitions=None):
                         for axis in 'XY'}))
             for item in root.findall('item'):
                 stats[int(item.get('id'))] = {s.get('type'): s.text for s in item.findall('stats/stat')}
+            if path.startswith('stats/npcs/'):
+                npcs.extend(root.findall('npc'))
             for n in root.findall('npc'):
                 for kind in ('drop', 'spoil'):
                     for table in n.findall('dropLists/'+kind):
@@ -164,6 +173,9 @@ def build(archive, dest, definitions=None):
         raise ValueError('incomplete media')
     training = training_index(classes, trees)
     training['summaries'] = summaries
+    training['npc'] = npc_index(npcs, skills)
+    training['npc']['effects'] = {code: [e.attrib['name'] for e in skill.iter('effect')]
+                                  for code, skill in skills.items() if is_npc_skill(code)}
     if len(training['parents']) != 89:
         raise ValueError('incomplete CT0 class trees')
     (dest/'training.json').write_text(json.dumps(training, separators=(',', ':')))
