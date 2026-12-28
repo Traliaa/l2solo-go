@@ -98,6 +98,14 @@ func checkServices(t *testing.T, p gamePack, db *sql.DB, class int32) {
 		if class == 0 || class == 18 {
 			checkStories(t, s, talk, login, class == 0)
 		}
+		if class == 44 {
+			t.Run("Paagrio", func(t *testing.T) {
+				if p.stories["30578-00"] == "" {
+					t.Skip("requires optional CT0 quest 4 pages")
+				}
+				checkPaagrio(t, s, talk, login)
+			})
+		}
 		if class == 0 || class == 44 {
 			checkPhysical(t, s, talk, login)
 		}

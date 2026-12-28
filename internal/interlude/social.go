@@ -175,7 +175,7 @@ func (s *play) interact(n *npc, now time.Time) error {
 
 func (s *play) bypass(b []byte) error {
 	cmd, rest := readText(b, 128)
-	if len(rest) == 0 && (cmd == "Script" || strings.HasPrefix(cmd, "Script "+letters+" ") || strings.HasPrefix(cmd, "Script "+women+" ")) {
+	if len(rest) == 0 && (cmd == "Script" || strings.HasPrefix(cmd, "Script "+letters+" ") || strings.HasPrefix(cmd, "Script "+women+" ") || strings.HasPrefix(cmd, "Script "+paagrio+" ")) {
 		return s.storyAction(cmd)
 	}
 	if len(rest) == 0 && strings.HasPrefix(cmd, "npc_") && !strings.Contains(cmd, "_Chat ") {
