@@ -18,6 +18,7 @@ type botParty struct {
 	resting    bool
 	focus      *npc
 	escape     *point
+	checkRoute time.Time
 	// Private scratch space for one synchronous decision, never captured by impacts.
 	fighters pop.FightView
 	vitals   map[int64]pop.Recovery
@@ -83,7 +84,11 @@ func (p *botParty) view(now time.Time) pop.FightView {
 }
 
 func (p botParty) support(now time.Time, cast pop.PartyCast, hp float64) error {
-	s, to := p.members[cast.Caster], p.members[cast.Target]
+	return p.supportMember(now, cast, hp, p.members)
+}
+
+func (p botParty) supportMember(now time.Time, cast pop.PartyCast, hp float64, recipients map[int64]*play) error {
+	s, to := p.members[cast.Caster], recipients[cast.Target]
 	if s == nil || to == nil || s.game != to.game || s.game.geo == nil {
 		return nil
 	}
@@ -98,7 +103,7 @@ func (p botParty) support(now time.Time, cast pop.PartyCast, hp float64) error {
 			return nil
 		}
 		valid := func() bool {
-			if p.members[cast.Caster] != s || p.members[cast.Target] != to || !s.inside || !to.inside || s.actor != actor || to.actor != recipient {
+			if p.members[cast.Caster] != s || recipients[cast.Target] != to || !s.inside || !to.inside || s.actor != actor || to.actor != recipient {
 				return false
 			}
 			if s.health <= 0 || s.mp < d.Cost || (d.ID == 1016) != (to.health == 0) || (s != to && supportDanger(s, t.hp)) {

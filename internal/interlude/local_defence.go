@@ -3,7 +3,6 @@
 package interlude
 
 import (
-	"math"
 	"time"
 
 	pop "l2solo/internal/bots/population"
@@ -58,6 +57,9 @@ func (w *localWorld) decideParty(p *botParty, now time.Time) error {
 		}
 	}
 	if count == 0 {
+		if r, ok := w.aid[p]; ok {
+			return p.protect(now, r)
+		}
 		if p.escape != nil {
 			if moving {
 				return nil
@@ -80,7 +82,7 @@ func (w *localWorld) decideParty(p *botParty, now time.Time) error {
 	// Local policy: break contact on loss of a member or when three
 	// attackers coincide with critical HP. Keep the same rally point.
 	if p.escape != nil || dead || tank == nil || count >= 3 && critical {
-		return p.withdraw(now, leader, target, v)
+		return p.withdraw(now, leader, target, v, w.sight.targets[leader.cell])
 	}
 	if best == 2 && count == 1 && !critical && p.focus == target {
 		return p.choose(now, w.claims, w.sight.targets)
@@ -142,27 +144,20 @@ func (p *botParty) triage(now time.Time, v pop.FightView, h, tank *play, critica
 	return p.support(now, cast, 0)
 }
 
-func (p *botParty) withdraw(now time.Time, leader *play, threat *npc, v pop.FightView) error {
+func (p *botParty) withdraw(now time.Time, leader *play, threat *npc, v pop.FightView, nearby []huntTarget) error {
 	p.focus = nil
 	p.resting = true
 	origin := position(leader.selected)
-	if p.escape == nil || distance3(origin, *p.escape) < 16 {
-		source := threat.location()
-		dx, dy := float64(origin.x-source.x), float64(origin.y-source.y)
-		if dx == 0 && dy == 0 {
-			dx = 1
-		}
-		length := max(1100, 2*float64(threat.data.AI.AggroRange)+250)
-		scale := min(9000, length) / math.Hypot(dx, dy)
-		// Prefer a direct retreat, then either flank if the route is blocked.
-		for _, dir := range [][2]float64{{dx, dy}, {-dy, dx}, {dy, -dx}} {
-			dest := point{origin.x + int32(dir[0]*scale), origin.y + int32(dir[1]*scale), origin.z}
-			route := leader.game.geo.destinations(origin, dest)
-			if len(route) > 0 && distance2(route[len(route)-1], dest) < 32 {
-				dest = route[len(route)-1]
-				p.escape = &dest
-				break
-			}
+	replan := p.escape == nil || distance3(origin, *p.escape) < 16
+	if !replan && !now.Before(p.checkRoute) {
+		p.checkRoute = now.Add(time.Second)
+		replan = p.routeBlocked(nearby)
+	}
+	if replan {
+		p.checkRoute = now.Add(time.Second)
+		dest, ok := p.safeExit(leader, threat, nearby)
+		if ok {
+			p.escape = &dest
 		}
 		if p.escape == nil {
 			return nil

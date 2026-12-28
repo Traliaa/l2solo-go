@@ -28,6 +28,7 @@ type localWorld struct {
 	writes  pulseWrites
 	claims  map[*npc]*botParty
 	first   int
+	aid     map[*botParty]relief
 }
 
 func (g *Game) localGroups(login net.Listener) (func(context.Context) error, error) {
@@ -122,6 +123,7 @@ func (w *localWorld) close(ctx context.Context) error {
 	w.sight = localSight{}
 	w.claims = nil
 	w.first = 0
+	w.aid = nil
 	return result
 }
 
@@ -209,6 +211,7 @@ func (w *localWorld) pulse(now time.Time) error {
 			w.claims[n] = p
 		}
 	}
+	w.assignRelief()
 	start := w.first
 	for offset := range w.parties {
 		i := (start + offset) % len(w.parties)
