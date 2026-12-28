@@ -18,6 +18,8 @@ func TestBotSharedHunt(t *testing.T) {
 	switch os.Getenv("TEST_BOT_SHARED") {
 	case "long":
 		bots, width, visits = 1000, 37, 12
+	case "peak100":
+		bots, width, visits = 5000, 34, 2
 	case "peak":
 		bots, width, visits = 5000, 34, 2
 		// Coarse clock for the high-contention correctness run. Keep
@@ -134,6 +136,9 @@ func TestBotSharedHunt(t *testing.T) {
 		j := visit % 2
 		served := make([]int, groups)
 		for wave := 0; wave < groups/width; wave++ {
+			if wave%10 == 0 {
+				t.Logf("progress site=%d wave=%d pulses=%d elapsed=%s", j, wave, len(times), time.Since(start))
+			}
 			clear(assisted)
 			for _, n := range pools[j] {
 				n.revive = now

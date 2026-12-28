@@ -86,6 +86,12 @@ func (s *play) reportHit(h impact) error {
 }
 
 func (s *play) tick(now time.Time) error {
+	return s.tickWithNPCs(now, nil)
+}
+
+// A local owner may supply its own NPC observer. Network sessions always
+// follow the per-connection status and packet path.
+func (s *play) tickWithNPCs(now time.Time, observe func(*play, time.Time) error) error {
 	if err := s.dutyTick(now); err != nil {
 		return err
 	}
@@ -175,10 +181,16 @@ func (s *play) tick(now time.Time) error {
 			return err
 		}
 	}
-	if s.hp == nil {
+	visible := s.visible
+	if observe != nil {
+		if err := observe(s, now); err != nil {
+			return err
+		}
+		visible = nil
+	} else if s.hp == nil {
 		s.hp = make(map[int32]int32)
 	}
-	for id, n := range s.visible {
+	for id, n := range visible {
 		if !n.monster() {
 			continue
 		}

@@ -199,6 +199,18 @@ func (p *botParty) step(now time.Time) error {
 }
 
 func (p *botParty) hunt(now time.Time, claims map[*npc]*botParty) error {
+	return p.choose(now, claims, nil)
+}
+
+// Only valid for the decision phase after all impacts have settled.
+type huntTarget struct {
+	n     *npc
+	at    point
+	enemy *participant
+}
+type huntCells map[point][]huntTarget
+
+func (p *botParty) choose(now time.Time, claims map[*npc]*botParty, nearby huntCells) error {
 	v := p.view(now)
 	if len(v) == 0 {
 		return nil
@@ -295,10 +307,16 @@ func (p *botParty) hunt(now time.Time, claims map[*npc]*botParty) error {
 	const campRadius = 200
 	var camp *npc
 	var nearest float64
-	for _, n := range leader.visible {
-		if !n.monster() || n.health(now, 0) <= 0 {
-			continue
+	targets := nearby[leader.cell]
+	if nearby == nil {
+		for _, n := range leader.visible {
+			if n.monster() && n.health(now, 0) > 0 {
+				targets = append(targets, huntTarget{n, n.location(), botEnemy(n)})
+			}
 		}
+	}
+	for _, candidate := range targets {
+		n := candidate.n
 		common := true
 		for _, b := range p.roster {
 			if p.members[b.ID].visible[n.id] != n {
@@ -313,13 +331,13 @@ func (p *botParty) hunt(now time.Time, claims map[*npc]*botParty) error {
 			focus = n
 			break
 		}
-		dist := distance3(at, n.location())
+		dist := distance3(at, candidate.at)
 		if !canPull {
 			continue
 		}
 		if claims != nil {
 			if claims[n] == nil {
-				if enemy := botEnemy(n); enemy != nil && p.members[int64(enemy.id)] == nil {
+				if enemy := candidate.enemy; enemy != nil && p.members[int64(enemy.id)] == nil {
 					continue
 				}
 			}

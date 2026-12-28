@@ -21,6 +21,7 @@ type botSink struct{ net.Conn }
 func (botSink) Write(b []byte) (int, error) { return len(b), nil }
 
 type localWorld struct {
+	sight   localSight
 	game    *Game
 	parties []botParty
 	owned   []*play
@@ -118,12 +119,19 @@ func (w *localWorld) close(ctx context.Context) error {
 	w.owned = nil
 	w.parties = nil
 	w.writes = pulseWrites{}
+	w.sight = localSight{}
 	w.claims = nil
 	w.first = 0
 	return result
 }
 
 func (w *localWorld) pulse(now time.Time) error {
+	indexed := len(w.game.npcs) > 0
+	var observe func(*play, time.Time) error
+	if indexed {
+		w.sight.begin(w.game)
+		observe = w.sight.respond
+	}
 	for _, s := range w.owned {
 		// A completed Restart returns to the character list. Re-enter only
 		// the reserved single-character slot, never a replacement object.
@@ -154,12 +162,15 @@ func (w *localWorld) pulse(now time.Time) error {
 		if len(s.move.path) == 0 && len(s.move.remaining) > 0 {
 			s.nextSegment(now)
 		}
-		if err := s.syncNPCs(); err != nil {
-			return err
+		if indexed {
+			w.sight.attach(s)
 		}
 	}
 	if len(w.owned) == 0 {
 		return nil
+	}
+	if indexed {
+		w.sight.prepare(now)
 	}
 	ctx := w.owned[0].ctx
 	defer func() {
@@ -169,12 +180,15 @@ func (w *localWorld) pulse(now time.Time) error {
 	}()
 	for _, s := range w.owned {
 		s.writes = &w.writes
-		if err := s.tick(now); err != nil {
+		if err := s.tickWithNPCs(now, observe); err != nil {
 			return w.writes.settleKills(err)
 		}
 	}
 	if err := w.writes.flushRewards(ctx, w.game); err != nil {
 		return err
+	}
+	if indexed {
+		w.sight.snapshot(now)
 	}
 	// Reserve ongoing fights first, including parties currently casting.
 	// The next unserved party gets first choice after a successful pull.
@@ -197,7 +211,7 @@ func (w *localWorld) pulse(now time.Time) error {
 		i := (start + offset) % len(w.parties)
 		p := &w.parties[i]
 		prev := p.focus
-		if err := p.hunt(now, w.claims); err != nil {
+		if err := p.choose(now, w.claims, w.sight.targets); err != nil {
 			w.writes.clearPotions()
 			return err
 		}
