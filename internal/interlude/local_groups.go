@@ -21,17 +21,19 @@ type botSink struct{ net.Conn }
 func (botSink) Write(b []byte) (int, error) { return len(b), nil }
 
 type localWorld struct {
-	sight   localSight
-	game    *Game
-	parties []botParty
-	owned   []*play
-	owners  map[int32]*play
-	looters []*play
-	writes  pulseWrites
-	claims  map[*npc]*botParty
-	first   int
-	aid     map[*botParty]relief
-	exits   map[*botParty]*exitPlan
+	sight        localSight
+	game         *Game
+	parties      []botParty
+	owned        []*play
+	owners       map[int32]*play
+	looters      []*play
+	expiredAdena int64
+	writeTimeout time.Duration
+	writes       pulseWrites
+	claims       map[*npc]*botParty
+	first        int
+	aid          map[*botParty]relief
+	exits        map[*botParty]*exitPlan
 }
 
 func (g *Game) localGroups(login net.Listener) (func(context.Context) error, error) {
@@ -251,7 +253,7 @@ func (w *localWorld) pulse(now time.Time) error {
 			w.first = (i + 1) % len(w.parties)
 		}
 	}
-	return w.writes.flush(ctx, w.game)
+	return w.writes.flush(ctx, w.game, w.writeTimeout)
 }
 
 func (w *localWorld) run(ctx context.Context) (err error) {

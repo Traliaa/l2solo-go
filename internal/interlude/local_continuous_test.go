@@ -8,6 +8,7 @@ import (
 	"os"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -98,6 +99,13 @@ func TestBotContinuous(t *testing.T) {
 		ticks = 600
 	case "long":
 		ticks = 3600
+	case "30m":
+		ticks = 18000
+	case "60m":
+		ticks = 36000
+	case "", "standard":
+	default:
+		t.Fatal("unknown TEST_BOT_DURATION")
 	}
 	trace := new(huntProfile)
 	db := tracedBotWorldDB(t, "TEST_BOT_CONTINUOUS_DB", trace)
@@ -106,6 +114,36 @@ func TestBotContinuous(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+	}
+	hdd := os.Getenv("TEST_BOT_HDD") == "1"
+	if hdd {
+		// WAL rotation and CHECKPOINT are cluster-wide. Require the
+		// disposable launcher marker before touching either.
+		var disposable bool
+		must(db.QueryRowContext(ctx, "SELECT coalesce(current_setting('l2solo.hunt_fixture',true),'')='on' AND inet_server_port()<>5432 AND inet_server_addr()='127.0.0.1'::inet").Scan(&disposable))
+		if !disposable {
+			t.Fatal("HDD test requires a dedicated hunt fixture cluster")
+		}
+		// Force small logged writes between switches so PostgreSQL can
+		// recycle the segments at the initial checkpoint, before timers start.
+		_, err := db.ExecContext(ctx, "CREATE TABLE hunt_warmup (id integer)")
+		must(err)
+		for i := 0; i < 10; i++ {
+			_, err = db.ExecContext(ctx, "INSERT INTO hunt_warmup VALUES ($1)", i)
+			must(err)
+			_, err = db.ExecContext(ctx, "SELECT pg_switch_wal()")
+			must(err)
+		}
+		_, err = db.ExecContext(ctx, "DROP TABLE hunt_warmup")
+		must(err)
+		_, err = db.ExecContext(ctx, "CHECKPOINT")
+		must(err)
+		// Only the freshly migrated, isolated fixture tables. Leave space for
+		// HOT updates before loading any character or inventory pages.
+		_, err = db.ExecContext(ctx, "ALTER TABLE interlude_characters SET (fillfactor=75)")
+		must(err)
+		_, err = db.ExecContext(ctx, "ALTER TABLE interlude_items SET (fillfactor=75)")
+		must(err)
 	}
 	g := huntFixture(t, db, groups+bots%3, false)()
 	_, err := db.ExecContext(ctx, `WITH roster AS (
@@ -146,6 +184,18 @@ func TestBotContinuous(t *testing.T) {
 	if len(w.owned) != bots {
 		t.Fatal("sessions")
 	}
+	if hdd {
+		// Measure long stalls rather than dropping them at the 3s default.
+		w.writeTimeout = 15 * time.Second
+		_, err = db.ExecContext(ctx, "ANALYZE interlude_characters, interlude_items")
+		must(err)
+	}
+	var settings string
+	must(db.QueryRowContext(ctx, `SELECT concat_ws(' ',current_setting('fsync'),current_setting('synchronous_commit'),current_setting('full_page_writes'),current_setting('wal_compression'),current_setting('checkpoint_timeout'),current_setting('wal_segment_size'))`).Scan(&settings))
+	t.Logf("hdd=%v fsync/sync_commit/full_pages/compression/checkpoint/segment=%s", hdd, settings)
+	if hdd && !strings.HasPrefix(settings, "on on on ") {
+		t.Fatal("durable PostgreSQL required")
+	}
 	type balance struct {
 		xp int64
 		sp int32
@@ -163,7 +213,10 @@ func TestBotContinuous(t *testing.T) {
 	now := time.Now()
 	var m runtime.MemStats
 	var peak, warm uint64
-	var times, other []time.Duration
+	times := make([]time.Duration, 0, ticks)
+	other := make([]time.Duration, 0, ticks)
+	var minute huntMinute
+	loopStart := time.Now()
 	stop := trace.begin(t)
 	defer func() {
 		if stop != nil {
@@ -174,10 +227,19 @@ func TestBotContinuous(t *testing.T) {
 	for tick := 1; tick <= ticks; tick++ {
 		now = now.Add(100 * time.Millisecond)
 		prior := trace.elapsed()
+		beforeCommit := trace.commitNS.Load()
 		start := time.Now()
-		must(w.pulse(now))
+		if err := w.pulse(now); err != nil {
+			t.Fatalf("tick %d after %v: %v", tick, time.Since(start), err)
+		}
 		elapsed := time.Since(start)
-		other = append(other, elapsed-(trace.elapsed()-prior))
+		sqlTime := trace.elapsed() - prior
+		other = append(other, elapsed-sqlTime)
+		minute.add(elapsed, sqlTime, time.Duration(trace.commitNS.Load()-beforeCommit))
+		if tick%600 == 0 {
+			minute.log(t, tick)
+			minute = huntMinute{}
+		}
 		times = append(times, elapsed)
 		if elapsed > 100*time.Millisecond {
 			slow++
@@ -247,6 +309,7 @@ func TestBotContinuous(t *testing.T) {
 	}
 	stop()
 	stop = nil
+	t.Logf("loop_ms=%d expired_adena=%d", time.Since(loopStart).Milliseconds(), w.expiredAdena)
 	trace.report(t, times, other)
 	t.Logf("deaths=%d revivals=%d", deaths, revivals)
 	users := w.owned
@@ -293,7 +356,7 @@ func TestBotContinuous(t *testing.T) {
 	slices.Sort(times)
 	ms := func(i int) float64 { return float64(times[i]) / 1e6 }
 	t.Logf("bots=%d ticks=%d kills=%d respawns=%d moved=%d transfers=%d xp=%d sp=%d adena=%d ground=%d potions=%d p50=%.3f p95=%.3f p99=%.3f max=%.3f over100=%d peak=%d closed=%d", bots, ticks, kills, respawns, moved, transfers, xp, sp, coins, left, used, ms(ticks/2-1), ms(ticks*95/100-1), ms(ticks*99/100-1), ms(ticks-1), slow, peak, m.HeapAlloc)
-	if respawns < groups || moved < groups*9/10 || used == 0 || coins == 0 || coins+7*int64(left) != 7*int64(kills) {
+	if respawns < groups || moved < groups*9/10 || used == 0 || coins == 0 || coins+w.expiredAdena+7*int64(left) != 7*int64(kills) {
 		t.Fatal("incomplete hunt")
 	}
 }

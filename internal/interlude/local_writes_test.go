@@ -48,7 +48,7 @@ func TestBotWorldWrites(t *testing.T) {
 	}
 	queue(dd)
 	queue(dd)
-	if b.flush(ctx, g) == nil {
+	if b.flush(ctx, g, 0) == nil {
 		t.Fatal("duplicate accepted")
 	}
 	check(dd, 3, false)
@@ -56,7 +56,7 @@ func TestBotWorldWrites(t *testing.T) {
 	queue(dd)
 	queue(tank)
 	tank.bag()[0].Quantity = 2
-	if b.flush(ctx, g) == nil {
+	if b.flush(ctx, g, 0) == nil {
 		t.Fatal("stale stack accepted")
 	}
 	tank.bag()[0].Quantity = 3
@@ -66,7 +66,7 @@ func TestBotWorldWrites(t *testing.T) {
 	queue(dd)
 	queue(heal)
 	heal.user, tank.user = tank.user, heal.user
-	err := b.flush(ctx, g)
+	err := b.flush(ctx, g, 0)
 	heal.user, tank.user = tank.user, heal.user
 	if err == nil {
 		t.Fatal("invalid last potion owner accepted")
@@ -75,8 +75,8 @@ func TestBotWorldWrites(t *testing.T) {
 	check(heal, 1, false)
 	queue(dd)
 	queue(heal)
-	must(b.flush(ctx, g))
-	must(b.flush(ctx, g))
+	must(b.flush(ctx, g, 0))
+	must(b.flush(ctx, g, 0))
 	check(dd, 2, true)
 	check(heal, 0, true)
 	t.Log("duplicate and stale quantities rejected, mixed UPDATE/DELETE rollback and commit verified")
@@ -106,7 +106,7 @@ func TestBotWorldWrites(t *testing.T) {
 	}
 	first, second := kill(dd), kill(tank)
 	tank.actor.owner = heal.user
-	err = b.flush(ctx, g)
+	err = b.flush(ctx, g, 0)
 	tank.actor.owner = tank.user
 	if err == nil {
 		t.Fatal("wrong reward owner accepted")
@@ -119,8 +119,8 @@ func TestBotWorldWrites(t *testing.T) {
 	balance(dd, 0, 0)
 	balance(tank, 0, 0)
 	kills := []*npc{kill(dd), kill(dd), kill(tank)}
-	must(b.flush(ctx, g))
-	must(b.flush(ctx, g))
+	must(b.flush(ctx, g, 0))
+	must(b.flush(ctx, g, 0))
 	for _, n := range kills {
 		if n.resolving || n.hp != 0 || n.revive.IsZero() {
 			t.Fatal("unsettled kill")
@@ -159,7 +159,7 @@ func TestBotWorldWrites(t *testing.T) {
 		t.Fatal("missing potion debit")
 	}
 	tank.user = heal.user
-	err = b.flush(ctx, g)
+	err = b.flush(ctx, g, 0)
 	tank.user = tank.actor.owner
 	if rollbackKill.hp != 10 || rollbackKill.resolving || len(b.pickups) != 0 || len(b.potions) != 0 {
 		t.Fatal("mixed batch not rolled back")
@@ -172,14 +172,35 @@ func TestBotWorldWrites(t *testing.T) {
 	claim()
 	committedKill := kill(dd)
 	queue(dd)
-	must(b.flush(ctx, g))
+	must(b.flush(ctx, g, 0))
 	if committedKill.hp != 0 || dd.count(1060) != 1 {
 		t.Fatal("mixed batch not published")
 	}
 	balance(dd, 300, 30)
-	must(b.flush(ctx, g))
+	must(b.flush(ctx, g, 0))
 	if dd.count(57) != 14 || tank.count(57) != 7 || len(g.ground.items) != 0 {
 		t.Fatal("lost or duplicated adena")
 	}
 	t.Log("wrong owner rolled back, three piles collected once")
+}
+
+func TestExpiredLocalAdena(t *testing.T) {
+	now := time.Unix(100, 0)
+	g := new(Game)
+	g.ground.items = map[int32]*pile{
+		1: {item: 57, count: 7, at: now, duration: time.Minute},
+		2: {item: 57, count: 14, at: now, duration: time.Minute, claimed: true},
+		3: {item: 1060, count: 1, at: now, duration: time.Minute},
+	}
+	w := localWorld{game: g}
+	w.indexDrops(now)
+	if w.expiredAdena != 0 {
+		t.Fatal("live loot counted as expired")
+	}
+	for range 2 {
+		w.indexDrops(now.Add(time.Minute))
+	}
+	if w.expiredAdena != 7 || len(g.ground.items) != 1 || g.ground.items[2] == nil {
+		t.Fatal("expiry must exclude reserved drops and non-currency items")
+	}
 }

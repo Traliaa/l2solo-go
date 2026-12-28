@@ -1079,3 +1079,9 @@ TestBotContinuous на 5 000 персонажей без сброса мира �
 ## Обновление характеристик и общая видимость
 
 [Два прогона по 3 600 тактов](BOT_HUNT_VITALS.md) с 5 000 ботами. Расчёт брони при регенерации перенесён на момент начисления, записи монстров используются соседними ячейками совместно. На HDD P95 вне SQL снизился с 70,0 до 45,5 мс, полный P95 составил 122,4 мс. С отдельным PostgreSQL на SSD полный P95 составил 54,2 мс. Пройдены TestRegenCurrentArmorAndLevel, TestSharedContact, TestLocalSightTransitions и проверка сохранений. Локальный набор Go с localdev и botworldtest прошёл на Windows с прежними исключениями TestDownload, TestOIDC, TestRollingExchange и TestPersistentLoginLimit.
+
+## Непрерывная охота на HDD
+
+[Проверка 5 000 ботов за 30 минут игрового времени](BOT_HUNT_HDD.md). На отдельном кластере PostgreSQL 17 проверены подготовка сегментов WAL, fillfactor 75 и контрольные точки с синхронным подтверждением. После прерванной попытки выполнен новый полный прогон без сброса состояния. P95 79,37 мс, P99 108,455 мс, 306 из 18 000 тактов дольше 100 мс. Прошли проверка сохранений и сверка адены с учётом истечения срока подбора. Для 60 минут измерений нет.
+
+После переноса параметра тайм-аута в localWorld без изменения значений повторно прошли TestBotWorldWrites и запуск скрипта на 24 ботах за 3 600 тактов. Проверены web build, go build, vet и lint Interlude, локальный набор Go с localdev и botworldtest с прежними исключениями для Windows (TestDownload, TestOIDC, TestRollingExchange, TestPersistentLoginLimit).

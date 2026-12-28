@@ -15,8 +15,11 @@ import (
 
 // The owner loop stops on a failed write. Do not retry an ambiguous commit:
 // the next world loads authoritative balances and inventory from PostgreSQL.
-func pulseTransaction(ctx context.Context, g *Game, write func(*storage.Queries, context.Context) error) error {
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+func pulseTransaction(ctx context.Context, g *Game, timeout time.Duration, write func(*storage.Queries, context.Context) error) error {
+	if timeout <= 0 {
+		timeout = 3 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	tx, err := g.db.BeginTx(ctx, &sql.TxOptions{})
 	if err != nil {
@@ -46,7 +49,7 @@ func (b *pulseWrites) settleKills(cause error) error {
 
 // Send all local economic changes in one transaction per pulse. Keep the
 // results private until commit, including drops created by kill settlement.
-func (b *pulseWrites) flush(ctx context.Context, g *Game) error {
+func (b *pulseWrites) flush(ctx context.Context, g *Game, timeout time.Duration) error {
 	if len(b.kills)+len(b.potions)+len(b.pickups) == 0 {
 		return nil
 	}
@@ -54,7 +57,7 @@ func (b *pulseWrites) flush(ctx context.Context, g *Game) error {
 	var awards []storage.AwardInterludeBatchRow
 	var pickups []storage.InterludeItem
 	actors := make(map[int32]*participant)
-	err := pulseTransaction(ctx, g, func(q *storage.Queries, ctx context.Context) error {
+	err := pulseTransaction(ctx, g, timeout, func(q *storage.Queries, ctx context.Context) error {
 		var err error
 		if awards, err = b.writeRewards(ctx, q, actors); err != nil {
 			return err

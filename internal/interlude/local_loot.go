@@ -27,6 +27,9 @@ func (w *localWorld) indexDrops(now time.Time) {
 			continue
 		}
 		if now.Sub(v.at) >= v.duration {
+			if v.item == 57 {
+				w.expiredAdena += int64(v.count)
+			}
 			delete(ground.items, id)
 			continue
 		}
