@@ -421,7 +421,7 @@ func (s *play) changeGear(ctx context.Context, b []byte) error {
 		return s.charge(target.ItemID, false)
 	}
 	if target != nil && target.def.potion != nil && b[0] == 0x14 {
-		return s.drink(ctx, target, time.Now())
+		return s.drink(ctx, target, s.commandTime())
 	}
 	if target == nil || target.def.slot < 0 || (target.def.slot == 8 && !target.def.isShield() && !target.def.lure) {
 		return s.send(packet{0x25})

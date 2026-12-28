@@ -435,3 +435,14 @@ JOIN interlude_characters c ON c.object_id=i.character_id
 WHERE c.owner_name=$1 AND i.character_id=$2
 AND (i.equipped_slot IN (10,11) OR i.object_id=$3)
 ORDER BY i.object_id FOR UPDATE OF i;
+
+-- name: PickInterludeAdenaBatch :many
+INSERT INTO interlude_items(character_id,item_id,quantity)
+SELECT c.object_id,57,b.amount
+FROM jsonb_to_recordset(sqlc.arg(entries)::jsonb) AS b(object_id int,owner_name text,amount int)
+JOIN interlude_characters c ON c.object_id=b.object_id AND c.owner_name=b.owner_name
+WHERE b.amount>0
+ORDER BY c.object_id
+ON CONFLICT(character_id,item_id) WHERE item_id=57
+DO UPDATE SET quantity=interlude_items.quantity+excluded.quantity
+RETURNING *;

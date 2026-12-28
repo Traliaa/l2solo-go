@@ -25,6 +25,7 @@ type localWorld struct {
 	game    *Game
 	parties []botParty
 	owned   []*play
+	owners  map[int32]*play
 	writes  pulseWrites
 	claims  map[*npc]*botParty
 	first   int
@@ -97,6 +98,10 @@ func (w *localWorld) enterMember(ctx context.Context, p *botParty, user, role st
 	if err := s.process(ctx, packet{3}); err != nil {
 		return err
 	}
+	if w.owners == nil {
+		w.owners = make(map[int32]*play)
+	}
+	w.owners[s.actor.id] = s
 	id := int64(s.actor.id)
 	p.members[id] = s
 	p.assembling[id] = true
@@ -109,6 +114,8 @@ func (w *localWorld) close(ctx context.Context) error {
 	for _, s := range w.owned {
 		s.pending = nil
 		s.auto = nil
+		// Persist the final pulse position without wall-clock catch-up.
+		s.move.path = nil
 		s.leave()
 		if s.selected != nil {
 			result = errors.Join(result, s.savePosition(ctx))
@@ -119,6 +126,7 @@ func (w *localWorld) close(ctx context.Context) error {
 		w.game.mu.Unlock()
 	}
 	w.owned = nil
+	w.owners = nil
 	w.parties = nil
 	w.writes = pulseWrites{}
 	w.sight = localSight{}
@@ -176,10 +184,12 @@ func (w *localWorld) pulse(now time.Time) error {
 		w.sight.prepare(now)
 	}
 	ctx := w.owned[0].ctx
+	w.writes.at = now
 	defer func() {
 		for _, s := range w.owned {
 			s.writes = nil
 		}
+		w.writes.finishPickups(w.game, nil)
 		w.writes.segment = nil
 		w.exits = nil
 	}()
@@ -214,6 +224,7 @@ func (w *localWorld) pulse(now time.Time) error {
 			w.claims[n] = p
 		}
 	}
+	w.indexDrops(now)
 	w.reserveCamps(now)
 	w.assignRelief()
 	start := w.first
@@ -230,7 +241,10 @@ func (w *localWorld) pulse(now time.Time) error {
 			w.first = (i + 1) % len(w.parties)
 		}
 	}
-	return w.writes.flushPotions(ctx, w.game)
+	if err := w.writes.flushPotions(ctx, w.game); err != nil {
+		return err
+	}
+	return w.writes.flushPickups(ctx, w.game)
 }
 
 func (w *localWorld) run(ctx context.Context) (err error) {

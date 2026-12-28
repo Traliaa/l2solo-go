@@ -182,6 +182,10 @@ func (g *lootStore) place(n *npc, owner int32, now time.Time, id, count int32, p
 	g.items[g.next] = v
 }
 func (s *play) syncLoot(now time.Time) error {
+	// The local world indexes owned drops once after reward settlement.
+	if s.writes != nil {
+		return nil
+	}
 	g := &s.game.ground
 	next := map[int32]*pile{}
 	var out []packet
@@ -227,6 +231,10 @@ func (s *play) pick(id int32, now time.Time) error {
 	}
 	v.claimed = true
 	g.Unlock()
+	if s.writes != nil && v.item == 57 {
+		s.writes.pickups = append(s.writes.pickups, pendingPickup{s, v})
+		return nil
+	}
 	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
 	defer cancel()
 	def := s.game.defs[v.item]

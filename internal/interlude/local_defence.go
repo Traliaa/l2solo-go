@@ -74,6 +74,16 @@ func (w *localWorld) decideParty(p *botParty, now time.Time) error {
 				}
 			}
 		}
+		if dead && healer != nil {
+			if moving, err := p.returnToFallen(now, healer, w.sight.targets[healer.cell]); moving || err != nil {
+				return err
+			}
+		}
+		if !dead && p.focus == nil && p.camp == nil {
+			if busy, err := p.collect(now); busy || err != nil {
+				return err
+			}
+		}
 		if !dead && leader != nil && now.Before(p.recoverUntil) && p.focus == nil {
 			return w.regroup(p, leader, now)
 		}
@@ -131,6 +141,43 @@ func (w *localWorld) decideParty(p *botParty, now time.Time) error {
 		}
 	}
 	return nil
+}
+
+// Only close the gap after disengaging. The normal revival decision
+// still validates the target, skill, MP and line of sight before impact.
+func (p *botParty) returnToFallen(now time.Time, h *play, nearby []huntTarget) (bool, error) {
+	if len(h.pending) > 0 || now.Before(h.ready) {
+		return false, nil
+	}
+	for _, b := range p.roster {
+		s := p.members[b.ID]
+		if s.health > 0 {
+			continue
+		}
+		from, to := position(h.selected), position(s.selected)
+		for _, d := range h.base().skills {
+			reach, ok := supportRank(d)
+			if !ok || d.ID != 1016 || h.mp < d.Cost || now.Before(h.skillReuse[d.ID]) || distance3(from, to) <= float64(reach) {
+				continue
+			}
+			if len(h.move.path) > 0 {
+				return true, nil
+			}
+			path := h.game.geo.destinations(from, to)
+			if len(path) == 0 || distance3(path[len(path)-1], to) > float64(reach) {
+				return false, nil
+			}
+			for _, end := range path {
+				if p.routeRisk(from, end, nearby) > 0 {
+					return false, nil
+				}
+				from = end
+			}
+			return true, h.partyMove(now, to)
+		}
+		break
+	}
+	return false, nil
 }
 
 func (p *botParty) triage(now time.Time, v pop.FightView, h, tank *play, critical bool) error {

@@ -1344,6 +1344,47 @@ func (q *Queries) PickInterludeAdena(ctx context.Context, arg PickInterludeAdena
 	return i, err
 }
 
+const pickInterludeAdenaBatch = `-- name: PickInterludeAdenaBatch :many
+INSERT INTO interlude_items(character_id,item_id,quantity)
+SELECT c.object_id,57,b.amount
+FROM jsonb_to_recordset($1::jsonb) AS b(object_id int,owner_name text,amount int)
+JOIN interlude_characters c ON c.object_id=b.object_id AND c.owner_name=b.owner_name
+WHERE b.amount>0
+ORDER BY c.object_id
+ON CONFLICT(character_id,item_id) WHERE item_id=57
+DO UPDATE SET quantity=interlude_items.quantity+excluded.quantity
+RETURNING object_id, character_id, item_id, quantity, equipped_slot
+`
+
+func (q *Queries) PickInterludeAdenaBatch(ctx context.Context, entries json.RawMessage) ([]InterludeItem, error) {
+	rows, err := q.db.QueryContext(ctx, pickInterludeAdenaBatch, entries)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []InterludeItem{}
+	for rows.Next() {
+		var i InterludeItem
+		if err := rows.Scan(
+			&i.ObjectID,
+			&i.CharacterID,
+			&i.ItemID,
+			&i.Quantity,
+			&i.EquippedSlot,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const promoteFighter = `-- name: PromoteFighter :execrows
 UPDATE interlude_characters SET class_id=$3::integer
 WHERE object_id=$1 AND owner_name=$2 AND class_id=$4::integer

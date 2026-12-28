@@ -325,10 +325,16 @@ func (g *Game) handle(ctx context.Context, c net.Conn, trace *connectionTrace) e
 // Only the single-owner local world can defer these effects. Network
 // sessions always persist and publish each command synchronously.
 type pulseWrites struct {
+	at time.Time
 	// The last immutable movement segment in this local pulse.
 	segment []point
 	kills   []pendingKill
 	potions []pendingPotion
+	pickups []pendingPickup
+}
+type pendingPickup struct {
+	s    *play
+	drop *pile
 }
 type pendingKill struct {
 	shares []share
@@ -399,6 +405,15 @@ func (s *play) list(ctx context.Context) error {
 	return s.send(s.game.classes.selection(chars, s.id, s.bags))
 }
 
+// Local actions share a single timestamp even when database work makes
+// the owner loop slower than the simulated clock.
+func (s *play) commandTime() time.Time {
+	if s.writes != nil && !s.writes.at.IsZero() {
+		return s.writes.at
+	}
+	return time.Now()
+}
+
 func (s *play) process(ctx context.Context, b []byte) error {
 	if s.inside {
 		if b[0] == 0x6d && s.actor != nil {
@@ -412,7 +427,7 @@ func (s *play) process(ctx context.Context, b []byte) error {
 		if s.actor != nil && s.health <= 0 && b[0] != 0x46 && b[0] != 0x0f {
 			return s.send(packet{37})
 		}
-		if s.controlled(time.Now(), false) {
+		if s.controlled(s.commandTime(), false) {
 			switch b[0] {
 			case 4, 10, 0x37, 0x2f, 0x14, 0x11, 1, 0x45:
 				return s.send(packet{37})
@@ -449,7 +464,7 @@ func (s *play) process(ctx context.Context, b []byte) error {
 		case 0x21:
 			return s.bypass(b[1:])
 		case 4, 10, 0x37, 0x2f:
-			return s.action(b, time.Now())
+			return s.action(b, s.commandTime())
 		case 0x9d:
 			return s.send(s.coolTimes(time.Now()))
 		case 0x46:
@@ -511,7 +526,7 @@ func (s *play) process(ctx context.Context, b []byte) error {
 					}
 				}
 			}
-			return s.send(s.movement(b, time.Now())...)
+			return s.send(s.movement(b, s.commandTime())...)
 		case 0x30:
 			s.advance(time.Now())
 			return s.send(location(*s.selected))

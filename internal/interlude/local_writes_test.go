@@ -129,4 +129,41 @@ func TestBotWorldWrites(t *testing.T) {
 	balance(dd, 200, 20)
 	balance(tank, 100, 10)
 	t.Log("invalid recipient rolled back, three kills settled once for two recipients")
+	// Two piles for one owner and a second owner must commit as one batch.
+	g.defs[57] = itemDef{slot: -1, stackable: true}
+	g.ground.items = map[int32]*pile{}
+	for i, s := range []*play{dd, dd, tank} {
+		s.cell = cellID(position(s.selected))
+		id := int32(900000 + i)
+		v := &pile{id: id, point: position(s.selected), item: 57, count: 7, owner: s.actor.id, at: now, duration: time.Minute}
+		g.ground.items[id] = v
+	}
+	claim := func() {
+		w.indexDrops(now)
+		if len(dd.seen) != 2 || len(tank.seen) != 1 || len(heal.seen) != 0 {
+			t.Fatal("owner visibility")
+		}
+		for _, s := range []*play{dd, tank} {
+			s.writes = b
+			for id := range s.seen {
+				must(s.pick(id, now))
+			}
+			s.writes = nil
+		}
+	}
+	claim()
+	tank.user = heal.user
+	err = b.flushPickups(ctx, g)
+	tank.user = tank.actor.owner
+	b.finishPickups(g, nil)
+	if err == nil || dd.count(57) != 0 || len(g.ground.items) != 3 {
+		t.Fatal("partial pickup")
+	}
+	claim()
+	must(b.flushPickups(ctx, g))
+	must(b.flushPickups(ctx, g))
+	if dd.count(57) != 14 || tank.count(57) != 7 || len(g.ground.items) != 0 {
+		t.Fatal("lost or duplicated adena")
+	}
+	t.Log("wrong owner rolled back, three piles collected once")
 }

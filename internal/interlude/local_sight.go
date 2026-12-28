@@ -133,6 +133,16 @@ func (x *localSight) prepare(now time.Time) {
 		if hadHate {
 			n.enemy()
 		}
+		// Static melee spawns cannot pursue a retreat. Expire distant
+		// contacts instead of keeping the survivors in combat forever.
+		if hadHate && !n.resolving && !n.data.AI.Aggressive && n.data.Stats.Run.Speed == 0 {
+			for a := range n.hate {
+				if pos := a.here.Load(); pos != nil && distance3(pos.point, n.location()) > max(1000, float64(n.data.Stats.Attack.Reach)+100) {
+					delete(n.hate, a)
+					delete(n.damage, a)
+				}
+			}
+		}
 		if n.data.AI.Aggressive && !n.resolving {
 			x.aggro(n, s, hadHate)
 		}
