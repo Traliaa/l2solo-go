@@ -143,6 +143,11 @@ func (s *play) landSkill(n *npc, now time.Time, damage int32, overHit bool) erro
 			return e
 		}
 	}
+	if s.knight != nil && owner == s.actor.id {
+		if err := s.knight.kill(s, n); err != nil {
+			return err
+		}
+	}
 	return s.tutorialKill(n, now)
 }
 func (n *npc) enemy() *participant {

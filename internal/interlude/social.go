@@ -96,11 +96,15 @@ func (d *npcData) loadPages(root string) error {
 	if d.pages != nil || d.Type == "Monster" {
 		return nil
 	}
-	d.pages = map[int]string{}
 	dir := map[string]string{"Merchant": "merchant", "Warehouse": "warehouse", "Trainer": "trainer", "VillageMaster": "villagemaster", "Teleporter": "teleporter", "Guard": "guard"}[d.Type]
 	if dir == "" {
 		dir = "default"
 	}
+	return d.loadPagesFrom(root, dir)
+}
+
+func (d *npcData) loadPagesFrom(root, dir string) error {
+	d.pages = map[int]string{}
 	id := strconv.Itoa(int(d.ID))
 	files, err := filepath.Glob(filepath.Join(root, "html", dir, id+"*.htm"))
 	if err != nil {
@@ -133,10 +137,16 @@ func (d *npcData) loadPages(root string) error {
 
 func (s *play) talk(n *npc, page int) error {
 	s.page = ""
+	if s.knight != nil {
+		s.knight.opened(nil, 0)
+	}
 	if n == nil || n.monster() || n.id != s.target || distance3(position(s.selected), n.location()) > 250 {
 		return s.send(packet{37})
 	}
 	html := n.data.pages[page]
+	if s.knight != nil {
+		s.knight.opened(n, page)
+	}
 	s.master = 0
 	if m, ok := s.game.fighters[n.data.ID]; ok && page == 0 && n.data.Type == "VillageMasterFighter" {
 		html = m.root
@@ -183,6 +193,11 @@ func (s *play) interact(n *npc, now time.Time) error {
 
 func (s *play) bypass(b []byte) error {
 	cmd, rest := readText(b, 128)
+	if len(rest) == 0 && s.knight != nil {
+		if handled, err := s.knight.dialog(s, cmd); handled {
+			return err
+		}
+	}
 	if len(rest) == 0 && strings.HasPrefix(cmd, "Script ElfHumanFighterChange") {
 		return s.fighterAction(cmd)
 	}

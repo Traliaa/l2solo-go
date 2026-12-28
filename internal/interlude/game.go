@@ -285,7 +285,15 @@ func (g *Game) handle(ctx context.Context, c net.Conn, trace *connectionTrace) e
 	}
 }
 
+// Only the isolated quest acceptance harness installs a route.
+type knightRoute interface {
+	opened(*npc, int)
+	dialog(*play, string) (bool, error)
+	kill(*play, *npc) error
+}
+
 type play struct {
+	knight knightRoute
 	social
 	observed map[int32]point
 	ctx      context.Context
