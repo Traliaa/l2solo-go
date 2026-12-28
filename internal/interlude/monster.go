@@ -181,9 +181,9 @@ func (s *play) respond(n *npc, now time.Time) error {
 		dmg = n.amount
 		n.victim = nil
 	}
-	var msg packet
+	var msg, block packet
 	if enemy == s.actor && !now.Before(n.ready) && s.health > float64(dmg) {
-		msg = s.counter(n, now)
+		msg, block = s.counterWithRoll(n, now, rand.Int32N)
 	}
 	n.mu.Unlock()
 	var out []packet
@@ -206,16 +206,15 @@ func (s *play) respond(n *npc, now time.Time) error {
 			out = append(out, packet{6}.ints(s.selected.ObjectID, 1).zero(20))
 		}
 	}
+	if block != nil {
+		out = append(out, block)
+	}
 	if msg != nil {
 		out = append(out, msg)
 	}
 	return s.send(out...)
 }
-func (s *play) counter(n *npc, now time.Time) packet {
-	return s.counterWithRoll(n, now, rand.Int32N)
-}
-
-func (s *play) counterWithRoll(n *npc, now time.Time, roll func(int32) int32) packet {
+func (s *play) counterWithRoll(n *npc, now time.Time, roll func(int32) int32) (packet, packet) {
 	c := s.selected
 	p, from := position(c), n.location()
 	t, _, _ := s.attributes()
@@ -227,38 +226,38 @@ func (s *play) counterWithRoll(n *npc, now time.Time, roll func(int32) int32) pa
 		if n.step.IsZero() {
 			n.running = false
 			n.step = now
-			return nil
+			return nil, nil
 		}
 		if now.Sub(n.step) < 100*time.Millisecond {
-			return nil
+			return nil, nil
 		}
 		n.running = false
 		elapsed := now.Sub(n.step).Seconds()
 		n.step = now
 		route := s.game.geo.destinations(from, p)
 		if len(route) == 0 {
-			return nil
+			return nil, nil
 		}
 		path := s.game.geo.segment(from, route[0])
 		if len(path) < 2 {
-			return nil
+			return nil, nil
 		}
 		n.travel += elapsed * float64(d.Run.Speed) * dex
 		i := min(len(path)-1, int(n.travel))
 		n.travel -= math.Trunc(n.travel)
 		if i == 0 {
-			return nil
+			return nil, nil
 		}
 		to := path[i]
 		n.face(from, route[0])
 		n.running = i < len(path)-1
 		n.moved.Store(&to)
-		return nil // syncNPCs broadcasts the movement to every observer.
+		return nil, nil // syncNPCs broadcasts the movement to every observer.
 	}
 	n.running = false
 	n.step = time.Time{}
 	if !s.game.geo.canMoveToTarget(from, p, geoPolicy{avoidObstructed: true, pathfinding: true}) {
-		return nil
+		return nil, nil
 	}
 	// Creature.doAttack turns before the miss roll.
 	n.face(from, p)
@@ -269,18 +268,32 @@ func (s *play) counterWithRoll(n *npc, now time.Time, roll func(int32) int32) pa
 	n.amount = 0
 	mod, bonus := s.game.bonus.condition(from, &npc{point: p, heading: c.Heading}, gameMinutes(s.game.reference, now) < 360)
 	flags := byte(0)
+	var block packet
 	if hitRate(accuracy(d.Dex, n.data.Level, a.Hit), t.evasion, mod) < int(roll(1000)) {
 		flags = 128
 	} else {
-		power := math.Trunc(a.Power) * factor(&s.game.mods.str, d.Str) * float64(n.data.Level+89) / 100
-		damage := 76 * n.attackPower(power, now) * bonus / math.Max(1, t.defence)
+		shield := s.bag().blockMelee(p, c.Heading, from, t.mods.dexAt(t.dex), roll)
 		if int32(math.Round(float64(a.Critical)*dex*10)) > roll(1000) {
-			flags = 32
-			damage *= 2
+			flags |= 32
 		}
-		n.amount = autoPhysicalDamage(damage * rollFactor(a.Spread, roll))
+		if shield.perfect {
+			flags |= 0x40
+			block = packet{0x64}.ints(1281, 0)
+			n.amount = 1
+		} else {
+			if shield.success {
+				flags |= 0x40
+				block = packet{0x64}.ints(111, 0)
+			}
+			power := math.Trunc(a.Power) * factor(&s.game.mods.str, d.Str) * float64(n.data.Level+89) / 100
+			damage := 76 * n.attackPower(power, now) * bonus / math.Max(1, t.defence+float64(shield.defence))
+			if flags&32 != 0 {
+				damage *= 2
+			}
+			n.amount = autoPhysicalDamage(damage * rollFactor(a.Spread, roll))
+		}
 	}
-	return packet{5}.ints(n.id, c.ObjectID, n.amount).bytes(flags).ints(from.x, from.y, from.z).short(0).ints(p.x, p.y, p.z)
+	return packet{5}.ints(n.id, c.ObjectID, n.amount).bytes(flags).ints(from.x, from.y, from.z).short(0).ints(p.x, p.y, p.z), block
 }
 
 // CT0 AttackableAI.thinkActive and Attackable.returnHome. Normal monsters only.

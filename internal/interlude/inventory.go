@@ -23,7 +23,7 @@ type itemDef struct {
 	grade, handler                       string
 	noSale                               bool
 	potion                               *potionEffect
-	stackable, bow, pole, arrow          bool
+	stackable, bow, pole, arrow, sigil   bool
 	herb                                 []herbEffect
 	robe, light, heavy                   bool
 	hit                                  float64
@@ -130,6 +130,7 @@ func (items itemBatch) lookup(root string, id int32) (itemDef, error) {
 					}
 				}
 			case "armor_type":
+				d.sigil = attr.Value == "SIGIL"
 				d.robe = attr.Value == "MAGIC"
 				d.light = attr.Value == "LIGHT"
 				d.heavy = attr.Value == "HEAVY"
@@ -174,7 +175,7 @@ func (items itemBatch) lookup(root string, id int32) (itemDef, error) {
 					return d, e
 				}
 				d.hit = n
-			case "pAtk", "mAtk", "pDef", "mDef", "pAtkSpd", "pAtkRange", "critRate", "randomDamage":
+			case "pAtk", "mAtk", "pDef", "mDef", "pAtkSpd", "pAtkRange", "critRate", "randomDamage", "rShld", "sDef":
 				n, e := strconv.ParseInt(s.Value, 10, 32)
 				if e != nil {
 					return d, e

@@ -29,7 +29,7 @@ func TestCounterTurnsBeforeNextArrow(t *testing.T) {
 	}
 	fire()
 	// Even a miss turns the defender. The previous arrow retains its damage.
-	if msg := s.counterWithRoll(n, now, func(int32) int32 { return 999 }); len(msg) < 14 || msg[13] != 128 {
+	if msg, _ := s.counterWithRoll(n, now, func(int32) int32 { return 999 }); len(msg) < 14 || msg[13] != 128 {
 		t.Fatal("expected missed counter")
 	}
 	now = now.Add(time.Second)
@@ -111,7 +111,7 @@ func TestPlayerAttackFacing(t *testing.T) {
 			}
 			// 801 misses from the front but hits from behind with this bonus.
 			s.game.bonus = hitBonus{Back: bonusValue{10}}
-			msg := s.counterWithRoll(n, now, func(int32) int32 { return 801 })
+			msg, _ := s.counterWithRoll(n, now, func(int32) int32 { return 801 })
 			if len(msg) < 14 || msg[13] != 128 {
 				t.Fatal("counter used stale heading")
 			}

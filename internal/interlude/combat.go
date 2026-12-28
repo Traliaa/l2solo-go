@@ -247,11 +247,15 @@ func (s *play) stopAttack() error {
 // LocationUtil.calculateHeadingFrom truncates after scaling degrees.
 // Replacing the decimal constant with 65536/360 changes sector boundaries.
 func combatHeading(from, to point) int32 {
+	return int32(combatDirection(from, to) * 182.044444444)
+}
+
+func combatDirection(from, to point) float64 {
 	degrees := math.Atan2(float64(to.y-from.y), float64(to.x-from.x)) * (180 / math.Pi)
 	if degrees < 0 {
 		degrees += 360
 	}
-	return int32(degrees * 182.044444444)
+	return degrees
 }
 
 func (b hitBonus) condition(p point, n *npc, night bool) (int, float64) {

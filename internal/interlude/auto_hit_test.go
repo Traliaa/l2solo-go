@@ -154,7 +154,7 @@ func TestMonsterCounterHitFloor(t *testing.T) {
 	s := testFighter(gamePack{geo: geo, mods: mods, classes: roster{0: cls}}, 0, n)
 	defer s.leave()
 	for _, tc := range []struct{ roll, damage int32 }{{800, 1}, {801, 0}} {
-		msg := s.counterWithRoll(n, time.Unix(100, 0), func(bound int32) int32 {
+		msg, _ := s.counterWithRoll(n, time.Unix(100, 0), func(bound int32) int32 {
 			if bound == 1000 {
 				return tc.roll
 			}
