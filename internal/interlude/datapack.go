@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io/fs"
 	"math"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -71,21 +70,18 @@ type templateXML struct {
 
 func loadRoster(root string, limit int) (roster, error) {
 	dir := filepath.Join(root, "data", "stats", "players", "templates")
+	suffix := definitionSuffix(dir)
 	result := roster{}
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if !d.Type().IsRegular() || !strings.EqualFold(filepath.Ext(path), ".xml") {
+		if !d.Type().IsRegular() || !strings.HasSuffix(path, suffix) || !strings.EqualFold(filepath.Ext(strings.TrimSuffix(path, suffix)), ".xml") {
 			return nil
 		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
 		var doc templateXML
-		if err := xml.Unmarshal(data, &doc); err != nil {
-			return fmt.Errorf("%s: %w", path, err)
+		if err := readDataXML(strings.TrimSuffix(path, suffix), &doc); err != nil {
+			return err
 		}
 		if doc.Class == nil {
 			return fmt.Errorf("%s: missing classId", path)

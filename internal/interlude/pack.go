@@ -3,12 +3,12 @@ package interlude
 // Adapted from CT0 GeoEngineConfig, ExperienceData and PlayerConfig. See NOTICE.
 import (
 	"encoding/json"
-	"encoding/xml"
 	"errors"
 	"fmt"
-	"l2solo/internal/gamedata"
 	"os"
 	"path/filepath"
+
+	"l2solo/internal/gamedata"
 )
 
 const maximumPlayerLevel = 80 // PlayerConfig default, exclusive
@@ -20,13 +20,6 @@ type experienceData struct {
 
 func loadExperience(root string) (*experienceData, error) {
 	file := filepath.Join(root, "data", "stats", "players", "experience.xml")
-	b, err := os.ReadFile(file)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
 	var table struct {
 		Max  int `xml:"maxLevel,attr"`
 		Pet  int `xml:"maxPetLevel,attr"`
@@ -35,8 +28,12 @@ func loadExperience(root string) (*experienceData, error) {
 			XP    *int64 `xml:"tolevel,attr"`
 		} `xml:"experience"`
 	}
-	if err := xml.Unmarshal(b, &table); err != nil {
-		return nil, fmt.Errorf("%s: %w", file, err)
+	err := readDataXML(file, &table)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
 	}
 	if table.Max < 1 || table.Max > 126 || table.Pet < 1 || table.Pet > 126 {
 		return nil, fmt.Errorf("%s: invalid level limits", file)
@@ -67,6 +64,8 @@ func loadExperience(root string) (*experienceData, error) {
 }
 
 type PackReport struct {
+	JSONFiles                int  `json:",omitempty"`
+	JSONNPCs                 int  `json:",omitempty"`
 	JSONItems                int  `json:",omitempty"`
 	HumanWizardPreview       bool `json:",omitempty"`
 	AttackModifierRanks      int
@@ -75,6 +74,9 @@ type PackReport struct {
 	GainRows                 int
 	PlayerCap, PetCap        int
 }
+
+type npcBatchReader func(string) ([]*npcData, error)
+
 type gamePack struct {
 	catalog *gamedata.Catalog
 	stories
@@ -123,6 +125,11 @@ func buildGamePack(root, dir string, catalog *gamedata.Catalog) (gamePack, error
 	if catalog != nil {
 		p.report.JSONItems = gamedata.Count
 	}
+	count, err := gamedata.VerifyDefinitions(root)
+	if err != nil {
+		return p, err
+	}
+	p.report.JSONFiles = count
 	x, err := loadExperience(root)
 	if err != nil {
 		return p, err

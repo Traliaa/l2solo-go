@@ -45,6 +45,12 @@ func ListenGame(ctx context.Context, bind string, db *sql.DB, rows []storage.Int
 	if err != nil {
 		return nil, err
 	}
+	if pack.report.JSONNPCs != 0 {
+		host, _, err := net.SplitHostPort(bind)
+		if err != nil || !net.ParseIP(host).IsLoopback() {
+			return nil, errors.New("local NPC JSON requires a loopback game address")
+		}
+	}
 	if pack.geo == nil {
 		slog.Warn("CT0 movement disabled: no geodata")
 	}
