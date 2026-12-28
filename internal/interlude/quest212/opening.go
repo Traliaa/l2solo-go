@@ -1,16 +1,17 @@
-// Package quest212 models the opening of CT0 0.1.27 Q00212_TrialOfDuty.
+// Package quest212 models CT0 0.1.27 Q00212_TrialOfDuty.
 // Adapted from L2J Mobius, see ../NOTICE. No live event handlers are registered.
 package quest212
 
 import "time"
 
 const (
-	Hannavalt = 30109
-	Aron      = 30653
-	Herod     = 27119
-	OldSword  = 3027
-	Tear      = 2635
-	Diamond   = 7562
+	Hannavalt  = 30109
+	Aron       = 30653
+	Herod      = 27119
+	OldSword   = 3027
+	Tear       = 2635
+	Diamond    = 7562
+	MarkOfDuty = 2633
 )
 
 type Stage uint8
@@ -57,6 +58,12 @@ type Outcome struct {
 	Articles, LoyaltyTears                   int
 	Skulls, Ribs, Shins                      int
 	Urns, WindawoodLetters, DustinLetters    int
+	MarkCount                                int
+	BaseXP                                   int64
+	BaseSP                                   int32
+	SocialAction                             int32
+	FinishSound                              bool
+	AlreadyCompleted                         bool
 	DespawnSpeaker                           bool
 	Spawn                                    int32
 	Lifetime                                 time.Duration
@@ -107,7 +114,20 @@ func (s Opening) Accept(npc, class, level int32) (Opening, Outcome) {
 
 func (s Opening) Talk(npc, level int32) (Opening, Outcome) {
 	if s.Completed {
+		if npc == Hannavalt {
+			return s, Outcome{AlreadyCompleted: true}
+		}
 		return s, Outcome{}
+	}
+	if npc == Hannavalt && s.Stage == ReturnToHannavalt {
+		// In the script, condition 18 follows the exchange at Dustin.
+		// Apply the letter debit and reward atomically with this snapshot.
+		// exitQuest(false,true) clears quest variables, not the shared flag.
+		done := Opening{Completed: true, SecondClassChange35: s.SecondClassChange35}
+		return done, Outcome{
+			Page: "30109-05.htm", DustinLetters: -1, MarkCount: 1,
+			BaseXP: 79832, BaseSP: 3750, SocialAction: 3, FinishSound: true,
+		}
 	}
 	if npc == Dustin || npc == Collin {
 		return s.dustinTalk(npc)

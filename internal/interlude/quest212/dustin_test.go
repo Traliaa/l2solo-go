@@ -57,10 +57,7 @@ func TestDustinRoute(t *testing.T) {
 	talk(30116, 18, Outcome{Page: "30116-08.htm", WindawoodLetters: -1, DustinLetters: 1})
 	talk(30116, 18, Outcome{Page: "30116-10.htm"})
 	talk(30311, 18, Outcome{Page: "30311-02.htm"})
-	talk(30109, 18, Outcome{})
-	if s.Offer(4, 40) != "" {
-		t.Fatal("final exchange unavailable")
-	}
+	checkHannavalt(t, s)
 }
 
 func TestDustinRefusals(t *testing.T) {
