@@ -179,6 +179,7 @@ func (w *localWorld) pulse(now time.Time) error {
 		for _, s := range w.owned {
 			s.writes = nil
 		}
+		w.writes.segment = nil
 	}()
 	for _, s := range w.owned {
 		s.writes = &w.writes

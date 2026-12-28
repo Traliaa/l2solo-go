@@ -290,6 +290,8 @@ func (g *Game) handle(ctx context.Context, c net.Conn, trace *connectionTrace) e
 // Only the single-owner local world can defer these effects. Network
 // sessions always persist and publish each command synchronously.
 type pulseWrites struct {
+	// The last immutable movement segment in this local pulse.
+	segment []point
 	kills   []pendingKill
 	potions []pendingPotion
 }

@@ -13,6 +13,43 @@ import (
 	pop "l2solo/internal/bots/population"
 )
 
+func TestLocalSharedSegment(t *testing.T) {
+	g := new(Game)
+	var err error
+	g.geo, err = parseRegion(flatMap(spawnZ))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	writes := new(pulseWrites)
+	start := point{spawnX, spawnY, spawnZ}
+	end := point{spawnX + 500, spawnY - 44, spawnZ}
+	move := func(id int32, dest point, batch *pulseWrites) *play {
+		s := sightSession(g, id)
+		s.selected.PosX, s.selected.PosY, s.selected.PosZ = start.x, start.y, start.z
+		s.writes = batch
+		s.move.remaining = []point{dest}
+		if s.nextSegment(now) == nil || !slices.Equal(s.move.path, g.geo.segment(start, dest)) {
+			t.Fatal("incorrect segment", id)
+		}
+		return s
+	}
+	a, b := move(1, end, writes), move(2, end, writes)
+	if &a.move.path[0] != &b.move.path[0] {
+		t.Fatal("duplicate local segment")
+	}
+	a.move.path = a.move.path[12:]
+	c := move(3, end, nil)
+	if &b.move.path[0] == &c.move.path[0] || !slices.Equal(b.move.path, c.move.path) {
+		t.Fatal("shared progress or network alias")
+	}
+	end.y++
+	move(4, end, writes)
+	if !slices.Equal(b.move.path, c.move.path) {
+		t.Fatal("replacing cache changed active route")
+	}
+}
+
 func TestLocalEscapeFlank(t *testing.T) {
 	g := new(Game)
 	var err error
@@ -56,19 +93,33 @@ func TestLocalAidRelease(t *testing.T) {
 }
 
 func TestBotRelief(t *testing.T) {
+	runRelief(t, "TEST_BOT_RELIEF_DB", os.Getenv("TEST_BOT_RELIEF") == "5000", 1)
+}
+
+func TestBotReliefWaves(t *testing.T) {
+	runRelief(t, "TEST_BOT_WAVES_DB", os.Getenv("TEST_BOT_WAVES") == "5000", 12)
+}
+
+func runRelief(t *testing.T, key string, large bool, waves int) {
 	bots := 24
-	if os.Getenv("TEST_BOT_RELIEF") == "5000" {
+	if large {
 		bots = 5000
 	}
 	groups := bots / 3
 	pairs := groups / 2
-	db := botWorldDB(t, "TEST_BOT_RELIEF_DB")
+	db := botWorldDB(t, key)
 	ctx := t.Context()
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
 			t.Fatal(err)
 		}
+	}
+	center := func(i int) point {
+		if waves > 1 {
+			return point{-96700 + 1150*int32(i/2%26), 230900 + 1750*int32(i/52) + 260*int32(i%2), spawnZ}
+		}
+		return point{-96700 + 600*int32(i%49), 230900 + 1750*int32(i/49), spawnZ}
 	}
 	g := huntFixture(t, db, groups+bots%3, false)()
 	// Place nearby parties, without registering a link or issuing any
@@ -93,7 +144,9 @@ func TestBotRelief(t *testing.T) {
 	camps := make([][4]*npc, pairs)
 	for i := range pairs {
 		for j, d := range []point{{x: 12}, {x: -6, y: 10}, {x: -6, y: -10}, {x: -300}} {
-			pos := point{-96700 + 600*int32(i%49) + d.x, 230900 + 1750*int32(i/49) + d.y, spawnZ}
+			pos := center(i)
+			pos.x += d.x
+			pos.y += d.y
 			n := &npc{id: 900000 + int32(4*i+j), point: pos, hp: 10000, maxHP: 10000, data: &npcData{Type: "Monster", Level: 1}}
 			n.data.AI.Aggressive = true
 			n.data.AI.AggroRange = 100
@@ -119,78 +172,150 @@ func TestBotRelief(t *testing.T) {
 		t.Fatal("missing sessions")
 	}
 	now := time.Now()
-	for i := range pairs {
-		h := w.owned[6*i+2]
-		n := &npc{data: &npcData{Type: "Monster"}, hp: 1}
-		n.hate = map[*participant]int64{h.actor: 1}
-		n.victim, n.amount, n.hit, n.ready = h.actor, 80, now, now.Add(time.Hour)
-		must(h.respond(n, now))
+	ticks := 100
+	if waves > 1 {
+		ticks = 330
 	}
-	healed, blocked, safe := make([]bool, pairs), make([]bool, pairs), make([]bool, pairs)
 	var times []time.Duration
 	var peak uint64
 	slow := 0
 	var m runtime.MemStats
-	for tick := range 100 {
-		now = now.Add(100 * time.Millisecond)
-		start := time.Now()
-		must(w.pulse(now))
-		elapsed := time.Since(start)
-		times = append(times, elapsed)
-		if elapsed > 100*time.Millisecond {
-			slow++
+	totalSaves, totalCasts, totalBlocks := 0, 0, 0
+	campID := make(map[*botParty]int, pairs)
+	for i := range pairs {
+		campID[&w.parties[2*i]] = i
+	}
+	previous := make([]*botParty, pairs)
+	for wave := range waves {
+		if waves > 1 {
+			// Controlled arena rounds. Keep sessions, skill reuse and AI history.
+			// Return parties to their marks and reset NPC encounters only.
+			// HP, MP, reuse and the simulation clock carry over.
+			for i := range w.parties {
+				p := &w.parties[i]
+				p.escape, p.focus, p.resting = nil, nil, false
+				for _, b := range p.roster {
+					s := p.members[b.ID]
+					at := center(i / 2)
+					if i%2 == 1 {
+						at.x += 36
+						if i/2%2 == 0 {
+							at.y += 118
+						} else {
+							at.y -= 118
+						}
+					} else if b.Role != "healer" {
+						at.x -= 36
+					}
+					s.selected.PosX, s.selected.PosY, s.selected.PosZ = at.x, at.y, at.z
+					s.actor.here.Store(&presence{point: at})
+					s.move, s.auto, s.closingOn, s.target, s.pending = motion{dirty: true}, nil, nil, 0, nil
+				}
+			}
+			clear(w.sight.pursuing)
+			for _, n := range g.mobiles {
+				n.battle = battle{}
+				n.moved.Store(nil)
+				n.hp = n.maxHP
+			}
 		}
-		if tick%10 == 0 {
-			runtime.ReadMemStats(&m)
-			peak = max(peak, m.HeapAlloc)
+		for i := range pairs {
+			h := w.owned[6*i+2]
+			n := &npc{data: &npcData{Type: "Monster"}, hp: 1}
+			n.hate = map[*participant]int64{h.actor: 1}
+			n.victim, n.amount, n.hit, n.ready = h.actor, 80, now, now.Add(time.Hour)
+			must(h.respond(n, now))
 		}
-		for i, c := range camps {
-			p := &w.parties[2*i]
-			h, helper, medic := w.owned[6*i+2], w.owned[6*i+4], w.owned[6*i+5]
+		healed, blocked, safe := make([]bool, pairs), make([]bool, pairs), make([]bool, pairs)
+		helpers := make([]relief, pairs)
+		swaps := 0
+		slowBefore := slow
+		var longest time.Duration
+		worst := 0
+		for tick := range ticks {
+			now = now.Add(100 * time.Millisecond)
+			start := time.Now()
+			must(w.pulse(now))
+			elapsed := time.Since(start)
+			if elapsed > longest {
+				longest, worst = elapsed, tick
+			}
+			times = append(times, elapsed)
 			if tick == 0 {
-				if len(w.sight.threats[h.actor]) != 3 || p.escape == nil || w.aid[&w.parties[2*i+1]].ally != h || medic.target != h.actor.id || len(medic.pending) != 1 {
-					t.Fatal("missing relief", i, len(w.aid), len(w.sight.threats[h.actor]), p.escape, medic.target)
+				for src, r := range w.aid {
+					id, found := campID[r.party]
+					if !found || id >= pairs || helpers[id].party != nil {
+						t.Fatal("duplicate rescue", id)
+					}
+					helpers[id] = r
+					if previous[id] != nil && previous[id] != src {
+						swaps++
+					}
+					previous[id] = src
 				}
 			}
-			if tick == 3 && h.health > 90 && medic.mp == 80 {
-				healed[i] = true
+			if elapsed > 100*time.Millisecond {
+				slow++
 			}
-			for _, n := range c[:3] {
-				if n.damage[helper.actor] > 0 && botEnemy(n) == helper.actor {
-					blocked[i] = true
+			if tick%10 == 0 {
+				runtime.ReadMemStats(&m)
+				peak = max(peak, m.HeapAlloc)
+			}
+			for i, c := range camps {
+				p := &w.parties[2*i]
+				h, helper, medic := w.owned[6*i+2], helpers[i].tank, helpers[i].medic
+				if tick == 0 {
+					if len(w.sight.threats[h.actor]) != 3 || p.escape == nil || helpers[i].ally != h || medic == nil || medic.target != h.actor.id || len(medic.pending) != 1 {
+						t.Fatal("missing relief", i, len(w.aid), len(w.sight.threats[h.actor]), p.escape, medic != nil)
+					}
+				}
+				if tick == 3 && h.health > 90 && medic.mp == 80 {
+					healed[i] = true
+				}
+				for _, n := range c[:3] {
+					if n.damage[helper.actor] > 0 && botEnemy(n) == helper.actor {
+						blocked[i] = true
+					}
+				}
+				clearOfDanger := true
+				for _, s := range p.members {
+					if !safe[i] && distance3(position(s.selected), c[3].point) <= 150 {
+						t.Fatal("entered danger", tick, i)
+					}
+					if distance3(position(s.selected), c[0].point) < 950 || len(w.sight.threats[s.actor]) != 0 {
+						clearOfDanger = false
+					}
+				}
+				if clearOfDanger {
+					safe[i] = true
 				}
 			}
-			clearOfDanger := true
-			for _, s := range p.members {
-				if distance3(position(s.selected), c[3].point) <= 150 {
-					t.Fatal("entered danger", tick, i)
+			for _, s := range w.owned {
+				if s.health <= 0 || len(s.pending) > 1 {
+					t.Fatal("death or duplicate action", s.user)
 				}
-				if distance3(position(s.selected), c[0].point) < 950 || len(w.sight.threats[s.actor]) != 0 {
-					clearOfDanger = false
-				}
-			}
-			if clearOfDanger {
-				safe[i] = true
 			}
 		}
-		for _, s := range w.owned {
-			if s.health <= 0 || len(s.pending) > 1 {
-				t.Fatal("death or duplicate action", s.user)
+		count := func(a []bool) int {
+			n := 0
+			for _, ok := range a {
+				if ok {
+					n++
+				}
 			}
+			return n
 		}
-	}
-	count := func(a []bool) int {
-		n := 0
-		for _, ok := range a {
-			if ok {
-				n++
-			}
+		saves, casts, intercepts := count(safe), count(healed), count(blocked)
+		if saves != pairs || casts != pairs || intercepts < (pairs+1)/2 {
+			t.Fatal("incomplete", saves, casts, intercepts)
 		}
-		return n
-	}
-	saves, casts, intercepts := count(safe), count(healed), count(blocked)
-	if saves != pairs || casts != pairs || intercepts < (pairs+1)/2 {
-		t.Fatal("incomplete", saves, casts, intercepts)
+		totalSaves += saves
+		totalCasts += casts
+		totalBlocks += intercepts
+		if wave > 0 && swaps != pairs-pairs%2 {
+			t.Fatalf("wave %d changed %d rescuers", wave+1, swaps)
+		}
+		t.Logf("wave=%d swaps=%d heals=%d saves=%d intercepts=%d worstTick=%d max=%v heap=%d first_us=%d over100=%d", wave+1, swaps, casts, saves, intercepts, worst, longest, m.HeapAlloc, times[wave*ticks].Microseconds(), slow-slowBefore)
 	}
 	users := w.owned
 	must(w.close(ctx))
@@ -208,5 +333,5 @@ func TestBotRelief(t *testing.T) {
 	runtime.ReadMemStats(&m)
 	slices.Sort(times)
 	ms := func(i int) float64 { return float64(times[i]) / 1e6 }
-	t.Logf("relief bots=%d groups=%d pairs=%d monsters=%d saves=%d heals=%d intercepts=%d pulses=%d p50=%.3f p95=%.3f p99=%.3f max=%.3f over100=%d sampled=%d closed=%d", bots, groups, pairs, len(g.mobiles), saves, casts, intercepts, len(times), ms(49), ms(94), ms(98), ms(99), slow, peak, m.HeapAlloc)
+	t.Logf("relief bots=%d groups=%d pairs=%d monsters=%d saves=%d heals=%d intercepts=%d pulses=%d p50=%.3f p95=%.3f p99=%.3f max=%.3f over100=%d sampled=%d closed=%d", bots, groups, pairs, len(g.mobiles), totalSaves, totalCasts, totalBlocks, len(times), ms(len(times)/2-1), ms(len(times)*95/100-1), ms(len(times)*99/100-1), ms(len(times)-1), slow, peak, m.HeapAlloc)
 }

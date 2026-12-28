@@ -163,7 +163,18 @@ func (s *play) nextSegment(now time.Time) packet {
 	for len(s.move.remaining) > 0 {
 		dest := s.move.remaining[0]
 		s.move.remaining = s.move.remaining[1:]
-		path := s.game.geo.segment(from, dest)
+		// Local parties often leave from the same point. Each motion owns
+		// its own slice header; advance only reslices the immutable points.
+		var path []point
+		if s.writes != nil {
+			path = s.writes.segment
+		}
+		if len(path) == 0 || path[0] != from || path[len(path)-1] != dest {
+			path = s.game.geo.segment(from, dest)
+			if s.writes != nil {
+				s.writes.segment = path
+			}
+		}
 		if len(path) == 0 {
 			continue
 		}

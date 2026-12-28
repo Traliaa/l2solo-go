@@ -108,7 +108,7 @@ func (w *localWorld) assignRelief() {
 		at := position(r.ally.selected)
 		k := aggroTile(at)
 		var best *botParty
-		limit := 400.0
+		bestCost := math.Inf(1)
 		for dx := int32(-2); dx <= 2; dx++ {
 			for dy := int32(-2); dy <= 2; dy++ {
 				for _, p := range byTile[point{x: k.x + dx, y: k.y + dy}] {
@@ -126,15 +126,22 @@ func (w *localWorld) assignRelief() {
 					}
 					pos := position(tank.selected)
 					d := distance3(pos, at)
-					if d > limit || d == limit && best != nil && tank.actor.id >= r.tank.actor.id || tank.visible[r.enemy.id] != r.enemy || !w.game.geo.canSeeTarget(pos, r.enemy.location()) {
+					// Rotate when another tank is within 64 units of the previous
+					// responder's distance. Never extend the hard rescue radius.
+					cost := d
+					if tank.actor.id == r.party.lastRescuer {
+						cost += 64
+					}
+					if d > 400 || cost > bestCost || cost == bestCost && best != nil && tank.actor.id >= r.tank.actor.id || tank.visible[r.enemy.id] != r.enemy || !w.game.geo.canSeeTarget(pos, r.enemy.location()) {
 						continue
 					}
-					best, limit, r.tank, r.medic = p, d, tank, medic
+					best, bestCost, r.tank, r.medic = p, cost, tank, medic
 				}
 			}
 		}
 		if best != nil {
 			w.aid[best] = r
+			r.party.lastRescuer = r.tank.actor.id
 		}
 	}
 }
@@ -223,25 +230,49 @@ func (p *botParty) safeExit(leader *play, threat *npc, nearby []huntTarget) (poi
 	length := min(9000, max(1100, 2*float64(threat.data.AI.AggroRange)+250))
 	var best point
 	score := math.Inf(1)
-	for _, offset := range []float64{0, 1, -1, 2, -2, 3, -3, 4} {
-		angle := heading + offset*math.Pi/4
-		dest := point{origin.x + int32(math.Round(length*math.Cos(angle))), origin.y + int32(math.Round(length*math.Sin(angle))), origin.z}
+	// Check cheap straight-line exposure before tracing terrain. Defer
+	// exposed candidates, but retain them for detours and least-risk exits.
+	var candidates [16]point
+	end := 8
+	for index := 0; index < end; index++ {
+		var dest point
+		if index < 8 {
+			offset := [8]float64{0, 1, -1, 2, -2, 3, -3, 4}[index]
+			angle := heading + offset*math.Pi/4
+			dest = point{origin.x + int32(math.Round(length*math.Cos(angle))), origin.y + int32(math.Round(length*math.Sin(angle))), origin.z}
+			if p.routeRisk(origin, dest, nearby) > 0 {
+				candidates[end] = dest
+				end++
+				continue
+			}
+		} else {
+			dest = candidates[index]
+		}
 		risk := 0.
+		var last point
+		var lastRisk float64
+		haveLast := false
 		for _, b := range p.roster {
 			s := p.members[b.ID]
 			if s == nil || !s.inside || s.actor == nil || s.health <= 0 {
 				continue
 			}
 			prev := position(s.selected)
+			if haveLast && prev == last {
+				risk += lastRisk
+				continue
+			}
+			last, haveLast, lastRisk = prev, true, 0
 			path := s.game.geo.destinations(prev, dest)
 			if len(path) == 0 || distance2(path[len(path)-1], dest) >= 32 {
 				risk = math.Inf(1)
 				break
 			}
 			for _, next := range path {
-				risk += p.routeRisk(prev, next, nearby)
+				lastRisk += p.routeRisk(prev, next, nearby)
 				prev = next
 			}
+			risk += lastRisk
 			if risk >= score {
 				break
 			}
