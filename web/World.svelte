@@ -11,14 +11,14 @@
  let bank=$state.raw<{images:string[],ids:Record<string,number>,names:Record<string,number>}>()
  let descriptions=$state.raw<string[]>([])
  let detail=$state(false),search=$state(''),globalSearch=$state(''),searchOpen=$state(false)
- type Source={id:number,name:string,level:number,raid:boolean,kind:string,chance:number,rollThreshold?:number,low:number,high:number}
+ type Source={id:number,name:string,level:number,raid:boolean,kind:string,chance:number,javaChance?:number,rollThreshold?:number,low:number,high:number}
  let extra=$state.raw<{stats:Record<string,string>,sources:Source[]}>(),extraError=$state(false)
  let theme=$state(localStorage.getItem('world.theme')??'light')
  $effect(()=>{document.documentElement.dataset.theme=theme;document.documentElement.lang=en?'en':'ru';localStorage.setItem('world.lang',en?'en':'ru');localStorage.setItem('world.theme',theme)})
 
  const api=location.origin==='https://l2-world.etk3.xyz'?'https://l2-admin.etk3.xyz':''
  type Hero={name:string,profession:string,level:number,skills:number,equipped:number,xp:number,sp:number}
- type Odds={group?:number,groupChance?:string,baseChance?:string}
+ type Odds={javaChance?:string,group?:number,groupChance?:string,baseChance?:string}
  const decimal=(n:string|number)=>Number(n).toLocaleString(en?'en-US':'ru-RU',{maximumFractionDigits:12})
  const percent=(n:string|number)=>decimal(n)+'%'
  const thresholdLabel=(n:string|number)=>t('Порог броска','Roll threshold')+' '+decimal(n)
@@ -46,6 +46,8 @@
  let page=$state('overview'),kind=$state('items'),q=$state(''),number=$state(1),selected=$state(0)
  let meta=$state<Record<string,number>>(),heroes=$state<Hero[]>([]),result=$state<Result>(),failure=$state(''),signedOut=$state(false),loading=$state(false),retry=$state(0)
  let entry=$derived(result?.items[selected])
+ let compareRolls=$state(false)
+ let hasGroups=$derived(!!entry?.loot?.drop?.some(r=>r.javaChance!==undefined)||!!extra?.sources?.some(r=>r.javaChance!==undefined))
  let itemStats=$derived(kind==='items'?entry?.stats??extra?.stats:undefined)
  let catalog=$derived(page==='database'||page==='raids')
  let stats=$state<{online:number,ground:number,regions:number,at:string,cells:{npcs:number,alive:number}[]}>()
@@ -103,9 +105,15 @@
  })
  function label(key:string){return en?key.replaceAll('_',' '):labels[key]??key}
  function display(v:unknown){return typeof v==='object'&&v?Object.entries(v).map(([k,x])=>label(k)+' '+String(x)).join(' · '):String(v)}
+ function titleFor(r:Row){
+  if(kind==='skills'&&!r.props.name)return t('Навык без названия','Unnamed skill')+' · '+r.code
+  return r.name
+ }
  function icon(r:Row){
   if(!bank||!['items','skills'].includes(kind))return ''
-  const idx=kind==='skills'?bank.ids['skill'+Number(r.code)]:bank.names[String(r.props.icon).toLowerCase().replace(/^icon\./,'')]??bank.ids[r.code]
+  const ref=String(r.props.icon??'').toLowerCase().replace(/^icon\./,'')
+  const alias=/^skill[0-9]+$/.test(ref)&&Number(ref.slice(5))>0?bank.ids['skill'+Number(ref.slice(5))]:undefined
+  const idx=kind==='skills'?bank.ids['skill'+Number(r.code)]??alias??bank.names[ref]:bank.names[ref]??bank.ids[r.code]
   const data=bank.images[idx]
   return data?'data:image/'+(data.startsWith('/9j')?'jpeg':'png')+';base64,'+data:''
  }
@@ -234,8 +242,10 @@
     {#if detail&&entry}
      <button class="back" onclick={()=>{detail=false;if(q===entry?.code)q=''}}>← {categories[kind]}</button>
      <div class="identity">
-      {#if icon(entry)}<img width="96" height="96" alt={entry.name} src={icon(entry)}/>{/if}
-      <div><code>{entry.tag} · {entry.code}</code><h2>{entry.name}</h2><span>{[entry.props.weapon_type,entry.props.crystal_type,entry.props.level].filter(Boolean).join(' · ')}</span></div>
+      {#if icon(entry)}<img width="96" height="96" alt={titleFor(entry)} src={icon(entry)}/>{/if}
+      <div><code>{entry.tag} · {entry.code}</code><h2>{titleFor(entry)}</h2>
+       {#if kind==='skills'&&!entry.props.name}<p>{t('В XML нет названия. Запись сохранена для поиска по ID.','No name in the XML. This entry is searchable by ID.')}</p>{/if}
+       {#if (kind==='skills'||kind==='items')&&bank&&!icon(entry)}<p>{t('Иконка отсутствует в медиатеке Observer','No icon in the Observer library')}</p>{/if}<span>{[entry.props.weapon_type,entry.props.crystal_type,entry.props.level].filter(Boolean).join(' · ')}</span></div>
      </div>
      <div class="columns">
       <div>
@@ -251,6 +261,15 @@
        <details><summary>{t('Все параметры','All fields')}</summary>{#each Object.entries(entry.props) as [key,v]}{#if !Array.isArray(v)}<p>{label(key)} · {display(v)}</p>{/if}{/each}<code>{entry.source}</code></details>
       </div>
       <div>
+       {#if hasGroups}
+        <section class="roll-mode">
+         <label><input type="checkbox" bind:checked={compareRolls}/> {t('Сравнить с Java 0.1.27 при ×1','Compare with Java 0.1.27 at ×1')}</label>
+         <p>{t('Go проверяет каждый предмет независимо.','Go rolls each item independently.')}</p>
+         {#if compareRolls}
+          <p>{t('Java идёт от меньшего шанса к большему, складывает пороги и делает новый бросок до первого успеха. Показан шанс выбора в группе до штрафа уровня и общего лимита выдачи (2 для монстров, 7 для рейдов).','Java starts with the lowest chance, accumulates thresholds and rolls again until the first success. Group selection is shown before level penalties and the overall drop limit (2 for monsters, 7 for raids).')}</p>
+         {/if}
+        </section>
+       {/if}
        {#if kind==='skills'}
         <small>{t('Описание по уровням · оригинал','Descriptions by level')}</small>
         {#each descriptions as desc}<p>{desc.replace(/^Level /,t('Уровень ','Level '))}</p>{/each}
@@ -263,7 +282,7 @@
           {@const threshold=r.rollThreshold??r.chance}
           <button class="source" onclick={()=>jump(r.raid?'raids':'npcs',String(r.id))}>
            <i>{r.level}</i><span>{r.name}<em>ID {r.id}</em>{#if threshold>100}<em>{thresholdLabel(threshold)}</em>{/if}</span>
-           <b>{percent(Math.min(100,r.chance))}</b><span>× {r.low}{r.high!==r.low?'–'+r.high:''}</span>›
+           <b>{#if compareRolls&&r.javaChance!==undefined}Go {percent(r.chance)}<br/>Java {percent(r.javaChance)}{:else}{percent(Math.min(100,r.chance))}{/if}</b><span>× {r.low}{r.high!==r.low?'–'+r.high:''}</span>›
           </button>
          {:else}<p>{t('Источники не указаны.','No known sources.')}</p>{/each}</div>
         {/each}{:else}<p>{extraError?t('Источники добычи недоступны','Loot sources unavailable'):t('Загрузка…','Loading…')}</p>{/if}
@@ -294,7 +313,9 @@
               <span>{t('Значение строки в XML','XML row value')} · {value.chance??'—'}</span>
              {/if}
             </span>
-            <b>{odds?.baseChance!==undefined?percent(odds.baseChance):t('Шанс неизвестен','Chance unknown')} ↗</b>
+            <b>{#if compareRolls&&odds?.javaChance!==undefined&&odds.baseChance!==undefined}
+              Go {percent(odds.baseChance)}<br/>Java {percent(odds.javaChance)}
+             {:else}{odds?.baseChance!==undefined?percent(odds.baseChance):t('Шанс неизвестен','Chance unknown')}{/if} ↗</b>
            </button>
           {/each}
          {:else}
@@ -332,8 +353,9 @@
      {:else}
      {#each result.items as row,i}
       <button class="record" onclick={()=>{selected=i;detail=true;window.scrollTo(0,0)}}>
-       {#if icon(row)}<img src={icon(row)} alt="" width="34" height="34"/>{/if}
-       <span>{row.name}</span><code>{row.code}</code><em>{row.tag}</em> ›
+       {#if icon(row)}<img src={icon(row)} alt="" width="34" height="34"/>
+       {:else if kind==='items'||kind==='skills'}<i class="no-icon" title={t('Нет иконки в Observer','No Observer icon')} aria-hidden="true">—</i>{/if}
+       <span>{titleFor(row)}</span><code>{row.code}</code><em>{row.tag}</em> ›
       </button>
      {:else}<p>{t('Ничего не найдено.','No results.')}</p>{/each}
      <div class="pager"><button disabled={number===1} onclick={()=>number--}>← {t('Назад','Back')}</button>{number} / {Math.max(1,Math.ceil(result.total/30))}<button disabled={number*30>=result.total} onclick={()=>number++}>{t('Далее','Next')} →</button></div>
@@ -350,6 +372,13 @@
 </main>
 
 <style>
+ .no-icon{display:grid;place-items:center;width:34px;height:34px;border:1px dashed var(--line);font-style:normal;color:var(--muted);flex-shrink:0}
+ .roll-mode{border:1px solid var(--line);padding:14px;margin-bottom:20px}
+ .roll-mode label{display:flex;align-items:center;gap:8px;cursor:pointer}
+ .roll-mode input{width:16px;height:16px;accent-color:var(--gold)}
+ .roll-mode p,.identity p{font-size:13px;line-height:1.55;color:var(--muted);margin:7px 0 0}
+ .source b{text-align:right;overflow-wrap:normal}
+ @media(max-width:620px){.source{flex-wrap:wrap;gap:8px}.source b{font-size:13px}.source span:first-of-type{min-width:110px}}
  .loot-note,.loot span span{font-size:13px;color:var(--muted);line-height:1.5}
  .loot span span{display:block;margin-top:4px}
  .loot>span{color:var(--text)}

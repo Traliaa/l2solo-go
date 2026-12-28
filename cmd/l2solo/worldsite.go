@@ -106,11 +106,11 @@ const itemClassSQL = `CASE
  ELSE 'other' END`
 
 const catalogSQL = `WITH candidates AS (
- SELECT path,seq,code,name,tag,CASE WHEN $5::text<>'' THEN ` + itemClassSQL + ` END AS category,
+ SELECT path,seq,code,CASE WHEN kind='skills' THEN nullif(props->>'name','') ELSE name END AS name,tag,CASE WHEN $5::text<>'' THEN ` + itemClassSQL + ` END AS category,
  coalesce(props->>'crystal_type','NG') AS grade FROM world_observer.catalog
  WHERE kind=$1 AND ($4::text='' OR (path NOT LIKE 'stats/items/custom/%'
  AND code NOT IN (SELECT jsonb_array_elements_text(NULLIF($4,'')::jsonb))))
- AND ($2='' OR code=$2 OR strpos(lower(name),lower($2))>0 OR strpos(lower(tag),lower($2))>0)),
+ AND ($2='' OR code=$2 OR strpos(lower(CASE WHEN kind='skills' THEN props->>'name' ELSE name END),lower($2))>0 OR strpos(lower(tag),lower($2))>0)),
  hits AS MATERIALIZED (SELECT * FROM candidates
  WHERE ($5 IN ('','groups') OR category=$5) AND ($6::text='' OR grade=$6)),
  page AS (SELECT * FROM hits WHERE $5<>'groups' ORDER BY (code=$2) DESC,name,code,path,seq LIMIT 30 OFFSET $3)
@@ -119,7 +119,7 @@ const catalogSQL = `WITH candidates AS (
  (SELECT category,jsonb_object_agg(grade,n) counts FROM
  (SELECT category,grade,count(*) n FROM hits GROUP BY category,grade) g GROUP BY category) totals) END,
  'items',coalesce(
- (SELECT jsonb_agg(jsonb_build_object('code',p.code,'name',p.name,'tag',p.tag,'source',p.path,'seq',p.seq,'props',c.props)
+ (SELECT jsonb_agg(jsonb_build_object('code',p.code,'name',coalesce(p.name,''),'tag',p.tag,'source',p.path,'seq',p.seq,'props',c.props)
  ORDER BY (p.code=$2) DESC,p.name,p.code,p.path,p.seq) FROM page p JOIN world_observer.catalog c USING(path,seq)),'[]'))`
 
 // Pin the comparison to a complete L2Solo C4 snapshot. A partial list would

@@ -104,3 +104,30 @@ func TestWorldLootPack(t *testing.T) {
 		t.Fatal(len(original), groups, drops, spoil, unknown)
 	}
 }
+
+func TestGroupChoice(t *testing.T) {
+	// Same IDs must remain separate, ties retain their original order.
+	var file lootFile
+	err := xml.Unmarshal([]byte(`<list><npc id="1"><dropLists><drop>
+ <group chance="50"><item id="9" chance="60"/><item id="7" chance="20"/><item id="7" chance="20"/></group>
+ <group chance="100"><item id="2" chance="100"/><item id="3" chance="100"/></group>
+ <group chance="100"><item id="4" chance="100"/></group>
+ <group chance="50"><item id="4" chance="bad"/><item id="3" chance="30"/></group>
+ </drop></dropLists></npc></list>`), &file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := lootIndex{}
+	if err = idx.add("test", file); err != nil {
+		t.Fatal(err)
+	}
+	rows := idx[lootKey{"test", "1"}]["drop"]
+	for i, want := range []string{"36", "10", "18", "100", "0", "", "", ""} {
+		if rows[i].Java != want {
+			t.Errorf("row %d: %+v want %s", i, rows[i], want)
+		}
+	}
+	if rows[0].Base != "30" || rows[2].Base != "10" {
+		t.Fatal(rows)
+	}
+}

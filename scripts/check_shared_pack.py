@@ -1,7 +1,7 @@
 """Run standard Go services on loopback with two disposable PostgreSQL databases."""
 import argparse
 from contextlib import contextmanager, ExitStack
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 import json
 import os
 from pathlib import Path
@@ -100,11 +100,21 @@ def test(tmp, args):
                 require(props[key] == [x.attrib for x in node.findall(f'.//{key}//item')], (code, key))
                 expected = []
                 for i, group in enumerate(node.findall(f'dropLists/{key}/group'), 1):
-                    for item in group.findall('item'):
+                    items = group.findall('item')
+                    java, cumulative, remaining = {}, Decimal(0), Decimal(100)
+                    if key == 'drop' and len(items) > 1:
+                        for item in sorted(items, key=lambda x: Decimal(x.get('chance'))):
+                            cumulative += Decimal(item.get('chance'))
+                            selected = remaining * min(Decimal(1), cumulative * Decimal(group.get('chance')) / 10000)
+                            java[item] = selected.quantize(Decimal('1e-12'), rounding=ROUND_HALF_UP)
+                            remaining -= selected
+                    for item in items:
                         chance = Decimal(item.get('chance'))
                         odds = dict(group=i, groupChance=group.get('chance'))
                         threshold = chance * Decimal(group.get('chance')) / 100
                         odds['baseChance'] = format(min(Decimal(100), threshold).normalize(), 'f')
+                        if item in java:
+                            odds['javaChance'] = format(java[item].normalize(), 'f')
                         expected.append(odds)
                 for item in node.findall(f'dropLists/{key}/item'):
                     expected.append(dict(baseChance=format(min(Decimal(100), Decimal(item.get('chance'))).normalize(), 'f')))
@@ -116,7 +126,10 @@ def test(tmp, args):
 
     def observe():
         with socket.socket() as probe:
+            # Match Go's listener when the previous run still has TIME_WAIT sockets.
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             probe.bind(('127.0.0.1', 18090))
+            probe.listen(1)
         with ExitStack() as stack:
             stack.enter_context(service(binary, 'login-server', env, listening))
             stack.enter_context(service(binary, 'observer', web, sock.exists))
@@ -136,6 +149,12 @@ def test(tmp, args):
             check_card('npcs', '20003', 'stats/npcs/20000-20099.xml')
             for code in ('29019', '29066', '29067', '29068'):
                 check_card('raids', code, 'stats/npcs/29000-29099.xml')
+            skills = request('catalog?kind=skills&page=1')
+            require(skills['total'] == 2700 and all(x['name'] for x in skills['items']), 'skill names')
+            for code in ('392', '1377', '2062', '4217', '4235'):
+                row = request('catalog?kind=skills&page=1&q='+code)['items'][0]
+                require(row['code'] == code and row['name'] == '', ('unnamed skill', code))
+            require(request('catalog?kind=skills&page=1&q=00300-00399')['total'] == 0, 'filename leaked')
             return counts, meta
 
     for name in ('packed', 'legacy'):

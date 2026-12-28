@@ -1,13 +1,27 @@
 """Build private map, skill illustrations and item references from an operator's CT0 archive."""
 import argparse
 import collections
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 import json
 import re
 import struct
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from zipfile import ZipFile
+
+
+def java_group_odds(group):
+    """ZIP 0.1.27 at x1, before the level check and NPC-wide cap."""
+    items = group.findall('item')
+    if len(items) < 2:
+        return {}
+    reach, running, result = Decimal(1), Decimal(0), {}
+    for row in sorted(items, key=lambda x: Decimal(x.attrib['chance'])):
+        running += Decimal(row.attrib['chance'])
+        roll = min(Decimal(100), running * Decimal(group.attrib['chance']) / 100)
+        result[row] = (reach * roll).quantize(Decimal('1e-12'), rounding=ROUND_HALF_UP)
+        reach *= 1 - roll / 100
+    return result
 
 
 def build(archive, dest, definitions=None):
@@ -61,6 +75,7 @@ def build(archive, dest, definitions=None):
                 for kind in ('drop', 'spoil'):
                     for table in n.findall('dropLists/'+kind):
                         for group in [table, *table.findall('group')]:
+                            java = java_group_odds(group) if kind == 'drop' and group is not table else {}
                             for row in group.findall('item'):
                                 chance = Decimal(row.attrib['chance'])
                                 if group is not table:
@@ -69,6 +84,8 @@ def build(archive, dest, definitions=None):
                                     id=int(n.get('id')), name=n.get('name'), level=int(n.get('level','0')),
                                     raid=n.get('type') in ('RaidBoss','GrandBoss'), kind=kind,
                                     chance=float(min(chance, 100)), low=int(row.get('min')), high=int(row.get('max')))
+                                if row in java:
+                                    source['javaChance'] = float(java[row])
                                 if chance > 100:
                                     source['rollThreshold'] = float(chance)
                                 sources[int(row.get('id'))].append(source)

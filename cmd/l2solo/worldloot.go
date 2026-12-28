@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"l2solo/internal/gamedata"
@@ -42,6 +43,7 @@ type lootOdds struct {
 	Group       int      `json:"group,omitempty"`
 	GroupChance string   `json:"groupChance,omitempty"`
 	Base        string   `json:"baseChance,omitempty"`
+	Java        string   `json:"javaChance,omitempty"`
 }
 type lootKey struct{ source, code string }
 type lootTable map[string][]lootOdds
@@ -83,7 +85,48 @@ func baseChance(group, item string) string {
 	if p.Cmp(big.NewRat(100, 1)) >= 0 {
 		return "100"
 	}
+	return percentString(p)
+}
+
+func percentString(p *big.Rat) string {
 	return strings.TrimSuffix(strings.TrimRight(p.FloatString(12), "0"), ".")
+}
+
+// The 0.1.27 ZIP sorts ascending, rolls afresh against the running
+// threshold and stops on success at x1. This is selection within one
+// group, before level checks and replacement by the NPC-wide limit.
+func javaGroupOdds(rows []lootOdds) {
+	if len(rows) < 2 {
+		return
+	}
+	group := parseThreshold(rows[0].GroupChance)
+	if group == nil {
+		return
+	}
+	type choice struct {
+		pos    int
+		weight *big.Rat
+	}
+	order := make([]choice, len(rows))
+	for i, r := range rows {
+		if r.Base == "" {
+			return
+		}
+		order[i] = choice{i, parseThreshold(r.Item.Chance)}
+	}
+	slices.SortStableFunc(order, func(a, b choice) int { return a.weight.Cmp(b.weight) })
+	sum, reach, hundred := new(big.Rat), big.NewRat(1, 1), big.NewRat(100, 1)
+	for _, r := range order {
+		sum.Add(sum, r.weight)
+		roll := new(big.Rat).Mul(sum, group)
+		roll.Quo(roll, hundred)
+		if roll.Cmp(hundred) > 0 {
+			roll.Set(hundred)
+		}
+		selected := new(big.Rat).Mul(reach, roll)
+		rows[r.pos].Java = percentString(selected)
+		reach.Sub(reach, selected.Quo(selected, hundred))
+	}
 }
 
 func (idx lootIndex) add(source string, file lootFile) error {
@@ -105,12 +148,16 @@ func (idx lootIndex) add(source string, file lootFile) error {
 					table[kind] = append(table[kind], lootOdds{Item: entry.lootItem, Base: baseChance("", entry.Chance)})
 				case "group":
 					group++
+					start := len(table[kind])
 					for _, item := range entry.Items {
 						odds := lootOdds{Item: item, Group: group, GroupChance: entry.Chance}
 						if entry.Chance != "" {
 							odds.Base = baseChance(entry.Chance, item.Chance)
 						}
 						table[kind] = append(table[kind], odds)
+					}
+					if kind == "drop" {
+						javaGroupOdds(table[kind][start:])
 					}
 				}
 			}

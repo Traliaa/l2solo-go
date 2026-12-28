@@ -1,0 +1,32 @@
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from zipfile import ZipFile
+
+from observer_icons import PNG, resolve
+
+
+class IconTest(unittest.TestCase):
+    def test_links(self):
+        bank = dict(ids={'skill1': 0, '5': 1}, names={}, images=['a', 'b'])
+        with ZipFile(BytesIO(), 'w') as archive, TemporaryDirectory() as export:
+            archive.writestr('dist/game/data/stats/skills/s.xml', """
+            <list>
+              <skill id="2" name="alias"><icon>icon.skill0001</icon></skill>
+              <skill id="3" name="levels"><table name="#i">Icon.Foo Icon.Bar</table><icon>#i</icon></skill>
+              <skill id="4" name="local"><icon>icon.bar</icon></skill>
+              <skill id="5"><icon>icon.skill0000</icon></skill>
+              <skill id="1" name="existing"><icon>Icon.Foo</icon></skill>
+            </list>""")
+            archive.writestr('dist/game/data/skill icons/Texture/foo.png', PNG+b'foo')
+            path = Path(export) / 'Bar.PNG'
+            path.write_bytes(PNG+b'bar')
+            rows = resolve(archive, bank, Path(export))
+            self.assertEqual(bank['ids'], {'skill1': 0, '5': 1, 'skill2': 0, 'skill3': 2, 'skill4': 3})
+            self.assertEqual(rows[-1][-1], 'Нет изображения')
+            resolve(archive, bank, Path(export))
+            self.assertEqual(len(bank['images']), 4)
+            path.write_bytes(b'bad')
+            with self.assertRaises(ValueError):
+                resolve(archive, bank, Path(export))
