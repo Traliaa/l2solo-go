@@ -1,0 +1,78 @@
+// CT0 PhysicalDamage, FatalBlow and Formulas. Neutral weapon/attribute traits,
+// no soulshots and zero base critical rate for 4579 and 4606.
+package interlude
+
+import (
+	"math"
+	"time"
+)
+
+func (w *attackSkill) directPhysical() bool {
+	k := monsterDotSpecs[w.id].instant
+	return k == "FatalBlow" || k == "PhysicalDamage"
+}
+func (s *play) monsterSkillHit(n *npc, t template, now time.Time, roll func(int32) int32) []packet {
+	w := n.magic.spell
+	from, to := n.location(), position(s.selected)
+	_, pos := s.game.bonus.condition(from, &npc{point: to, heading: s.selected.Heading}, false)
+	stats := n.data.Stats
+	mods := s.game.mods
+	if w.blow > 0 && float64(roll(100)) >= blowRate(w, mods.dexAt(stats.Dex), pos) {
+		return nil
+	}
+	shield := s.bag().blockMelee(to, s.selected.Heading, from, t, roll)
+	var out []packet
+	damage := 1.0
+	if shield.perfect {
+		out = append(out, packet{0x64}.ints(1281, 0))
+	} else {
+		if shield.success {
+			out = append(out, packet{0x64}.ints(111, 0))
+		}
+		attack := math.Trunc(stats.Attack.Power) * factor(&mods.str, stats.Str) * float64(n.data.Level+89) / 100
+		attack = n.attackPower(attack, now)
+		def := math.Max(1, t.defence+float64(shield.defence))
+		spread := 1.0
+		if !n.data.armed {
+			width := 5 + int32(math.Sqrt(float64(n.data.Level)))
+			spread = rollFactor(width, roll)
+			if w.blow == 0 {
+				spread *= rollFactor(width, roll)
+			}
+		}
+		if w.blow > 0 {
+			// FatalBlow keeps double precision until HP reduction.
+			damage = math.Max(1, 77*(attack+float64(w.power))/def*pos*spread)
+		} else {
+			damage = float64(physicalSkillDamage(attack, float64(w.power), pos, def, spread, false))
+		}
+	}
+	if damage <= 0 {
+		return out
+	}
+	out = append(out, packet{0x64}.ints(36, 2, 0).text(n.data.Name).ints(1, int32(damage)))
+	out = append(out, s.monsterDamage(damage, now, roll)...)
+	if w.blow > 0 && s.health > 0 && s.interruptMonsterBlow(now, damage, t, roll) {
+		out = append(out, packet{0x49}.ints(s.selected.ObjectID), packet{0x64}.ints(27, 0))
+	}
+	return out
+}
+
+// Player.ini AltGameCancelByHit=cast. Only pending player magic can be
+// interrupted. Creature sets the cutoff two 100ms game ticks before the end.
+func (s *play) interruptMonsterBlow(now time.Time, damage float64, t template, roll func(int32) int32) bool {
+	if len(s.pending) != 1 || !now.Add(200*time.Millisecond).Before(s.ready) {
+		return false
+	}
+	h := s.pending[0]
+	if h.heal == nil && (h.spell == nil || h.spell.physical() || h.spell.id == 42 || h.spell.id == 254) {
+		return false
+	}
+	rate := 15 + math.Sqrt(13*damage) - (factor(&s.game.mods.men, t.men)*100 - 100)
+	if float64(roll(100)) >= max(1, min(99, rate)) {
+		return false
+	}
+	s.pending = nil
+	s.ready = time.Time{}
+	return true
+}

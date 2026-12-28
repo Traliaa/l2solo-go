@@ -199,6 +199,7 @@ func (t *template) calculate(hit float64, baseSpeed int32) {
 	// CT0 FuncPDefMod (1), StatFunction.MUL (20), then ADD (30).
 	t.defence = float64(t.pDef) * levelMod
 	critical := 1.0
+	t.run = scaledRun(t.run, t.boosts)
 	for _, h := range t.boosts {
 		switch h.stat {
 		case "pDef":

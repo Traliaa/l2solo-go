@@ -373,3 +373,65 @@ ORDER BY object_id FOR UPDATE;
 SELECT * FROM interlude_items WHERE character_id=$1
 AND (item_id BETWEEN 2734 AND 2761 OR item_id BETWEEN 2810 AND 2820 OR item_id IN (57,7562))
 ORDER BY object_id FOR UPDATE;
+
+-- name: LockFishingChampionship :one
+SELECT standings FROM interlude_fishing_championship WHERE singleton FOR UPDATE;
+
+-- name: SaveFishingChampionship :exec
+UPDATE interlude_fishing_championship SET standings = $1 WHERE singleton;
+
+-- name: SaveFishingPotion :execrows
+INSERT INTO interlude_fishing_potion (character_id, skill_level, remaining_seconds)
+SELECT c.object_id, sqlc.arg(skill_level)::int, sqlc.arg(remaining_seconds)::int
+FROM interlude_characters c WHERE c.object_id=sqlc.arg(character_id) AND c.owner_name=sqlc.arg(owner_name)
+ON CONFLICT (character_id) DO UPDATE SET skill_level=excluded.skill_level, remaining_seconds=excluded.remaining_seconds;
+
+-- name: TakeFishingPotion :one
+DELETE FROM interlude_fishing_potion p USING interlude_characters c
+WHERE p.character_id=c.object_id AND c.object_id=sqlc.arg(character_id) AND c.owner_name=sqlc.arg(owner_name)
+RETURNING p.skill_level,p.remaining_seconds;
+
+-- name: FishingPotionAccess :one
+SELECT (has_table_privilege('interlude_fishing_potion','SELECT')
+ AND has_table_privilege('interlude_fishing_potion','INSERT')
+ AND has_table_privilege('interlude_fishing_potion','DELETE')
+ AND has_column_privilege('interlude_fishing_potion','skill_level','UPDATE')
+ AND has_column_privilege('interlude_fishing_potion','remaining_seconds','UPDATE'))::boolean AS ready;
+
+-- name: SaveSkillState :execrows
+INSERT INTO interlude_skill_state (character_id, skills)
+SELECT c.object_id, sqlc.arg(skills)::jsonb
+FROM interlude_characters c WHERE c.object_id=sqlc.arg(character_id) AND c.owner_name=sqlc.arg(owner_name)
+ON CONFLICT (character_id) DO UPDATE SET skills=excluded.skills;
+
+-- name: TakeSkillState :one
+DELETE FROM interlude_skill_state p USING interlude_characters c
+WHERE p.character_id=c.object_id AND c.object_id=sqlc.arg(character_id) AND c.owner_name=sqlc.arg(owner_name)
+RETURNING p.skills;
+
+-- name: SkillStateAccess :one
+SELECT (has_table_privilege('interlude_skill_state','SELECT')
+ AND has_table_privilege('interlude_skill_state','INSERT')
+ AND has_table_privilege('interlude_skill_state','DELETE')
+ AND has_column_privilege('interlude_skill_state','skills','UPDATE'))::boolean AS ready;
+
+-- name: RaidTimerAccess :one
+SELECT has_table_privilege('interlude_raid_timers','SELECT')
+   AND has_table_privilege('interlude_raid_timers','INSERT')
+   AND has_table_privilege('interlude_raid_timers','UPDATE') AS allowed;
+
+-- name: RaidDeadline :one
+SELECT respawn_ms FROM interlude_raid_timers WHERE boss_id=$1;
+
+-- name: CommitRaidDeath :execrows
+INSERT INTO interlude_raid_timers (boss_id,respawn_ms)
+VALUES ($1,$2)
+ON CONFLICT (boss_id) DO UPDATE SET respawn_ms=excluded.respawn_ms
+WHERE interlude_raid_timers.respawn_ms <= sqlc.arg(killed_ms)::bigint;
+
+-- name: LockArmorItems :many
+SELECT i.* FROM interlude_items i
+JOIN interlude_characters c ON c.object_id=i.character_id
+WHERE c.owner_name=$1 AND i.character_id=$2
+AND (i.equipped_slot IN (10,11) OR i.object_id=$3)
+ORDER BY i.object_id FOR UPDATE OF i;

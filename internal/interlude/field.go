@@ -22,7 +22,8 @@ type dropEntry struct {
 	Chance float64 `xml:"chance,attr"`
 }
 
-func (d *npcData) validMonster() bool {
+func (d *npcData) validMonster() bool { return d.validateCombat(false) }
+func (d *npcData) validateCombat(raidGuard bool) bool {
 	a := d.Stats.Attack
 	for _, v := range []float64{d.Stats.HP.Value, d.Stats.Defence.Magic, d.Stats.Defence.Physical, a.Power} {
 		if !finitePositive(v) || v < 1 {
@@ -40,8 +41,8 @@ func (d *npcData) validMonster() bool {
 		}
 	}
 	rewards := len(d.Groups) > 0 && d.Reward.XP > 0 && d.Reward.SP >= 0
-	if d.ID == 27024 || d.ID == 27030 || oracleMob(d.ID) || d.ID == 27056 || d.ID == 27058 || d.ID == 27319 || d.ID == 27045 || d.ID == 27054 || d.ID == 27320 || d.ID == 27031 || d.ID == 27036 || d.ID == 27038 || d.ID == 27119 || trialSummon(d.ID) {
-		// These CT0 quest mobs have no ordinary acquisition or drop table.
+	if raidGuard || d.ID == 27024 || d.ID == 27030 || oracleMob(d.ID) || d.ID == 27056 || d.ID == 27058 || d.ID == 27319 || d.ID == 27045 || d.ID == 27054 || d.ID == 27320 || d.ID == 27031 || d.ID == 27036 || d.ID == 27038 || d.ID == 27119 || trialSummon(d.ID) {
+		// These CT0 guards and quest mobs have no ordinary acquisition or drop table.
 		rewards = len(d.Groups) == 0 && d.Reward.XP == 0 && d.Reward.SP == 0
 	}
 	return rewards && d.Level >= 1 && !d.AI.Aggressive && a.Power > 0 && a.Speed > 0 && a.Spread >= 0 && a.Spread <= 100
@@ -75,6 +76,8 @@ func (d *npcData) rollRated(level int32, random func() float64, multiplier float
 }
 
 type herbEffect struct {
+	period                time.Duration
+	next                  time.Time
 	group                 string
 	priority              int32
 	id, level, hit, reuse int32

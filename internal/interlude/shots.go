@@ -44,6 +44,16 @@ func (s *play) toggleShot(b []byte) error {
 		return nil
 	}
 	id, on := int32(le.Uint32(b[3:])), int32(le.Uint32(b[7:]))
+	// RequestAutoSoulShot explicitly excludes all six fishing shots.
+	if id >= 6535 && id <= 6540 {
+		if on == 1 {
+			return nil
+		}
+		if on == 0 {
+			return s.send(autoShot(id, 0))
+		}
+		return s.send(packet{37})
+	}
 	d := s.game.defs[id]
 	k := d.shot()
 	if k == 0 || on < 0 || on > 1 {

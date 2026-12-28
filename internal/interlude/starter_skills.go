@@ -19,7 +19,7 @@ func (w *attackSkill) selfOnly() bool {
 	}
 	return false
 }
-func mortalBlow(w *attackSkill, attack, dex, pos, def, spread float64, charged bool, roll int) int32 {
+func blowRate(w *attackSkill, dex, pos float64) float64 {
 	side := 1.0
 	switch pos {
 	case 1.1:
@@ -27,7 +27,10 @@ func mortalBlow(w *attackSkill, attack, dex, pos, def, spread float64, charged b
 	case 1.2:
 		side = 2
 	}
-	if def <= 0 || float64(roll) >= w.blow*dex*side {
+	return w.blow * dex * side
+}
+func mortalBlow(w *attackSkill, attack, dex, pos, def, spread float64, charged bool, roll int) int32 {
+	if def <= 0 || float64(roll) >= blowRate(w, dex, pos) {
 		return 0
 	}
 	if charged {

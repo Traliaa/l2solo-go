@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -17,6 +18,7 @@ import (
 )
 
 type itemDef struct {
+	lure, nonCombatRod                   bool
 	archery                              bowStats
 	weaponType                           string
 	price, ss, sps, shotSkill, shotLevel int32
@@ -111,7 +113,10 @@ func (items itemBatch) lookup(root string, id int32) (itemDef, error) {
 			case "is_stackable":
 				d.stackable = attr.Value == "true"
 			case "etcitem_type":
+				d.lure = i.Type == "EtcItem" && attr.Value == "LURE"
 				d.arrow = i.Type == "EtcItem" && attr.Value == "ARROW"
+			case "isAttackWeapon":
+				d.nonCombatRod = attr.Value == "false"
 			case "weapon_type":
 				d.weaponType = attr.Value
 				d.bow = attr.Value == "BOW"
@@ -154,6 +159,8 @@ func (items itemBatch) lookup(root string, id int32) (itemDef, error) {
 					d.slot, d.mask = 9, 512
 				case "lhand":
 					d.slot, d.mask = 8, 256
+				case "onepiece", "fullarmor":
+					d.slot, d.mask = 10, 0x8000
 				case "chest":
 					d.slot, d.mask = 10, 1024
 				case "neck":
@@ -250,10 +257,13 @@ func (p *gamePack) loadEquipment(root string) error {
 			}
 			item.Slot = -1
 			if item.Equipped && d.slot >= 0 {
-				if used[d.slot] || item.Count != 1 {
+				if used[d.slot] || d.mask == 0x8000 && used[11] || item.Count != 1 {
 					return fmt.Errorf("invalid slot %d", d.slot)
 				}
 				used[d.slot] = true
+				if d.mask == 0x8000 {
+					used[11] = true
+				}
 				item.Slot = d.slot
 			}
 		}
@@ -335,6 +345,13 @@ func (s *play) loadBags(ctx context.Context) error {
 		if !ok || i.EquippedSlot >= 0 && i.EquippedSlot != d.slot && ((d.mask != 6 && d.mask != 48) || i.EquippedSlot != d.slot+1) {
 			return errors.New("unknown or invalid stored equipment")
 		}
+		if i.EquippedSlot == 11 || d.mask == 0x8000 && i.EquippedSlot == 10 {
+			for _, prev := range s.bags[i.CharacterID] {
+				if prev.EquippedSlot == 11 || prev.EquippedSlot == 10 && prev.def.mask == 0x8000 {
+					return errors.New("incompatible full armor and legs")
+				}
+			}
+		}
 		s.bags[i.CharacterID] = append(s.bags[i.CharacterID], held{i, d})
 	}
 	return nil
@@ -383,6 +400,17 @@ func (s *play) changeGear(ctx context.Context, b []byte) error {
 			break
 		}
 	}
+	if f := s.anglingData(); f != nil && target != nil && b[0] == 0x14 {
+		if potion, ok := f.potions[target.ItemID]; ok {
+			return s.drinkFishing(target, potion, time.Now())
+		}
+		if target.def.handler == "FishShots" {
+			return s.fishShot(target)
+		}
+		if rows := f.rewards[target.ItemID]; len(rows) > 0 {
+			return s.openCatch(target, rows, 100*rand.Float64())
+		}
+	}
 	if target != nil && s.game.petFor(target.ItemID) != nil && b[0] == 0x14 {
 		return s.callPet(target)
 	}
@@ -395,8 +423,12 @@ func (s *play) changeGear(ctx context.Context, b []byte) error {
 	if target != nil && target.def.potion != nil && b[0] == 0x14 {
 		return s.drink(ctx, target, time.Now())
 	}
-	if target == nil || target.def.slot < 0 || (target.def.slot == 8 && !target.def.isShield()) {
+	if target == nil || target.def.slot < 0 || (target.def.slot == 8 && !target.def.isShield() && !target.def.lure) {
 		return s.send(packet{0x25})
+	}
+	rod, _ := s.fishingGear()
+	if target.def.lure && target.EquippedSlot < 0 && (rod == nil || lureDelay(target.ItemID) == 0) {
+		return s.send(packet{37})
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
@@ -425,20 +457,33 @@ func (s *play) changeGear(ctx context.Context, b []byte) error {
 	switchBow := slot == 7 && (target.def.bow || bag.hasBow())
 	wear := target.EquippedSlot < 0
 	clearOther := int32(-1)
-	if wear && slot == 8 {
+	if wear && target.def.mask == 0x8000 {
+		clearOther = 11
+	} else if wear && slot == 11 {
+		for _, v := range bag {
+			if v.EquippedSlot == 10 && v.def.mask == 0x8000 {
+				clearOther = 10
+			}
+		}
+	} else if wear && slot == 8 && !target.def.lure {
 		for _, v := range bag {
 			if v.EquippedSlot == 7 && v.def.mask == 16384 {
 				clearOther = 7
 			}
 		}
-	} else if wear && slot == 7 && target.def.mask == 16384 && !switchBow {
+	} else if slot == 7 && !switchBow && (rod != nil || wear && target.def.mask == 16384) {
 		clearOther = 8
 	}
-	if switchBow || slot == 8 || clearOther >= 0 {
+	armor := slot == 10 || slot == 11
+	if armor || switchBow || slot == 8 || clearOther >= 0 {
 		if switchBow {
 			arrow, err = s.switchQuiver(ctx, q, target)
 		} else {
-			err = s.lockHands(ctx, q, target)
+			if armor {
+				err = s.lockArmor(ctx, q, target)
+			} else {
+				err = s.lockHands(ctx, q, target)
+			}
 			if err == nil && clearOther >= 0 {
 				_, err = q.ClearInterludeSlot(ctx, storage.ClearInterludeSlotParams{OwnerName: s.user, CharacterID: s.selected.ObjectID, EquippedSlot: clearOther})
 			}
@@ -481,6 +526,7 @@ func (s *play) changeGear(ctx context.Context, b []byte) error {
 		target.EquippedSlot = slot
 	}
 	if slot == 7 || clearOther == 7 {
+		s.fishCharged = false
 		if err := s.resetWeaponShots(); err != nil {
 			return err
 		}
@@ -513,6 +559,7 @@ func (b bag) attributes(t template) (template, int32, int32) {
 			t.mDef += stats["mDef"] - t.jewelry[i.EquippedSlot]
 		case 7:
 			weapon = 40
+			t.fishingRod = i.def.weaponType == "FISHINGROD" && i.def.nonCombatRod
 			t.pole = i.def.pole
 			t.swordOrBlunt = i.def.weaponType == "SWORD" || i.def.weaponType == "BLUNT"
 			hit = i.def.hit
@@ -533,6 +580,9 @@ func (b bag) attributes(t template) (template, int32, int32) {
 			t.lightArmor = i.def.light
 			t.heavyArmor = i.def.heavy
 			t.pDef += stats["pDef"] - t.chest
+			if i.def.mask == 0x8000 {
+				t.pDef -= t.legs
+			}
 		case 11:
 			t.pDef += stats["pDef"] - t.legs
 		}

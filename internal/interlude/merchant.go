@@ -58,7 +58,11 @@ func (s *play) shopMenu(n *npc, id int32, selling bool) error {
 func (s *play) trade(b []byte) error {
 	fail := func() error { return s.send(packet{37}) }
 	n := s.serviceNPC()
-	if n == nil || s.merchant != n.id || n.data.Type != "Merchant" || len(b) < 9 || s.selling != (b[0] == 0x1e) || int32(le.Uint32(b[1:])) != s.shop {
+	if n == nil || s.merchant != n.id {
+		return fail()
+	}
+	canTrade := n.data.Type == "Merchant" || n.data.Type == "Fisherman" && s.anglingData() != nil
+	if !canTrade || len(b) < 9 || s.selling != (b[0] == 0x1e) || int32(le.Uint32(b[1:])) != s.shop {
 		return fail()
 	}
 	width := 8

@@ -31,7 +31,7 @@ func (s *play) castPhysical(now time.Time, n *npc, t template, w *attackSkill) e
 	}
 	duration := max(500, int32(float64(w.hit+w.cool)/float64(t.pSpeed)*300))
 	reuse := int32(float32(w.reuse) * (333 / float32(t.pSpeed)))
-	s.startReuse(w.id, now, reuse)
+	s.startReuse(w.id, w.rank, now, reuse)
 	s.ready = now.Add(time.Duration(duration) * time.Millisecond)
 	s.pending = []impact{{target: n, spell: w, launch: true, checkSight: duration > 550, at: s.ready.Add(-400 * time.Millisecond)}}
 	if w.id == 254 {

@@ -12,8 +12,9 @@ type peerLook struct {
 	walking                                          bool
 }
 type peerView struct {
-	pet        petView
-	generation uint64
+	pet                   petView
+	generation            uint64
+	level, con, men, mDef int32
 	peerLook
 	point
 	heading, hp, maxHP, target int32
@@ -28,7 +29,7 @@ type knownPeer struct {
 func (s *play) publishPeer() {
 	c := s.selected
 	t, _, _ := s.attributes()
-	v := peerView{pet: s.pet, point: position(c), heading: c.Heading, hp: int32(s.health), maxHP: int32(t.hp), dead: s.health <= 0,
+	v := peerView{pet: s.pet, level: t.level, con: t.con, men: t.men, mDef: t.mDef, point: position(c), heading: c.Heading, hp: int32(s.health), maxHP: int32(t.hp), dead: s.health <= 0,
 		peerLook: peerLook{name: c.Name, race: t.race, sex: c.Sex, class: c.ClassID, hair: c.Hair, color: c.Color, face: c.Face,
 			run: t.run, walk: t.walk, swimRun: t.swimRun, swimWalk: t.swimWalk, pSpeed: t.pSpeed, mSpeed: t.mSpeed, cp: int32(t.cp),
 			speed: t.mods.dexAt(t.dex), attackSpeed: t.atkSpeedRatio, radius: t.radius[c.Sex], height: t.height[c.Sex], walking: s.walking}}

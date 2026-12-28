@@ -1,0 +1,284 @@
+// CT0 Player.storeEffect/restoreEffects, Creature and SkillCoolTime. See NOTICE.
+package interlude
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"sort"
+	"time"
+
+	"l2solo/internal/storage"
+)
+
+type skillStamp struct {
+	ID, Rank, ReuseMS int32
+	EndMS             int64
+}
+
+// A zero duration means reuse only. Offline time advances EndMS, never Seconds.
+type savedSkill struct {
+	skillStamp
+	Seconds int32
+}
+
+func (s *play) liveStamps(now time.Time) []skillStamp {
+	var stamps []skillStamp
+	for _, v := range s.timestamps {
+		if v.EndMS > now.UnixMilli() {
+			stamps = append(stamps, v)
+		}
+	}
+	sort.Slice(stamps, func(i, j int) bool { return stamps[i].ID < stamps[j].ID })
+	return stamps
+}
+
+func (s *play) coolTimes(now time.Time) packet {
+	stamps := s.liveStamps(now)
+	p := packet{0xc1}.ints(int32(len(stamps)))
+	for _, v := range stamps {
+		p = p.ints(v.ID, v.Rank, v.ReuseMS/1000, max(1, int32((v.EndMS-now.UnixMilli())/1000)))
+	}
+	return p
+}
+
+// BuffInfo.getTime subtracts only whole seconds of elapsed play time.
+func pausedSeconds(end, now time.Time) int32 {
+	if !end.After(now) {
+		return 0
+	}
+	return int32((end.Sub(now) + time.Second - 1) / time.Second)
+}
+
+func (s *play) snapshotSkills(now time.Time) ([]savedSkill, savedSkill) {
+	byID := map[int32]savedSkill{}
+	for _, v := range s.liveStamps(now) {
+		byID[v.ID] = savedSkill{skillStamp: v}
+	}
+	var fishing savedSkill
+	if s.health > 0 {
+		for _, h := range s.boosts {
+			sec := pausedSeconds(h.until, now)
+			if sec == 0 {
+				continue
+			}
+			v := byID[h.id]
+			v.ID, v.Rank, v.Seconds = h.id, h.level, sec
+			if h.id == 2274 {
+				fishing = v
+				continue
+			}
+			byID[h.id] = v
+		}
+		if sec := pausedSeconds(s.potion.until, now); sec > 0 && !s.potion.next.IsZero() {
+			v := byID[2031]
+			v.ID, v.Rank, v.Seconds = 2031, 1, sec
+			byID[2031] = v
+		}
+	}
+	rows := make([]savedSkill, 0, len(byID))
+	for _, v := range byID {
+		rows = append(rows, v)
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
+	return rows, fishing
+}
+
+func (s *play) saveSkillState(parent context.Context, now time.Time) error {
+	if s.selected == nil || s.actor == nil {
+		return nil
+	}
+	rows, f := s.snapshotSkills(now)
+	if len(rows) == 0 && f.Seconds == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 2*time.Second)
+	defer cancel()
+	tx, err := s.game.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := s.game.q.WithTx(tx)
+	if len(rows) > 0 {
+		raw, err := json.Marshal(rows)
+		if err != nil {
+			return err
+		}
+		n, err := q.SaveSkillState(ctx, storage.SaveSkillStateParams{OwnerName: s.user, CharacterID: s.selected.ObjectID, Skills: raw})
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return errors.New("skill state owner no longer matches")
+		}
+	}
+	if f.Seconds > 0 {
+		n, err := q.SaveFishingPotion(ctx, storage.SaveFishingPotionParams{OwnerName: s.user, CharacterID: s.selected.ObjectID, SkillLevel: f.Rank, RemainingSeconds: f.Seconds})
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return errors.New("fishing potion owner no longer matches")
+		}
+	}
+	return tx.Commit()
+}
+
+// A recipient need not know the caster's skill. Rebuild modifiers from
+// definitions, never from serialized stat values or by casting again.
+func (g *Game) effectCatalog() map[[2]int32]herbEffect {
+	g.indexEffects.Do(func() {
+		index := make(map[[2]int32]herbEffect)
+		add := func(d *skillDefinition) {
+			key := [2]int32{d.ID, d.DisplayLevel}
+			if _, ok := index[key]; !ok {
+				index[key] = herbEffect{}
+			}
+			if w := d.Attack; w != nil && w.modifier != nil {
+				h := w.buff(time.Time{})
+				h.duration = w.modifier.duration
+				index[[2]int32{h.id, h.level}] = h
+			}
+		}
+		for _, t := range g.classes {
+			for i := range t.skills {
+				add(&t.skills[i])
+			}
+			for i := range t.training {
+				add(&t.training[i].Def)
+			}
+			for i := range t.unlocks {
+				add(&t.unlocks[i].skill)
+			}
+		}
+		for _, item := range g.defs {
+			for _, h := range item.herb {
+				if h.duration > 0 && h.stat != "HealPercent" && h.stat != "ManaHealPercent" {
+					index[[2]int32{h.id, h.level}] = h
+				}
+			}
+		}
+		for key, w := range g.dots {
+			if w.curse != nil {
+				index[key] = w.dotEffect(time.Time{})
+			}
+		}
+		g.effectIndex = index
+	})
+	return g.effectIndex
+}
+
+func (s *play) resumeSkills(rows []savedSkill, now time.Time) error {
+	for _, v := range rows {
+		if v.ID <= 0 || v.Rank <= 0 || v.Seconds < 0 || v.ReuseMS < 0 {
+			return errors.New("invalid offline skill")
+		}
+		// Player.restoreEffects skips missing definitions, including reuse-only rows.
+		h, ok := s.game.effectCatalog()[[2]int32{v.ID, v.Rank}]
+		if !ok && v.ID != 2031 {
+			continue
+		}
+		if v.ID == 2031 && (v.Rank != 1 || s.game.defs[1060].potion == nil) {
+			return errors.New("incompatible healing potion")
+		}
+		if v.EndMS > now.UnixMilli()+10 && v.ReuseMS > 0 {
+			s.startReuse(v.ID, v.Rank, time.UnixMilli(v.EndMS-int64(v.ReuseMS)), v.ReuseMS)
+			if v.ID == 2031 {
+				s.potion.ready = time.UnixMilli(v.EndMS)
+			}
+		}
+		if v.Seconds == 0 {
+			continue
+		}
+		remaining := time.Duration(v.Seconds) * time.Second
+		if v.ID == 2031 {
+			p := s.game.defs[1060].potion
+			if v.Seconds > p.Seconds {
+				return errors.New("incompatible healing potion")
+			}
+			ready := s.potion.ready
+			s.potion = *p
+			s.potion.ready = ready
+			s.potion.next = now.Add(p.period())
+			s.potion.until = now.Add(remaining)
+			continue
+		}
+		if h.id == 0 {
+			continue
+		}
+		if remaining > h.duration {
+			return errors.New("invalid remaining skill duration")
+		}
+		if s.boosts == nil {
+			s.boosts = map[int32]herbEffect{}
+		}
+		h.until = now.Add(remaining)
+		if h.period > 0 {
+			h.next = now.Add(h.period)
+		}
+		s.boosts[h.id] = h
+	}
+	return nil
+}
+
+func (s *play) resumeFishing(ctx context.Context, q *storage.Queries, now time.Time) error {
+	f := s.anglingData()
+	if f == nil || len(f.potions) == 0 {
+		return nil
+	}
+	row, err := q.TakeFishingPotion(ctx, storage.TakeFishingPotionParams{OwnerName: s.user, CharacterID: s.selected.ObjectID})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	remaining := time.Duration(row.RemainingSeconds) * time.Second
+	for _, p := range f.potions {
+		if p.rank == row.SkillLevel && remaining > 0 && remaining <= p.duration {
+			s.applyFishingEffect(p, now.Add(remaining))
+			return nil
+		}
+	}
+	return errors.New("saved fishing potion incompatible with current pack")
+}
+
+func (s *play) restoreSkillState(parent context.Context, now time.Time) error {
+	if s.game.db == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(parent, 3*time.Second)
+	defer cancel()
+	tx, err := s.game.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := s.game.q.WithTx(tx)
+	raw, err := q.TakeSkillState(ctx, storage.TakeSkillStateParams{OwnerName: s.user, CharacterID: s.selected.ObjectID})
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	// Publish only after both claims commit. Failed entry must not re-save a partial state.
+	staged := &play{game: s.game, user: s.user, selected: s.selected}
+	if err == nil {
+		var rows []savedSkill
+		if err = json.Unmarshal(raw, &rows); err != nil {
+			return err
+		}
+		if err = staged.resumeSkills(rows, now); err != nil {
+			return err
+		}
+	}
+	if err = staged.resumeFishing(ctx, q, now); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	s.boosts, s.potion = staged.boosts, staged.potion
+	s.skillReuse, s.timestamps = staged.skillReuse, staged.timestamps
+	return nil
+}

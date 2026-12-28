@@ -38,8 +38,12 @@ func (s *play) resumeTraining(ctx context.Context) error {
 		return e
 	}
 	s.learned = nil
+	training := s.game.classes[s.selected.ClassID].training
+	if f := s.anglingData(); f != nil {
+		training = slices.Concat(training, f.skills)
+	}
 	for _, row := range rows {
-		for _, v := range s.game.classes[s.selected.ClassID].training {
+		for _, v := range training {
 			if v.Def.ID != 0 && v.ID == row.SkillID && v.Level == row.SkillLevel {
 				s.learned = append(s.learned, v.Def)
 				break
@@ -109,15 +113,25 @@ func (s *play) trainingMenu(n *npc) error {
 }
 func (s *play) learn(b []byte) error {
 	n := s.serviceNPC()
-	if n == nil || s.trainer != n.id || len(b) != 13 || le.Uint32(b[9:]) != 0 || !slices.Contains(s.game.teachers[n.data.ID], s.selected.ClassID) {
+	if n == nil || s.trainer != n.id || len(b) != 13 {
 		return s.send(packet{37})
 	}
-	for _, v := range s.available() {
+	kind := int32(le.Uint32(b[9:]))
+	var list []skillLearn
+	switch {
+	case kind == 1 && n.data.Type == "Fisherman" && s.anglingData() != nil:
+		list = s.fishLessons()
+	case kind == 0 && slices.Contains(s.game.teachers[n.data.ID], s.selected.ClassID):
+		list = s.available()
+	default:
+		return s.send(packet{37})
+	}
+	for _, v := range list {
 		if v.ID != int32(le.Uint32(b[1:])) || v.Level != int32(le.Uint32(b[5:])) {
 			continue
 		}
 		if b[0] == 0x6b {
-			msg := packet{0x8b}.ints(v.ID, v.Level, v.Cost, 0, int32(len(v.Books)))
+			msg := packet{0x8b}.ints(v.ID, v.Level, v.Cost, kind, int32(len(v.Books)))
 			for _, book := range v.Books {
 				msg = msg.ints(99, book.ID, book.Count, 0, 50)
 			}
@@ -161,6 +175,9 @@ func (s *play) learn(b []byte) error {
 		}
 		if err = s.send(packet{0x8e}, s.bag().list(0), s.info(), s.base().skillList()); err != nil {
 			return err
+		}
+		if kind == 1 {
+			return s.fishTraining(n)
 		}
 		return s.trainingMenu(n)
 	}

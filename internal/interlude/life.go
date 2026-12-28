@@ -10,6 +10,8 @@ import (
 const regenPeriod = 3 * time.Second
 
 type life struct {
+	fishingSession      *angling
+	fishCharged         bool
 	pet                 petView
 	petControl          int32
 	sitting             bool
@@ -19,6 +21,7 @@ type life struct {
 	shieldWalk          *shieldApproach
 	peers               map[int32]knownPeer
 	journal
+	timestamps   map[int32]skillStamp
 	pathCounters [2]int32
 	skillReuse   map[int32]time.Time
 	learned      []skillDefinition
@@ -32,14 +35,14 @@ type life struct {
 	closingOn    *npc
 	closingSpell *attackSkill
 	tutorialState
-	potion                             potionEffect
-	boosts                             map[int32]herbEffect
-	picking                            int32
-	actor                              *participant
-	entered, regen, healReuse, cryTick time.Time
-	health, mpPart                     float64
-	cry                                *skillDefinition
-	seen                               map[int32]*pile
+	potion                  potionEffect
+	boosts                  map[int32]herbEffect
+	picking                 int32
+	actor                   *participant
+	entered, regen, cryTick time.Time
+	health, mpPart          float64
+	cry                     *skillDefinition
+	seen                    map[int32]*pile
 }
 
 func (t template) atXP(xp int64) template {
@@ -83,6 +86,7 @@ func (s *play) enter() {
 	s.mp = int32(t.mp)
 }
 func (s *play) leave() {
+	s.fishingSession = nil
 	s.stopAnimations()
 	if s.actor != nil {
 		s.actor.publishView(nil)
@@ -121,6 +125,11 @@ func (s *play) updateLife(now time.Time) error {
 		return err
 	}
 	oldLevel := s.base().level
+	if s.tickDots(now) {
+		if err := s.send(s.vitals()); err != nil {
+			return err
+		}
+	}
 	changed := s.expireBoosts(now)
 	if s.actor != nil {
 		amount, cure := s.actor.shields.takeHealing()
@@ -134,14 +143,27 @@ func (s *play) updateLife(now time.Time) error {
 				return err
 			}
 		}
-		for _, incoming := range s.actor.shields.take() {
+		launches, deliveries := s.actor.shields.take()
+		if len(launches) > 0 {
+			if err := s.send(launches...); err != nil {
+				return err
+			}
+		}
+		for _, incoming := range deliveries {
 			if !now.Before(incoming.until) {
 				continue
 			}
-			if err := s.send(packet{0x76}.ints(incoming.from, incoming.id, incoming.level, 1, s.selected.ObjectID)); err != nil {
-				return err
+			if target := monsterDotSpecs[incoming.id].target; target != "AREA" && target != "AURA" {
+				if err := s.send(packet{0x76}.ints(incoming.from, incoming.id, incoming.level, 1, s.selected.ObjectID)); err != nil {
+					return err
+				}
 			}
 			if s.applyModifier(now, incoming.herbEffect) {
+				if msgs := s.controlPackets(incoming.group); len(msgs) > 0 {
+					if err := s.send(msgs...); err != nil {
+						return err
+					}
+				}
 				changed = true
 			}
 		}
@@ -227,7 +249,7 @@ func (s *play) self(now time.Time, d *skillDefinition, t template) error {
 		s.cry = nil
 		return s.send(s.info())
 	}
-	if d.Initial+d.Cost > s.mp || d.ID == 1216 && now.Before(s.healReuse) {
+	if d.Initial+d.Cost > s.mp || d.ID == 1216 && now.Before(s.skillReuse[d.ID]) {
 		return s.send(packet{37})
 	}
 	if err := s.stopAttack(); err != nil {
@@ -238,7 +260,7 @@ func (s *play) self(now time.Time, d *skillDefinition, t template) error {
 	if d.ID == 1216 {
 		hit, _ = s.magicCharge(int32(float64(d.Hit) * 333 / float64(t.mSpeed)))
 		reuse = int32(float32(d.Delay) * 333 / float32(t.mSpeed))
-		s.healReuse = now.Add(time.Duration(reuse) * time.Millisecond)
+		s.startReuse(d.ID, d.DisplayLevel, now, reuse)
 		s.ready = now.Add(time.Duration(hit) * time.Millisecond)
 		s.pending = []impact{{at: s.ready, heal: d, charged: s.shots.loaded[2] != 0}}
 	} else {
@@ -252,9 +274,19 @@ func (s *play) self(now time.Time, d *skillDefinition, t template) error {
 	return s.send(msg, s.mana())
 }
 
-func (s *play) startReuse(id int32, now time.Time, ms int32) {
+func (s *play) startReuse(id, rank int32, now time.Time, ms int32) {
 	if s.skillReuse == nil {
 		s.skillReuse = make(map[int32]time.Time)
 	}
-	s.skillReuse[id] = now.Add(time.Duration(ms) * time.Millisecond)
+	end := now.Add(time.Duration(ms) * time.Millisecond)
+	s.skillReuse[id] = end
+	// Creature: only long casts enter the persistent timestamp list.
+	if ms > 1000 {
+		if s.timestamps == nil {
+			s.timestamps = make(map[int32]skillStamp)
+		}
+		s.timestamps[id] = skillStamp{id, rank, ms, end.UnixMilli()}
+	} else {
+		delete(s.timestamps, id)
+	}
 }

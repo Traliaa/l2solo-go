@@ -48,7 +48,7 @@ func serve(l net.Listener) {
 		}
 		select {
 		case slots <- struct{}{}:
-			go func() { defer func() { <-slots }(); forward(c, "l2.etk3.xyz:2106", "194.33.48.233") }()
+			go func() { defer func() { <-slots }(); forward(c, "l2.etk3.xyz:2106", "95.31.7.175") }()
 		default:
 			_ = c.Close()
 		}

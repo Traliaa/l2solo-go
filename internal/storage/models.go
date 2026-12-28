@@ -87,6 +87,17 @@ type InterludeCharacter struct {
 	Sp        int32  `json:"sp"`
 }
 
+type InterludeFishingChampionship struct {
+	Singleton bool            `json:"singleton"`
+	Standings json.RawMessage `json:"standings"`
+}
+
+type InterludeFishingPotion struct {
+	CharacterID      int32 `json:"character_id"`
+	SkillLevel       int32 `json:"skill_level"`
+	RemainingSeconds int32 `json:"remaining_seconds"`
+}
+
 type InterludeItem struct {
 	ObjectID     int32 `json:"object_id"`
 	CharacterID  int32 `json:"character_id"`
@@ -102,9 +113,19 @@ type InterludeQuest struct {
 	PathCounter int32 `json:"path_counter"`
 }
 
+type InterludeRaidTimer struct {
+	BossID    int32 `json:"boss_id"`
+	RespawnMs int64 `json:"respawn_ms"`
+}
+
 type InterludeRecipe struct {
 	CharacterID int32 `json:"character_id"`
 	RecipeID    int32 `json:"recipe_id"`
+}
+
+type InterludeSkillState struct {
+	CharacterID int32           `json:"character_id"`
+	Skills      json.RawMessage `json:"skills"`
 }
 
 type InterludeTraining struct {

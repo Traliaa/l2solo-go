@@ -66,9 +66,23 @@ func (s *play) lockHands(ctx context.Context, q *storage.Queries, candidate *hel
 	if err != nil {
 		return err
 	}
+	return b.checkGearRows(rows, candidate, 7, 8)
+}
+
+func (s *play) lockArmor(ctx context.Context, q *storage.Queries, candidate *held) error {
+	id := s.selected.ObjectID
+	b := s.bag()
+	rows, err := q.LockArmorItems(ctx, storage.LockArmorItemsParams{OwnerName: s.user, CharacterID: id, ObjectID: candidate.ObjectID})
+	if err != nil {
+		return err
+	}
+	return b.checkGearRows(rows, candidate, 10, 11)
+}
+
+func (b bag) checkGearRows(rows []storage.InterludeItem, candidate *held, first, second int32) error {
 	expected := 0
 	for _, v := range b {
-		if v.EquippedSlot == 7 || v.EquippedSlot == 8 || v.ObjectID == candidate.ObjectID {
+		if v.EquippedSlot == first || v.EquippedSlot == second || v.ObjectID == candidate.ObjectID {
 			expected++
 			if !slices.Contains(rows, v.InterludeItem) {
 				return errRefused

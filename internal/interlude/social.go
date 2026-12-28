@@ -139,6 +139,7 @@ func (d *npcData) loadPagesFrom(root, dir string) error {
 }
 
 func (s *play) talk(n *npc, page int) error {
+	s.fishVendor = 0
 	s.page = ""
 	if s.duty != nil {
 		s.duty.source = nil

@@ -95,6 +95,7 @@ type PackReport struct {
 type npcBatchReader func(string) ([]*npcData, error)
 
 type gamePack struct {
+	dots             map[[2]int32]*attackSkill
 	wing             *wingPack
 	wolf             *wolfPack
 	recipes          map[int32]craftRecipe
@@ -281,6 +282,9 @@ func buildGamePack(root, dir string, catalog *gamedata.Catalog) (gamePack, error
 	if err = p.loadNPCs(root); err != nil {
 		return p, err
 	}
+	if err = p.loadMonsterDots(root); err != nil {
+		return p, err
+	}
 	if p.wing != nil {
 		if err = p.checkWing(root); err != nil {
 			return p, err
@@ -326,6 +330,11 @@ func buildGamePack(root, dir string, catalog *gamedata.Catalog) (gamePack, error
 		}
 	}
 	if os.Getenv("CT0_STARTER_ZONES") == "1" {
+		if dir := os.Getenv("CT0_FISHING_ROOT"); dir != "" {
+			if err = p.loadFishing(root, dir); err != nil {
+				return p, err
+			}
+		}
 		if err = p.loadRecipes(root); err != nil {
 			return p, err
 		}

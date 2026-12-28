@@ -64,7 +64,7 @@ func (s *play) castAt(now time.Time, n *npc, t template, w *attackSkill, peer kn
 	}
 	hit, shot := s.magicCharge(int32(float64(w.hit) * 333 / float64(t.mSpeed)))
 	reuse := int32(float32(w.reuse) * 333 / float32(t.mSpeed))
-	s.startReuse(w.id, now, reuse)
+	s.startReuse(w.id, w.rank, now, reuse)
 	s.mp -= w.initial
 	s.ready = now.Add(time.Duration(hit) * time.Millisecond)
 	h := impact{recipient: peer, target: n, at: s.ready, spell: w, shot: shot}

@@ -8,9 +8,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type services struct {
+	fishing  *fishExchange
 	shops    map[int32]storeList
 	teachers map[int32][]int32
 	denial   map[int32]string
@@ -174,7 +176,7 @@ func (p *gamePack) loadTaxes(dir string) error {
 	p.tax = map[int32]int32{}
 	for _, group := range p.npcs {
 		for _, n := range group {
-			if n.data.Type == "Merchant" {
+			if n.data.Type == "Merchant" || n.data.Type == "Fisherman" {
 				p.tax[n.id] = base
 			}
 		}
@@ -190,7 +192,7 @@ func (p *gamePack) loadTaxes(dir string) error {
 		}
 		for _, group := range p.npcs {
 			for _, n := range group {
-				if n.data.Type == "Merchant" && n.z >= z.Min && n.z <= z.Max && area.contains(n.x, n.y) {
+				if (n.data.Type == "Merchant" || n.data.Type == "Fisherman") && n.z >= z.Min && n.z <= z.Max && area.contains(n.x, n.y) {
 					p.tax[n.id] = rate
 				}
 			}
@@ -200,6 +202,7 @@ func (p *gamePack) loadTaxes(dir string) error {
 }
 
 type npcMenu struct {
+	fishVendor                      int32
 	shop, merchant, trainer, master int32
 	selling                         bool
 }
@@ -222,6 +225,20 @@ func (s *play) service(cmd string) error {
 	}
 	s.npcMenu = npcMenu{}
 	switch n.data.Type {
+	case "Fisherman":
+		if action == "multisell 009" {
+			return s.openFish(n)
+		}
+		if s.anglingData() == nil {
+			break
+		}
+		if action == "FishingChampionship" || action == "FishingReward" {
+			return s.fishingBoard(n, action == "FishingReward", time.Now())
+		}
+		if action == "FishSkillList" {
+			return s.fishTraining(n)
+		}
+		fallthrough
 	case "Merchant":
 		if action == "Sell" {
 			return s.shopMenu(n, 0, true)

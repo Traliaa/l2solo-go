@@ -25,8 +25,12 @@ type pass struct {
 }
 
 type Game struct {
+	indexEffects      sync.Once
+	effectIndex       map[[2]int32]herbEffect
+	stopContest       func()
 	animations        animationHub
 	spirits           dutySpirits
+	catches           map[*npc]*catchTimer
 	distanceBowDamage bool // Player.ini 0.1.27 defaults to false.
 	rates             liveRates
 	chat              map[*participant]chan packet
@@ -63,9 +67,20 @@ func ListenGame(ctx context.Context, bind string, db *sql.DB, rows []storage.Int
 	if _, err := q.InterludeCharacters(probe, ""); err != nil {
 		return nil, errors.New("character schema unavailable")
 	}
+	if ok, err := q.SkillStateAccess(probe); err != nil || !ok {
+		return nil, errors.New("skill storage unavailable, check migration 031 and game role")
+	}
+	if err := pack.restoreRaids(probe, q, time.Now()); err != nil {
+		return nil, err
+	}
 	if pack.kits != nil {
 		if _, err := q.ListInterludeItems(probe, ""); err != nil {
 			return nil, errors.New("inventory schema unavailable, check migration 011")
+		}
+	}
+	if pack.fishing != nil && pack.fishing.angling != nil {
+		if ok, err := q.FishingPotionAccess(probe); err != nil || !ok {
+			return nil, errors.New("fishing potion storage unavailable, check migration 030 and game role")
 		}
 	}
 	ln, err := net.Listen("tcp4", bind)
@@ -74,14 +89,28 @@ func ListenGame(ctx context.Context, bind string, db *sql.DB, rows []storage.Int
 	}
 	for _, row := range rows {
 		if row.ID == 1 && int(row.Port) == ln.Addr().(*net.TCPAddr).Port {
-			return &Game{db: db, gamePack: pack, reference: midnight(time.Now()), ln: ln, q: q, server: row, pending: make(map[string]pass), active: make(map[string]bool)}, nil
+			g := &Game{db: db, gamePack: pack, reference: midnight(time.Now()), ln: ln, q: q, server: row, pending: make(map[string]pass), active: make(map[string]bool)}
+			if pack.fishing != nil && pack.fishing.angling != nil && pack.fishing.angling.contest {
+				if err := g.startContest(ctx); err != nil {
+					_ = ln.Close()
+					return nil, errors.New("fishing championship unavailable, check migration 029")
+				}
+			}
+			return g, nil
 		}
 	}
 	_ = ln.Close()
 	return nil, errors.New("server 1 missing or port mismatch")
 }
 
-func (g *Game) Close() { _ = g.ln.Close() }
+func (g *Game) Close() {
+	if g.ln != nil {
+		_ = g.ln.Close()
+	}
+	if g.stopContest != nil {
+		g.stopContest()
+	}
+}
 
 func (g *Game) matches(row storage.InterludeServersRow) bool { return row == g.server }
 
@@ -242,7 +271,13 @@ func (g *Game) handle(ctx context.Context, c net.Conn, trace *connectionTrace) e
 	defer func() { g.mu.Lock(); delete(g.active, user); g.mu.Unlock() }()
 	trace.stage = "characters"
 	session := play{ctx: ctx, stream: s, game: g, dir: dir, user: user, id: int32(le.Uint32(key[4:]))}
-	defer func() { session.leave(); _ = session.savePosition(ctx) }()
+	defer func() {
+		if err := session.saveSkillState(ctx, time.Now()); err != nil {
+			slog.Warn("skill state save failed", "object_id", session.selected.ObjectID)
+		}
+		session.leave()
+		_ = session.savePosition(ctx)
+	}()
 	if err = session.check(ctx); err != nil {
 		return err
 	}
@@ -367,9 +402,23 @@ func (s *play) list(ctx context.Context) error {
 func (s *play) process(ctx context.Context, b []byte) error {
 	if s.inside {
 		if b[0] == 0x6d && s.actor != nil {
+			if s.fishingSession != nil && s.health <= 0 {
+				if err := s.endFish(false, nil, time.Now()); err != nil {
+					return err
+				}
+			}
 			return s.restartTown(b)
 		}
 		if s.actor != nil && s.health <= 0 && b[0] != 0x46 && b[0] != 0x0f {
+			return s.send(packet{37})
+		}
+		if s.controlled(time.Now(), false) {
+			switch b[0] {
+			case 4, 10, 0x37, 0x2f, 0x14, 0x11, 1, 0x45:
+				return s.send(packet{37})
+			}
+		}
+		if s.fishingSession != nil && !s.fishingCommand(b) {
 			return s.send(packet{37})
 		}
 		switch b[0] {
@@ -378,7 +427,12 @@ func (s *play) process(ctx context.Context, b []byte) error {
 		case 0x64:
 			return s.abortStory(b)
 		case 0xd0:
+			if len(b) == 3 && le.Uint16(b[1:]) == 0x1f {
+				return s.fishingBoard(nil, false, time.Now())
+			}
 			return s.toggleShot(b)
+		case 0xa7:
+			return s.sellFish(b)
 		case 0x1e, 0x1f:
 			return s.trade(b)
 		case 0x6b, 0x6c:
@@ -396,7 +450,12 @@ func (s *play) process(ctx context.Context, b []byte) error {
 			return s.bypass(b[1:])
 		case 4, 10, 0x37, 0x2f:
 			return s.action(b, time.Now())
+		case 0x9d:
+			return s.send(s.coolTimes(time.Now()))
 		case 0x46:
+			if err := s.saveSkillState(ctx, time.Now()); err != nil {
+				return err
+			}
 			s.leave()
 			s.auto = nil
 			s.ready = time.Time{}
@@ -485,8 +544,20 @@ func (s *play) process(ctx context.Context, b []byte) error {
 		if err := s.resumeTutorial(ctx); err != nil {
 			return err
 		}
+		if err := s.restoreSkillState(ctx, time.Now()); err != nil {
+			return err
+		}
 		slog.Info("Interlude EnterWorld", "object_id", s.selected.ObjectID)
-		return s.send(s.info(), s.bag().list(0), packet{0x45}.ints(0), s.base().skillList(), s.journal.list(), location(*s.selected))
+		out := []packet{s.info(), s.bag().list(0), packet{0x45}.ints(0), s.base().skillList(), s.journal.list(), location(*s.selected)}
+		now := time.Now()
+		out = append(out, s.coolTimes(now))
+		if !s.potion.next.IsZero() {
+			out = append(out, s.potion.regenPacket())
+		}
+		if len(s.boosts) > 0 {
+			out = append(out, s.effects(now))
+		}
+		return s.send(out...)
 	}
 	switch b[0] {
 	case 14:

@@ -77,6 +77,9 @@ func (s *play) movement(b []byte, now time.Time) []packet {
 		}
 		return nil
 	case 0x01:
+		if s.controlled(now, true) {
+			return reject()
+		}
 		if len(b) != 29 || le.Uint32(b[25:]) > 1 {
 			return reject()
 		}
@@ -150,6 +153,7 @@ func (s *play) speed() int {
 	if s.walking {
 		return int(math.Round(float64(t.walk) * t.mods.dexAt(t.dex)))
 	}
+	t.run = scaledRun(t.run, s.boosts)
 	for _, h := range s.boosts {
 		if h.stat == "runSpd" {
 			t.run += int32(h.amount)
@@ -159,6 +163,10 @@ func (s *play) speed() int {
 }
 
 func (s *play) nextSegment(now time.Time) packet {
+	if s.controlled(now, true) {
+		s.move.remaining = nil
+		return nil
+	}
 	from := position(s.selected)
 	for len(s.move.remaining) > 0 {
 		dest := s.move.remaining[0]

@@ -54,7 +54,7 @@ func (s *play) receivingStack(id int32) *held {
 	b := s.bag()
 	for i := range b {
 		v := &b[i]
-		if v.ItemID == id && v.EquippedSlot == 8 && v.def.arrow {
+		if v.ItemID == id && v.EquippedSlot == 8 && (v.def.arrow || v.def.lure) {
 			return v
 		}
 	}

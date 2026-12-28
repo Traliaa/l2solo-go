@@ -15,6 +15,11 @@ import (
 )
 
 type npcData struct {
+	Privates []raidPrivateList `xml:"parameters>minions"`
+	Params   []struct {
+		Name string `xml:"name,attr"`
+	} `xml:"parameters>param"`
+	dotSkills  [2][]*attackSkill
 	SkillList  []npcSkillRef `xml:"skillList>skill"`
 	bowDefence bowResistance
 	armed      bool
@@ -40,15 +45,20 @@ type npcData struct {
 		AggroRange int32 `xml:"aggroRange,attr"`
 	} `xml:"ai"`
 	Stats struct {
+		Int int32 `xml:"int,attr"`
+		Wit int32 `xml:"wit,attr"`
 		Str int32 `xml:"str,attr"`
 		Dex int32 `xml:"dex,attr"`
 		Con int32 `xml:"con,attr"`
 		Men int32 `xml:"men,attr"`
 		HP  struct {
-			Value float64 `xml:"hp,attr"`
-			Regen float64 `xml:"hpRegen,attr"`
+			MP      float64 `xml:"mp,attr"`
+			MPRegen float64 `xml:"mpRegen,attr"`
+			Value   float64 `xml:"hp,attr"`
+			Regen   float64 `xml:"hpRegen,attr"`
 		} `xml:"vitals"`
 		Attack struct {
+			Magic    float64 `xml:"magical,attr"`
 			Speed    int32   `xml:"attackSpeed,attr"`
 			Power    float64 `xml:"physical,attr"`
 			Spread   int32   `xml:"random,attr"`
@@ -75,6 +85,7 @@ type npcData struct {
 	} `xml:"collision>height"`
 }
 type npc struct {
+	raid  *raidParty
 	moved atomic.Pointer[point]
 	battle
 	point
@@ -538,9 +549,13 @@ func (p *gamePack) loadWorldNPCs(root string, include func(int32) bool) error {
 			}
 		}
 	}
-	return nil
+	return p.loadLocalRaid(root, read)
 }
-func (n *npc) monster() bool { return n.data.Type == "Monster" }
+func (n *npc) combatResponder() bool {
+	return n.monster() || n.data.Type == "RaidBoss" && n.data.hasDots()
+}
+func (d *npcData) hasDots() bool { return len(d.dotSkills[0])+len(d.dotSkills[1]) > 0 }
+func (n *npc) monster() bool     { return n.data.Type == "Monster" || n.raid != nil }
 func (n *npc) info(m *statMods) packet {
 	d := n.data
 	id := d.Display
@@ -572,6 +587,9 @@ func (s *play) syncNPCs() error {
 	var ghosts []*npc
 	if s.game.wing != nil || s.game.duty != nil || s.game.report.ElvenMystics || s.game.report.OrcPaths {
 		ghosts = s.game.temporaryNPCs(time.Now())
+	}
+	if s.game.fishing != nil {
+		ghosts = s.game.visibleCatches(ghosts, time.Now())
 	}
 	if s.visible != nil && s.cell == k {
 		// A temporary spirit elsewhere must not invalidate every player's view.

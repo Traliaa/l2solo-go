@@ -147,7 +147,7 @@ func (p botParty) supportMember(now time.Time, cast pop.PartyCast, hp float64, r
 					return err
 				}
 			}
-			s.startReuse(d.ID, at, d.Delay)
+			s.startReuse(d.ID, d.DisplayLevel, at, d.Delay)
 			if err := to.send(to.vitals()); err != nil {
 				return err
 			}

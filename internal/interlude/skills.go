@@ -32,24 +32,27 @@ func (s skillLearn) initial() bool {
 }
 
 type skillDefinition struct {
-	stance     *stanceSpec
-	block      blockModifier
-	Blow       string          `xml:"blowChance"`
-	Activation string          `xml:"activateRate"`
-	LevelBonus string          `xml:"lvlBonusRate"`
-	Property   string          `xml:"basicProperty"`
-	MagicKind  string          `xml:"isMagic"`
-	TargetKind string          `xml:"targetType"`
-	Modifier   *attackModifier `xml:"-"`
-	Ranks      string          `xml:"levels,attr"`
-	Group      string          `xml:"abnormalType"`
-	Priority   string          `xml:"abnormalLevel"`
-	Lifetime   string          `xml:"abnormalTime"`
-	Debuff     string          `xml:"isDebuff"`
+	Wake         string `xml:"removedOnDamage"`
+	ElementPower string `xml:"elementPower"`
+	stance       *stanceSpec
+	block        blockModifier
+	Blow         string          `xml:"blowChance"`
+	Activation   string          `xml:"activateRate"`
+	LevelBonus   string          `xml:"lvlBonusRate"`
+	Property     string          `xml:"basicProperty"`
+	MagicKind    string          `xml:"isMagic"`
+	TargetKind   string          `xml:"targetType"`
+	Modifier     *attackModifier `xml:"-"`
+	Ranks        string          `xml:"levels,attr"`
+	Group        string          `xml:"abnormalType"`
+	Priority     string          `xml:"abnormalLevel"`
+	Lifetime     string          `xml:"abnormalTime"`
+	Debuff       string          `xml:"isDebuff"`
 
 	ArmorCasting, ArmorSpeed, ArmorRegen float64 `xml:"-"`
 	RawMagic                             string  `xml:"magicLevel"`
 	RawPower                             string  `xml:"power"`
+	AreaRange                            string  `xml:"affectRange"`
 	RawRange                             string  `xml:"castRange"`
 	RawCool                              string  `xml:"coolTime"`
 	RawEffectRange                       string  `xml:"effectRange"`
@@ -257,6 +260,8 @@ func (t template) skillList() packet {
 }
 
 type attackSkill struct {
+	elementPower                                                                int32
+	area                                                                        int32
 	cure                                                                        int32
 	curse                                                                       *npcCurse
 	heal, drain, blow                                                           float64

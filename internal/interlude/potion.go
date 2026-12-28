@@ -82,11 +82,12 @@ func (s *play) applyPotion(item *held, now time.Time) error {
 	p.until = now.Add(time.Duration(p.Seconds) * time.Second)
 	p.ready = now.Add(time.Duration(p.Reuse) * time.Millisecond)
 	s.potion = p
+	s.startReuse(2031, 1, now, p.Reuse)
 	item.Quantity--
 	if item.Quantity == 0 {
 		s.bags[c.ObjectID] = slices.DeleteFunc(s.bag(), func(v held) bool { return v.Quantity == 0 })
 	}
-	return s.send(s.bag().list(0), packet{0x48}.ints(c.ObjectID, c.ObjectID, 2031, 1, 0, p.Reuse, c.PosX, c.PosY, c.PosZ, 0, c.PosX, c.PosY, c.PosZ), packet{0xfe}.short(1).ints(1, p.Seconds, p.Ticks).doubles(p.Power*0.9), s.info())
+	return s.send(s.bag().list(0), packet{0x48}.ints(c.ObjectID, c.ObjectID, 2031, 1, 0, p.Reuse, c.PosX, c.PosY, c.PosZ, 0, c.PosX, c.PosY, c.PosZ), p.regenPacket(), s.info())
 }
 func (s *play) healOverTime(now time.Time, capHP float64) {
 	p := &s.potion
@@ -100,4 +101,8 @@ func (s *play) healOverTime(now time.Time, capHP float64) {
 	if !now.Before(p.until) {
 		p.next = time.Time{}
 	}
+}
+
+func (p potionEffect) regenPacket() packet {
+	return packet{0xfe}.short(1).ints(1, p.Seconds, p.Ticks).doubles(p.Power * 0.9)
 }

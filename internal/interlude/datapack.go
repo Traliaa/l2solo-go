@@ -24,6 +24,7 @@ type levelGain struct {
 	CPRegen float64 `xml:"cpRegen"`
 }
 type template struct {
+	fishingRod                                      bool
 	swordOrBlunt                                    bool
 	jewelry                                         [6]int32
 	training                                        []skillLearn

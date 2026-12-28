@@ -7,6 +7,7 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"time"
 )
@@ -383,6 +384,27 @@ func (q *Queries) ClearInterludeSlot(ctx context.Context, arg ClearInterludeSlot
 	return result.RowsAffected()
 }
 
+const commitRaidDeath = `-- name: CommitRaidDeath :execrows
+INSERT INTO interlude_raid_timers (boss_id,respawn_ms)
+VALUES ($1,$2)
+ON CONFLICT (boss_id) DO UPDATE SET respawn_ms=excluded.respawn_ms
+WHERE interlude_raid_timers.respawn_ms <= $3::bigint
+`
+
+type CommitRaidDeathParams struct {
+	BossID    int32 `json:"boss_id"`
+	RespawnMs int64 `json:"respawn_ms"`
+	KilledMs  int64 `json:"killed_ms"`
+}
+
+func (q *Queries) CommitRaidDeath(ctx context.Context, arg CommitRaidDeathParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, commitRaidDeath, arg.BossID, arg.RespawnMs, arg.KilledMs)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const consumeFighterProof = `-- name: ConsumeFighterProof :execrows
 DELETE FROM interlude_items i USING interlude_characters c
 WHERE c.object_id=i.character_id AND c.object_id=$1 AND c.owner_name=$2
@@ -694,6 +716,21 @@ func (q *Queries) FinishInterludePotions(ctx context.Context, entries json.RawMe
 	return result.RowsAffected()
 }
 
+const fishingPotionAccess = `-- name: FishingPotionAccess :one
+SELECT (has_table_privilege('interlude_fishing_potion','SELECT')
+ AND has_table_privilege('interlude_fishing_potion','INSERT')
+ AND has_table_privilege('interlude_fishing_potion','DELETE')
+ AND has_column_privilege('interlude_fishing_potion','skill_level','UPDATE')
+ AND has_column_privilege('interlude_fishing_potion','remaining_seconds','UPDATE'))::boolean AS ready
+`
+
+func (q *Queries) FishingPotionAccess(ctx context.Context) (bool, error) {
+	row := q.db.QueryRowContext(ctx, fishingPotionAccess)
+	var ready bool
+	err := row.Scan(&ready)
+	return ready, err
+}
+
 const history = `-- name: History :many
 SELECT revision, agents, paused, changed_at, actor FROM changes ORDER BY revision DESC LIMIT 10
 `
@@ -971,6 +1008,49 @@ func (q *Queries) ListServers(ctx context.Context) ([]ListServersRow, error) {
 	return items, nil
 }
 
+const lockArmorItems = `-- name: LockArmorItems :many
+SELECT i.object_id, i.character_id, i.item_id, i.quantity, i.equipped_slot FROM interlude_items i
+JOIN interlude_characters c ON c.object_id=i.character_id
+WHERE c.owner_name=$1 AND i.character_id=$2
+AND (i.equipped_slot IN (10,11) OR i.object_id=$3)
+ORDER BY i.object_id FOR UPDATE OF i
+`
+
+type LockArmorItemsParams struct {
+	OwnerName   string `json:"owner_name"`
+	CharacterID int32  `json:"character_id"`
+	ObjectID    int32  `json:"object_id"`
+}
+
+func (q *Queries) LockArmorItems(ctx context.Context, arg LockArmorItemsParams) ([]InterludeItem, error) {
+	rows, err := q.db.QueryContext(ctx, lockArmorItems, arg.OwnerName, arg.CharacterID, arg.ObjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []InterludeItem{}
+	for rows.Next() {
+		var i InterludeItem
+		if err := rows.Scan(
+			&i.ObjectID,
+			&i.CharacterID,
+			&i.ItemID,
+			&i.Quantity,
+			&i.EquippedSlot,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockBowItems = `-- name: LockBowItems :many
 SELECT i.object_id, i.character_id, i.item_id, i.quantity, i.equipped_slot FROM interlude_items i
 JOIN interlude_characters c ON c.object_id=i.character_id
@@ -1065,6 +1145,17 @@ func (q *Queries) LockFighterTraining(ctx context.Context, arg LockFighterTraini
 	var class_id int32
 	err := row.Scan(&class_id)
 	return class_id, err
+}
+
+const lockFishingChampionship = `-- name: LockFishingChampionship :one
+SELECT standings FROM interlude_fishing_championship WHERE singleton FOR UPDATE
+`
+
+func (q *Queries) LockFishingChampionship(ctx context.Context) (json.RawMessage, error) {
+	row := q.db.QueryRowContext(ctx, lockFishingChampionship)
+	var standings json.RawMessage
+	err := row.Scan(&standings)
+	return standings, err
 }
 
 const lockKnightQuestItems = `-- name: LockKnightQuestItems :many
@@ -1306,6 +1397,30 @@ func (q *Queries) PromoteHumanMystic(ctx context.Context, arg PromoteHumanMystic
 	return result.RowsAffected()
 }
 
+const raidDeadline = `-- name: RaidDeadline :one
+SELECT respawn_ms FROM interlude_raid_timers WHERE boss_id=$1
+`
+
+func (q *Queries) RaidDeadline(ctx context.Context, bossID int32) (int64, error) {
+	row := q.db.QueryRowContext(ctx, raidDeadline, bossID)
+	var respawn_ms int64
+	err := row.Scan(&respawn_ms)
+	return respawn_ms, err
+}
+
+const raidTimerAccess = `-- name: RaidTimerAccess :one
+SELECT has_table_privilege('interlude_raid_timers','SELECT')
+   AND has_table_privilege('interlude_raid_timers','INSERT')
+   AND has_table_privilege('interlude_raid_timers','UPDATE') AS allowed
+`
+
+func (q *Queries) RaidTimerAccess(ctx context.Context) (sql.NullBool, error) {
+	row := q.db.QueryRowContext(ctx, raidTimerAccess)
+	var allowed sql.NullBool
+	err := row.Scan(&allowed)
+	return allowed, err
+}
+
 const readTutorial = `-- name: ReadTutorial :one
 SELECT t.character_id, t.stage, t.guide_reward FROM interlude_tutorial t JOIN interlude_characters c ON c.object_id=t.character_id
 WHERE c.object_id=$1 AND c.owner_name=$2
@@ -1514,6 +1629,42 @@ func (q *Queries) Save(ctx context.Context, arg SaveParams) (int64, error) {
 	return revision, err
 }
 
+const saveFishingChampionship = `-- name: SaveFishingChampionship :exec
+UPDATE interlude_fishing_championship SET standings = $1 WHERE singleton
+`
+
+func (q *Queries) SaveFishingChampionship(ctx context.Context, standings json.RawMessage) error {
+	_, err := q.db.ExecContext(ctx, saveFishingChampionship, standings)
+	return err
+}
+
+const saveFishingPotion = `-- name: SaveFishingPotion :execrows
+INSERT INTO interlude_fishing_potion (character_id, skill_level, remaining_seconds)
+SELECT c.object_id, $1::int, $2::int
+FROM interlude_characters c WHERE c.object_id=$3 AND c.owner_name=$4
+ON CONFLICT (character_id) DO UPDATE SET skill_level=excluded.skill_level, remaining_seconds=excluded.remaining_seconds
+`
+
+type SaveFishingPotionParams struct {
+	SkillLevel       int32  `json:"skill_level"`
+	RemainingSeconds int32  `json:"remaining_seconds"`
+	CharacterID      int32  `json:"character_id"`
+	OwnerName        string `json:"owner_name"`
+}
+
+func (q *Queries) SaveFishingPotion(ctx context.Context, arg SaveFishingPotionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, saveFishingPotion,
+		arg.SkillLevel,
+		arg.RemainingSeconds,
+		arg.CharacterID,
+		arg.OwnerName,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const saveInterludePosition = `-- name: SaveInterludePosition :execrows
 UPDATE interlude_characters SET pos_x=$1,pos_y=$2,pos_z=$3,heading=$4
 WHERE object_id=$5 AND owner_name=$6
@@ -1543,6 +1694,27 @@ func (q *Queries) SaveInterludePosition(ctx context.Context, arg SaveInterludePo
 	return result.RowsAffected()
 }
 
+const saveSkillState = `-- name: SaveSkillState :execrows
+INSERT INTO interlude_skill_state (character_id, skills)
+SELECT c.object_id, $1::jsonb
+FROM interlude_characters c WHERE c.object_id=$2 AND c.owner_name=$3
+ON CONFLICT (character_id) DO UPDATE SET skills=excluded.skills
+`
+
+type SaveSkillStateParams struct {
+	Skills      json.RawMessage `json:"skills"`
+	CharacterID int32           `json:"character_id"`
+	OwnerName   string          `json:"owner_name"`
+}
+
+func (q *Queries) SaveSkillState(ctx context.Context, arg SaveSkillStateParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, saveSkillState, arg.Skills, arg.CharacterID, arg.OwnerName)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const selectServer = `-- name: SelectServer :execrows
 UPDATE player_sessions s SET server_id=$1::integer,
     digest=$2::bytea, expires_at=now()+interval '30 seconds'
@@ -1563,6 +1735,20 @@ func (q *Queries) SelectServer(ctx context.Context, arg SelectServerParams) (int
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const skillStateAccess = `-- name: SkillStateAccess :one
+SELECT (has_table_privilege('interlude_skill_state','SELECT')
+ AND has_table_privilege('interlude_skill_state','INSERT')
+ AND has_table_privilege('interlude_skill_state','DELETE')
+ AND has_column_privilege('interlude_skill_state','skills','UPDATE'))::boolean AS ready
+`
+
+func (q *Queries) SkillStateAccess(ctx context.Context) (bool, error) {
+	row := q.db.QueryRowContext(ctx, skillStateAccess)
+	var ready bool
+	err := row.Scan(&ready)
+	return ready, err
 }
 
 const spendSP = `-- name: SpendSP :one
@@ -1743,6 +1929,47 @@ func (q *Queries) Strike(ctx context.Context, arg StrikeParams) (bool, error) {
 	var defeated bool
 	err := row.Scan(&defeated)
 	return defeated, err
+}
+
+const takeFishingPotion = `-- name: TakeFishingPotion :one
+DELETE FROM interlude_fishing_potion p USING interlude_characters c
+WHERE p.character_id=c.object_id AND c.object_id=$1 AND c.owner_name=$2
+RETURNING p.skill_level,p.remaining_seconds
+`
+
+type TakeFishingPotionParams struct {
+	CharacterID int32  `json:"character_id"`
+	OwnerName   string `json:"owner_name"`
+}
+
+type TakeFishingPotionRow struct {
+	SkillLevel       int32 `json:"skill_level"`
+	RemainingSeconds int32 `json:"remaining_seconds"`
+}
+
+func (q *Queries) TakeFishingPotion(ctx context.Context, arg TakeFishingPotionParams) (TakeFishingPotionRow, error) {
+	row := q.db.QueryRowContext(ctx, takeFishingPotion, arg.CharacterID, arg.OwnerName)
+	var i TakeFishingPotionRow
+	err := row.Scan(&i.SkillLevel, &i.RemainingSeconds)
+	return i, err
+}
+
+const takeSkillState = `-- name: TakeSkillState :one
+DELETE FROM interlude_skill_state p USING interlude_characters c
+WHERE p.character_id=c.object_id AND c.object_id=$1 AND c.owner_name=$2
+RETURNING p.skills
+`
+
+type TakeSkillStateParams struct {
+	CharacterID int32  `json:"character_id"`
+	OwnerName   string `json:"owner_name"`
+}
+
+func (q *Queries) TakeSkillState(ctx context.Context, arg TakeSkillStateParams) (json.RawMessage, error) {
+	row := q.db.QueryRowContext(ctx, takeSkillState, arg.CharacterID, arg.OwnerName)
+	var skills json.RawMessage
+	err := row.Scan(&skills)
+	return skills, err
 }
 
 const takeTutorialItem = `-- name: TakeTutorialItem :execrows

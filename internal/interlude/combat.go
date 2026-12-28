@@ -36,10 +36,13 @@ type impact struct {
 }
 
 func (n *npc) health(now time.Time, damage int32) int32 {
+	if n.raid != nil {
+		n.raid.refresh(n, now, rand.Int32N)
+	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.regenerate(now)
-	if n.hp == 0 && !n.revive.IsZero() && !now.Before(n.revive) {
+	if n.raid == nil && n.hp == 0 && !n.revive.IsZero() && !now.Before(n.revive) {
 		n.moved.Store(nil)
 		n.battle = battle{}
 		n.hp = n.maxHP
@@ -47,7 +50,9 @@ func (n *npc) health(now time.Time, damage int32) int32 {
 	}
 	if damage > 0 && n.hp > 0 {
 		n.hp = max(0, n.hp-damage)
-		if n.hp == 0 && n.respawn > 0 {
+		if n.hp == 0 && n.raid != nil {
+			n.raid.deathLocked(n, now, rand.Int32N)
+		} else if n.hp == 0 && n.respawn > 0 {
 			n.revive = now.Add(n.respawn)
 		}
 	}
@@ -92,6 +97,11 @@ func (s *play) tick(now time.Time) error {
 // A local owner may supply its own NPC observer. Network sessions always
 // follow the per-connection status and packet path.
 func (s *play) tickWithNPCs(now time.Time, observe func(*play, time.Time) error) error {
+	if s.fishingSession != nil {
+		if err := s.fishTick(now, rand.IntN); err != nil {
+			return err
+		}
+	}
 	if err := s.dutyTick(now); err != nil {
 		return err
 	}
@@ -215,7 +225,7 @@ func (s *play) tickWithNPCs(now time.Time, observe func(*play, time.Time) error)
 		s.hp = make(map[int32]int32)
 	}
 	for id, n := range visible {
-		if !n.monster() {
+		if !n.combatResponder() {
 			continue
 		}
 		if s.actor != nil {
@@ -225,13 +235,24 @@ func (s *play) tickWithNPCs(now time.Time, observe func(*play, time.Time) error)
 		}
 		hp := n.health(now, 0)
 		old, known := s.hp[id]
+		if hp == 0 && n.raid != nil && n != n.raid.boss && n.raid.down.Load() {
+			if !known || old != -1 {
+				out = append(out, packet{0x12}.ints(id, 0))
+			}
+			s.hp[id] = -1
+			if s.target == id {
+				s.target = 0
+				s.pending = nil
+			}
+			continue
+		}
 		if known && hp == old {
 			continue
 		}
 		s.hp[id] = hp
 		if hp == 0 {
 			out = append(out, packet{6}.ints(id).zero(24))
-		} else if known && old == 0 {
+		} else if known && old <= 0 {
 			out = append(out, packet{0x12}.ints(id, 0), n.info(s.game.mods))
 		}
 		if s.target == id {
@@ -440,7 +461,7 @@ func (s *play) cast(now time.Time, n *npc, t template, w *attackSkill, armed boo
 	}
 	hit, mult := s.magicCharge(int32(float64(w.hit) * 333 / float64(t.mSpeed)))
 	reuse := int32(float32(w.reuse) * 333 / float32(t.mSpeed))
-	s.startReuse(w.id, now, reuse)
+	s.startReuse(w.id, w.rank, now, reuse)
 	if w.id == 1177 {
 		s.reuse = now.Add(time.Duration(reuse) * time.Millisecond)
 	}
@@ -517,6 +538,9 @@ func (s *play) action(b []byte, now time.Time) error {
 		}
 		for _, d := range t.skills {
 			if d.ID == int32(le.Uint32(b[1:])) {
+				if d.ID >= 1312 && d.ID <= 1314 {
+					return s.useFishing(d, now, rand.IntN)
+				}
 				if d.ID == 1321 || d.ID == 1322 {
 					return s.send(packet{0xd6}.ints(d.ID-1321, int32(t.mp), 0))
 				}
@@ -540,7 +564,7 @@ func (s *play) action(b []byte, now time.Time) error {
 					if err := s.stopAttack(); err != nil {
 						return err
 					}
-					s.startReuse(w.id, now, w.reuse)
+					s.startReuse(w.id, w.rank, now, w.reuse)
 					s.ready = now.Add(time.Duration(w.hit) * time.Millisecond)
 					s.pending = []impact{{target: n, at: s.ready, spell: w}}
 					loc := n.location()
@@ -631,6 +655,12 @@ func (s *play) beginWithRoll(now time.Time, n *npc, t template, weapon int32, w 
 	fail := func() error { return s.send(packet{0x25}) }
 	if n == nil || !n.monster() || n.health(now, 0) == 0 || now.Before(s.ready) || len(s.pending) > 0 || len(s.move.path) > 0 {
 		return fail()
+	}
+	if w == nil && t.fishingRod {
+		if err := s.stopAttack(); err != nil {
+			return err
+		}
+		return s.send(packet{0x64}.ints(1472, 0), packet{37})
 	}
 	limit := s.attackLimit(t, n, w)
 	loc := n.location()

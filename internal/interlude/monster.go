@@ -3,6 +3,7 @@
 package interlude
 
 import (
+	"l2solo/internal/storage"
 	"math"
 	"math/rand/v2"
 	"time"
@@ -14,6 +15,8 @@ type homeLeg struct {
 }
 
 type battle struct {
+	chaos                   raidChaos
+	magic                   *monsterMagic
 	spoil                   *spoilClaim
 	curses                  map[string]appliedCurse
 	homeLegs                []homeLeg
@@ -95,6 +98,8 @@ func (s *play) landMeasured(n *npc, now time.Time, damage int32, overHit bool, a
 	delete(n.curses, "SLEEP")
 	if n.damage == nil {
 		n.damage = map[*participant]int64{}
+	}
+	if n.hate == nil {
 		n.hate = map[*participant]int64{}
 	}
 	n.damage[s.actor] += int64(damage)
@@ -110,6 +115,10 @@ func (s *play) landMeasured(n *npc, now time.Time, damage int32, overHit bool, a
 		}
 		n.hp -= damage
 		n.mu.Unlock()
+		if n.raid != nil {
+			n.raid.assist(n, s.actor)
+		}
+		s.game.catchSpeech(n, 1, "")
 		return nil
 	}
 	var finisher *participant
@@ -118,6 +127,11 @@ func (s *play) landMeasured(n *npc, now time.Time, damage int32, overHit bool, a
 	}
 	rates := s.game.rates.current()
 	shares, owner := n.splitRated(finisher, damage-n.hp, rates)
+	var death *storage.CommitRaidDeathParams
+	if n.raid != nil && n.raid.boss == n {
+		delay := time.Duration(n.raid.minMS+rand.Int32N(n.raid.spanMS)) * time.Millisecond
+		death = &storage.CommitRaidDeathParams{BossID: n.data.ID, KilledMs: now.UnixMilli(), RespawnMs: now.Add(delay).UnixMilli()}
+	}
 	n.resolving = true
 	n.mu.Unlock()
 	firstKill := (n.data.ID == 18342 || n.data.ID == 20001) && s.quest.Stage == 1
@@ -129,7 +143,9 @@ func (s *play) landMeasured(n *npc, now time.Time, damage int32, overHit bool, a
 			n.hate[s.actor] -= int64(damage) * 100 / int64(n.data.Level+7)
 			if n.damage[s.actor] == 0 {
 				delete(n.damage, s.actor)
-				delete(n.hate, s.actor)
+				if n.hate[s.actor] == 0 {
+					delete(n.hate, s.actor)
+				}
 			}
 			n.mu.Unlock()
 			return err
@@ -140,10 +156,16 @@ func (s *play) landMeasured(n *npc, now time.Time, damage int32, overHit bool, a
 		if n.spoil != nil {
 			n.rollSpoil(s.base().level, rand.Float64, rand.Int32N)
 		}
-		if n.respawn > 0 {
+		if death != nil {
+			n.raid.hideUntil(time.UnixMilli(death.RespawnMs))
+		} else if n.raid != nil {
+			n.raid.deathLocked(n, now, rand.Int32N)
+		} else if n.respawn > 0 {
 			n.revive = now.Add(n.respawn)
 		}
 		n.mu.Unlock()
+		s.game.catchSpeech(n, 1, "")
+		s.game.catchSpeech(n, 2, "")
 		level := s.base().level
 		if owner == 0 {
 			owner = s.actor.id
@@ -244,11 +266,11 @@ func (s *play) landMeasured(n *npc, now time.Time, damage int32, overHit bool, a
 		return s.tutorialKill(n, now)
 	}
 	// Tutorial progress and its XP must stay in the same transaction.
-	if s.writes != nil && !firstKill && len(shares) > 0 {
+	if death == nil && s.writes != nil && !firstKill && len(shares) > 0 {
 		s.writes.kills = append(s.writes.kills, pendingKill{shares, settle})
 		return nil
 	}
-	return settle(s.award(shares, firstKill))
+	return settle(s.award(shares, firstKill, death))
 }
 func (n *npc) enemy() *participant {
 	var enemy *participant
@@ -267,23 +289,59 @@ func (n *npc) enemy() *participant {
 	return enemy
 }
 func (s *play) respond(n *npc, now time.Time) error {
-	if s.health <= 0 || !n.monster() {
+	return s.respondWithRoll(n, now, rand.Int32N)
+}
+func (s *play) respondWithRoll(n *npc, now time.Time, roll func(int32) int32) error {
+	if s.health <= 0 || !n.combatResponder() {
 		return nil
 	}
+	guard := n.raid != nil && n != n.raid.boss
+	var leader point
+	var running bool
+	if guard {
+		b := n.raid.boss
+		b.mu.Lock()
+		leader, running = b.location(), b.running
+		b.mu.Unlock()
+	}
 	n.mu.Lock()
-	if n.resolving || n.hp == 0 || (len(n.hate) == 0 && n.homePath == nil) {
+	if n.resolving || n.hp == 0 || (!guard && len(n.hate) == 0 && n.homePath == nil && (n.magic == nil || len(n.magic.targets) == 0)) {
 		n.mu.Unlock()
 		return nil
 	}
 	n.tickCurses(now)
 	if _, sleep := n.curses["SLEEP"]; sleep {
 		n.running = false
+		if n.magic != nil {
+			n.magic.target = nil
+			n.magic.targets = nil
+		}
 		n.mu.Unlock()
 		return nil
 	}
+	// An observer may have resolved the same cast earlier in this frame.
+	if n.magic != nil && !n.magic.resolved.IsZero() && !now.After(n.magic.resolved) {
+		n.mu.Unlock()
+		return nil
+	}
+	if n.magic != nil && len(n.magic.targets) > 0 {
+		out := s.finishAreaPoison(n, now, roll)
+		n.mu.Unlock()
+		return s.send(out...)
+	}
 	enemy := n.enemy()
+	if n.raid != nil && enemy != nil {
+		enemy = n.reconsiderRaid(enemy, now, roll)
+	}
 	if len(n.hate) == 0 {
-		s.walkHome(n, now)
+		if n.magic != nil {
+			n.magic.target = nil
+		}
+		if guard {
+			s.followBoss(n, leader, running, now, roll)
+		} else {
+			s.walkHome(n, now)
+		}
 		n.mu.Unlock()
 		return nil
 	}
@@ -292,18 +350,33 @@ func (s *play) respond(n *npc, now time.Time) error {
 		dmg = n.amount
 		n.victim = nil
 	}
+	if n.magic != nil && n.magic.target != nil {
+		if pos := n.magic.target.here.Load(); pos == nil || !nearCell(cellID(pos.point), cellID(n.location())) {
+			n.magic.target = nil
+		} else if n.magic.target == s.actor {
+			out := s.finishMonsterDot(n, now, roll)
+			n.mu.Unlock()
+			return s.send(out...)
+		} else {
+			n.mu.Unlock()
+			return nil
+		}
+	}
 	var msg, block packet
 	var from point
 	if enemy == s.actor && !now.Before(n.ready) && s.health > float64(dmg) {
 		from = n.location()
-		msg, block = s.counterWithRoll(n, now, rand.Int32N)
+		msg = s.beginMonsterDot(n, now, roll)
+		if msg == nil {
+			msg, block = s.counterWithRoll(n, now, roll)
+		}
 	}
 	n.mu.Unlock()
 	var out []packet
 	if dmg > 0 {
 		// PlayerStatus.reduceHp reports the full hit before clamping HP.
 		out = append(out, packet{0x64}.ints(36, 2, 0).text(n.data.Name).ints(1, dmg))
-		out = append(out, s.takeDamage(float64(dmg))...)
+		out = append(out, s.monsterDamage(float64(dmg), now, roll)...)
 	}
 	if block != nil {
 		out = append(out, block)
@@ -314,7 +387,7 @@ func (s *play) respond(n *npc, now time.Time) error {
 	if err := s.send(out...); err != nil {
 		return err
 	}
-	if msg != nil {
+	if msg != nil && msg[0] != 0x48 {
 		s.observeAttack(n, from, position(s.selected), msg)
 	}
 	return nil
@@ -447,11 +520,42 @@ func (s *play) walkHome(n *npc, now time.Time) {
 		n.step = now
 		return
 	}
+	s.advanceReturn(n, now, float64(n.data.Stats.Walk.Speed))
+}
+
+// CT0 AttackableAI.thinkActive. Raid minions have a leader, not a fixed
+// spawn of their own. Follow beyond 500 using the leader's movement mode.
+func (s *play) followBoss(n *npc, leader point, running bool, now time.Time, roll func(int32) int32) {
+	n.victim = nil
+	n.running = running
+	if n.homePath == nil {
+		from := n.location()
+		n.step = time.Time{}
+		n.travel = 0
+		if s.game.geo == nil || distance2(from, leader) <= 500 {
+			return
+		}
+		dst := raidOffset(leader, 30, 500, roll)
+		n.homePath, n.homeLegs = s.game.geo.monsterHomePath(from, dst)
+		if len(n.homePath) == 0 {
+			return
+		}
+		n.facing, n.turned = n.homeLegs[0].heading, true
+		n.step = now
+		return
+	}
+	speed := n.data.Stats.Walk.Speed
+	if running {
+		speed = n.data.Stats.Run.Speed
+	}
+	s.advanceReturn(n, now, float64(speed))
+}
+
+func (s *play) advanceReturn(n *npc, now time.Time, speed float64) {
 	if !now.After(n.step) {
 		return
 	}
-	d := n.data.Stats
-	n.travel += now.Sub(n.step).Seconds() * float64(d.Walk.Speed) * s.game.mods.dexAt(d.Dex)
+	n.travel += now.Sub(n.step).Seconds() * speed * s.game.mods.dexAt(n.data.Stats.Dex)
 	n.step = now
 	if n.travel >= float64(len(n.homePath)-1) {
 		end := n.homePath[len(n.homePath)-1]

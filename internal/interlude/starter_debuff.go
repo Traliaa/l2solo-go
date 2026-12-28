@@ -31,7 +31,9 @@ func hostileMagic(id int32) bool {
 }
 func (d skillDefinition) resolveCurse(w *attackSkill) error {
 	bad := fmt.Errorf("invalid starter curse %d", d.ID)
-	if d.MagicKind != "1" || d.TargetKind != "ONE" || d.Debuff != "true" || len(d.Effects) == 0 {
+	single := d.MagicKind == "1" && d.TargetKind == "ONE" && w.id != 4036
+	area := w.id == 4036 && d.TargetKind == "AREA" && d.MagicKind == "1"
+	if (!single && !area) || d.Debuff != "true" || len(d.Effects) == 0 {
 		return bad
 	}
 	rank, err := d.scalar(d.Priority)
@@ -52,7 +54,8 @@ func (d skillDefinition) resolveCurse(w *attackSkill) error {
 	}
 	switch e.Name {
 	case "DamOverTime":
-		if e.Ticks <= 0 || m.group != "POISON" && m.group != "DOT_ATTR" {
+		supported := m.group == "POISON" || m.group == "DOT_ATTR" || w.id == 4088 && m.group == "BLEEDING"
+		if e.Ticks <= 0 || !supported {
 			return bad
 		}
 		m.period = time.Duration(e.Ticks) * 666 * time.Millisecond

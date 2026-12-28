@@ -20,7 +20,9 @@ func TestStarterProgression(t *testing.T) {
 	}
 	var hunt [21]*npc
 	var counts [21]int
+	var fisher *npc
 	var teachers []*npc
+	merchants := map[int32]*npc{}
 	population := map[int32]int{}
 	for _, group := range p.npcs {
 		for _, n := range group {
@@ -33,8 +35,26 @@ func TestStarterProgression(t *testing.T) {
 					}
 				}
 			}
+			if n.data.Type == "Fisherman" && len(n.data.pages[0]) > 0 && (fisher == nil || n.data.ID < fisher.data.ID) {
+				fisher = n
+			}
+			if n.data.Type == "Merchant" && len(n.data.pages[0]) > 0 {
+				merchants[n.data.ID] = n
+			}
 			if len(p.teachers[n.data.ID]) > 0 {
 				teachers = append(teachers, n)
+			}
+		}
+	}
+	if f := p.fishing; f != nil {
+		// CT0 MultiSellList, one page, 17-byte entry header, 22-byte product and 18-byte ingredient.
+		if len(f.list) != 21+9*57 || f.list[0] != 0xd0 || le.Uint32(f.list[1:]) != 9 || le.Uint32(f.list[17:]) != 9 {
+			t.Fatal("list 009 packet")
+		}
+		for i, mult := range []uint32{1, 5, 25, 4, 6, 10, 20, 6, 9} {
+			row := f.list[21+57*i:]
+			if le.Uint32(row) != uint32(i+1) || le.Uint16(row[17:]) != 7609 || le.Uint32(row[25:]) != mult || le.Uint16(row[39:]) != uint16(6908+i) || le.Uint32(row[43:]) != 1 {
+				t.Fatal("invalid proof entry", i+1)
 			}
 		}
 	}
@@ -103,6 +123,7 @@ func TestStarterProgression(t *testing.T) {
 				must(e)
 			}
 			exec("UPDATE interlude_characters SET class_id=$2,sp=1000000 WHERE object_id=$1", base.class)
+			exec("UPDATE interlude_items SET quantity=100000 WHERE character_id=$1 AND item_id=57")
 			q := storage.New(db)
 			var s *play
 			login := func() {
@@ -153,10 +174,20 @@ func TestStarterProgression(t *testing.T) {
 				if s.base().level != int32(level) {
 					t.Fatal("level", level)
 				}
-				s.visible = map[int32]*npc{n.id: n}
-				s.target = n.id
-				s.selected.PosX, s.selected.PosY, s.selected.PosZ = n.x, n.y, n.z
-				must(s.trainingMenu(n))
+				visit := func(vendor *npc) {
+					s.visible = map[int32]*npc{vendor.id: vendor}
+					s.target = vendor.id
+					s.selected.PosX, s.selected.PosY, s.selected.PosZ = vendor.x, vendor.y, vendor.z
+					must(s.talk(vendor, 0))
+				}
+				train := func() {
+					visit(n)
+					must(s.bypass(packet{}.text(fmt.Sprintf("npc_%d_SkillList", n.id))))
+					if s.trainer != n.id {
+						t.Fatal("trainer unavailable")
+					}
+				}
+				train()
 				for len(s.available()) > 0 {
 					v := s.available()[0]
 					if v.Required > int32(level) || v.Cost <= 0 && v.ID != 1368 {
@@ -168,13 +199,83 @@ func TestStarterProgression(t *testing.T) {
 						if s.selected.Sp != before || len(s.available()) == 0 || s.available()[0].ID != v.ID {
 							t.Fatal("missing book accepted")
 						}
-						exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,$2,$3)", b.ID, b.Count)
-						must(s.loadBags(ctx))
+						if b.ID == 7609 {
+							if p.fishing == nil {
+								// Baseline pack omits private fishing pages.
+								exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,$2,$3)", b.ID, b.Count)
+								must(s.loadBags(ctx))
+								continue
+							}
+							if fisher == nil || len(p.fishing.entries) != 9 || p.shops[9950].NPCs != nil {
+								t.Fatal("fishing guild unavailable or GM list exposed")
+							}
+							t.Log("guild", fisher.data.ID, "proofs", b.Count)
+							oils := b.Count / 25
+							exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,6910,$2)", oils)
+							must(s.loadBags(ctx))
+							openMenu := func() { visit(fisher); must(s.bypass(packet{}.text(fmt.Sprintf("npc_%d_multisell 009", fisher.id)))) }
+							exchange := func(id, amount int32) { must(s.process(ctx, packet{0xa7}.ints(9, id, amount))) }
+							visit(fisher)
+							exchange(3, oils)
+							for _, arg := range [][2]int32{{0, 1}, {10, 1}, {3, 0}, {3, 10001}, {3, oils + 1}} {
+								openMenu()
+								exchange(arg[0], arg[1])
+							}
+							openMenu()
+							s.selected.PosX += 251
+							exchange(3, oils)
+							login()
+							if s.count(6910) != oils || s.count(b.ID) != 0 {
+								t.Fatal("invalid exchange accepted")
+							}
+							openMenu()
+							exchange(3, oils)
+							exchange(3, oils)
+							login()
+							if s.count(6910) != 0 || s.count(b.ID) != b.Count {
+								t.Fatal("proof exchange", s.count(6910), s.count(b.ID))
+							}
+							train()
+							continue
+						}
+						list := int32(3000301)
+						if base.class == 49 {
+							list = 3056001
+						}
+						seller := merchants[list/100]
+						if seller == nil {
+							t.Fatal("merchant missing", list)
+						}
+						visit(seller)
+						must(s.bypass(packet{}.text(fmt.Sprintf("npc_%d_Buy %d", seller.id, list))))
+						price := int32(0)
+						for _, offer := range s.offers(seller) {
+							if offer.id == b.ID {
+								price = offer.price
+							}
+						}
+						if price <= 0 || s.shop != list {
+							t.Fatal("book not offered", list, b.ID)
+						}
+						cash := s.count(57)
+						order := packet{0x1f}.ints(list, 1, b.ID, b.Count)
+						must(s.process(ctx, order))
+						must(s.process(ctx, order))
+						login()
+						if s.count(b.ID) != b.Count || cash-s.count(57) != price*b.Count {
+							t.Fatal("book purchase", b.ID, price, cash, s.count(57))
+						}
+						train()
 					}
 					before := s.selected.Sp
 					must(s.learn(packet{0x6c}.ints(v.ID, v.Level, 0)))
 					if before-s.selected.Sp != v.Cost {
 						t.Fatal("rank cost", v.ID, v.Level)
+					}
+					for _, b := range v.Books {
+						if s.count(b.ID) != 0 {
+							t.Fatal("not consumed", b.ID)
+						}
 					}
 					total++
 					if total > 100 {

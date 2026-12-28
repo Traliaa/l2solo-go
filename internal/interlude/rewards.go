@@ -76,8 +76,8 @@ func (n *npc) splitRated(finisher *participant, excess int32, rates rewardRates)
 	slices.SortFunc(shares, func(a, b share) int { return int(a.a.id) - int(b.a.id) })
 	return
 }
-func (s *play) award(shares []share, firstKill bool) error {
-	if len(shares) == 0 && !firstKill {
+func (s *play) award(shares []share, firstKill bool, death *storage.CommitRaidDeathParams) error {
+	if death == nil && len(shares) == 0 && !firstKill {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
@@ -88,6 +88,15 @@ func (s *play) award(shares []share, firstKill bool) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := s.game.q.WithTx(tx)
+	if death != nil {
+		changed, e := q.CommitRaidDeath(ctx, *death)
+		if e != nil {
+			return e
+		}
+		if changed != 1 {
+			return errors.New("raid already on cooldown")
+		}
+	}
 	if firstKill {
 		changed, e := q.AdvanceTutorial(ctx, storage.AdvanceTutorialParams{ObjectID: s.selected.ObjectID, OwnerName: s.user, PreviousStage: 1, NextStage: 2})
 		if e != nil {

@@ -14,6 +14,7 @@ type shieldDelivery struct {
 	from int32
 }
 type shieldInbox struct {
+	launch  []packet
 	mu      sync.Mutex
 	cure    int32
 	healing float64
@@ -24,18 +25,19 @@ func (a *participant) publishView(v *peerView) {
 	a.shields.mu.Lock()
 	defer a.shields.mu.Unlock()
 	if v == nil || v.dead {
+		a.shields.launch = nil
 		a.shields.pending = nil
 		a.shields.healing = 0
 		a.shields.cure = 0
 	}
 	a.view.Store(v)
 }
-func (q *shieldInbox) take() []shieldDelivery {
+func (q *shieldInbox) take() ([]packet, []shieldDelivery) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	b := q.pending
-	q.pending = nil
-	return b
+	launch, b := q.launch, q.pending
+	q.launch, q.pending = nil, nil
+	return launch, b
 }
 
 type shieldApproach struct {
@@ -154,7 +156,12 @@ func (s *play) deliverShield(now time.Time, h impact) bool {
 		return false
 	}
 	b := h.spell.buff(now)
-	next := shieldDelivery{b, s.selected.ObjectID}
+	return q.enqueue(now, shieldDelivery{b, s.selected.ObjectID})
+}
+
+// Caller holds q.mu. Effects from NPCs and players share stacking rules.
+func (q *shieldInbox) enqueue(now time.Time, next shieldDelivery) bool {
+	b := next.herbEffect
 	for i, old := range q.pending {
 		if old.group != b.group {
 			continue
