@@ -69,7 +69,7 @@ func TestMonsterWalkHome(t *testing.T) {
 			}
 			wg.Wait()
 			if tc.offset <= 300 || tc.blocked || tc.other {
-				if n.location() != from {
+				if n.location() != from || n.homePath != nil {
 					t.Fatal("unexpected movement")
 				}
 				return
@@ -162,4 +162,100 @@ func TestMonsterHomePack(t *testing.T) {
 		return
 	}
 	t.Fatal("no walkable wolf spawn")
+}
+
+func TestMonsterHomeDetour(t *testing.T) {
+	r := wallTerrain(t)
+	from := point{regionX + 24, regionY + 56, -4000}
+	for _, tc := range []struct {
+		name   string
+		offset int32
+		attack bool
+	}{
+		{"boundary", 300, false}, {"walk", 301, false}, {"interrupt", 301, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := from
+			home.x += tc.offset
+			if r.canMoveToTarget(from, home, geoPolicy{}) {
+				t.Fatal("missing wall")
+			}
+			d := &npcData{Type: "Monster", Level: 1}
+			d.Stats.Walk.Speed = 40
+			d.Stats.Run.Speed = 120
+			n := &npc{point: home, data: d, hp: 50, maxHP: 50, id: 7}
+			n.moved.Store(&from)
+			lost := &participant{id: 1}
+			n.hate = map[*participant]int64{lost: 5}
+			n.damage = map[*participant]int64{lost: 4}
+			mods := &statMods{}
+			mods.dex[0] = 1.25
+			s := &play{game: &Game{gamePack: gamePack{geo: r, mods: mods}}, life: life{actor: &participant{id: 2}, health: 100}}
+			s.actor.here.Store(&presence{point: home})
+			now := time.Now()
+			step := func(i int) {
+				t.Helper()
+				if err := s.respond(n, now.Add(time.Duration(i)*20*time.Millisecond)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			step(0)
+			if tc.offset == 300 {
+				step(500)
+				if n.location() != from || n.homePath != nil {
+					t.Fatal("started inside drift range")
+				}
+				return
+			}
+			route := n.homePath
+			if len(route) <= int(tc.offset)+1 || route[0] != from || route[len(route)-1] != home {
+				t.Fatalf("missing detour: %d points", len(route))
+			}
+			prev := from
+			for i := 1; i < len(route); i++ {
+				step(i)
+				pos := n.location()
+				if pos != route[i] || !r.canMoveToTarget(prev, pos, geoPolicy{}) {
+					t.Fatalf("step %d: %v to %v, want %v", i, prev, pos, route[i])
+				}
+				if tc.attack && i == 20 {
+					if err := s.land(n, now.Add(400*time.Millisecond), 1); err != nil {
+						t.Fatal(err)
+					}
+					if n.homePath != nil || !n.step.IsZero() || n.travel != 0 || n.hate[s.actor] == 0 {
+						t.Fatal("stale detour")
+					}
+					return
+				}
+				prev = pos
+			}
+			if n.location() != home || n.moved.Load() != nil || n.homePath != nil {
+				t.Fatal("not at spawn")
+			}
+		})
+	}
+}
+
+func TestMonsterHomeNoExit(t *testing.T) {
+	// Trap the monster in its starting cell, with an open destination.
+	block := []byte{1}
+	for i := range 64 {
+		mask := byte(15)
+		if i == 0 {
+			mask = 0
+		}
+		block = cell(block, 0, mask)
+	}
+	r, err := parseRegion(append(block, flatMap(0)[3:]...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	from := point{regionX + 8, regionY + 8, 0}
+	home := point{from.x + 400, from.y, 0}
+	if r.canMoveToTarget(from, home, geoPolicy{}) || len(r.findPath(from, home, false)) != 0 {
+		t.Fatal("expected isolated cell")
+	}
+	if path := r.monsterHomePath(from, home); path != nil {
+		t.Fatal("route through a closed cell")
+	}
 }
