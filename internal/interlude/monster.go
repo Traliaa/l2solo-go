@@ -9,6 +9,7 @@ import (
 )
 
 type battle struct {
+	homePath                []point
 	weakness                attackModifier
 	weakUntil               time.Time
 	resolving               bool
@@ -66,6 +67,11 @@ func (s *play) landSkill(n *npc, now time.Time, damage int32, overHit bool) erro
 		n.regen = now.Add(regenPeriod)
 	}
 	if damage < n.hp {
+		if n.homePath != nil {
+			n.homePath = nil
+			n.step = time.Time{}
+			n.travel = 0
+		}
 		n.hp -= damage
 		n.mu.Unlock()
 		return nil
@@ -92,6 +98,7 @@ func (s *play) landSkill(n *npc, now time.Time, damage int32, overHit bool) erro
 		n.mu.Unlock()
 		return err
 	}
+	n.homePath = nil
 	n.hp = 0
 	n.revive = now.Add(n.respawn)
 	n.mu.Unlock()
@@ -135,7 +142,13 @@ func (s *play) respond(n *npc, now time.Time) error {
 		return nil
 	}
 	n.mu.Lock()
-	if n.resolving || n.hp == 0 || len(n.hate) == 0 {
+	if n.resolving || n.hp == 0 || (len(n.hate) == 0 && n.homePath == nil) {
+		n.mu.Unlock()
+		return nil
+	}
+	enemy := n.enemy()
+	if len(n.hate) == 0 {
+		s.walkHome(n, now)
 		n.mu.Unlock()
 		return nil
 	}
@@ -145,7 +158,7 @@ func (s *play) respond(n *npc, now time.Time) error {
 		n.victim = nil
 	}
 	var msg packet
-	if n.enemy() == s.actor && !now.Before(n.ready) && s.health > float64(dmg) {
+	if enemy == s.actor && !now.Before(n.ready) && s.health > float64(dmg) {
 		msg = s.counter(n, now)
 	}
 	n.mu.Unlock()
@@ -230,4 +243,45 @@ func (s *play) counter(n *npc, now time.Time) packet {
 		n.amount = int32(damage * randomFactor(a.Spread))
 	}
 	return packet{5}.ints(n.id, c.ObjectID, n.amount).bytes(flags).ints(from.x, from.y, from.z).short(0).ints(p.x, p.y, p.z)
+}
+
+// CT0 AttackableAI.thinkActive and Attackable.returnHome. Only normal monsters
+// with a clear ground path are handled. Caller holds n.mu across observer ticks.
+func (s *play) walkHome(n *npc, now time.Time) {
+	const maxDriftRange = 300 // 0.1.27 NPC.ini
+	if n.homePath == nil {
+		n.victim = nil
+		n.step = time.Time{}
+		n.travel = 0
+		from := n.location()
+		geo := s.game.geo
+		if distance2(from, n.point) <= maxDriftRange || n.data.Stats.Walk.Speed <= 0 || geo == nil {
+			return
+		}
+		if !geo.canMoveToTarget(from, n.point, geoPolicy{avoidObstructed: true, pathfinding: true}) {
+			return
+		}
+		n.homePath = geo.segment(from, n.point)
+		n.step = now
+		return
+	}
+	if !now.After(n.step) {
+		return
+	}
+	d := n.data.Stats
+	n.travel += now.Sub(n.step).Seconds() * float64(d.Walk.Speed) * s.game.mods.dexAt(d.Dex)
+	n.step = now
+	if n.travel >= float64(len(n.homePath)-1) {
+		n.moved.Store(nil)
+		n.homePath = nil
+		n.step = time.Time{}
+		n.travel = 0
+		return
+	}
+	if i := int(n.travel); i > 0 {
+		n.homePath = n.homePath[i:]
+		n.travel -= float64(i)
+		to := n.homePath[0]
+		n.moved.Store(&to)
+	}
 }

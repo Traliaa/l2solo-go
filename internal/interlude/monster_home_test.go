@@ -1,0 +1,165 @@
+package interlude
+
+import (
+	"os"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestMonsterWalkHome(t *testing.T) {
+	geo, err := parseRegion(flatMap(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := point{x: regionX + 8, y: regionY + 8}
+	now := time.Now()
+	for _, tc := range []struct {
+		name           string
+		offset         int32
+		blocked, other bool
+	}{
+		{"boundary", 300, false, false}, {"outside", 301, false, false}, {"other enemy", 400, false, true}, {"blocked", 400, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := &npcData{Type: "Monster", Level: 1}
+			d.Stats.Walk.Speed = 40
+			d.Stats.Run.Speed = 120
+			n := &npc{point: home, data: d, hp: 50, maxHP: 60, id: 5}
+			from := home
+			from.x += tc.offset
+			terrain := geo
+			if tc.blocked {
+				block := []byte{1}
+				for range 64 {
+					block = cell(block, 0, 0)
+				}
+				var e error
+				terrain, e = parseRegion(append(block, flatMap(0)[3:]...))
+				if e != nil {
+					t.Fatal(e)
+				}
+			}
+			n.moved.Store(&from)
+			lost := &participant{id: 1}
+			n.victim = lost
+			n.hate = map[*participant]int64{lost: 5}
+			n.damage = map[*participant]int64{lost: 4}
+			if tc.other {
+				enemy := &participant{id: 3}
+				enemy.here.Store(&presence{})
+				n.hate[enemy] = 2
+			}
+			mods := &statMods{}
+			mods.dex[0] = 1.25
+			g := &Game{gamePack: gamePack{geo: terrain, mods: mods}}
+			observer := func() *play { return &play{game: g, life: life{actor: &participant{id: 2}, health: 100}} }
+			step := func(s *play, at time.Time) {
+				if err := s.respond(n, at); err != nil {
+					t.Error(err)
+				}
+			}
+			step(observer(), now)
+			if n.location() != from {
+				t.Fatal("teleported")
+			}
+			var wg sync.WaitGroup
+			for range 8 {
+				wg.Go(func() { step(observer(), now.Add(time.Second)) })
+			}
+			wg.Wait()
+			if tc.offset <= 300 || tc.blocked || tc.other {
+				if n.location() != from {
+					t.Fatal("unexpected movement")
+				}
+				return
+			}
+			want := from
+			want.x -= 50
+			if n.location() != want || n.hp != 50 || n.victim != nil || len(n.hate) != 0 || len(n.damage) != 0 {
+				t.Fatal("first step", n.location(), want)
+			}
+			step(observer(), now.Add(8*time.Second))
+			if n.location() != home || n.moved.Load() != nil {
+				t.Fatal("stopped short of home")
+			}
+		})
+	}
+}
+
+func TestMonsterHomePack(t *testing.T) {
+	root := os.Getenv("TEST_CT0_0127")
+	if root == "" {
+		t.Skip("requires CT0 geodata and monster definitions")
+	}
+	p, err := loadGamePack(root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range p.mobiles {
+		if n.data.ID != 20120 {
+			continue
+		}
+		from := n.point
+		from.x += 520
+		surface, ok := p.geo.nearest(from)
+		if !ok {
+			continue
+		}
+		from.z = surface.z
+		policy := geoPolicy{avoidObstructed: true, pathfinding: true}
+		if !p.geo.canMoveToTarget(from, n.point, policy) || !p.geo.canMoveToTarget(n.point, from, policy) {
+			continue
+		}
+		fighter := testFighter(p, 0, n)
+		now := time.Now()
+		if err := fighter.land(n, now, 1); err != nil {
+			t.Fatal(err)
+		}
+		fighter.selected.PosX, fighter.selected.PosY, fighter.selected.PosZ = from.x, from.y, from.z
+		for range 100 {
+			if err := fighter.respond(n, now); err != nil {
+				t.Fatal(err)
+			}
+			now = now.Add(100 * time.Millisecond)
+			if distance2(n.location(), n.point) >= 400 {
+				break
+			}
+		}
+		from = n.location()
+		if distance2(from, n.point) < 400 {
+			t.Fatal("wolf did not chase")
+		}
+		fighter.leave()
+		watcher := testFighter(p, 0, n)
+		defer watcher.leave()
+		for i := range 301 {
+			if err := watcher.respond(n, now.Add(time.Duration(i)*100*time.Millisecond)); err != nil {
+				t.Fatal(err)
+			}
+			if i == 10 && (n.location() == from || n.location() == n.point) {
+				t.Fatal("expected walk")
+			}
+			if i == 11 {
+				if err := watcher.land(n, now.Add(1100*time.Millisecond), 1); err != nil {
+					t.Fatal(err)
+				}
+				before := n.location()
+				if err := watcher.respond(n, now.Add(1150*time.Millisecond)); err != nil {
+					t.Fatal(err)
+				}
+				if n.location() != before {
+					t.Fatal("stale movement after new damage")
+				}
+				watcher.leave()
+				watcher = testFighter(p, 0, n)
+				defer watcher.leave()
+			}
+		}
+		if n.location() != n.point {
+			t.Fatal("wolf did not reach spawn")
+		}
+		return
+	}
+	t.Fatal("no walkable wolf spawn")
+}
