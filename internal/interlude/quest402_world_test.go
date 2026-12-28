@@ -11,7 +11,25 @@ import (
 	"l2solo/internal/storage"
 )
 
-func TestKnightWorldPostgres(t *testing.T) {
+func TestKnightWorldPostgres(t *testing.T)   { testKnightPath(t, 30037) }
+func TestKnightRaymondPostgres(t *testing.T) { testKnightPath(t, 30289) }
+
+func priestApproach(g *region, n *npc) (point, bool) {
+	for _, delta := range []xy{{32, 0}, {-32, 0}, {0, 32}, {0, -32}} {
+		a := point{n.x + delta.X, n.y + delta.Y, n.z}
+		h, ok := g.nearest(a)
+		if !ok || h.mask == 0 {
+			continue
+		}
+		a.z = h.z
+		if distance3(a, n.point) <= 40 && g.canMoveToTarget(a, n.point, geoPolicy{}) && g.canSeeTarget(a, n.point) {
+			return a, true
+		}
+	}
+	return point{}, false
+}
+
+func testKnightPath(t *testing.T, priest int32) {
 	root, dir, dsn := os.Getenv("TEST_CT0_0127"), os.Getenv("TEST_QUEST402_PAGES"), os.Getenv("TEST_CT0_REWARD_DB")
 	if root == "" || dsn == "" || dir == "" {
 		t.Skip("requires private CT0 pack, original quest pages and temporary database")
@@ -22,7 +40,7 @@ func TestKnightWorldPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	pages, err := loadKnightPages(dir)
+	pages, err := loadKnightPages(dir, priest)
 	must(err)
 	p, err := loadGamePack(root, "")
 	must(err)
@@ -33,15 +51,38 @@ func TestKnightWorldPostgres(t *testing.T) {
 	}
 	p.report.NPCs, p.report.Monsters = 0, 0
 	p.mobiles = nil
-	must(p.loadWorldNPCs(root, knightHunt))
+	hunt := int32(20030)
+	original := map[point]bool{}
+	if priest == 30289 {
+		hunt = 27024
+		var doc spawnList
+		must(readDataXML(filepath.Join(root, "data", "spawns", "Others", "19_22.xml"), &doc))
+		for _, group := range doc.Groups {
+			for _, row := range group.NPCs {
+				if row.ID == hunt && row.X != nil && row.Y != nil && row.Z != nil {
+					original[point{*row.X, *row.Y, *row.Z}] = true
+				}
+			}
+		}
+	}
+	must(p.loadWorldNPCs(root, func(id int32) bool { return id == 20775 || id == 20038 || id == hunt }))
 	actors := map[int32]*npc{}
+	var approach point
 	for _, group := range p.npcs {
 		for _, n := range group {
 			switch n.data.ID {
-			case 30417, 30332, 30037, 30379, 20775, 20030, 20038:
-				if n.data.ID == 30037 {
+			case 27024:
+				if !original[n.point] {
+					continue
+				}
+				if a, ok := priestApproach(p.geo, n); ok && (actors[27024] == nil || n.id < actors[27024].id) {
+					actors[27024] = n
+					approach = a
+				}
+			case 30417, 30332, 30289, 30037, 30379, 20775, 20030, 20038:
+				if n.data.ID == priest {
 					if n.data.Type != "VillageMasterPriest" {
-						t.Fatal("wrong Levian type")
+						t.Fatal("wrong priest type")
 					}
 					must(n.data.loadPagesFrom(filepath.Join(root, "data"), "villagemaster"))
 				}
@@ -51,7 +92,13 @@ func TestKnightWorldPostgres(t *testing.T) {
 			}
 		}
 	}
-	for _, id := range []int32{30417, 30332, 30037, 30379, 20775, 20030, 20038} {
+	if priest == 30289 {
+		if actors[hunt] == nil {
+			t.Fatal("no visible and reachable original Undead Priest position")
+		}
+		t.Logf("approach %v to unchanged spawn %v", approach, actors[hunt].point)
+	}
+	for _, id := range []int32{30417, 30332, priest, 30379, 20775, hunt, 20038} {
 		n := actors[id]
 		if n == nil {
 			t.Fatal("missing spawn", id)
@@ -93,7 +140,11 @@ func TestKnightWorldPostgres(t *testing.T) {
 	near := func(n *npc) {
 		s.target = n.id
 		s.visible = map[int32]*npc{n.id: n}
-		s.selected.PosX, s.selected.PosY, s.selected.PosZ = n.x, n.y, n.z
+		pos := n.point
+		if n.data.ID == 27024 {
+			pos = approach
+		}
+		s.selected.PosX, s.selected.PosY, s.selected.PosZ = pos.x, pos.y, pos.z
 		s.actor.here.Store(&presence{position(s.selected), s.base().level})
 	}
 	click := func(cmd string) { t.Helper(); must(s.process(ctx, packet{0x21}.text(cmd))) }
@@ -130,12 +181,23 @@ func TestKnightWorldPostgres(t *testing.T) {
 	if s.count(1271) != 1 {
 		t.Fatal("missing mark")
 	}
-	for i, h := range []struct {
+	type job struct {
 		id, mob, item, coin int32
 		quota               int
-	}{{30332, 20775, 1169, 1162, 10}, {30037, 20030, 1175, 1165, 20}, {30379, 20038, 1173, 1164, 20}} {
-		visit(h.id, 1, 2)
-		visit(h.id, 3)
+	}
+	jobs := []job{{30332, 20775, 1169, 1162, 10}, {30037, 20030, 1175, 1165, 20}, {30379, 20038, 1173, 1164, 20}}
+	if priest == 30289 {
+		jobs[1] = job{30289, 27024, 1171, 1163, 12}
+	}
+	for i, h := range jobs {
+		offset := 0
+		if h.id == 30289 {
+			visit(h.id, 1, 2, 3)
+			offset = 1
+		} else {
+			visit(h.id, 1, 2)
+		}
+		visit(h.id, 3+offset)
 		n := actors[h.mob]
 		for k := 0; k < h.quota; k++ {
 			near(n)
@@ -163,6 +225,13 @@ func TestKnightWorldPostgres(t *testing.T) {
 			if int(s.count(h.item)) != k+1 {
 				t.Fatal("bad drop", h.mob, k)
 			}
+			if h.id == 30289 && k+1 == 10 {
+				login()
+				visit(30289, 4)
+				if s.count(1163) != 0 || s.count(1170) != 1 || s.count(1171) != 10 {
+					t.Fatal("premature Raymond exchange")
+				}
+			}
 			if k == 4 {
 				login()
 				if s.count(h.item) != 5 {
@@ -170,8 +239,19 @@ func TestKnightWorldPostgres(t *testing.T) {
 				}
 			}
 		}
-		visit(h.id, 4)
-		visit(h.id, 5)
+		if h.id == 30289 {
+			if s.count(1171) != 12 || s.count(1163) != 0 {
+				t.Fatal("expected 12 crucifixes before exchange")
+			}
+		}
+		visit(h.id, 4+offset)
+		if h.id == 30289 {
+			login()
+			if s.count(1170) != 0 {
+				t.Fatal("church mark retained")
+			}
+		}
+		visit(h.id, 5+offset)
 		if s.count(h.coin) != 1 || s.count(h.item) != 0 {
 			t.Fatal("coin", i)
 		}

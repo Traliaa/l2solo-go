@@ -760,3 +760,7 @@ TestStancePack проверяет 11 базовых рангов из XML и р�
 ### №402 · проверка совместимости 27024
 
 Шаблон 27000-27099.xml, спавны Others/19_22.xml и геоданные 19_22.l2j локально сверены побайтно с dist/game/data патча 0.1.27. Отказ происходил в validMonster до проверки геоданных. Для воспроизведения запустить `go test -tags localdev -race -v -count=1 -run '^TestUndeadPriest' ./internal/interlude` с TEST_CT0_0127 на приватный пакет Knight и CT0_ITEMS_JSON на items.json. Для JSON установить CT0_REQUIRE_JSON=1, для XML снять эту переменную. Без пакета проверяется только правило награды. База не требуется.
+
+### №402 · маршрут через Раймонда
+
+С теми же переменными для временной PostgreSQL и пакета Knight запустить `go test -tags localdev -race -v -count=1 -run '^Test(KnightRaymondPostgres|KnightWorldPostgres|KnightJournalPostgres|PostgresQuest404)$' ./internal/interlude`. Нужны оригинальные страницы 30289-01…06 в TEST_QUEST402_PAGES. TestKnightRaymondPostgres проверяет Батиса, Раймонда, Безика и сдачу трёх монет Васперу. Позиции для проверки прохода и видимости выводятся в локальный журнал теста. Если нет доступной точки без коррекции высоты, тест завершается ошибкой до создания персонажа.
