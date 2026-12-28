@@ -240,6 +240,12 @@ func TestBowGearPostgres(t *testing.T) {
 	left--
 	use(1)
 	check(1, 0, left)
+	// Confirm refusal with real arrows and a persisted sword before the trial.
+	s.bowGearTrial = false
+	use(14)
+	check(1, 0, left)
+	login()
+	check(1, 0, left)
 	use(14)
 	check(14, 17, left)
 	checkMovingBowCombat(t, s, now)
@@ -248,4 +254,17 @@ func TestBowGearPostgres(t *testing.T) {
 	check(1, 0, left-2)
 	login()
 	check(1, 0, left-2)
+}
+
+// A normal session must refuse the bow before opening an inventory transaction.
+func TestBowEquipmentDisabledByDefault(t *testing.T) {
+	item := storage.InterludeItem{ObjectID: 21, CharacterID: 1, ItemID: 14, Quantity: 1, EquippedSlot: -1}
+	s := &play{selected: &character{ObjectID: 1}, stream: &stream{Conn: &packetSink{}}, bags: map[int32]bag{1: {{InterludeItem: item, def: itemDef{bow: true, slot: 7, mask: 16384}}}}}
+	if err := s.changeGear(t.Context(), packet{0x14}.ints(item.ObjectID, 0)); err != nil {
+		t.Fatal(err)
+	}
+	peerPackets(t, s, 0x25)
+	if s.bag()[0].InterludeItem != item {
+		t.Fatal("bow equipped outside trial")
+	}
 }

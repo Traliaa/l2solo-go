@@ -33,6 +33,7 @@ func TestOIDC(t *testing.T) {
 			provider := httptest.NewServer(mux)
 			defer provider.Close()
 			a.issuer = provider.URL
+			a.files = newFiles(t.TempDir(), a.issuer+"|"+a.client)
 			mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				if err := json.NewEncoder(w).Encode(map[string]string{"issuer": provider.URL, "authorization_endpoint": provider.URL + "/authorize", "token_endpoint": provider.URL + "/token", "jwks_uri": provider.URL + "/keys"}); err != nil {
@@ -79,7 +80,11 @@ func TestOIDC(t *testing.T) {
 					return
 				}
 				w.Header().Set("Content-Type", "application/json")
-				if err := json.NewEncoder(w).Encode(map[string]string{"id_token": raw, "access_token": "test"}); err != nil {
+				reply := map[string]string{"id_token": raw, "access_token": "test"}
+				if test == "owner" {
+					reply["refresh_token"] = "fixture"
+				}
+				if err := json.NewEncoder(w).Encode(reply); err != nil {
 					t.Error(err)
 				}
 			})
@@ -142,7 +147,10 @@ func TestOIDC(t *testing.T) {
 			}
 			cookies := w.Result().Cookies()
 			c := cookies[len(cookies)-1]
-			if c.Name != sessionName || !c.HttpOnly || c.MaxAge > 900 || c.MaxAge <= 0 || a.sessions[c.Value].admin != (test == "owner") {
+			probe := httptest.NewRequest("GET", "/api/status", nil)
+			probe.AddCookie(c)
+			entry, ok := a.lookup(probe, sessionName, false)
+			if !ok || c.Name != sessionName || !c.HttpOnly || (test == "owner" && c.MaxAge < 604790) || (test != "owner" && c.MaxAge > 900) || c.MaxAge <= 0 || entry.admin != (test == "owner") {
 				t.Fatal("session")
 			}
 			if call("PUT", "/api/settings", "https://other.invalid", c).Code != 403 || call("POST", "/api/logout", "", c).Code != 403 {
