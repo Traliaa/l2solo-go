@@ -23,7 +23,7 @@ type restartMap struct {
 }
 
 func (m *restartMap) load(root string) error {
-	files, err := filepath.Glob(filepath.Join(root, "data", "mapregion", "*.xml"))
+	files, err := definitionGlob(filepath.Join(root, "data", "mapregion", "*.xml"))
 	if err != nil || len(files) == 0 {
 		return err
 	}

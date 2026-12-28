@@ -32,13 +32,6 @@ func bonuses(rows []bonusRow) ([100]float64, error) {
 func (p *gamePack) applyBonuses(root string) error {
 	r := p.classes
 	path := filepath.Join(root, "data", "stats", "statBonus.xml")
-	b, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
 	var list struct {
 		STR     []bonusRow `xml:"STR>stat"`
 		DEX     []bonusRow `xml:"DEX>stat"`
@@ -48,8 +41,12 @@ func (p *gamePack) applyBonuses(root string) error {
 		CON     []bonusRow `xml:"CON>stat"`
 		MEN     []bonusRow `xml:"MEN>stat"`
 	}
-	if err := xml.Unmarshal(b, &list); err != nil {
-		return fmt.Errorf("%s: %w", path, err)
+	err := readDataXML(path, &list)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
 	}
 	con, err := bonuses(list.CON)
 	if err != nil {

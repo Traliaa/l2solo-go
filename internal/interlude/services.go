@@ -41,7 +41,7 @@ type destination struct {
 func (p *gamePack) loadServices(root string) error {
 	dir := filepath.Join(root, "data")
 	file := filepath.Join(dir, "SkillLearn.xml")
-	if _, err := os.Stat(file); os.IsNotExist(err) {
+	if _, err := os.Stat(definitionPath(file)); os.IsNotExist(err) {
 		return nil
 	}
 	var teachers struct {
@@ -69,7 +69,7 @@ func (p *gamePack) loadServices(root string) error {
 	}
 	p.gateHTML = string(raw)
 	p.gates = map[int32][]destination{}
-	files, err := filepath.Glob(filepath.Join(dir, "teleporters", "town", "*.xml"))
+	files, err := definitionGlob(filepath.Join(dir, "teleporters", "town", "*.xml"))
 	if err != nil {
 		return err
 	}
@@ -98,7 +98,7 @@ func (p *gamePack) loadServices(root string) error {
 		return err
 	}
 	p.shops = map[int32]storeList{}
-	files, err = filepath.Glob(filepath.Join(dir, "buylists", "*.xml"))
+	files, err = definitionGlob(filepath.Join(dir, "buylists", "*.xml"))
 	if err != nil {
 		return err
 	}

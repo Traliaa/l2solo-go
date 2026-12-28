@@ -3,7 +3,6 @@ package interlude
 // Living Worlds CT0 CharacterCreate, SkillTreeData.getAvailableSkills and
 // SkillList for a new level-one character with no learned skills. See NOTICE.
 import (
-	"encoding/xml"
 	"errors"
 	"fmt"
 	"os"
@@ -97,16 +96,6 @@ type skillDefinition struct {
 	Mode         string `xml:"operateType"`
 }
 
-func readDataXML(file string, out any) error {
-	data, err := os.ReadFile(file)
-	if err != nil {
-		return err
-	}
-	if err = xml.Unmarshal(data, out); err != nil {
-		return fmt.Errorf("%s: %w", file, err)
-	}
-	return nil
-}
 func (r roster) loadSkills(root string) error {
 	dir := filepath.Join(root, "data", "stats")
 	trees := filepath.Join(dir, "players", "skillTrees", "StartingClass")
@@ -118,8 +107,9 @@ func (r roster) loadSkills(root string) error {
 		return err
 	}
 	defs := map[int32]skillDefinition{}
+	suffix := definitionSuffix(trees)
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".xml") {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".xml"+suffix) {
 			continue
 		}
 		var doc struct {
@@ -129,7 +119,7 @@ func (r roster) loadSkills(root string) error {
 				Skills []skillLearn `xml:"skill"`
 			} `xml:"skillTree"`
 		}
-		if err = readDataXML(filepath.Join(trees, entry.Name()), &doc); err != nil {
+		if err = readDataXML(filepath.Join(trees, strings.TrimSuffix(entry.Name(), suffix)), &doc); err != nil {
 			return err
 		}
 		if doc.Tree.Class == nil || doc.Tree.Type != "classSkillTree" {

@@ -15,14 +15,15 @@ import (
 )
 
 type npcData struct {
-	Name    string `xml:"name,attr"`
-	pages   map[int]string
-	ID      int32  `xml:"id,attr"`
-	Display int32  `xml:"displayId,attr"`
-	Level   int32  `xml:"level,attr"`
-	Type    string `xml:"type,attr"`
-	Title   string `xml:"title,attr"`
-	Reward  struct {
+	fractionalWalk float64 // Only set for fractional local JSON values.
+	Name           string  `xml:"name,attr"`
+	pages          map[int]string
+	ID             int32  `xml:"id,attr"`
+	Display        int32  `xml:"displayId,attr"`
+	Level          int32  `xml:"level,attr"`
+	Type           string `xml:"type,attr"`
+	Title          string `xml:"title,attr"`
+	Reward         struct {
 		XP int64 `xml:"exp,attr"`
 		SP int32 `xml:"sp,attr"`
 	} `xml:"acquire"`
@@ -178,6 +179,14 @@ type spawnList struct {
 }
 
 func (p *gamePack) loadNPCs(root string) error {
+	read, count, err := localNPCSource()
+	if err != nil {
+		return err
+	}
+	if read == nil {
+		read = readXMLNPCBatch
+	}
+	p.report.JSONNPCs = count
 	dir := filepath.Join(root, "data")
 	if _, err := os.Stat(filepath.Join(dir, "spawns")); errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -190,7 +199,7 @@ func (p *gamePack) loadNPCs(root string) error {
 	if err := readDataXML(filepath.Join(dir, "stats", "hitConditionBonus.xml"), &p.bonus); err != nil {
 		return err
 	}
-	files, err := filepath.Glob(filepath.Join(dir, "spawns", "*", "*NPCs.xml"))
+	files, err := definitionGlob(filepath.Join(dir, "spawns", "*", "*NPCs.xml"))
 	if err != nil {
 		return err
 	}
@@ -202,7 +211,7 @@ func (p *gamePack) loadNPCs(root string) error {
 	first404 := len(files)
 	for _, tile := range []string{"17_20", "17_21", "18_20", "18_21", "18_22", "18_23", "19_21", "19_22"} {
 		file := filepath.Join(dir, "spawns", "Others", tile+".xml")
-		if _, err := os.Stat(file); errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Stat(definitionPath(file)); errors.Is(err, os.ErrNotExist) {
 			continue
 		} else if err != nil {
 			return err
@@ -244,14 +253,13 @@ func (p *gamePack) loadNPCs(root string) error {
 					continue
 				}
 				if data[row.ID] == nil {
-					var batch struct {
-						Rows []*npcData `xml:"npc"`
-					}
 					lo := row.ID / 100 * 100
-					if err := readDataXML(filepath.Join(dir, "stats", "npcs", fmt.Sprintf("%05d-%05d.xml", lo, lo+99)), &batch); err != nil {
+					path := filepath.Join(dir, "stats", "npcs", fmt.Sprintf("%05d-%05d.xml", lo, lo+99))
+					rows, err := read(path)
+					if err != nil {
 						return err
 					}
-					for _, d := range batch.Rows {
+					for _, d := range rows {
 						data[d.ID] = d
 					}
 				}
@@ -344,7 +352,12 @@ func (n *npc) info(m *statMods) packet {
 	dex := m.dexAt(d.Stats.Dex)
 	atk := int32(math.Round(float64(speed) * dex))
 	pos := n.location()
-	p := packet{0x16}.ints(n.id, id+1000000, attackable, pos.x, pos.y, pos.z, n.heading, 0, 333, atk, d.Stats.Run.Speed, d.Stats.Walk.Speed, 0, 0, 0, 0, 0, 0)
+	walk := d.Stats.Walk.Speed
+	if d.fractionalWalk != 0 {
+		// CT0 AbstractNpcInfo: round at the packet boundary. See NOTICE.
+		walk = int32(math.Round(d.fractionalWalk))
+	}
+	p := packet{0x16}.ints(n.id, id+1000000, attackable, pos.x, pos.y, pos.z, n.heading, 0, 333, atk, d.Stats.Run.Speed, walk, 0, 0, 0, 0, 0, 0)
 	p = p.doubles(dex, float64(float32(1.1*float64(atk)/float64(speed))), d.Radius.Value, d.Height.Value).zero(12).bytes(1, 0, 0, 0, 0).text("").text(d.Title)
 	return p.zero(34).doubles(d.Radius.Value, d.Height.Value).zero(8)
 }
@@ -405,4 +418,14 @@ func (s *play) syncNPCs() error {
 	}
 	s.cell, s.visible = k, next
 	return s.send(msgs...)
+}
+
+func readXMLNPCBatch(path string) ([]*npcData, error) {
+	var batch struct {
+		Rows []*npcData `xml:"npc"`
+	}
+	if err := readDataXML(path, &batch); err != nil {
+		return nil, err
+	}
+	return batch.Rows, nil
 }

@@ -54,7 +54,7 @@ def emit(row):
     print('\t'.join(str(v).replace('\\', '\\\\').replace('\t', '\\t').replace('\n', '\\n').replace('\r', '\\r') for v in row))
 
 
-def export(archive):
+def export(archive, definitions=None):
     paths = {}
     total = 0
     digest = hashlib.sha256()
@@ -92,7 +92,9 @@ COPY pg_temp.incoming FROM STDIN;""")
     print('\\.\nCOPY pg_temp.parsed FROM STDIN;')
     counts = {}
     for path, entry in sorted(paths.items()):
-        for row in records(path, ET.fromstring(archive.read(entry))):
+        raw = archive.read(entry)
+        root = definitions.read(path, raw) if definitions else ET.fromstring(raw)
+        for row in records(path, root):
             counts[row[2]] = counts.get(row[2], 0)+1
             emit(row)
     if not set(SECTIONS.values()).issubset(counts):
@@ -119,7 +121,10 @@ COMMIT;""")
 
 
 if __name__ == '__main__':
+    from convert_datapack import Definitions
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--definitions', help='verified JSON pack matching the private archive')
     parser.add_argument('archive')
-    with ZipFile(parser.parse_args().archive) as source:
-        export(source)
+    args = parser.parse_args()
+    with ZipFile(args.archive) as source:
+        export(source, Definitions(args.definitions) if args.definitions else None)

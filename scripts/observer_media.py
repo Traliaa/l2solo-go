@@ -9,7 +9,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 
-def build(archive, dest):
+def build(archive, dest, definitions=None):
     dest.mkdir(exist_ok=False)
     sources = collections.defaultdict(list)
     stats, towns, icons = {}, [], []
@@ -37,7 +37,7 @@ def build(archive, dest):
             raw = archive.read(entry)
             if total > 128 << 20 or re.search(br'<!\s*(DOCTYPE|ENTITY)', raw, re.I):
                 raise ValueError(path)
-            root = ET.fromstring(raw, parser=ET.XMLParser(target=ET.TreeBuilder(insert_comments=True)))
+            root = definitions.read(path, raw, comments=True) if definitions else ET.fromstring(raw, parser=ET.XMLParser(target=ET.TreeBuilder(insert_comments=True)))
             for skill in root.findall('skill'):
                 descriptions = []
                 for child in skill:
@@ -76,9 +76,11 @@ def build(archive, dest):
 
 
 if __name__ == '__main__':
+    from convert_datapack import Definitions
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--definitions', help='verified JSON pack matching the private archive')
     parser.add_argument('archive')
     parser.add_argument('dest', type=Path)
     args = parser.parse_args()
     with ZipFile(args.archive) as source:
-        build(source, args.dest)
+        build(source, args.dest, Definitions(args.definitions) if args.definitions else None)

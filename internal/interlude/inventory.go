@@ -4,7 +4,6 @@ package interlude
 import (
 	"context"
 	"encoding/json"
-	"encoding/xml"
 	"errors"
 	"fmt"
 	"os"
@@ -198,20 +197,17 @@ func (items itemBatch) lookup(root string, id int32) (itemDef, error) {
 }
 func (p *gamePack) loadEquipment(root string) error {
 	path := filepath.Join(root, "data", "stats", "players", "initialEquipment.xml")
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
 	var list struct {
 		Groups []struct {
 			Class *int32    `xml:"classId,attr"`
 			Items []kitItem `xml:"item"`
 		} `xml:"equipment"`
 	}
-	if err = xml.Unmarshal(data, &list); err != nil {
+	err := readDataXML(path, &list)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
 	p.defs = itemDefs{}
