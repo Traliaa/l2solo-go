@@ -264,16 +264,27 @@ func autoPhysicalDamage(d float64) int32 {
 	return int32(d)
 }
 
-func (s *play) strike(now time.Time, n *npc, t template, dual bool, roll func(int32) int32) error {
+func (s *play) strike(now time.Time, n *npc, t template, roll func(int32) int32) error {
 	p := position(s.selected)
 	period := 500000 / max(1, t.pSpeed)
 	s.ready = now.Add(time.Duration(period) * time.Millisecond)
 	mod, proximity := s.game.bonus.condition(p, n, gameMinutes(s.game.reference, now) < 360)
 	chance := hitRate(t.accuracy, accuracy(n.data.Stats.Dex, n.data.Level, 0), mod)
 	def := math.Trunc(n.data.Stats.Defence.Physical) * (float64(n.data.Level+89) / 100)
+	// CT0 passes the full period to doAttackHitByBow even on a miss.
+	// A bow occupies both hands but schedules only one impact.
 	count := 1
-	if dual {
-		count = 2
+	hitDelay := period / 2
+	for _, item := range s.bag() {
+		if item.EquippedSlot != 7 {
+			continue
+		}
+		if item.def.bow {
+			hitDelay = period
+		} else if item.def.mask == 16384 {
+			count = 2
+		}
+		break
 	}
 	// Creature.doAttackHitByDual decides both misses before either critical roll.
 	var missed [2]bool
@@ -283,7 +294,7 @@ func (s *play) strike(now time.Time, n *npc, t template, dual bool, roll func(in
 	charged, used := s.shots.loaded[1] != 0, false
 	msg := packet{5}.ints(s.selected.ObjectID)
 	for i := 1; i <= count; i++ {
-		h := impact{target: n, at: now.Add(time.Duration(period*int32(i)/(2*int32(count))) * time.Millisecond)}
+		h := impact{target: n, at: now.Add(time.Duration(hitDelay*int32(i)/int32(count)) * time.Millisecond)}
 		if charged {
 			h.flags = 0x10 | shotGrade[s.game.defs[s.shots.loaded[1]].grade]
 		}
@@ -510,17 +521,11 @@ func (s *play) begin(now time.Time, n *npc, t template, weapon int32, w *attackS
 		}
 		return s.cast(now, n, t, w, weapon != 20)
 	}
-	dual := false
-	for _, i := range s.bag() {
-		if i.EquippedSlot == 7 {
-			dual = i.def.mask == 16384
-		}
-	}
 	if s.auto == nil {
 		s.auto = n
 		if err := s.send(packet{0x2b}.ints(s.selected.ObjectID)); err != nil {
 			return err
 		}
 	}
-	return s.strike(now, n, t, dual, rand.Int32N)
+	return s.strike(now, n, t, rand.Int32N)
 }
