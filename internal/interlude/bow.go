@@ -4,6 +4,7 @@ package interlude
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -100,4 +101,12 @@ func (s *play) prepareBow(now time.Time, bow held, speed int32, roll func(int32)
 	}
 	out = append(out, packet{0x64}.ints(41, 0), packet{0x6d}.ints(1, ms, ms))
 	return true, s.send(out...)
+}
+
+// CT0 uses the 3D distance at launch. Java's integer compound assignment
+// truncates again after the multiplier, without another minimum damage floor.
+func rangedBowDamage(damage int32, from, to point) int32 {
+	dx, dy, dz := float64(to.x)-float64(from.x), float64(to.y)-float64(from.y), float64(to.z)-float64(from.z)
+	distance := math.Sqrt(dx*dx + dy*dy + dz*dz)
+	return int32(min(math.MaxInt32, float64(damage)*(distance/4000+0.8)))
 }

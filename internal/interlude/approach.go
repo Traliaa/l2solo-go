@@ -70,14 +70,24 @@ func (s *play) approach(to point, limit float64, attack bool, now time.Time) pac
 	return s.nextSegment(now)
 }
 
+// attackLimit is inclusive for approach and the final pre-shot check.
+// CreatureAI uses integer template radii and Creature.isInsideRadius2D
+// compares strictly. PlayerTemplate inherits collisionMale for this purpose.
+func (s *play) attackLimit(t template, n *npc, w *attackSkill) float64 {
+	reach := t.reach
+	if w != nil {
+		reach = w.reach
+	} else if s.bag().hasBow() {
+		limit := float64(reach) + math.Trunc(t.radius[0]) + math.Trunc(float64(float32(n.data.Radius.Value)))
+		return math.Nextafter(limit, math.Inf(-1))
+	}
+	return float64(reach) + t.radius[s.selected.Sex] + n.data.Radius.Value
+}
+
 func (s *play) attackOrFollow(now time.Time, n *npc, t template, weapon int32, w *attackSkill) error {
 	if s.actor != nil && n != nil && n.monster() && len(s.pending) == 0 && n.health(now, 0) > 0 {
-		reach := t.reach
-		if w != nil {
-			reach = w.reach
-		}
 		from, to := position(s.selected), n.location()
-		limit := float64(reach) + t.radius[s.selected.Sex] + n.data.Radius.Value
+		limit := s.attackLimit(t, n, w)
 		if distance2(from, to) > limit {
 			if err := s.stopAttack(); err != nil {
 				return err

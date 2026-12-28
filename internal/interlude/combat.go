@@ -276,11 +276,13 @@ func (s *play) strike(now time.Time, n *npc, t template, roll func(int32) int32)
 	// A bow occupies both hands but schedules only one impact.
 	count := 1
 	hitDelay := period / 2
+	bow := false
 	for _, item := range s.bag() {
 		if item.EquippedSlot != 7 {
 			continue
 		}
 		if item.def.bow {
+			bow = true
 			hitDelay = period
 		} else if item.def.mask == 16384 {
 			count = 2
@@ -315,6 +317,10 @@ func (s *play) strike(now time.Time, n *npc, t template, roll func(int32) int32)
 			d *= rollFactor(t.spread, roll)
 			d *= rollFactor(t.spread, roll)
 			h.damage = autoPhysicalDamage(d) / int32(count)
+			// Creature.doAttackHitByBow casts calcPhysDam before scaling.
+			if bow && s.game.distanceBowDamage {
+				h.damage = rangedBowDamage(h.damage, p, n.location())
+			}
 		}
 		s.pending = append(s.pending, h)
 		msg = msg.ints(n.id, h.damage).bytes(h.flags)
@@ -497,14 +503,11 @@ func (s *play) beginWithRoll(now time.Time, n *npc, t template, weapon int32, w 
 	if n == nil || !n.monster() || n.health(now, 0) == 0 || now.Before(s.ready) || len(s.pending) > 0 || len(s.move.path) > 0 {
 		return fail()
 	}
-	reach := t.reach
-	if w != nil {
-		reach = w.reach
-	}
+	limit := s.attackLimit(t, n, w)
 	loc := n.location()
 	distance := distance2(loc, position(c))
-	if distance > float64(reach)+t.radius[c.Sex]+n.data.Radius.Value || s.game.geo == nil || !s.game.geo.canSeeTarget(position(c), loc) {
-		slog.Debug("CT0 attack blocked", "from", position(c), "target", loc, "distance", distance, "reach", float64(reach)+t.radius[c.Sex]+n.data.Radius.Value, "reason", "range or line of sight")
+	if distance > limit || s.game.geo == nil || !s.game.geo.canSeeTarget(position(c), loc) {
+		slog.Debug("CT0 attack blocked", "from", position(c), "target", loc, "distance", distance, "reach", limit, "reason", "range or line of sight")
 		if err := s.stopAttack(); err != nil {
 			return err
 		}

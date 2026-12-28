@@ -105,35 +105,49 @@ func TestBowGearPostgres(t *testing.T) {
 			t.Fatalf("hands %d/%d arrows %d, want %d/%d %d", r, l, total, right, left, qty)
 		}
 	}
-	shoot := func(accepted bool) {
+	shoot := func(accepted bool, atBoundary bool) {
 		t.Helper()
 		n := &npc{id: 2, hp: 100, maxHP: 100, point: point{regionX + 24, regionY + 8, 0}, data: &npcData{Type: "Monster", Level: 11}}
 		n.data.Stats.Defence.Physical = 76
+		n.data.Radius.Value = 11.8
+		stats, _, weapon := s.attributes()
+		// Human Mystic level 1, STR 22. Bow 23 * 0.63 * 0.90 = 13.041.
+		if p.defs[14].stats["pAtk"] != 23 || stats.reach != 500 || stats.spread != 5 || stats.pAtk != 13 || weapon != 40 {
+			t.Fatal("unexpected Bow stats", stats.reach, stats.spread, stats.pAtk, weapon)
+		}
+		n.x = s.selected.PosX + 500 + int32(stats.radius[0]) + 11
+		if !atBoundary {
+			n.x--
+		}
 		s.target = n.id
 		s.visible = map[int32]*npc{n.id: n}
 		mp := s.mp
-		must(s.beginWithRoll(now, n, template{accuracy: 11, attack: 37, pSpeed: 500, reach: 100}, 40, nil, func(int32) int32 { return 0 }))
+		must(s.beginWithRoll(now, n, stats, weapon, nil, func(int32) int32 { return 0 }))
 		if accepted {
 			if len(s.pending) != 1 || s.mp >= mp || s.bowReady.IsZero() {
 				t.Fatal("equipped bow failed after reconnect")
 			}
+			// Critical from behind, two minimum rolls, P.Def 76.
+			if s.pending[0].damage != 28 {
+				t.Fatal("unexpected Bow damage", s.pending[0].damage, stats.attack, stats.crit)
+			}
 			return
 		}
 		if len(s.pending) != 0 || s.mp != mp || !s.bowReady.IsZero() {
-			t.Fatal("shot without matching arrows")
+			t.Fatal("unexpected shot or resource consumption")
 		}
 	}
 	use(1)
 	check(1, 0, 0)
 	use(14)
 	check(14, 0, 0)
-	shoot(false)
+	shoot(false, false)
 	use(1)
 	exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,1341,5)")
 	login()
 	use(14)
 	check(14, 0, 0)
-	shoot(false)
+	shoot(false, false)
 	use(1)
 	exec("INSERT INTO interlude_items(character_id,item_id,quantity,equipped_slot) VALUES ($1,18,1,8),($1,17,3,-1)")
 	login()
@@ -147,7 +161,9 @@ func TestBowGearPostgres(t *testing.T) {
 	check(14, 17, 2)
 	login()
 	check(14, 17, 2)
-	shoot(true)
+	shoot(false, true)
+	check(14, 17, 2)
+	shoot(true, false)
 	check(14, 17, 1)
 	use(1) // pending shot blocks equipment changes
 	check(14, 17, 1)

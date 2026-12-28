@@ -25,10 +25,11 @@ type pass struct {
 }
 
 type Game struct {
-	rates  liveRates
-	chat   map[*participant]chan packet
-	ground lootStore
-	db     *sql.DB
+	distanceBowDamage bool // Player.ini 0.1.27 defaults to false.
+	rates             liveRates
+	chat              map[*participant]chan packet
+	ground            lootStore
+	db                *sql.DB
 	gamePack
 	reference time.Time
 	ln        net.Listener
