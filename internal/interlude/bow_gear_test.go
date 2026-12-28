@@ -185,4 +185,29 @@ func TestBowGearPostgres(t *testing.T) {
 	check(14, 0, 0)
 	login()
 	check(14, 0, 0)
+
+	exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,17,4)")
+	login()
+	use(1)
+	use(14)
+	left := int32(4)
+	for _, tc := range []struct {
+		distance        int32
+		blocked, accept bool
+	}{
+		{618, false, false}, // exactly on the strict pursuit boundary
+		{32, true, false},   // behind terrain
+		{617, false, true},  // pursuit allowance
+		{500, false, true},  // inside regular range
+	} {
+		login()
+		check(14, 17, left)
+		checkBowPursuit(t, s, now, tc.distance, tc.blocked, tc.accept)
+		if tc.accept {
+			left--
+		}
+		check(14, 17, left)
+	}
+	login()
+	check(14, 17, left)
 }
