@@ -1,6 +1,7 @@
 package interlude
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,6 +16,38 @@ func TestKnightWorldPostgres(t *testing.T)   { testKnightPath(t, 30037) }
 func TestKnightGilbertPostgres(t *testing.T) { testKnightPath(t, 30039) }
 func TestKnightBiotinPostgres(t *testing.T)  { testKnightPath(t, 30031) }
 func TestKnightRaymondPostgres(t *testing.T) { testKnightPath(t, 30289) }
+
+func TestKnightSixCoinsPostgres(t *testing.T) { testKnightPath(t, allKnightJobs) }
+
+const allKnightJobs = 0
+
+type knightJob struct {
+	id, mob, item, coin int32
+	quota               int
+}
+
+func knightJobs(giver int32) []knightJob {
+	bathis := knightJob{30332, 20775, 1169, 1162, 10}
+	levian := knightJob{30037, 20030, 1175, 1165, 20}
+	bezique := knightJob{30379, 20038, 1173, 1164, 20}
+	raymond := knightJob{30289, 27024, 1171, 1163, 12}
+	biotin := knightJob{30031, 20404, 1179, 1167, 10}
+	gilbert := knightJob{30039, 20103, 1177, 1166, 20}
+	switch giver {
+	case allKnightJobs:
+		return []knightJob{bathis, levian, bezique, raymond, biotin, gilbert}
+	case raymond.id:
+		return []knightJob{bathis, raymond, bezique}
+	case levian.id:
+		return []knightJob{bathis, levian, bezique}
+	case gilbert.id:
+		return []knightJob{gilbert}
+	case biotin.id:
+		return []knightJob{biotin}
+	default:
+		panic("unknown knight job")
+	}
+}
 
 func huntApproach(g *region, n *npc) (point, bool) {
 	for _, delta := range []xy{{32, 0}, {-32, 0}, {0, 32}, {0, -32}} {
@@ -42,7 +75,8 @@ func testKnightPath(t *testing.T, giver int32) {
 			t.Fatal(err)
 		}
 	}
-	pages, err := loadKnightPages(dir, giver)
+	jobs := knightJobs(giver)
+	pages, err := loadKnightPages(dir, jobs)
 	must(err)
 	p, err := loadGamePack(root, "")
 	must(err)
@@ -53,35 +87,38 @@ func testKnightPath(t *testing.T, giver int32) {
 	}
 	p.report.NPCs, p.report.Monsters = 0, 0
 	p.mobiles = nil
-	single := giver == 30031 || giver == 30039
 	spiders := [...]int32{20103, 20106, 20108}
-	hunt := int32(20030)
-	if giver == 30039 {
-		hunt = spiders[0]
-	}
-	if giver == 30031 {
-		hunt = 20404
+	required := map[int32]bool{30417: true, 30332: true}
+	for _, job := range jobs {
+		required[job.id], required[job.mob] = true, true
+		if job.id == 30039 {
+			for _, id := range spiders {
+				required[id] = true
+			}
+		}
 	}
 	original := map[point]bool{}
-	if giver == 30289 {
-		hunt = 27024
+	if required[27024] {
 		var doc spawnList
 		must(readDataXML(filepath.Join(root, "data", "spawns", "Others", "19_22.xml"), &doc))
 		for _, group := range doc.Groups {
 			for _, row := range group.NPCs {
-				if row.ID == hunt && row.X != nil && row.Y != nil && row.Z != nil {
+				if row.ID == 27024 && row.X != nil && row.Y != nil && row.Z != nil {
 					original[point{*row.X, *row.Y, *row.Z}] = true
 				}
 			}
 		}
 	}
 	must(p.loadWorldNPCs(root, func(id int32) bool {
-		return id == 20775 || id == 20038 || id == hunt || giver == 30039 && gilbertSpider(id)
+		return required[id] && knightHunt(id)
 	}))
 	actors := map[int32]*npc{}
 	approach := map[int32]point{}
 	for _, group := range p.npcs {
 		for _, n := range group {
+			if !required[n.data.ID] {
+				continue
+			}
 			switch n.data.ID {
 			case 27024, 20404, 20103, 20106, 20108:
 				id := n.data.ID
@@ -96,7 +133,7 @@ func testKnightPath(t *testing.T, giver int32) {
 				if n.data.ID == 30039 && n.data.Type != "Guard" {
 					t.Fatal("wrong Gilbert type")
 				}
-				if n.data.ID == giver && giver != 30039 {
+				if n.data.ID == 30031 || n.data.ID == 30289 || n.data.ID == 30037 {
 					if n.data.Type != "VillageMasterPriest" {
 						t.Fatal("wrong priest type")
 					}
@@ -108,21 +145,10 @@ func testKnightPath(t *testing.T, giver int32) {
 			}
 		}
 	}
-	if giver == 30039 {
-		for _, id := range spiders {
-			if actors[id] == nil {
-				t.Fatal("no visible and reachable spider", id)
-			}
-			t.Logf("spider %d: approach %v to spawn %v", id, approach[id], actors[id].point)
+	for id := range required {
+		if a, ok := approach[id]; ok {
+			t.Logf("NPC %d approach %v to spawn %v", id, a, actors[id].point)
 		}
-	}
-	if giver == 30289 || giver == 30031 {
-		if actors[hunt] == nil {
-			t.Fatal("no visible and reachable spawn", hunt)
-		}
-		t.Logf("approach %v to loaded spawn %v", approach[hunt], actors[hunt].point)
-	}
-	for _, id := range []int32{30417, 30332, giver, 30379, 20775, hunt, 20038} {
 		n := actors[id]
 		if n == nil {
 			t.Fatal("missing spawn", id)
@@ -140,15 +166,12 @@ func testKnightPath(t *testing.T, giver int32) {
 	var s *play
 	var r *route402
 	roll := 0
-	login := func() {
-		if s != nil {
-			s.leave()
-		}
+	session := func() (*play, *route402) {
 		conn := open()
 		q := storage.New(conn)
 		rows, e := q.InterludeCharacters(ctx, c.owner)
 		must(e)
-		s = &play{ctx: ctx, user: c.owner, game: &Game{db: conn, q: q, gamePack: p, reference: now}, stream: &stream{Conn: &packetSink{}}, chars: rows, selected: &rows[0], inside: true}
+		s := &play{ctx: ctx, user: c.owner, game: &Game{db: conn, q: q, gamePack: p, reference: now}, stream: &stream{Conn: &packetSink{}}, chars: rows, selected: &rows[0], inside: true}
 		must(s.loadBags(ctx))
 		s.enter()
 		if s.knight != nil {
@@ -156,12 +179,19 @@ func testKnightPath(t *testing.T, giver int32) {
 		}
 		saved, e := j.Load(ctx, conn)
 		must(e)
-		r = &route402{j: j, saved: saved, pages: pages, draw: func() int { return roll }}
+		r := &route402{j: j, saved: saved, pages: pages, draw: func() int { return roll }}
 		s.knight = r
+		return s, r
+	}
+	login := func() {
+		if s != nil {
+			s.leave()
+		}
+		s, r = session()
 	}
 	login()
 	defer func() { s.leave() }()
-	near := func(n *npc) {
+	place := func(s *play, n *npc) {
 		s.target = n.id
 		s.visible = map[int32]*npc{n.id: n}
 		pos := n.point
@@ -171,6 +201,7 @@ func testKnightPath(t *testing.T, giver int32) {
 		s.selected.PosX, s.selected.PosY, s.selected.PosZ = pos.x, pos.y, pos.z
 		s.actor.here.Store(&presence{position(s.selected), s.base().level})
 	}
+	near := func(n *npc) { place(s, n) }
 	click := func(cmd string) { t.Helper(); must(s.process(ctx, packet{0x21}.text(cmd))) }
 	visit := func(id int32, route ...int) {
 		t.Helper()
@@ -205,22 +236,9 @@ func testKnightPath(t *testing.T, giver int32) {
 	if s.count(1271) != 1 {
 		t.Fatal("missing mark")
 	}
-	type job struct {
-		id, mob, item, coin int32
-		quota               int
-	}
-	jobs := []job{{30332, 20775, 1169, 1162, 10}, {30037, 20030, 1175, 1165, 20}, {30379, 20038, 1173, 1164, 20}}
-	if giver == 30289 {
-		jobs[1] = job{30289, 27024, 1171, 1163, 12}
-	}
-	if giver == 30031 {
-		jobs = []job{{30031, 20404, 1179, 1167, 10}}
-	}
-	if giver == 30039 {
-		jobs = []job{{30039, 20103, 1177, 1166, 20}}
-	}
 	for i, h := range jobs {
-		if single {
+		checkLimit := h.id == 30031 || h.id == 30039
+		if checkLimit {
 			n := actors[h.mob]
 			near(n)
 			must(s.land(n, now, n.health(now, 0)))
@@ -247,9 +265,9 @@ func testKnightPath(t *testing.T, giver int32) {
 			if hp <= 0 {
 				t.Fatal("failed respawn", h.mob)
 			}
-			if h.id == giver && k == 0 {
+			if h.id != 30332 && h.id != 30379 && k == 0 {
 				roll = 5
-				if h.id == 30031 || h.id == 30039 {
+				if checkLimit {
 					roll = 4
 				}
 				must(s.land(n, now, hp))
@@ -269,7 +287,7 @@ func testKnightPath(t *testing.T, giver int32) {
 			if int(s.count(h.item)) != k+1 {
 				t.Fatal("bad drop", n.data.ID, k)
 			}
-			if (single && k+1 == h.quota-1) || (h.id == 30289 && k+1 == 10) {
+			if (checkLimit && k+1 == h.quota-1) || (h.id == 30289 && k+1 == 10) {
 				login()
 				visit(h.id, 3+offset)
 				if s.count(h.coin) != 0 || s.count(h.item-1) != 1 || int(s.count(h.item)) != k+1 {
@@ -283,7 +301,7 @@ func testKnightPath(t *testing.T, giver int32) {
 				}
 			}
 		}
-		if single {
+		if checkLimit {
 			now = now.Add(n.respawn + time.Second)
 			near(n)
 			must(s.land(n, now, n.health(now, 0)))
@@ -292,7 +310,7 @@ func testKnightPath(t *testing.T, giver int32) {
 			t.Fatal("incorrect inventory before exchange", h.id)
 		}
 		visit(h.id, 4+offset)
-		if h.id == 30289 || single {
+		if h.id == 30289 || checkLimit {
 			login()
 			// Each quest mark immediately precedes its trophy in the CT0 item table.
 			if s.count(h.item-1) != 0 || s.count(h.item) != 0 || s.count(h.coin) != 1 {
@@ -304,7 +322,7 @@ func testKnightPath(t *testing.T, giver int32) {
 			t.Fatal("coin", i)
 		}
 	}
-	if single {
+	if len(jobs) == 1 {
 		login()
 		if s.count(jobs[0].coin) != 1 || s.count(1161) != 0 || s.count(1271) != 1 {
 			t.Fatal("invalid persisted coin reward")
@@ -313,10 +331,38 @@ func testKnightPath(t *testing.T, giver int32) {
 	}
 	login()
 	before := r.saved
-	visit(30417, 10, 14)
-	click(knightScript + "30417-14.htm")
+	wantSP := int32(1500)
+	if giver == allKnightJobs {
+		wantSP = 7260
+		for coin := int32(1162); coin <= 1167; coin++ {
+			if s.count(coin) != 1 {
+				t.Fatal("missing coin", coin)
+			}
+		}
+		if s.count(1271) != 1 || s.count(1161) != 0 {
+			t.Fatal("invalid pre-exchange inventory")
+		}
+		other, second := session()
+		defer other.leave()
+		if second.saved != before {
+			t.Fatal("sessions saw different quest states")
+		}
+		for _, player := range []*play{s, other} {
+			place(player, actors[30417])
+			must(player.talk(actors[30417], 0))
+		}
+		raceKnightExchange(t, s, other, pages["30417-12.htm"])
+	} else {
+		visit(30417, 10, 14)
+		click(knightScript + "30417-14.htm")
+	}
 	login()
-	if s.count(1161) != 1 || s.count(1271) != 0 || r.saved.XP != before.XP+3200 || r.saved.SP != before.SP+1500 {
+	for coin := int32(1162); coin <= 1167; coin++ {
+		if s.count(coin) != 0 {
+			t.Fatal("retained coin", coin)
+		}
+	}
+	if s.count(1161) != 1 || s.count(1271) != 0 || r.saved.XP != before.XP+3200 || r.saved.SP != before.SP+wantSP {
 		t.Fatal("payout", r.saved)
 	}
 	visit(30417, 1)
@@ -329,5 +375,33 @@ func testKnightPath(t *testing.T, giver int32) {
 	must(e)
 	if after != r.saved {
 		t.Fatal("repeat payout")
+	}
+}
+
+// Both handlers have read the six coins on independent connections before the race.
+func raceKnightExchange(t *testing.T, first, second *play, success string) {
+	t.Helper()
+	start := make(chan struct{})
+	type result struct {
+		s   *play
+		err error
+	}
+	done := make(chan result, 2)
+	for _, s := range []*play{first, second} {
+		go func() { <-start; done <- result{s, s.process(s.ctx, packet{0x21}.text("Script"))} }()
+	}
+	close(start)
+	a, b := <-done, <-done
+	if a.err != nil {
+		a, b = b, a
+	}
+	if a.err != nil || !errors.Is(b.err, errKnightRejected) || a.s.page != success || b.s.page == success {
+		t.Fatalf("expected one successful conversation and one stale request: %v / %v", a.err, b.err)
+	}
+	if a.s.count(q402.Proof) != 1 || a.s.count(q402.Esquire) != 0 || a.s.selected.Xp != b.s.selected.Xp+3200 || a.s.selected.Sp != b.s.selected.Sp+7260 {
+		t.Fatal("incorrect immediate six-coin payout")
+	}
+	if err := a.s.process(a.s.ctx, packet{0x21}.text("Script")); err != nil {
+		t.Fatal(err)
 	}
 }

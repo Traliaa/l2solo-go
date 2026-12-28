@@ -1,6 +1,7 @@
 package interlude
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,6 +14,8 @@ import (
 // Test-only CT0 route for Bathis, Levian, Raymond, Biotin, Gilbert and Bezique. The live server never
 // installs it. Pages must come from the operator's 0.1.27 script directory.
 const knightScript = "Script Q00402_PathOfTheHumanKnight "
+
+var errKnightRejected = errors.New("quest 402 transition rejected")
 
 type route402 struct {
 	j      q402.Journal
@@ -43,7 +46,7 @@ func (r *route402) apply(s *play, e q402.Event) error {
 		return err
 	}
 	if !ok {
-		return fmt.Errorf("unaccepted quest event %+v", e)
+		return fmt.Errorf("%w: %+v", errKnightRejected, e)
 	}
 	r.saved, err = r.j.Load(s.ctx, s.game.db)
 	if err != nil {
@@ -111,6 +114,9 @@ func (r *route402) dialog(s *play, cmd string) (bool, error) {
 				coins += r.saved.Count(coin)
 			}
 			switch coins {
+			case 6:
+				page = 12
+				e = q402.Event{Kind: q402.Conversation, NPC: id}
 			case 3:
 				page = 10
 			default:
@@ -181,11 +187,11 @@ func knightAcceptPage(id int32) int {
 	return 2
 }
 
-func loadKnightPages(dir string, giver int32) (map[string]string, error) {
+func loadKnightPages(dir string, jobs []knightJob) (map[string]string, error) {
 	pages := map[string]string{}
-	limits := map[int32]int{30417: 15, 30332: 5, 30379: 5, giver: 5}
-	if giver == 30289 {
-		limits[giver] = 6
+	limits := map[int32]int{30417: 15}
+	for _, job := range jobs {
+		limits[job.id] = knightAcceptPage(job.id) + 3
 	}
 	for npc, limit := range limits {
 		for i := 1; i <= limit; i++ {
