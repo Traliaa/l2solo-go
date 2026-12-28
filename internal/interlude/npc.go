@@ -273,6 +273,12 @@ func (p *gamePack) loadWorldNPCs(root string, include func(int32) bool) error {
 			files = append(files, filepath.Join(dir, "spawns", name))
 		}
 	}
+	firstTrials := len(files)
+	if p.trials != nil {
+		for _, file := range []string{"Others/20_21", "Others/19_23", "Dion/CrumaMarshlands", "Giran/DeathPass", "Giran/HardinsAcademy", "Gludio/Wasteland", "ElvenTerritory/ElvenStarting"} {
+			files = append(files, filepath.Join(dir, "spawns", file+".xml"))
+		}
+	}
 	water, err := loadSpawnWater(dir)
 	if err != nil {
 		return err
@@ -291,8 +297,9 @@ func (p *gamePack) loadWorldNPCs(root string, include func(int32) bool) error {
 	weapons := map[int32]bool{}
 	p.npcs = cells{}
 	for index, file := range files {
-		dutyZone := index >= firstDuty
-		extra := index >= first404 && !dutyZone
+		trialZone := index >= firstTrials
+		dutyZone := index >= firstDuty && !trialZone
+		extra := index >= first404 && index < firstDuty
 		parent := filepath.Base(filepath.Dir(file))
 		if parent == "SevenSigns" || parent == "Others" && strings.HasSuffix(file, "NPCs.xml") {
 			continue
@@ -307,8 +314,12 @@ func (p *gamePack) loadWorldNPCs(root string, include func(int32) bool) error {
 		}
 		for _, group := range doc.Groups {
 			for _, row := range group.NPCs {
+				if trialZone && !trialField(row.ID) {
+					continue
+				}
+				trialNPC := p.trials != nil && (row.ID == 30674 || row.ID == 30665)
 				additional := extra && include != nil && include(row.ID)
-				if dutyZone && !dutyHunt(row.ID) || row.Period != "" || extra && !quest404Spawn(row.ID) && !additional {
+				if dutyZone && !dutyHunt(row.ID) || row.Period != "" || extra && !trialNPC && !quest404Spawn(row.ID) && !additional {
 					continue
 				}
 				if data[row.ID] == nil {
@@ -326,7 +337,7 @@ func (p *gamePack) loadWorldNPCs(root string, include func(int32) bool) error {
 				if d == nil {
 					return fmt.Errorf("unknown npc %d", row.ID)
 				}
-				validType := quest404Type(d)
+				validType := quest404Type(d) || trialNPC && d.Type == "Folk"
 				if additional {
 					validType = (d.ID == 30653 && d.Type == "Folk") || (knightHunt(d.ID) && d.Type == "Monster")
 				}
@@ -336,7 +347,10 @@ func (p *gamePack) loadWorldNPCs(root string, include func(int32) bool) error {
 				if dutyZone && (d.Type != "Monster" || row.Delay <= 0 || len(group.Zone.Nodes) == 0) {
 					return fmt.Errorf("invalid duty spawn %d", row.ID)
 				}
-				if field && !extra && !dutyZone {
+				if field && !extra && !dutyZone && !trialZone {
+					if p.trials != nil && trialField(row.ID) {
+						continue
+					}
 					questSpawn := include != nil && filepath.Base(file) == "TalkingIslandMonsters.xml" && include(d.ID)
 					if d.Type != "Monster" || d.AI.Aggressive || (d.Level > 4 && !questSpawn) {
 						continue

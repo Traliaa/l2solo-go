@@ -54,7 +54,12 @@ func TestDutyWorldPostgres(t *testing.T) {
 		s := &play{ctx: ctx, user: c.owner, game: &Game{db: conn, q: queries, gamePack: p, reference: time.Now()}, stream: &stream{Conn: &packetSink{}}, chars: rows, selected: &rows[0]}
 		must(s.loadBags(ctx))
 		must(s.process(ctx, packet{3}))
-		s.duty.draw = func(int) int { return roll }
+		s.duty.draw = func(n int) int {
+			if n == 51 || n == 2 && roll > 1 {
+				return 0
+			}
+			return roll
+		}
 		return s
 	}
 	s := session()
@@ -304,6 +309,246 @@ func TestDutyWorldPostgres(t *testing.T) {
 		t.Fatal("final reward")
 	}
 	t.Logf("quest 212 complete, mark=%d XP=%d SP=%d", s.count(2633), s.selected.Xp-xp, s.selected.Sp-sp)
+	if p.report.PaladinTrials {
+		level := func(l int) {
+			t.Helper()
+			_, err = db.ExecContext(ctx, "UPDATE interlude_characters SET xp=$2 WHERE object_id=$1", c.id, p.experience.ToLevel[l])
+			must(err)
+			login()
+		}
+		talk := func(id int32, pages ...string) {
+			t.Helper()
+			n := actors[id]
+			place(s, n)
+			must(s.process(ctx, packet{4}.ints(n.id, n.x, n.y, n.z).bytes(0)))
+			click("Script")
+			script := trustScript
+			if healerNPC[id] != 0 {
+				script = healerScript
+			}
+			for i, suffix := range pages {
+				name := fmt.Sprintf("%d-%s.htm", id, suffix)
+				if i > 0 {
+					choice := strings.Replace(name, "04a.htm", "04.htm", 1)
+					if name == "30657-02.htm" {
+						choice = "30657-03.htm"
+					}
+					if name == "30658-05.htm" {
+						choice = "30658-02.htm"
+					}
+					click(script + choice)
+				}
+				if s.page == "" || s.page != p.trials[name] {
+					t.Fatalf("expected %s got %s, stages %d/%d", name, s.duty.page, s.journal[217], s.journal[226])
+				}
+			}
+		}
+		summon := func(id int32) {
+			t.Helper()
+			for _, n := range s.game.spirits.snapshot(time.Now()) {
+				if n.data.ID == id && n.health(time.Now(), 0) > 0 {
+					actors[id] = n
+					kill(id)
+					return
+				}
+			}
+			t.Fatalf("no summon %d", id)
+		}
+		promote := func() {
+			t.Helper()
+			n := actors[30109]
+			place(s, n)
+			must(s.talk(n, 0))
+			click("Script ElfHumanFighterChange2")
+			click("Script ElfHumanFighterChange2 30109-10.htm")
+			click("Script ElfHumanFighterChange2 5")
+		}
+		level(36)
+		talk(30191, "01")
+		level(37)
+		talk(30191, "03", "04a")
+		must(s.abortStory(packet{0}.ints(217)))
+		login()
+		talk(30191, "03", "04")
+		if s.count(7562) != 141 {
+			t.Fatal("trust diamonds")
+		}
+		talk(30154, "01", "02", "03")
+		roll = 33
+		kill(20013)
+		if len(s.game.spirits.snapshot(time.Now())) > 0 {
+			t.Fatal("bad threshold")
+		}
+		roll = 32
+		kill(20013)
+		summon(27121)
+		login()
+		kill(20036)
+		summon(27120)
+		talk(30154, "05")
+		talk(30358, "01", "02")
+		talk(30464, "01")
+		for _, id := range []int32{20157, 20082, 20550} {
+			for range 9 {
+				kill(id)
+			}
+			if s.journal[217] != 6 {
+				t.Fatal("early collection")
+			}
+			kill(id)
+		}
+		login()
+		talk(30464, "03")
+		talk(30358, "03")
+		talk(30191, "05")
+		talk(30657, "01", "02")
+		level(38)
+		talk(30657, "01", "03")
+		talk(30565, "01", "02")
+		talk(30515, "01", "02")
+		roll = 50
+		kill(20553)
+		if s.count(2756) != 0 {
+			t.Fatal("parasite")
+		}
+		roll = 49
+		for range 10 {
+			kill(20553)
+		}
+		talk(30515, "04")
+		talk(30565, "04")
+		talk(30531, "01", "02")
+		talk(30621, "01", "02")
+		for range 10 {
+			kill(20213)
+		}
+		talk(30621, "04")
+		talk(30531, "04")
+		talk(30191, "06")
+		login()
+		xp, sp = s.selected.Xp, s.selected.Sp
+		// Race two independent connections holding the same pre-exchange journal.
+		rival := session()
+		defer rival.leave()
+		for _, v := range []*play{s, rival} {
+			place(v, actors[30031])
+			must(v.talk(actors[30031], 0))
+		}
+		gate := make(chan struct{})
+		for _, v := range []*play{s, rival} {
+			go func() { <-gate; done <- v.process(ctx, packet{0x21}.text("Script")) }()
+		}
+		close(gate)
+		must(<-done)
+		must(<-done)
+		if (s.page == p.trials["30031-01.htm"]) == (rival.page == p.trials["30031-01.htm"]) {
+			t.Fatal("expected one Trust reward")
+		}
+		login()
+		if s.count(2734) != 1 || s.selected.Xp != xp+39571 || s.selected.Sp != sp+2500 {
+			t.Fatal("trust reward", s.count(2734), s.selected.Xp-xp, s.selected.Sp-sp, s.journal[217])
+		}
+		level(38)
+		talk(30473, "02")
+		level(40)
+		promote()
+		if s.selected.ClassID != 4 || s.count(2633) != 1 || s.count(2734) != 1 {
+			t.Fatal("missing healer")
+		}
+		level(39)
+		talk(30473, "03", "04a")
+		if s.count(7562) != 245 {
+			t.Fatal("healer diamonds")
+		}
+		talk(30428, "01", "02")
+		summon(27134)
+		talk(30428, "03")
+		talk(30424, "01")
+		paid := os.Getenv("TEST_TRIAL_PAID") == "1"
+		_, err = db.ExecContext(ctx, "DELETE FROM interlude_items WHERE character_id=$1 AND item_id=57", c.id)
+		must(err)
+		login()
+		talk(30658, "01", "05")
+		if paid {
+			_, err = s.game.q.StoreInterludeLoot(ctx, storage.StoreInterludeLootParams{OwnerName: c.owner, ObjectID: c.id, TemplateID: 57, Amount: 100000})
+			must(err)
+			login()
+			talk(30658, "01", "02")
+			login()
+			if s.count(57) != 0 {
+				t.Fatal("donation")
+			}
+			talk(30660, "01", "02", "03")
+			talk(30658, "06")
+			login()
+			talk(30658, "06", "07")
+			if s.count(2813) != 1 {
+				t.Fatal("statue")
+			}
+		} else {
+			talk(30658, "01", "03")
+			login()
+			talk(30658, "07")
+		}
+		talk(30327, "01")
+		talk(30674, "01", "02")
+		talk(30674, "02a")
+		summon(27123)
+		talk(30674, "03")
+		talk(30661, "01")
+		talk(30661, "01")
+		count := 0
+		for _, n := range s.game.spirits.snapshot(time.Now()) {
+			if n.data.ID == 27124 {
+				count++
+			}
+		}
+		if count != 3 {
+			t.Fatal("duplicate ambush", count)
+		}
+		summon(27124)
+		talk(30661, "02")
+		summon(27125)
+		login()
+		talk(30661, "03")
+		summon(27126)
+		if s.count(2819) != 0 {
+			t.Fatal("wizard gave letter")
+		}
+		summon(27127)
+		talk(30661, "04")
+		talk(30662, "03")
+		talk(30665, "01", "02")
+		talk(30327, "03")
+		login()
+		xp, sp = s.selected.Xp, s.selected.Sp
+		if paid {
+			talk(30473, "07", "08", "09")
+			xp += 134839
+			sp += 50000
+		} else {
+			talk(30473, "06")
+			xp += 118304
+			sp += 26250
+		}
+		click(healerScript + "30473-09.htm")
+		login()
+		if s.count(2820) != 1 || s.count(2813) != 0 || s.selected.Xp != xp || s.selected.Sp != sp {
+			t.Fatal("healer reward", s.count(2820), s.selected.Xp-xp, s.selected.Sp-sp)
+		}
+		level(39)
+		promote()
+		if s.selected.ClassID != 4 {
+			t.Fatal("early promotion")
+		}
+		level(40)
+		promote()
+		login()
+		if s.selected.ClassID != 5 || s.count(2633)+s.count(2734)+s.count(2820) != 0 || s.count(8870) != 15 || s.journal[217] != -1 || s.journal[226] != -1 {
+			t.Fatalf("promotion: class %d", s.selected.ClassID)
+		}
+		t.Logf("Knight -> Paladin verified paid=%t", paid)
+	}
 }
 
 func checkDutyRings(t *testing.T, p gamePack) {

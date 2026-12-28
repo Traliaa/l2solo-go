@@ -113,7 +113,13 @@ func (s *play) applyDuty(e dutyEvent, next q.Opening, o q.Outcome) error {
 		s.shots = shots{}
 	}
 	if next.Completed || e.abort {
-		s.duty.pending = nil
+		kept := s.duty.pending[:0]
+		for _, k := range s.duty.pending {
+			if trialSummon(k.npc) || trialField(k.npc) {
+				kept = append(kept, k)
+			}
+		}
+		s.duty.pending = kept
 	}
 	msgs = append(msgs, s.bag().list(0), s.journal.list(), s.info())
 	if o.SocialAction != 0 {
@@ -172,6 +178,12 @@ func (s *play) dutyTick(now time.Time) error {
 	for len(r.pending) > 0 && !now.Before(r.pending[0].due) {
 		k := r.pending[0]
 		r.pending = r.pending[1:]
+		if s.game.report.PaladinTrials && (trialSummon(k.npc) || trialField(k.npc)) {
+			if err := s.trialKill(k); err != nil {
+				return err
+			}
+			continue
+		}
 		e := dutyEvent{npc: k.npc, kill: true}
 		switch {
 		case r.state.Stage == q.HuntHerod && (k.npc == 20190 || k.npc == 20191):

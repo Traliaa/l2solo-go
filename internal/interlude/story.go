@@ -302,6 +302,15 @@ func (s *play) abortStory(b []byte) error {
 		return errPacket
 	}
 	id := int32(le.Uint32(b[1:]))
+	if (id == 217 || id == 226) && s.game.report.PaladinTrials && s.duty.owns(s) && s.health > 0 && s.journal[id] > 0 {
+		s.page = ""
+		s.duty.source = nil
+		_, err := s.runTrial(trialEvent{quest: id, abort: true})
+		if err == errRefused {
+			return s.send(packet{37})
+		}
+		return err
+	}
 	if id == 212 && s.duty != nil {
 		return s.abandonDuty()
 	}

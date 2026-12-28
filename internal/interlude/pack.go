@@ -64,6 +64,7 @@ func loadExperience(root string) (*experienceData, error) {
 }
 
 type PackReport struct {
+	PaladinTrials            bool `json:",omitempty"`
 	DutyQuest                bool `json:",omitempty"`
 	KnightQuest              bool `json:",omitempty"`
 	FighterRanks             int  `json:",omitempty"`
@@ -82,6 +83,7 @@ type PackReport struct {
 type npcBatchReader func(string) ([]*npcData, error)
 
 type gamePack struct {
+	trials      map[string]string
 	duty        *dutyData
 	knightPages map[string]string
 	catalog     *gamedata.Catalog
@@ -207,6 +209,12 @@ func buildGamePack(root, dir string, catalog *gamedata.Catalog) (gamePack, error
 			return p, fmt.Errorf("quest 402: %w", err)
 		}
 	}
+	if path := os.Getenv("CT0_PALADIN_DIR"); path != "" {
+		p.trials, err = loadTrials(path)
+		if err != nil {
+			return p, err
+		}
+	}
 	if path := os.Getenv("CT0_QUEST212_DIR"); path != "" {
 		p.duty, err = loadDutyPages(path)
 		if err != nil {
@@ -230,6 +238,11 @@ func buildGamePack(root, dir string, catalog *gamedata.Catalog) (gamePack, error
 	if p.duty != nil {
 		if err = p.checkDuty(root); err != nil {
 			return p, fmt.Errorf("quest 212: %w", err)
+		}
+	}
+	if p.trials != nil {
+		if err = p.checkTrials(root); err != nil {
+			return p, err
 		}
 	}
 	if err = p.loadServices(root); err != nil {

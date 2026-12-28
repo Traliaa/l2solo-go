@@ -186,6 +186,7 @@ func (s *play) dutyWrite(ctx context.Context, db *storage.Queries, items map[int
 func (s *play) resumeDuty(ctx context.Context) error {
 	s.duty = nil
 	s.journal[212] = 0
+	s.journal[217], s.journal[226] = 0, 0
 	if s.game.duty == nil || !s.game.report.DutyQuest {
 		return nil
 	}
@@ -198,6 +199,9 @@ func (s *play) resumeDuty(ctx context.Context) error {
 	var stage int32
 	var started bool
 	for _, row := range rows {
+		if s.game.report.PaladinTrials && (row.QuestID == 217 || row.QuestID == 226) {
+			s.journal[row.QuestID] = trialCond(row.Stage)
+		}
 		if row.QuestID == 212 {
 			stage, started = row.Stage, true
 		}

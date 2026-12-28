@@ -1119,6 +1119,41 @@ func (q *Queries) LockQuestActor(ctx context.Context, arg LockQuestActorParams) 
 	return i, err
 }
 
+const lockTrialItems = `-- name: LockTrialItems :many
+SELECT object_id, character_id, item_id, quantity, equipped_slot FROM interlude_items WHERE character_id=$1
+AND (item_id BETWEEN 2734 AND 2761 OR item_id BETWEEN 2810 AND 2820 OR item_id IN (57,7562))
+ORDER BY object_id FOR UPDATE
+`
+
+func (q *Queries) LockTrialItems(ctx context.Context, characterID int32) ([]InterludeItem, error) {
+	rows, err := q.db.QueryContext(ctx, lockTrialItems, characterID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []InterludeItem{}
+	for rows.Next() {
+		var i InterludeItem
+		if err := rows.Scan(
+			&i.ObjectID,
+			&i.CharacterID,
+			&i.ItemID,
+			&i.Quantity,
+			&i.EquippedSlot,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const nearby = `-- name: Nearby :many
 SELECT a.name,a.x,a.y FROM avatars a
 JOIN player_sessions s ON s.avatar=a.name AND s.username=a.owner_name

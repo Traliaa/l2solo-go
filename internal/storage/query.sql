@@ -367,3 +367,8 @@ ORDER BY object_id FOR UPDATE;
 SELECT * FROM interlude_items WHERE character_id=$1
 AND (item_id BETWEEN 2633 AND 2646 OR item_id IN (3027,7562))
 ORDER BY object_id FOR UPDATE;
+
+-- name: LockTrialItems :many
+SELECT * FROM interlude_items WHERE character_id=$1
+AND (item_id BETWEEN 2734 AND 2761 OR item_id BETWEEN 2810 AND 2820 OR item_id IN (57,7562))
+ORDER BY object_id FOR UPDATE;

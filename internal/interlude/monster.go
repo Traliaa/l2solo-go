@@ -146,6 +146,9 @@ func (s *play) landSkill(n *npc, now time.Time, damage int32, overHit bool) erro
 			}
 		}
 		// CT0 Attackable.doDie credits the killer, independently of loot ownership.
+		if s.duty != nil && s.game.report.PaladinTrials && (s.journal[217] > 0 && (trialField(n.data.ID) || n.data.ID == 27120 || n.data.ID == 27121) || s.journal[226] > 0 && trialSummon(n.data.ID) && n.data.ID >= 27123) {
+			s.duty.pending = append(s.duty.pending, dutyKill{now.Add(2500 * time.Millisecond), n.data.ID, n.location()})
+		}
 		if s.duty != nil && s.journal[212] > 0 && (dutyHunt(n.data.ID) || n.data.ID == 27119) {
 			s.duty.pending = append(s.duty.pending, dutyKill{now.Add(2500 * time.Millisecond), n.data.ID, n.location()})
 		}

@@ -201,6 +201,11 @@ func (s *play) interact(n *npc, now time.Time) error {
 func (s *play) bypass(b []byte) error {
 	cmd, rest := readText(b, 128)
 	if len(rest) == 0 && s.duty != nil {
+		if s.game.report.PaladinTrials {
+			if handled, err := s.trialDialog(cmd); handled {
+				return err
+			}
+		}
 		if handled, err := s.dutyDialog(cmd); handled {
 			return err
 		}
