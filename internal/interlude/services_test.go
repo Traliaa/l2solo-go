@@ -198,13 +198,19 @@ func checkServices(t *testing.T, p gamePack, db *sql.DB, class int32) {
 	check(1068, 1048, 470, 0, false)
 	talk(30003)
 	click("Buy 3000301")
-	send(packet{0x1f}.ints(3000301, 2, 1048, 1, 1056, 1))
+	send(packet{0x1f}.ints(3000301, 3, 1048, 1, 1056, 1, 1058, 1))
 	login()
 	check(1068, 1048, 470, 1, false)
 	train(30010, 1068)
 	check(1068, 1048, 470, 1, false)
 	train(30033, 1068)
 	check(1068, 1048, 0, 0, true)
+	train(30033, 1040)
+	check(1040, 1058, 0, 1, false)
+	award(7, 470)
+	train(30033, 1040)
+	train(30033, 1040)
+	check(1040, 1058, 0, 0, true)
 	award(13, 2099)
 	train(30033, 1164)
 	check(1164, 1056, 2099, 1, false)
@@ -274,6 +280,7 @@ func TestModifierTrainingPack(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ class, skill, level, cost, book int32 }{
+		{10, 1040, 7, 470, 1058}, {25, 1040, 7, 520, 1058}, {38, 1040, 7, 470, 1058}, {0, 1040, 7, 0, 0},
 		{10, 1068, 7, 470, 1048}, {25, 1068, 7, 520, 1048}, {38, 1068, 7, 470, 1048},
 		{10, 1164, 14, 2100, 1056}, {25, 1164, 14, 2100, 1056},
 		{38, 1164, 14, 0, 0}, {0, 1068, 7, 0, 0},

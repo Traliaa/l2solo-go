@@ -36,6 +36,8 @@ func (n *npc) attackPower(power float64, now time.Time) float64 {
 	return power
 }
 
+func (w *attackSkill) selfBuff() bool { return w.modifier != nil && (w.id == 1040 || w.id == 1068) }
+
 func (s *play) canCastModifier(now time.Time, t template, w *attackSkill) bool {
 	return s.actor != nil && s.health > 0 && len(s.pending) == 0 && !now.Before(s.ready) &&
 		!now.Before(s.skillReuse[w.id]) && t.mSpeed > 0 && s.mp >= w.initial && s.mp-w.initial >= w.cost
@@ -81,7 +83,7 @@ func (s *play) modifierImpact(now time.Time, h impact, roll int) error {
 			return cancel()
 		}
 		id = n.id
-	} else if s.target != id || w.id != 1068 || n != nil {
+	} else if s.target != id || !w.selfBuff() || n != nil {
 		return cancel()
 	}
 	s.mp -= w.cost
@@ -101,7 +103,7 @@ func (s *play) modifierImpact(now time.Time, h impact, roll int) error {
 			s.boosts = map[int32]herbEffect{}
 		}
 		if old := s.boosts[w.id]; !now.Before(old.until) || old.priority <= m.priority {
-			s.boosts[w.id] = herbEffect{id: w.id, level: w.rank, priority: m.priority, stat: "pAtk", amount: m.factor, until: now.Add(m.duration)}
+			s.boosts[w.id] = herbEffect{id: w.id, level: w.rank, priority: m.priority, stat: modifierStat(w.id), amount: m.factor, until: now.Add(m.duration)}
 			out = append(out, s.effects(now), s.info())
 		}
 	}
