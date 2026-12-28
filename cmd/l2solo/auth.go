@@ -20,6 +20,7 @@ const sessionName = "solo_session"
 const flowName = "solo_login"
 
 type ticket struct {
+	rolling                         *rollingSession
 	expires                         time.Time
 	subject, state, nonce, verifier string
 	admin, world, localWorld        bool
@@ -133,6 +134,13 @@ func (a *auth) lookup(r *http.Request, name string, consume bool) (ticket, bool)
 	}
 	if consume {
 		delete(entries, c.Value)
+	} else if t.rolling != nil {
+		a.mu.Unlock()
+		valid := t.rolling.valid(r.Context())
+		a.mu.Lock()
+		if !valid || entries[c.Value].rolling != t.rolling {
+			return ticket{}, false
+		}
 	}
 	return t, true
 }
@@ -213,8 +221,12 @@ func (a *auth) callback(w http.ResponseWriter, r *http.Request) {
 	if id.Expiry.Before(expiry) {
 		expiry = id.Expiry
 	}
+	rolling := startRolling(cfg, p.Verifier(&oidc.Config{ClientID: a.client}), id, token)
+	if rolling != nil {
+		expiry = rolling.deadline
+	}
 	a.lookup(r, sessionName, true)
-	if !a.issue(w, sessionName, ticket{subject: id.Subject, admin: admin, expires: expiry}) {
+	if !a.issue(w, sessionName, ticket{rolling: rolling, subject: id.Subject, admin: admin, expires: expiry}) {
 		fail()
 		return
 	}

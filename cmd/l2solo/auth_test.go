@@ -79,7 +79,11 @@ func TestOIDC(t *testing.T) {
 					return
 				}
 				w.Header().Set("Content-Type", "application/json")
-				if err := json.NewEncoder(w).Encode(map[string]string{"id_token": raw, "access_token": "test"}); err != nil {
+				reply := map[string]string{"id_token": raw, "access_token": "test"}
+				if test == "owner" {
+					reply["refresh_token"] = "fixture"
+				}
+				if err := json.NewEncoder(w).Encode(reply); err != nil {
 					t.Error(err)
 				}
 			})
@@ -142,7 +146,7 @@ func TestOIDC(t *testing.T) {
 			}
 			cookies := w.Result().Cookies()
 			c := cookies[len(cookies)-1]
-			if c.Name != sessionName || !c.HttpOnly || c.MaxAge > 900 || c.MaxAge <= 0 || a.sessions[c.Value].admin != (test == "owner") {
+			if c.Name != sessionName || !c.HttpOnly || (test == "owner" && c.MaxAge < 604790) || (test != "owner" && c.MaxAge > 900) || c.MaxAge <= 0 || a.sessions[c.Value].admin != (test == "owner") {
 				t.Fatal("session")
 			}
 			if call("PUT", "/api/settings", "https://other.invalid", c).Code != 403 || call("POST", "/api/logout", "", c).Code != 403 {
