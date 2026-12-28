@@ -49,6 +49,13 @@ func TestWorldSiteCatalog(t *testing.T) {
 		if err != nil || !strings.Contains(string(page), "Arcana Mace") || strings.Contains(string(page), "wrong") || !strings.Contains(string(page), `"price":"custom"`) {
 			t.Fatal(err, string(page))
 		}
+		var result struct {
+			Items []struct{ Stats map[string]string }
+		}
+		if json.Unmarshal(page, &result) != nil || len(result.Items) != 2 ||
+			result.Items[0].Stats["pAtk"] == "" || result.Items[1].Stats != nil {
+			t.Fatal("standard stats must not leak into a custom row with the same ID")
+		}
 		dir := t.TempDir()
 		if err := os.WriteFile(dir+"/item6579.json", []byte(`{"stats":{"pAtk":"wrong"},"sources":[{"id":123}]}`), 0600); err != nil {
 			t.Fatal(err)
@@ -64,7 +71,7 @@ func TestWorldSiteCatalog(t *testing.T) {
 			t.Fatal(w.Body.String())
 		}
 	}
-	h := siteData(db, baseline, items)
+	h := siteData(db, baseline, items, nil)
 	for _, suffix := range []string{"", "&compare=c4"} {
 		if suffix != "" && baseline == "" {
 			continue
@@ -92,7 +99,7 @@ func TestWorldSiteCatalog(t *testing.T) {
 			n := 0
 			for grade, count := range grades {
 				n += count
-				if validItemFilter("items", key, grade) && query(key+"&grade="+grade).Total != count {
+				if validCatalogFilter("items", key, grade) && query(key+"&grade="+grade).Total != count {
 					t.Fatal(key, grade)
 				}
 			}
@@ -195,8 +202,8 @@ func TestWorldSiteComparison(t *testing.T) {
 	if err := os.WriteFile(f, []byte("[1]"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	h := siteData(nil, c4Index(f), nil)
-	for query, status := range map[string]int{"items&compare=c4": 503, "items&compare=c5": 400, "skills&compare=c4": 400, "items&grade=S": 400, "skills&category=groups": 400, "items&category=recipes&grade=S": 400, "items&category=weapons&grade=X": 400, "items&category=bad": 400} {
+	h := siteData(nil, c4Index(f), nil, nil)
+	for query, status := range map[string]int{"items&compare=c4": 503, "items&compare=c5": 400, "skills&compare=c4": 400, "items&grade=S": 400, "skills&category=groups": 400, "skills&category=service&grade=A": 400, "skills&category=bad": 400, "items&category=all": 400, "items&category=recipes&grade=S": 400, "items&category=weapons&grade=X": 400, "items&category=bad": 400} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("GET", "/world/api/catalog?page=1&kind="+query, nil))
 		if w.Code != status {

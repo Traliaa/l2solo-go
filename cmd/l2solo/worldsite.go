@@ -105,21 +105,44 @@ const itemClassSQL = `CASE
  ('SoulShots','SpiritShot','BlessedSpiritShot','FishShots','BeastSoulShot','BeastSpiritShot','PetFood') THEN 'consumables'
  ELSE 'other' END`
 
+// CT0 0.1.27 primary catalog role, not a check of runtime availability.
+// PetSkillData, pet templates and triggered skills override the broad XML
+// families. The 7000 series includes the GM trees, test and display records.
+const skillClassSQL = `CASE
+ WHEN skill_id BETWEEN 7000 AND 7099 OR skill_id IN
+ (392,393,394,397,398,399,1377,1378,1379,2100,
+  4468,4469,4471,4472,4474,4475,4477,4484,4485,4489,4490,4492,4493) THEN 'service'
+ WHEN skill_id IN (4025,4068,4079,4121,4137,4138,4139,4140,4230,4233,4259,4260,4261,
+  4289,4378,5038,5110,5111) OR skill_id BETWEEN 4699 AND 4718
+  OR skill_id BETWEEN 5135 AND 5142 OR skill_id BETWEEN 5186 AND 5201 THEN 'pet'
+ WHEN skill_id IN (5104,5105,5134,5145) OR skill_id BETWEEN 5123 AND 5129 THEN 'effect'
+ WHEN skill_id IN (165,332,333,444,1373,1404) OR skill_id BETWEEN 1316 AND 1319
+  OR skill_id BETWEEN 5130 AND 5133 THEN 'unconfirmed'
+ WHEN skill_id IN (2099,5144) THEN 'player'
+ WHEN skill_id BETWEEN 2000 AND 3999 OR skill_id BETWEEN 5146 AND 5177
+  OR skill_id IN (10000,10001) THEN 'item'
+ WHEN skill_id BETWEEN 4000 AND 5299 THEN 'npc'
+ ELSE 'player' END`
+
 const catalogSQL = `WITH candidates AS (
- SELECT path,seq,code,name,tag,CASE WHEN $5::text<>'' THEN ` + itemClassSQL + ` END AS category,
+ SELECT path,seq,code,CASE WHEN kind='skills' THEN nullif(props->>'name','') ELSE name END AS name,tag,
+ CASE WHEN kind='skills' THEN ` + skillClassSQL + ` WHEN $5::text<>'' THEN ` + itemClassSQL + ` END AS category,
  coalesce(props->>'crystal_type','NG') AS grade FROM world_observer.catalog
+ CROSS JOIN LATERAL (SELECT CASE WHEN kind='skills' AND code ~ '^[0-9]{1,6}$' THEN code::int END AS skill_id) ids
  WHERE kind=$1 AND ($4::text='' OR (path NOT LIKE 'stats/items/custom/%'
  AND code NOT IN (SELECT jsonb_array_elements_text(NULLIF($4,'')::jsonb))))
- AND ($2='' OR code=$2 OR strpos(lower(name),lower($2))>0 OR strpos(lower(tag),lower($2))>0)),
+ AND ($2='' OR code=$2 OR strpos(lower(CASE WHEN kind='skills' THEN props->>'name' ELSE name END),lower($2))>0 OR strpos(lower(tag),lower($2))>0)),
  hits AS MATERIALIZED (SELECT * FROM candidates
- WHERE ($5 IN ('','groups') OR category=$5) AND ($6::text='' OR grade=$6)),
+ WHERE (CASE WHEN $1='skills' AND $5='' THEN category NOT IN ('service','unconfirmed')
+ ELSE $5 IN ('','groups','all') OR category=$5 END) AND ($6::text='' OR grade=$6)),
  page AS (SELECT * FROM hits WHERE $5<>'groups' ORDER BY (code=$2) DESC,name,code,path,seq LIMIT 30 OFFSET $3)
  SELECT jsonb_build_object('total',(SELECT count(*) FROM hits),
  'groups',CASE WHEN $5='groups' THEN (SELECT jsonb_object_agg(category,counts) FROM
  (SELECT category,jsonb_object_agg(grade,n) counts FROM
  (SELECT category,grade,count(*) n FROM hits GROUP BY category,grade) g GROUP BY category) totals) END,
  'items',coalesce(
- (SELECT jsonb_agg(jsonb_build_object('code',p.code,'name',p.name,'tag',p.tag,'source',p.path,'seq',p.seq,'props',c.props)
+ (SELECT jsonb_agg(jsonb_build_object('code',p.code,'name',coalesce(p.name,''),'tag',p.tag,'source',p.path,'seq',p.seq,'props',c.props)
+ || CASE WHEN $1='skills' THEN jsonb_build_object('role',p.category) ELSE '{}'::jsonb END
  ORDER BY (p.code=$2) DESC,p.name,p.code,p.path,p.seq) FROM page p JOIN world_observer.catalog c USING(path,seq)),'[]'))`
 
 // Pin the comparison to a complete L2Solo C4 snapshot. A partial list would
@@ -133,9 +156,12 @@ func c4Index(path string) string {
 	return string(raw)
 }
 
-func validItemFilter(kind, category, grade string) bool {
+func validCatalogFilter(kind, category, grade string) bool {
 	if category == "" {
 		return grade == ""
+	}
+	if kind == "skills" {
+		return grade == "" && slices.Contains([]string{"player", "npc", "pet", "item", "effect", "unconfirmed", "service", "all"}, category)
 	}
 	if kind != "items" {
 		return false
@@ -149,7 +175,7 @@ func validItemFilter(kind, category, grade string) bool {
 	return false
 }
 
-func siteData(db *sql.DB, baseline string, items *gamedata.Catalog) http.Handler {
+func siteData(db *sql.DB, baseline string, items *gamedata.Catalog, loot lootIndex) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /world/api/actors", liveAtlas)
 	mux.HandleFunc("GET /world/api/media", atlasMedia("/var/lib/l2world/media", items))
@@ -192,7 +218,7 @@ func siteData(db *sql.DB, baseline string, items *gamedata.Catalog) http.Handler
 				exclude = baseline
 			}
 			category, grade := r.URL.Query().Get("category"), r.URL.Query().Get("grade")
-			if !validItemFilter(kind, category, grade) {
+			if !validCatalogFilter(kind, category, grade) {
 				w.WriteHeader(400)
 				return
 			}
@@ -209,13 +235,22 @@ func siteData(db *sql.DB, baseline string, items *gamedata.Catalog) http.Handler
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		if items != nil && statement == catalogSQL && r.URL.Query().Get("kind") == "items" {
-			page, err := itemPage(body, items)
+		if statement == catalogSQL {
+			var err error
+			switch r.URL.Query().Get("kind") {
+			case "items":
+				if items != nil {
+					body, err = itemPage(body, items)
+				}
+			case "npcs", "raids":
+				if len(loot) > 0 {
+					body, err = loot.page(body)
+				}
+			}
 			if err != nil {
 				w.WriteHeader(503)
 				return
 			}
-			body = page
 		}
 		_, _ = w.Write(body)
 	})
@@ -248,6 +283,10 @@ func runWorldSite(ctx context.Context, db *sql.DB) error {
 		}
 		slog.Info("Observer JSON item index verified", "count", gamedata.Count)
 	}
+	loot, err := loadLoot(os.Getenv("CT0_DATAPACK"))
+	if err != nil {
+		return err
+	}
 	ln, err := net.Listen("unix", worldSocket())
 	if err != nil {
 		return err
@@ -256,7 +295,7 @@ func runWorldSite(ctx context.Context, db *sql.DB) error {
 	if err = os.Chmod(worldSocket(), 0600); err != nil {
 		return err
 	}
-	srv := http.Server{Handler: siteData(db, c4Index("/var/lib/l2world/c4-items.json"), items), ReadTimeout: 4 * time.Second, WriteTimeout: 28 * time.Second, IdleTimeout: 15 * time.Second}
+	srv := http.Server{Handler: siteData(db, c4Index("/var/lib/l2world/c4-items.json"), items, loot), ReadTimeout: 4 * time.Second, WriteTimeout: 28 * time.Second, IdleTimeout: 15 * time.Second}
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ln) }()
 	select {

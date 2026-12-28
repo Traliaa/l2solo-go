@@ -1,6 +1,7 @@
 """Run standard Go services on loopback with two disposable PostgreSQL databases."""
 import argparse
 from contextlib import contextmanager, ExitStack
+from decimal import Decimal, ROUND_HALF_UP
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,7 @@ import subprocess as sp
 import sys
 import tempfile
 import time
+import xml.etree.ElementTree as ET
 
 
 def run(*cmd, **kwargs):
@@ -78,13 +80,56 @@ def test(tmp, args):
         return json.loads(run('curl', '-fsS', '--max-time', '8', '--unix-socket', sock,
                               'http://observer/world/api/'+endpoint, stdout=sp.PIPE).stdout)
 
+    def check_card(kind, code, source):
+        node = ET.parse(args.xml/'data'/source).find(f"./*[@id='{code}']")
+        require(node is not None, source)
+        card = request(f'catalog?kind={kind}&page=1&q={code}')['items'][0]
+        require((card['code'], card['source'], card['tag'], card['name']) ==
+                (code, source, node.get('type'), node.get('name')), code)
+        props = card['props']
+        if kind == 'items':
+            sets = {x.get('name'): x.get('val') for x in node.findall('set')}
+            for key in ('weapon_type', 'etcitem_type', 'bodypart', 'crystal_type', 'is_stackable', 'icon'):
+                require(props.get(key) == sets.get(key), (code, key))
+            if args.items:
+                stats = {x.get('type'): x.text for x in node.findall('stats/stat')}
+                require(card.get('stats') == stats, (code, 'stats'))
+        else:
+            require(props.get('equipment', []) == [x.attrib for x in node.findall('equipment')], code)
+            for key in ('drop', 'spoil'):
+                require(props[key] == [x.attrib for x in node.findall(f'.//{key}//item')], (code, key))
+                expected = []
+                for i, group in enumerate(node.findall(f'dropLists/{key}/group'), 1):
+                    items = group.findall('item')
+                    java, cumulative, remaining = {}, Decimal(0), Decimal(100)
+                    if key == 'drop' and len(items) > 1:
+                        for item in sorted(items, key=lambda x: Decimal(x.get('chance'))):
+                            cumulative += Decimal(item.get('chance'))
+                            selected = remaining * min(Decimal(1), cumulative * Decimal(group.get('chance')) / 10000)
+                            java[item] = selected.quantize(Decimal('1e-12'), rounding=ROUND_HALF_UP)
+                            remaining -= selected
+                    for item in items:
+                        chance = Decimal(item.get('chance'))
+                        odds = dict(group=i, groupChance=group.get('chance'))
+                        threshold = chance * Decimal(group.get('chance')) / 100
+                        odds['baseChance'] = format(min(Decimal(100), threshold).normalize(), 'f')
+                        if item in java:
+                            odds['javaChance'] = format(java[item].normalize(), 'f')
+                        expected.append(odds)
+                for item in node.findall(f'dropLists/{key}/item'):
+                    expected.append(dict(baseChance=format(min(Decimal(100), Decimal(item.get('chance'))).normalize(), 'f')))
+                require(card.get('loot', {}).get(key, []) == expected, (code, key, 'odds'))
+
     def listening():
         with socket.socket() as probe:
             return probe.connect_ex(addr) == 0
 
     def observe():
         with socket.socket() as probe:
+            # Match Go's listener when the previous run still has TIME_WAIT sockets.
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             probe.bind(('127.0.0.1', 18090))
+            probe.listen(1)
         with ExitStack() as stack:
             stack.enter_context(service(binary, 'login-server', env, listening))
             stack.enter_context(service(binary, 'observer', web, sock.exists))
@@ -97,6 +142,42 @@ def test(tmp, args):
             counts = actors, mobs, frame['regions'], weapons
             print(name, counts, meta, flush=True)
             require(counts == (2123, 562, 158, 68), counts)
+            require(len(request('actors')['actors']) == actors, 'live actors')
+            require(request('heroes') == [], 'unexpected heroes in empty database')
+            for code in ('14', '17'):
+                check_card('items', code, 'stats/items/00000-00099.xml')
+            check_card('npcs', '20003', 'stats/npcs/20000-20099.xml')
+            for code in ('29019', '29066', '29067', '29068'):
+                check_card('raids', code, 'stats/npcs/29000-29099.xml')
+            skills = request('catalog?kind=skills&page=1')
+            require(skills['total'] == 2598 and all(x['role'] not in ('service', 'unconfirmed') for x in skills['items']), 'visible skills')
+            roles = {'player': '426', 'effect': '5104', 'unconfirmed': '1404', 'item': '2062', 'npc': '4217', 'pet': '4717', 'service': '7029'}
+            total = 0
+            for role, code in roles.items():
+                url = 'catalog?kind=skills&category='+role+'&page='
+                first = request(url+'1')
+                if role == 'player':
+                    require(first['total'] == 673, 'player skill count')
+                if role in ('effect', 'unconfirmed'):
+                    ids = ({5104, 5105, *range(5123, 5130), 5134, 5145} if role == 'effect' else
+                           {165, 332, 333, 444, *range(1316, 1320), 1373, 1404, *range(5130, 5134)})
+                    require(first['total'] == len(ids) and {int(x['code']) for x in first['items']} == ids, role)
+                    for skill in ids:
+                        visible = request('catalog?kind=skills&page=1&q='+str(skill))['items']
+                        require(any(x['code'] == str(skill) for x in visible) == (role == 'effect'), skill)
+                last = request(url+str((first['total']+29)//30))
+                total += first['total']
+                require(len(last['items']) == (first['total']-1)%30+1, ('last page', role))
+                require(all(x['role'] == role for x in first['items']+last['items']), role)
+                require(request(url+'1&q='+code)['items'][0]['code'] == code, (role, code))
+            require(total == request('catalog?kind=skills&page=1&category=all')['total'] == 2700, 'all skills')
+            for code in ('392', '1377', '2100', '4468', '7029'):
+                require(not any(x['code'] == code for x in request('catalog?kind=skills&page=1&q='+code)['items']), code)
+                require(request('catalog?kind=skills&page=1&category=service&q='+code)['items'][0]['code'] == code, code)
+            for code in ('392', '1377', '2062', '4217', '4235'):
+                row = request('catalog?kind=skills&page=1&category=all&q='+code)['items'][0]
+                require(row['code'] == code and row['name'] == '', ('unnamed skill', code))
+            require(request('catalog?kind=skills&page=1&q=00300-00399')['total'] == 0, 'filename leaked')
             return counts, meta
 
     for name in ('packed', 'legacy'):
