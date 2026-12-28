@@ -328,3 +328,12 @@ AND i.item_id=$3 AND i.equipped_slot=-1;
 -- name: LockFighterTraining :one
 SELECT class_id FROM interlude_characters WHERE owner_name=$1 AND object_id=$2
 AND xp>=sqlc.arg(min_xp)::bigint FOR UPDATE;
+
+-- name: LockQuestActor :one
+SELECT class_id,xp,sp FROM interlude_characters
+WHERE owner_name=$1 AND object_id=$2 FOR UPDATE;
+
+-- name: LockKnightQuestItems :many
+SELECT * FROM interlude_items WHERE character_id=$1
+AND (item_id BETWEEN 1161 AND 1179 OR item_id=1271)
+ORDER BY object_id FOR UPDATE;

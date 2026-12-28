@@ -68,11 +68,14 @@ type Reward struct {
 // Choose receives a validated NPC menu selection (numeric page suffix).
 // The caller must bind the dialog and target to the same player session.
 func (s State) Choose(npc int32, page int, class, level int32) (State, Reward) {
+	return s.choose(npc, page, class == 0 && level >= 19)
+}
+func (s State) choose(npc int32, page int, eligible bool) (State, Reward) {
 	if s.sword {
 		return s, Reward{}
 	}
 	if npc == Vasper {
-		if !s.started && page == 8 && class == 0 && level >= 19 {
+		if !s.started && page == 8 && eligible {
 			return State{started: true}, Reward{}
 		}
 		return s.finish(page)

@@ -70,6 +70,10 @@ func (p *gamePack) installFighters(root, dir string) error {
 	if p.experience == nil || p.experience.Max <= 40 || p.mods == nil || p.defs == nil || p.kits == nil {
 		return errors.New("incomplete fighter pack")
 	}
+	// A returning fighter may carry any of the six marks, trophy stacks or coins.
+	if err := p.loadKnightItems(root); err != nil {
+		return err
+	}
 	p.fighters = make(map[int32]fighterMenu)
 	for _, step := range fighterSteps {
 		if err := p.loadFighterTree(dir, step); err != nil {
@@ -292,4 +296,24 @@ func (s *play) promoteFighter(step fighterStep) error {
 	s.game.mu.Unlock()
 	s.npcMenu = npcMenu{}
 	return s.send(s.info(), s.bag().list(0), s.base().skillList())
+}
+
+func (p *gamePack) loadKnightItems(root string) error {
+	for _, r := range [][2]int32{{1162, 1179}, {1271, 1271}} {
+		batch, err := p.itemBatch(root, r[0])
+		if err != nil {
+			return err
+		}
+		for id := r[0]; id <= r[1]; id++ {
+			d, err := batch.lookup(root, id)
+			if err != nil {
+				return err
+			}
+			if d.kind != 4 || d.category != 3 || !d.stackable || !d.noSale || d.slot != -1 {
+				return fmt.Errorf("invalid quest 402 item %d", id)
+			}
+			p.defs[id] = d
+		}
+	}
+	return nil
 }
