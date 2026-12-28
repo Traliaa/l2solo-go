@@ -756,3 +756,7 @@ TestStancePack проверяет 11 базовых рангов из XML и р�
 Указать TEST_CT0_REWARD_DB и TEST_QUEST404_DB на одну пустую временную PostgreSQL со схемой проекта, TEST_CT0_0127 на приватный пакет Knight с геоданными, CT0_REQUIRE_JSON=1, CT0_ITEMS_JSON на items.json, TEST_QUEST402_PAGES на каталог оригинальных страниц Q00402_PathOfTheHumanKnight из патча 0.1.27. Запустить `go test -tags localdev -race -v -count=1 -run '^Test(KnightWorldPostgres|KnightJournalPostgres|PostgresQuest404)$' ./internal/interlude`. Проверить PASS каждого теста, без этих ресурсов возможен SKIP.
 
 На стенде загружаются дополнительные фиксированные спавны и исходное меню Левиана из villagemaster. Команды проходят через process и bypass, удары через land. Тест задаёт позиции, видимость, урон, время возрождения и броски. Проверены неверная цель, дистанция, повтор удара по мёртвой цели, повторный вход во время сбора, перед сдачей и после неё, защита от второй награды. Клиент и перемещение между точками не проверялись.
+
+### №402 · проверка совместимости 27024
+
+Шаблон 27000-27099.xml, спавны Others/19_22.xml и геоданные 19_22.l2j локально сверены побайтно с dist/game/data патча 0.1.27. Отказ происходил в validMonster до проверки геоданных. Для воспроизведения запустить `go test -tags localdev -race -v -count=1 -run '^TestUndeadPriest' ./internal/interlude` с TEST_CT0_0127 на приватный пакет Knight и CT0_ITEMS_JSON на items.json. Для JSON установить CT0_REQUIRE_JSON=1, для XML снять эту переменную. Без пакета проверяется только правило награды. База не требуется.
