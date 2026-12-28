@@ -6,7 +6,7 @@ import (
 )
 
 func message(s string, flags uintptr) uintptr {
-	t, _ := syscall.UTF16PtrFromString("Solo · Interlude 746 — l2.etk3.xyz")
+	t, _ := syscall.UTF16PtrFromString("Solo · Interlude 746 — " + gameIP)
 	b, _ := syscall.UTF16PtrFromString(s)
 	r, _, _ := syscall.NewLazyDLL("user32.dll").NewProc("MessageBoxW").Call(0, uintptr(unsafe.Pointer(b)), uintptr(unsafe.Pointer(t)), flags)
 	return r

@@ -8,6 +8,8 @@ import (
 	"time"
 )
 
+const gameIP = "194.33.48.233"
+
 func forward(client net.Conn, address, expectedIP string) {
 	defer func() { _ = client.Close() }()
 	upstream, err := net.DialTimeout("tcp4", address, 6*time.Second)
@@ -48,7 +50,7 @@ func serve(l net.Listener) {
 		}
 		select {
 		case slots <- struct{}{}:
-			go func() { defer func() { <-slots }(); forward(c, "l2.etk3.xyz:2106", "95.31.7.175") }()
+			go func() { defer func() { <-slots }(); forward(c, gameIP+":2106", gameIP) }()
 		default:
 			_ = c.Close()
 		}
