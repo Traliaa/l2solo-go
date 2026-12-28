@@ -170,6 +170,7 @@ func (s *play) respond(n *npc, now time.Time) error {
 			s.actor.here.Store(nil)
 			s.picking = 0
 			s.auto = nil
+			s.autoNext = time.Time{}
 			s.pending = nil
 			s.cry = nil
 			s.boosts = nil

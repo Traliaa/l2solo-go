@@ -28,8 +28,7 @@ func (b bag) arrowFor(grade string) *held {
 
 // Commit before announcing the attack. Neither impact nor a retry while the
 // attack is pending can spend ammunition again.
-func (s *play) consumeArrow(bow held) error {
-	arrow := s.bag().arrowFor(bow.def.grade)
+func (s *play) consumeArrow(bow held, arrow *held) error {
 	if arrow == nil || s.game.kits == nil || s.game.db == nil {
 		return errRefused
 	}

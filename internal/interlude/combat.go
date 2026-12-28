@@ -3,7 +3,6 @@
 package interlude
 
 import (
-	"errors"
 	"log/slog"
 	"math"
 	"math/rand/v2"
@@ -204,7 +203,7 @@ func (s *play) tick(now time.Time) error {
 		if s.visible[s.target] != n || n.health(now, 0) == 0 {
 			return s.stopAttack()
 		}
-		if !now.Before(s.ready) && len(s.pending) == 0 && len(s.move.path) == 0 {
+		if !now.Before(s.ready) && !now.Before(s.autoNext) && len(s.pending) == 0 && len(s.move.path) == 0 {
 			t, _, weapon := s.attributes()
 			return s.attackOrFollow(now, n, t, weapon, nil)
 		}
@@ -216,6 +215,7 @@ func (s *play) stopAttack() error {
 		return nil
 	}
 	s.auto = nil
+	s.autoNext = time.Time{}
 	return s.send(packet{0x2c}.ints(s.selected.ObjectID))
 }
 func (b hitBonus) condition(p point, n *npc, night bool) (int, float64) {
@@ -529,16 +529,7 @@ func (s *play) beginWithRoll(now time.Time, n *npc, t template, weapon int32, w 
 		if item.EquippedSlot != 7 || !item.def.bow {
 			continue
 		}
-		if err := s.consumeArrow(item); err != nil {
-			if !errors.Is(err, errRefused) {
-				return err
-			}
-			if err := s.stopAttack(); err != nil {
-				return err
-			}
-			return fail()
-		}
-		if err := s.send(s.bag().list(0)); err != nil {
+		if ok, err := s.prepareBow(now, item, t.pSpeed, roll); err != nil || !ok {
 			return err
 		}
 		break

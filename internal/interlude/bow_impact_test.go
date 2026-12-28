@@ -36,6 +36,10 @@ func TestBowImpactTime(t *testing.T) {
 				}
 				return 0
 			}
+			// DistanceBowDamage is disabled in CT0 0.1.27.
+			if tc.weapon.bow {
+				n.x = 500
+			}
 			if err := s.strike(now, n, stats, roll); err != nil {
 				t.Fatal(err)
 			}

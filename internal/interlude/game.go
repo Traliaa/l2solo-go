@@ -293,6 +293,8 @@ type play struct {
 	hp           map[int32]int32
 	pending      []impact
 	ready, reuse time.Time
+	bowReady     time.Time
+	autoNext     time.Time
 	mp           int32
 	cell         point
 	visible      map[int32]*npc
@@ -373,6 +375,7 @@ func (s *play) process(ctx context.Context, b []byte) error {
 			s.leave()
 			s.auto = nil
 			s.ready = time.Time{}
+			s.bowReady, s.autoNext = time.Time{}, time.Time{}
 			s.reuse = time.Time{}
 			s.pending = nil
 			s.hp = nil

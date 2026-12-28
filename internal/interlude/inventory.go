@@ -17,6 +17,7 @@ import (
 )
 
 type itemDef struct {
+	archery                              bowStats
 	weaponType                           string
 	price, ss, sps, shotSkill, shotLevel int32
 	grade, handler                       string
@@ -182,6 +183,11 @@ func (items itemBatch) lookup(root string, id int32) (itemDef, error) {
 					return d, fmt.Errorf("invalid damage spread %d", id)
 				}
 				d.stats[s.Key] = int32(n)
+			}
+		}
+		if d.bow {
+			if err := d.archery.load(i); err != nil {
+				return d, err
 			}
 		}
 		if id == 1060 {

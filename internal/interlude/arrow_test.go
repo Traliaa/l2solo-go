@@ -1,6 +1,7 @@
 package interlude
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"testing"
@@ -50,7 +51,7 @@ func TestBowArrowPostgres(t *testing.T) {
 	geo, err := parseRegion(flatMap(0))
 	must(err)
 	p := gamePack{geo: geo, defs: itemDefs{}, kits: map[int32]json.RawMessage{10: json.RawMessage("[]")}}
-	for _, id := range []int32{14, 17, 57, 1341} {
+	for _, id := range []int32{14, 17, 57, 1341, 1342, 4818} {
 		d, e := p.readItem(root, id)
 		must(e)
 		p.defs[id] = d
@@ -88,13 +89,14 @@ func TestBowArrowPostgres(t *testing.T) {
 			}
 			return 0
 		}))
-		if s.mp != 50 {
-			t.Fatal("MP changed")
-		}
 	}
 	reject := func(s *play, reach int32) {
 		t.Helper()
+		mp := s.mp
 		shoot(s, reach, false)
+		if s.mp != mp || !s.bowReady.IsZero() {
+			t.Fatal("failed shot spent MP or triggered reuse")
+		}
 		if len(s.pending) != 0 || s.auto != nil || !s.ready.IsZero() {
 			t.Fatal("unexpected attack")
 		}
@@ -104,6 +106,12 @@ func TestBowArrowPostgres(t *testing.T) {
 	reject(login(), 100)
 	exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,17,3)")
 	reject(login(), 1)
+	empty := login()
+	empty.mp = 0
+	reject(empty, 100)
+	if !bytes.Contains(empty.Conn.(*packetSink).buf.Bytes(), packet{0x64}.ints(24, 0)) {
+		t.Fatal("missing MP rejection")
+	}
 	cancelled := login()
 	cancelled.closingOn = n
 	must(cancelled.action(packet{0x37, 0, 0}, now))
@@ -141,8 +149,14 @@ func TestBowArrowPostgres(t *testing.T) {
 			t.Fatalf("shot %d", i)
 		}
 		shoot(s, 100, miss)
-		if len(s.pending) != 1 {
-			t.Fatal("duplicate scheduled")
+		if len(s.pending) != 1 || s.mp != 49 {
+			t.Fatal("duplicate scheduled or wrong MP", s.mp)
+		}
+		if s.pending[0].at.Sub(now) != time.Second || s.autoNext.Sub(now) != 1999*time.Millisecond || s.bowReady.Sub(now) != 1900*time.Millisecond {
+			t.Fatal("bow timers")
+		}
+		if !bytes.Contains(s.Conn.(*packetSink).buf.Bytes(), packet{0x6d}.ints(1, 1999, 1999)) {
+			t.Fatal("missing bow gauge")
 		}
 		if i == 0 {
 			reject(stale, 100)
@@ -169,5 +183,46 @@ func TestBowArrowPostgres(t *testing.T) {
 	if len(left.pending)+len(right.pending) != 1 {
 		t.Fatal("expected one accepted shot")
 	}
+	if left.mp+right.mp != 99 {
+		t.Fatal("stale shot charged MP")
+	}
 	check(2)
+
+	// Same session, manual retry at either side of the game-tick boundary.
+	s = login()
+	s.mp = 2
+	shoot(s, 100, false)
+	must(s.tick(now.Add(time.Second)))
+	if s.mp != 1 || len(s.pending) != 0 {
+		t.Fatal("early automatic shot")
+	}
+	now = now.Add(1899 * time.Millisecond)
+	shoot(s, 100, false)
+	if s.mp != 1 || len(s.pending) != 0 {
+		t.Fatal("early manual shot")
+	}
+	check(1)
+	now = now.Add(time.Millisecond)
+	shoot(s, 100, true)
+	if s.mp != 0 || len(s.pending) != 1 || s.pending[0].flags&0x80 == 0 {
+		t.Fatal("exact MP retry")
+	}
+	check(0)
+
+	// C-grade bow 4818 consumes 7 MP, or 1 MP on rolls below 47.
+	exec("UPDATE interlude_items SET item_id=4818 WHERE character_id=$1 AND item_id=14")
+	exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,1342,2)")
+	s = login()
+	s.mp = 1
+	shoot(s, 100, true)
+	if s.mp != 1 || s.count(1342) != 2 || len(s.pending) != 0 {
+		t.Fatal("normal cost should reject")
+	}
+	shoot(s, 100, false)
+	if s.mp != 0 || len(s.pending) != 1 {
+		t.Fatal("reduced cost should permit shot")
+	}
+	if stack := login().bag().arrowFor("C"); stack == nil || stack.Quantity != 1 || stack.EquippedSlot != 8 {
+		t.Fatal("wrong C-grade balance")
+	}
 }
