@@ -379,7 +379,7 @@ func (s *play) changeGear(ctx context.Context, b []byte) error {
 	if target != nil && target.def.potion != nil && b[0] == 0x14 {
 		return s.drink(ctx, target, time.Now())
 	}
-	if target == nil || target.def.slot < 0 || target.def.bow || target.def.slot == 8 {
+	if target == nil || target.def.slot < 0 || (target.def.bow && !s.bowGearTrial) || target.def.slot == 8 {
 		return s.send(packet{0x25})
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -405,6 +405,20 @@ func (s *play) changeGear(ctx context.Context, b []byte) error {
 			}
 		}
 	}
+	var arrow *held
+	switchBow := s.bowGearTrial && slot == 7 && (target.def.bow || bag.hasBow())
+	if switchBow {
+		arrow, err = s.switchQuiver(ctx, q, target)
+		if errors.Is(err, errRefused) {
+			if rollbackErr := tx.Rollback(); rollbackErr != nil {
+				return rollbackErr
+			}
+			return s.send(packet{0x25})
+		}
+		if err != nil {
+			return err
+		}
+	}
 	n, err := q.ClearInterludeSlot(ctx, storage.ClearInterludeSlotParams{OwnerName: s.user, CharacterID: s.selected.ObjectID, EquippedSlot: slot})
 	if err != nil {
 		return err
@@ -423,9 +437,12 @@ func (s *play) changeGear(ctx context.Context, b []byte) error {
 		return err
 	}
 	for i := range bag {
-		if bag[i].EquippedSlot == slot {
+		if bag[i].EquippedSlot == slot || (switchBow && bag[i].EquippedSlot == 8) {
 			bag[i].EquippedSlot = -1
 		}
+	}
+	if arrow != nil {
+		arrow.EquippedSlot = 8
 	}
 	if wear {
 		target.EquippedSlot = slot
