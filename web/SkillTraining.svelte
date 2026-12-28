@@ -1,7 +1,8 @@
 <script lang="ts">
+ import {skillOrigin} from './skillOrigins'
  type Group={kind:string,classId:string|null,ranks:[number,number,boolean][]}
  type Training={classes:Record<string,string>,parents:Record<string,string|null>,skills:Record<string,Group[]>}
- let {data,code,en}:{data:Training,code:string,en:boolean}=$props()
+ let {data,code,en,openSkill}:{data:Training,code:string,en:boolean,openSkill:(id:string)=>void}=$props()
  const t=(ru:string,eng:string)=>en?eng:ru
  const names=$derived<Record<string,string>>({
   fishingSkillTree:t('Рыбалка','Fishing'),pledgeSkillTree:t('Клан','Clan'),
@@ -17,6 +18,8 @@
   49992:t('Выдаётся при включённой настройке ENABLE_FREE_WYVERN.','Granted when ENABLE_FREE_WYVERN is enabled.'),
   100000:t('Эффект событий CtF, Deathmatch и TvT.','Event effect for CtF, Deathmatch and TvT.')
  })
+ const origin=$derived(skillOrigin(code))
+ const related=$derived(origin?.related??'')
  const groups=$derived(data.skills[code]??[])
  function inherited(id:string){
   const result:string[]=[]
@@ -57,7 +60,32 @@
    {/if}
   </details>
  {:else}
-  {#if code==='5144'&&data.skills['445']?.length}
+  {#if origin}
+   <div class="origin">
+    {#if origin.kind==='channel'}
+     <strong>{t('Эффект поддерживаемого навыка','Channeled skill effect')}</strong>
+     <p>{t('Участник группы получает эффект, пока другие игроки поддерживают навык. Ранг зависит от числа участников, поддерживающих эффект. Отдельно не изучается.','A party member receives this effect through channeling. Its rank depends on the number of channelers. It is not learned separately.')}</p>
+    {:else if origin.kind==='field'}
+     <strong>{t('Эффект области','Area effect')}</strong>
+     <p>{t('Основной навык создаёт объект области','The main skill creates an area object')} · {origin.point}. {t('Он периодически применяет этот эффект. Отдельно изучать его не нужно.','It applies this effect periodically. No separate training is needed.')}</p>
+    {:else if origin.kind==='parallel'}
+     <strong>{t('Отдельное получение не подтверждено','No confirmed acquisition')}</strong>
+     <p>{t('В CT0 у заклинания свой эффект урона. Вызов этой записи через объект области не найден.','In CT0 the spell handles damage directly. No cast through the area object was found for this entry.')} · {origin.point}</p>
+    {:else}
+     <strong>{t('Способ получения не найден','No acquisition found')}</strong>
+     <p>{t('В Living Worlds 0.1.27 нет записи об изучении или подтверждённой выдаче этого ID игроку.','No training or confirmed player grant for this ID was found in Living Worlds 0.1.27.')}</p>
+    {/if}
+    {#if origin.c4}<p>{t('Запись уже встречалась в C4. Обучение в C4 не подтверждено.','Listed in C4. Training in C4 is unconfirmed.')}</p>{/if}
+    {#if related}
+     <small>{origin.kind==='unassigned'||origin.kind==='parallel'?t('Похожий изучаемый навык','Related learnable skill'):t('Изучаемый навык','Learnable skill')}</small>
+     <button class="related" onclick={()=>openSkill(related)}>{origin.name} · {related} ↗</button>
+     {#each data.skills[related]??[] as parent}
+      <div>{parent.classId?data.classes[parent.classId]:names[parent.kind]} · {t('ур.','Lv.')} {parent.ranks[0][1]}</div>
+     {/each}
+    {/if}
+   </div>
+  {:else if code==='5144'&&data.skills['445']?.length}
+
   <p>{t('Срабатывает от навыка Mirage · 445. Изучение основного навыка','Triggered by Mirage · 445. Parent skill training')}</p>
   {#each data.skills['445'] as parent}
    {#if parent.classId}<p>{data.classes[parent.classId]} · {t('ур.','Lv.')} {parent.ranks[0][1]}</p>{/if}
@@ -67,6 +95,10 @@
  {/each}
 </section>
 <style>
+ .origin{border-left:2px solid var(--gold);padding-left:14px;line-height:1.55}
+ .origin small{display:block;color:var(--muted)}
+ .related{display:block;color:var(--gold);background:none;border:0;text-align:left;padding:6px 0;font:inherit;cursor:pointer}
+ .related:hover{text-decoration:underline}
  .training{margin:0 0 24px}
  h3{margin:0 0 10px}
  details{border-bottom:1px solid var(--line);padding:10px 0}

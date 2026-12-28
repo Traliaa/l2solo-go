@@ -311,7 +311,7 @@
        {/if}
        {#if kind==='skills'}
         {#if training}
-         {#key entry.code}<SkillTraining data={training} code={entry.code} {en}/>{/key}
+         {#key entry.code}<SkillTraining openSkill={id=>jump('skills',id)} data={training} code={entry.code} {en}/>{/key}
         {:else if trainingError}<p>{t('Деревья обучения недоступны','Learning trees unavailable')}</p>
         {:else}<p>{t('Загрузка обучения…','Loading training…')}</p>{/if}
         <small>{training?.summaries[entry.code]?t('Описание по эффектам CT0','Summary of CT0 effects'):t('Описание CT0','CT0 description')}</small>
