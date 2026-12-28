@@ -1,5 +1,8 @@
 <script lang="ts">
  import {onMount} from 'svelte'
+ import SkillTraining from './SkillTraining.svelte'
+ import {symbols} from './skillArt'
+ import type {ComponentProps} from 'svelte'
  import WorldMap from './WorldMap.svelte'
  const sprite=new URL('./world-icons.svg',import.meta.url).href
  let en=$state(localStorage.getItem('world.lang')==='en')
@@ -9,6 +12,8 @@
  let mapOffline=$state(false)
  let preview=$state(''),logo=$state(''),towns=$state.raw<{name:string,x:number,y:number}[]>([])
  let bank=$state.raw<{images:string[],ids:Record<string,number>,names:Record<string,number>,skillArt?:Record<string,{index:number,level?:number,items?:string[]}>}>()
+ let training=$state.raw<ComponentProps<typeof SkillTraining>['data'] & {summaries:Record<string,string>}>()
+ let trainingError=$state(false),descriptionError=$state(false)
  let descriptions=$state.raw<string[]>([])
  let detail=$state(false),search=$state(''),globalSearch=$state(''),searchOpen=$state(false)
  type Source={id:number,name:string,level:number,raid:boolean,kind:string,chance:number,javaChance?:number,rollThreshold?:number,low:number,high:number}
@@ -115,6 +120,7 @@
   return r.name
  }
  function previewLabel(r:Row,full=false){
+  if(kind==='skills'&&symbols[r.code]&&bank&&bank.ids['skill'+r.code]===undefined)return t('Значок Observer','Observer symbol')
   const art=kind==='skills'?bank?.skillArt?.[r.code]:undefined
   if(art?.level)return t('Иконка уровня ','Icon for level ')+art.level
   if(art?.items?.length){
@@ -129,7 +135,7 @@
   const alias=/^skill[0-9]+$/.test(ref)&&Number(ref.slice(5))>0?bank.ids['skill'+Number(ref.slice(5))]:undefined
   const idx=kind==='skills'?bank.ids['skill'+Number(r.code)]??bank.skillArt?.[r.code]?.index??alias??(ref==='skill0000'?undefined:bank.names[ref]):bank.names[ref]??bank.ids[r.code]
   const data=bank.images[idx]
-  return data?'data:image/'+(data.startsWith('/9j')?'jpeg':'png')+';base64,'+data:''
+  return data?'data:image/'+(data.startsWith('/9j')?'jpeg':'png')+';base64,'+data:kind==='skills'?symbols[r.code]??'':''
  }
  $effect(()=>{
   if(!meta)return
@@ -146,10 +152,19 @@
   return ()=>stop.abort()
  })
  $effect(()=>{
-  extra=undefined;extraError=false;descriptions=[]
+  if(!meta||kind!=='skills'||training)return
+  void retry
+  const stop=new AbortController()
+  trainingError=false
+  read('media?file=training.json',stop.signal).then(r=>{if(!stop.signal.aborted)training=r})
+   .catch(()=>{if(!stop.signal.aborted)trainingError=true})
+  return ()=>stop.abort()
+ })
+ $effect(()=>{
+  extra=undefined;extraError=false;descriptions=[];descriptionError=false
   if(detail&&entry&&kind==='skills'){
    const stop=new AbortController()
-   read('media?file=skill'+entry.code+'.json',stop.signal).then(r=>{if(!stop.signal.aborted)descriptions=r}).catch(()=>{})
+   read('media?file=skill'+entry.code+'.json',stop.signal).then(r=>{if(!stop.signal.aborted)descriptions=r}).catch(()=>{if(!stop.signal.aborted)descriptionError=true})
    return ()=>stop.abort()
   }
   if(!detail||!entry||kind!=='items')return
@@ -295,8 +310,14 @@
         </section>
        {/if}
        {#if kind==='skills'}
-        <small>{t('Описание по уровням · оригинал','Descriptions by level')}</small>
-        {#each descriptions as desc}<p>{desc.replace(/^Level /,t('Уровень ','Level '))}</p>{/each}
+        {#if training}
+         {#key entry.code}<SkillTraining data={training} code={entry.code} {en}/>{/key}
+        {:else if trainingError}<p>{t('Деревья обучения недоступны','Learning trees unavailable')}</p>
+        {:else}<p>{t('Загрузка обучения…','Loading training…')}</p>{/if}
+        <small>{training?.summaries[entry.code]?t('Описание по эффектам CT0','Summary of CT0 effects'):t('Описание CT0','CT0 description')}</small>
+        {#if !en&&training?.summaries[entry.code]}<p>{training.summaries[entry.code]}</p>
+        {:else if descriptionError}<p>{t('Описание недоступно','Description unavailable')}</p>
+        {:else}{#each descriptions as desc}<p>{desc.replace(/^Level /,t('Уровень ','Level '))}</p>{/each}{/if}
         <p><a target="_blank" rel="noopener noreferrer" href="https://l2db.ru/skills/tree/_/interlude">{t('Дерево навыков Interlude','Interlude skill tree')} · L2DB ↗</a></p>
        {/if}
        {#if kind==='items'}
