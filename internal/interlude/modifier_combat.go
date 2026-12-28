@@ -37,7 +37,7 @@ func (n *npc) attackPower(power float64, now time.Time) float64 {
 }
 
 func (w *attackSkill) selfBuff() bool {
-	return w.modifier != nil && (w.id == 1010 || w.id == 1040 || w.id == 1068)
+	return w.modifier != nil && (w.id == 1010 || w.id == 1040 || w.id == 1068 || w.id == 1243 || w.id == 1304)
 }
 
 func (s *play) canCastModifier(now time.Time, t template, w *attackSkill) bool {
@@ -74,6 +74,10 @@ func (s *play) castAt(now time.Time, n *npc, t template, w *attackSkill, peer kn
 		h.checkSight = hit > 550
 	}
 	s.pending = []impact{h}
+	// Creature.beginCast preserves the heading on self-casts.
+	if id != c.ObjectID {
+		c.Heading = combatHeading(position(c), to)
+	}
 	return s.send(packet{0x48}.ints(c.ObjectID, id, w.id, w.rank, hit, reuse, c.PosX, c.PosY, c.PosZ, 0, to.x, to.y, to.z), s.mana())
 }
 

@@ -32,6 +32,7 @@ func (s *play) castPhysical(now time.Time, n *npc, t template, w *attackSkill) e
 	s.pending = []impact{{target: n, spell: w, launch: true, checkSight: duration > 550, at: s.ready.Add(-400 * time.Millisecond)}}
 	c := s.selected
 	to := n.location()
+	c.Heading = combatHeading(position(c), to)
 	return s.send(packet{0x48}.ints(c.ObjectID, n.id, w.id, w.rank, duration, reuse, c.PosX, c.PosY, c.PosZ, 0, to.x, to.y, to.z))
 }
 

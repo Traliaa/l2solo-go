@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// Both supported ranks share PD_UP and duration. Keep the winning effect until
+// Keep one winner per abnormal group until
 // the recipient's next tick. No foreign session writes its boosts or stream.
 type shieldDelivery struct {
 	herbEffect
@@ -15,7 +15,7 @@ type shieldDelivery struct {
 }
 type shieldInbox struct {
 	mu      sync.Mutex
-	pending *shieldDelivery
+	pending []shieldDelivery
 }
 
 func (a *participant) publishView(v *peerView) {
@@ -26,7 +26,7 @@ func (a *participant) publishView(v *peerView) {
 	}
 	a.view.Store(v)
 }
-func (q *shieldInbox) take() *shieldDelivery {
+func (q *shieldInbox) take() []shieldDelivery {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	b := q.pending
@@ -39,9 +39,24 @@ type shieldApproach struct {
 	spell *attackSkill
 }
 
+func (w *attackSkill) peerShield() bool {
+	if w == nil || w.modifier == nil || w.rank < 1 {
+		return false
+	}
+	switch w.id {
+	case 1010, 1040:
+		return w.rank == 1 && w.modifier.group == "PD_UP"
+	case 1243:
+		return w.rank <= 6 && w.modifier.group == "SHIELD_PROB_UP"
+	case 1304:
+		return w.rank <= 3 && w.modifier.group == "SHIELD_DEFENCE_UP"
+	}
+	return false
+}
+
 func (s *play) shieldView(peer knownPeer, w *attackSkill) *peerView {
 	if peer.actor == nil || peer.view == nil || peer.actor == s.actor || s.target != peer.actor.id || s.peers[s.target].actor != peer.actor ||
-		w.rank != 1 || (w.id != 1010 && w.id != 1040) || w.modifier == nil || w.modifier.group != "PD_UP" || s.game.geo == nil {
+		!w.peerShield() || s.game.geo == nil {
 		return nil
 	}
 	v := peer.actor.view.Load()
@@ -124,8 +139,16 @@ func (s *play) deliverShield(now time.Time, h impact) bool {
 		return false
 	}
 	b := h.spell.buff(now)
-	if q.pending == nil || !q.pending.until.After(b.until) {
-		q.pending = &shieldDelivery{b, s.selected.ObjectID}
+	next := shieldDelivery{b, s.selected.ObjectID}
+	for i, old := range q.pending {
+		if old.group != b.group {
+			continue
+		}
+		if !now.Before(old.until) || old.priority < b.priority || old.priority == b.priority && !old.until.After(b.until) {
+			q.pending[i] = next
+		}
+		return true
 	}
+	q.pending = append(q.pending, next)
 	return true
 }

@@ -18,6 +18,12 @@ type attackModifier struct {
 }
 
 func modifierStat(id int32) string {
+	if id == 1243 {
+		return "rShld"
+	}
+	if id == 1304 {
+		return "sDef"
+	}
 	if id == 1010 || id == 1040 {
 		return "pDef"
 	}
@@ -29,6 +35,10 @@ func (d skillDefinition) attackModifier(rank int32) (*attackModifier, error) {
 	switch d.ID {
 	case 1010, 1040:
 		group = "PD_UP"
+	case 1243:
+		group = "SHIELD_PROB_UP"
+	case 1304:
+		group = "SHIELD_DEFENCE_UP"
 	case 1068:
 	case 1164:
 		kind, group = "Debuff", "PA_DOWN"

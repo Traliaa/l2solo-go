@@ -25,10 +25,11 @@ type pass struct {
 }
 
 type Game struct {
-	rates  liveRates
-	chat   map[*participant]chan packet
-	ground lootStore
-	db     *sql.DB
+	distanceBowDamage bool // Player.ini 0.1.27 defaults to false.
+	rates             liveRates
+	chat              map[*participant]chan packet
+	ground            lootStore
+	db                *sql.DB
 	gamePack
 	reference time.Time
 	ln        net.Listener
@@ -293,6 +294,9 @@ type play struct {
 	hp           map[int32]int32
 	pending      []impact
 	ready, reuse time.Time
+	bowReady     time.Time
+	bowGearTrial bool // Enabled only by the disposable inventory integration test.
+	autoNext     time.Time
 	mp           int32
 	cell         point
 	visible      map[int32]*npc
@@ -373,6 +377,7 @@ func (s *play) process(ctx context.Context, b []byte) error {
 			s.leave()
 			s.auto = nil
 			s.ready = time.Time{}
+			s.bowReady, s.autoNext = time.Time{}, time.Time{}
 			s.reuse = time.Time{}
 			s.pending = nil
 			s.hp = nil

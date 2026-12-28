@@ -18,6 +18,9 @@ type life struct {
 	npcMenu
 	shots        shots
 	followCheck  time.Time
+	bowOffset    int32
+	bowRepath    time.Time
+	bowPursuit   bool // Valid only while closingOn is set. Waiting for reuse is not pursuit.
 	destination  point
 	closingOn    *npc
 	closingSpell *attackSkill
@@ -108,7 +111,10 @@ func (s *play) updateLife(now time.Time) error {
 	oldLevel := s.base().level
 	changed := s.expireBoosts(now)
 	if s.actor != nil {
-		if incoming := s.actor.shields.take(); incoming != nil && now.Before(incoming.until) {
+		for _, incoming := range s.actor.shields.take() {
+			if !now.Before(incoming.until) {
+				continue
+			}
 			if err := s.send(packet{0x76}.ints(incoming.from, incoming.id, incoming.level, 1, s.selected.ObjectID)); err != nil {
 				return err
 			}

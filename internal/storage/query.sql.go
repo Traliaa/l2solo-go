@@ -872,6 +872,49 @@ func (q *Queries) ListServers(ctx context.Context) ([]ListServersRow, error) {
 	return items, nil
 }
 
+const lockBowItems = `-- name: LockBowItems :many
+SELECT i.object_id, i.character_id, i.item_id, i.quantity, i.equipped_slot FROM interlude_items i
+JOIN interlude_characters c ON c.object_id=i.character_id
+WHERE c.owner_name=$1 AND i.character_id=$2
+AND (i.equipped_slot IN (7,8) OR i.object_id=$3)
+ORDER BY i.object_id FOR UPDATE OF i
+`
+
+type LockBowItemsParams struct {
+	OwnerName   string `json:"owner_name"`
+	CharacterID int32  `json:"character_id"`
+	ObjectID    int32  `json:"object_id"`
+}
+
+func (q *Queries) LockBowItems(ctx context.Context, arg LockBowItemsParams) ([]InterludeItem, error) {
+	rows, err := q.db.QueryContext(ctx, lockBowItems, arg.OwnerName, arg.CharacterID, arg.ObjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []InterludeItem{}
+	for rows.Next() {
+		var i InterludeItem
+		if err := rows.Scan(
+			&i.ObjectID,
+			&i.CharacterID,
+			&i.ItemID,
+			&i.Quantity,
+			&i.EquippedSlot,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const nearby = `-- name: Nearby :many
 SELECT a.name,a.x,a.y FROM avatars a
 JOIN player_sessions s ON s.avatar=a.name AND s.username=a.owner_name

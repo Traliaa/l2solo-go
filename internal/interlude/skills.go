@@ -32,6 +32,7 @@ func (s skillLearn) initial() bool {
 }
 
 type skillDefinition struct {
+	block      blockModifier
 	Activation string          `xml:"activateRate"`
 	LevelBonus string          `xml:"lvlBonusRate"`
 	Property   string          `xml:"basicProperty"`
@@ -82,7 +83,14 @@ type skillDefinition struct {
 		Sub struct {
 			Value float64 `xml:"value"`
 		} `xml:"sub"`
+		Set struct {
+			Stat string `xml:"stat,attr"`
+			Raw  string `xml:",chardata"`
+		} `xml:"set"`
 		Mul []struct {
+			Using struct {
+				Kind string `xml:"kind,attr"`
+			} `xml:"using"`
 			Stat  string `xml:"stat,attr"`
 			Raw   string `xml:",chardata"`
 			Value string `xml:"value"`
@@ -309,6 +317,9 @@ func (d skillDefinition) resolveAttack(rank int32) (*attackSkill, error) {
 // Resolve only the CT0 starting levels. Unrelated skills can have nonnumeric
 // table references and must not be interpreted as literals.
 func (d *skillDefinition) resolve() error {
+	if err := d.resolveBlock(); err != nil {
+		return err
+	}
 	if d.ID == 1001 || d.ID == 1216 {
 		for dst, ref := range map[*int32]string{&d.Hit: d.RawHit, &d.Delay: d.RawDelay, &d.Initial: d.RawInitial, &d.Cost: d.RawCost} {
 			if ref == "" {

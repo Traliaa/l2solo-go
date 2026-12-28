@@ -5,6 +5,12 @@ import (
 	"time"
 )
 
+func equipTestWeapon(s *play, def itemDef) {
+	gear := bag{{def: def}}
+	gear[0].EquippedSlot = 7
+	s.bags = map[int32]bag{s.selected.ObjectID: gear}
+}
+
 // CT0 0.1.27 Formulas.calcPhysDam, frontal hit, P.Atk 37, P.Def 76,
 // neutral class, attribute and trait factors. Rolls are zero-based RNG outputs.
 func TestMonsterAutoHitRolls(t *testing.T) {
@@ -55,7 +61,10 @@ func TestMonsterAutoHitRolls(t *testing.T) {
 				i++
 				return tc.draws[i-1]
 			}
-			if err := s.strike(now, n, stats, tc.dual, roll); err != nil {
+			if tc.dual {
+				equipTestWeapon(s, itemDef{mask: 16384})
+			}
+			if err := s.strike(now, n, stats, roll); err != nil {
 				t.Fatal(err)
 			}
 			if len(s.pending) != len(tc.damage) {
@@ -63,6 +72,9 @@ func TestMonsterAutoHitRolls(t *testing.T) {
 			}
 			frame := sink.buf.Bytes()
 			for j, h := range s.pending {
+				if tc.dual && h.at.Sub(now) != time.Duration(j+1)*250*time.Millisecond {
+					t.Fatalf("dual impact %d after %v", j, h.at.Sub(now))
+				}
 				off := 11 + j*23
 				if h.damage != tc.damage[j] || h.flags != tc.flags[j] || len(frame) < off+5 || frame[2] != 5 || int32(le.Uint32(frame[off:])) != h.damage || frame[off+4] != h.flags {
 					t.Fatalf("impact %d: damage %d want %d flags %x frame %x", j, h.damage, tc.damage[j], h.flags, frame)
@@ -111,7 +123,10 @@ func TestMonsterHitFloor(t *testing.T) {
 				}
 				return 0
 			}
-			if err := s.strike(time.Unix(100, 0), n, stats, tc.dual, roll); err != nil {
+			if tc.dual {
+				equipTestWeapon(s, itemDef{mask: 16384})
+			}
+			if err := s.strike(time.Unix(100, 0), n, stats, roll); err != nil {
 				t.Fatal(err)
 			}
 			if len(s.pending) == 0 {
@@ -138,8 +153,12 @@ func TestMonsterCounterHitFloor(t *testing.T) {
 	n.data.Stats.Attack.Speed = 300
 	s := testFighter(gamePack{geo: geo, mods: mods, classes: roster{0: cls}}, 0, n)
 	defer s.leave()
-	for _, tc := range []struct{ roll, damage int32 }{{800, 1}, {801, 0}} {
-		msg := s.counterWithRoll(n, time.Unix(100, 0), func(bound int32) int32 {
+	for _, tc := range []struct {
+		armed        bool
+		roll, damage int32
+	}{{false, 800, 1}, {true, 800, 1}, {false, 801, 0}, {true, 801, 0}} {
+		n.data.armed = tc.armed
+		msg, _ := s.counterWithRoll(n, time.Unix(100, 0), func(bound int32) int32 {
 			if bound == 1000 {
 				return tc.roll
 			}

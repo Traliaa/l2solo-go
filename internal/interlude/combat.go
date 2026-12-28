@@ -54,6 +54,20 @@ func (n *npc) health(now time.Time, damage int32) int32 {
 }
 func status(n *npc, hp int32) packet { return packet{14}.ints(n.id, 2, 9, hp, 10, n.maxHP) }
 func (s *play) mana() packet         { return packet{14}.ints(s.selected.ObjectID, 1, 11, s.mp) }
+
+// CT0 Creature.onHitTimer and Player.sendDamageMessage. Each ordinary hit
+// has its own result, including each half of a dual attack.
+func (s *play) reportHit(h impact) error {
+	if h.flags&0x80 != 0 {
+		return s.send(packet{0x64}.ints(43, 0))
+	}
+	damage := packet{0x64}.ints(35, 1, 1, h.damage)
+	if h.flags&0x20 != 0 {
+		return s.send(packet{0x64}.ints(44, 0), damage)
+	}
+	return s.send(damage)
+}
+
 func (s *play) tick(now time.Time) error {
 	if s.actor != nil {
 		if err := s.tutorialTick(now); err != nil {
@@ -105,8 +119,19 @@ func (s *play) tick(now time.Time) error {
 			continue
 		}
 		n := h.target
-		if n != s.visible[s.target] || n.health(now, 0) == 0 {
+		if n == nil || n != s.visible[s.target] {
 			continue
+		}
+		if n.health(now, 0) == 0 {
+			if h.spell == nil {
+				out = append(out, packet{0x25})
+			}
+			continue
+		}
+		if h.spell == nil {
+			if err := s.reportHit(h); err != nil {
+				return err
+			}
 		}
 		if h.spell != nil && h.spell.physical() {
 			if err := s.physicalImpact(now, h, n); err != nil {
@@ -203,7 +228,7 @@ func (s *play) tick(now time.Time) error {
 		if s.visible[s.target] != n || n.health(now, 0) == 0 {
 			return s.stopAttack()
 		}
-		if !now.Before(s.ready) && len(s.pending) == 0 && len(s.move.path) == 0 {
+		if !now.Before(s.ready) && !now.Before(s.autoNext) && len(s.pending) == 0 && len(s.move.path) == 0 {
 			t, _, weapon := s.attributes()
 			return s.attackOrFollow(now, n, t, weapon, nil)
 		}
@@ -215,15 +240,27 @@ func (s *play) stopAttack() error {
 		return nil
 	}
 	s.auto = nil
+	s.autoNext = time.Time{}
 	return s.send(packet{0x2c}.ints(s.selected.ObjectID))
 }
-func (b hitBonus) condition(p point, n *npc, night bool) (int, float64) {
-	loc := n.location()
-	a := math.Atan2(float64(loc.y-p.y), float64(loc.x-p.x))
-	if a < 0 {
-		a += 2 * math.Pi
+
+// LocationUtil.calculateHeadingFrom truncates after scaling degrees.
+// Replacing the decimal constant with 65536/360 changes sector boundaries.
+func combatHeading(from, to point) int32 {
+	return int32(combatDirection(from, to) * 182.044444444)
+}
+
+func combatDirection(from, to point) float64 {
+	degrees := math.Atan2(float64(to.y-from.y), float64(to.x-from.x)) * (180 / math.Pi)
+	if degrees < 0 {
+		degrees += 360
 	}
-	diff := absDelta(int32(a*32768/math.Pi), n.heading)
+	return degrees
+}
+
+func (b hitBonus) condition(p point, n *npc, night bool) (int, float64) {
+	loc, heading := n.pose()
+	diff := absDelta(combatHeading(p, loc), heading)
 	bonus, proximity := b.Back.Value, 1.2
 	switch {
 	case diff >= 0x2000 && diff <= 0x6000 || diff >= 0xa000 && diff <= 0xe000:
@@ -264,16 +301,29 @@ func autoPhysicalDamage(d float64) int32 {
 	return int32(d)
 }
 
-func (s *play) strike(now time.Time, n *npc, t template, dual bool, roll func(int32) int32) error {
+func (s *play) strike(now time.Time, n *npc, t template, roll func(int32) int32) error {
 	p := position(s.selected)
 	period := 500000 / max(1, t.pSpeed)
 	s.ready = now.Add(time.Duration(period) * time.Millisecond)
 	mod, proximity := s.game.bonus.condition(p, n, gameMinutes(s.game.reference, now) < 360)
 	chance := hitRate(t.accuracy, accuracy(n.data.Stats.Dex, n.data.Level, 0), mod)
 	def := math.Trunc(n.data.Stats.Defence.Physical) * (float64(n.data.Level+89) / 100)
+	// CT0 passes the full period to doAttackHitByBow even on a miss.
+	// A bow occupies both hands but schedules only one impact.
 	count := 1
-	if dual {
-		count = 2
+	hitDelay := period / 2
+	bow := false
+	for _, item := range s.bag() {
+		if item.EquippedSlot != 7 {
+			continue
+		}
+		if item.def.bow {
+			bow = true
+			hitDelay = period
+		} else if item.def.mask == 16384 {
+			count = 2
+		}
+		break
 	}
 	// Creature.doAttackHitByDual decides both misses before either critical roll.
 	var missed [2]bool
@@ -283,7 +333,7 @@ func (s *play) strike(now time.Time, n *npc, t template, dual bool, roll func(in
 	charged, used := s.shots.loaded[1] != 0, false
 	msg := packet{5}.ints(s.selected.ObjectID)
 	for i := 1; i <= count; i++ {
-		h := impact{target: n, at: now.Add(time.Duration(period*int32(i)/(2*int32(count))) * time.Millisecond)}
+		h := impact{target: n, at: now.Add(time.Duration(hitDelay*int32(i)/int32(count)) * time.Millisecond)}
 		if charged {
 			h.flags = 0x10 | shotGrade[s.game.defs[s.shots.loaded[1]].grade]
 		}
@@ -299,10 +349,18 @@ func (s *play) strike(now time.Time, n *npc, t template, dual bool, roll func(in
 				h.flags |= 0x20
 				d *= 2
 			}
+			// Formulas.calcAttackTraitBonus precedes both spread rolls and the floor.
+			if bow {
+				d *= n.bowMultiplier(now)
+			}
 			// Player.ini 0.1.27 enables the extra auto-attack roll.
 			d *= rollFactor(t.spread, roll)
 			d *= rollFactor(t.spread, roll)
 			h.damage = autoPhysicalDamage(d) / int32(count)
+			// Creature.doAttackHitByBow casts calcPhysDam before scaling.
+			if bow && s.game.distanceBowDamage {
+				h.damage = rangedBowDamage(h.damage, p, n.location())
+			}
 		}
 		s.pending = append(s.pending, h)
 		msg = msg.ints(n.id, h.damage).bytes(h.flags)
@@ -348,6 +406,7 @@ func (s *play) cast(now time.Time, n *npc, t template, w *attackSkill, armed boo
 	s.pending = []impact{{target: n, at: s.ready, damage: int32(d * randomFactor(t.spread)), spell: w, charged: mult > 1}}
 	c := s.selected
 	loc := n.location()
+	c.Heading = combatHeading(position(c), loc)
 	return s.send(packet{0x48}.ints(c.ObjectID, n.id, 1177, w.rank, hit, reuse, c.PosX, c.PosY, c.PosZ, 0, loc.x, loc.y, loc.z), s.mana())
 }
 func (s *play) action(b []byte, now time.Time) error {
@@ -477,19 +536,19 @@ func (s *play) action(b []byte, now time.Time) error {
 	return s.attackOrFollow(now, n, t, weapon, w)
 }
 func (s *play) begin(now time.Time, n *npc, t template, weapon int32, w *attackSkill) error {
+	return s.beginWithRoll(now, n, t, weapon, w, rand.Int32N)
+}
+func (s *play) beginWithRoll(now time.Time, n *npc, t template, weapon int32, w *attackSkill, roll func(int32) int32) error {
 	c := s.selected
 	fail := func() error { return s.send(packet{0x25}) }
 	if n == nil || !n.monster() || n.health(now, 0) == 0 || now.Before(s.ready) || len(s.pending) > 0 || len(s.move.path) > 0 {
 		return fail()
 	}
-	reach := t.reach
-	if w != nil {
-		reach = w.reach
-	}
+	limit := s.attackLimit(t, n, w)
 	loc := n.location()
 	distance := distance2(loc, position(c))
-	if distance > float64(reach)+t.radius[c.Sex]+n.data.Radius.Value || s.game.geo == nil || !s.game.geo.canSeeTarget(position(c), loc) {
-		slog.Debug("CT0 attack blocked", "from", position(c), "target", loc, "distance", distance, "reach", float64(reach)+t.radius[c.Sex]+n.data.Radius.Value, "reason", "range or line of sight")
+	if distance > limit || s.game.geo == nil || !s.game.geo.canSeeTarget(position(c), loc) {
+		slog.Debug("CT0 attack blocked", "from", position(c), "target", loc, "distance", distance, "reach", limit, "reason", "range or line of sight")
 		if err := s.stopAttack(); err != nil {
 			return err
 		}
@@ -510,11 +569,16 @@ func (s *play) begin(now time.Time, n *npc, t template, weapon int32, w *attackS
 		}
 		return s.cast(now, n, t, w, weapon != 20)
 	}
-	dual := false
-	for _, i := range s.bag() {
-		if i.EquippedSlot == 7 {
-			dual = i.def.mask == 16384
+	// CT0 Creature.doAttack turns after line of sight, before canUseRangeWeapon.
+	c.Heading = combatHeading(position(c), loc)
+	for _, item := range s.bag() {
+		if item.EquippedSlot != 7 || !item.def.bow {
+			continue
 		}
+		if ok, err := s.prepareBow(now, item, t.pSpeed, roll); err != nil || !ok {
+			return err
+		}
+		break
 	}
 	if s.auto == nil {
 		s.auto = n
@@ -522,5 +586,5 @@ func (s *play) begin(now time.Time, n *npc, t template, weapon int32, w *attackS
 			return err
 		}
 	}
-	return s.strike(now, n, t, dual, rand.Int32N)
+	return s.strike(now, n, t, roll)
 }
