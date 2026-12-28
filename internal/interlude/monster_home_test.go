@@ -261,13 +261,8 @@ func TestMonsterHomeNoExit(t *testing.T) {
 	}
 }
 
-// Place the spawn in an isolated cell. A second wall forces a turn on
-// the way to the closest CT0 search-grid point outside the enclosure.
-func TestMonsterNearestReturn(t *testing.T) {
-	home := point{regionX + 24, regionY + 56, 0}
-	from := point{home.x + 400, home.y, 0}
-	// With a 400-unit margin, the grid starts at home - (400,400).
-	want := point{home.x + 100, home.y + 100, 0}
+func returnTerrain(t *testing.T) *region {
+	t.Helper()
 	open := func(x, y int) bool { return (x != 1 || y != 3) && (x != 15 || y >= 15) }
 	raw := flatMap(0)
 	// Replace flat blocks from high to low, including both sides of the wall.
@@ -289,6 +284,17 @@ func TestMonsterNearestReturn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return r
+}
+
+// Place the spawn in an isolated cell. A second wall forces a turn on
+// the way to the closest CT0 search-grid point outside the enclosure.
+func TestMonsterNearestReturn(t *testing.T) {
+	home := point{regionX + 24, regionY + 56, 0}
+	from := point{home.x + 400, home.y, 0}
+	// With a 400-unit margin, the grid starts at home - (400,400).
+	want := point{home.x + 100, home.y + 100, 0}
+	r := returnTerrain(t)
 	if len(r.findPath(from, home, false)) != 0 || len(r.findPath(from, want, false)) < 2 {
 		t.Fatal("expected blocked spawn and reachable alternative")
 	}
