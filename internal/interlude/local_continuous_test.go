@@ -146,35 +146,8 @@ func TestBotContinuous(t *testing.T) {
 		must(err)
 	}
 	g := huntFixture(t, db, groups+bots%3, false)()
-	_, err := db.ExecContext(ctx, `WITH roster AS (
- SELECT object_id,(substring(owner_name from '[0-9]+')::int-1)%$1::int AS team FROM interlude_characters)
- UPDATE interlude_characters c SET pos_x=-97600+920*(team%34),pos_y=230000+640*(team/34)
- FROM roster WHERE c.object_id=roster.object_id`, groups)
-	must(err)
-	for id, tpl := range g.classes {
-		tpl.pAtk, tpl.pDef, tpl.pSpeed = 50, 50, 450
-		tpl.gains = map[int]levelGain{1: {HPRegen: 3, MPRegen: 12}}
-		if id == 10 {
-			tpl.skills = append(tpl.skills, skillDefinition{ID: 1011, DisplayLevel: 7, Bonus: 18, Cost: 20, Hit: 300, Delay: 35000, RawRange: "600"})
-		}
-		g.classes[id] = tpl
-	}
-	g.defs = itemDefs{57: {slot: -1, stackable: true}, 1060: {slot: -1, stackable: true, potion: &potionEffect{Power: 16, Ticks: 3, Seconds: 14, Reuse: 9000}}}
-	kit := json.RawMessage(`[{"item_id":1060,"quantity":20,"equipped_slot":-1}]`)
-	g.kits = map[int32]json.RawMessage{0: kit, 10: kit}
-	g.npcs = cells{}
-	for i := range groups * 2 {
-		site := point{-97600 + 920*int32(i/2%34) + 430*int32(i%2), 230000 + 640*int32(i/2/34), spawnZ}
-		hp := int32(480 + 30*(i%9))
-		n := &npc{id: 810000 + int32(i), point: site, hp: hp, maxHP: hp, respawn: 9 * time.Second, data: &npcData{Type: "Monster", Level: 1}}
-		n.data.Stats.Defence.Physical = 50
-		a := &n.data.Stats.Attack
-		a.Power, a.Speed, a.Reach = 6, 500, 90
-		n.data.Reward.XP, n.data.Reward.SP = 1000, 100
-		n.data.Groups = []dropGroup{{Chance: 100, Items: []dropEntry{{ID: 57, Min: 7, Max: 7, Chance: 100}}}}
-		g.npcs[cellID(site)] = append(g.npcs[cellID(site)], n)
-		g.mobiles = append(g.mobiles, n)
-	}
+	placeHuntTeams(t, g, groups)
+	configureHunt(g, groups)
 	w := localWorld{game: g, parties: make([]botParty, groups)}
 	defer func() { must(w.close(ctx)) }()
 	must(w.enter(ctx))
@@ -187,7 +160,7 @@ func TestBotContinuous(t *testing.T) {
 	if hdd {
 		// Measure long stalls rather than dropping them at the 3s default.
 		w.writeTimeout = 15 * time.Second
-		_, err = db.ExecContext(ctx, "ANALYZE interlude_characters, interlude_items")
+		_, err := db.ExecContext(ctx, "ANALYZE interlude_characters, interlude_items")
 		must(err)
 	}
 	var settings string
@@ -356,7 +329,47 @@ func TestBotContinuous(t *testing.T) {
 	slices.Sort(times)
 	ms := func(i int) float64 { return float64(times[i]) / 1e6 }
 	t.Logf("bots=%d ticks=%d kills=%d respawns=%d moved=%d transfers=%d xp=%d sp=%d adena=%d ground=%d potions=%d p50=%.3f p95=%.3f p99=%.3f max=%.3f over100=%d peak=%d closed=%d", bots, ticks, kills, respawns, moved, transfers, xp, sp, coins, left, used, ms(ticks/2-1), ms(ticks*95/100-1), ms(ticks*99/100-1), ms(ticks-1), slow, peak, m.HeapAlloc)
+	if os.Getenv("TEST_BOT_P99_GATE") == "1" && times[ticks*99/100-1] > 100*time.Millisecond {
+		t.Error("P99 exceeded 100 ms")
+	}
 	if respawns < groups || moved < groups*9/10 || used == 0 || coins == 0 || coins+w.expiredAdena+7*int64(left) != 7*int64(kills) {
 		t.Fatal("incomplete hunt")
+	}
+}
+
+func placeHuntTeams(t *testing.T, g *Game, groups int) {
+	t.Helper()
+	_, err := g.db.ExecContext(t.Context(), `WITH roster AS (
+ SELECT object_id,(substring(owner_name from '[0-9]+')::int-1)%$1::int AS team FROM interlude_characters)
+ UPDATE interlude_characters c SET pos_x=-97600+920*(team%34),pos_y=230000+640*(team/34)
+ FROM roster WHERE c.object_id=roster.object_id`, groups)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+func configureHunt(g *Game, groups int) {
+	for id, tpl := range g.classes {
+		tpl.pAtk, tpl.pDef, tpl.pSpeed = 50, 50, 450
+		tpl.gains = map[int]levelGain{1: {HPRegen: 3, MPRegen: 12}}
+		if id == 10 {
+			tpl.skills = append(tpl.skills, skillDefinition{ID: 1011, DisplayLevel: 7, Bonus: 18, Cost: 20, Hit: 300, Delay: 35000, RawRange: "600"})
+		}
+		g.classes[id] = tpl
+	}
+	g.defs = itemDefs{57: {slot: -1, stackable: true}, 1060: {slot: -1, stackable: true, potion: &potionEffect{Power: 16, Ticks: 3, Seconds: 14, Reuse: 9000}}}
+	kit := json.RawMessage(`[{"item_id":1060,"quantity":20,"equipped_slot":-1}]`)
+	g.kits = map[int32]json.RawMessage{0: kit, 10: kit}
+	g.npcs = cells{}
+	for i := range groups * 2 {
+		site := point{-97600 + 920*int32(i/2%34) + 430*int32(i%2), 230000 + 640*int32(i/2/34), spawnZ}
+		hp := int32(480 + 30*(i%9))
+		n := &npc{id: 810000 + int32(i), point: site, hp: hp, maxHP: hp, respawn: 9 * time.Second, data: &npcData{Type: "Monster", Level: 1}}
+		n.data.Stats.Defence.Physical = 50
+		a := &n.data.Stats.Attack
+		a.Power, a.Speed, a.Reach = 6, 500, 90
+		n.data.Reward.XP, n.data.Reward.SP = 1000, 100
+		n.data.Groups = []dropGroup{{Chance: 100, Items: []dropEntry{{ID: 57, Min: 7, Max: 7, Chance: 100}}}}
+		g.npcs[cellID(site)] = append(g.npcs[cellID(site)], n)
+		g.mobiles = append(g.mobiles, n)
 	}
 }

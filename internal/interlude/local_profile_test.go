@@ -78,9 +78,9 @@ func (p *huntProfile) report(t *testing.T, times, other []time.Duration) {
 }
 
 type huntMinute struct {
-	durations                 [600]time.Duration
-	count, slow               int
-	peak, peakSQL, peakCommit time.Duration
+	durations                              [600]time.Duration
+	count, slow, commitBound, outsideBound int
+	peak, peakSQL, peakCommit              time.Duration
 }
 
 func (m *huntMinute) add(d, sql, commit time.Duration) {
@@ -88,6 +88,12 @@ func (m *huntMinute) add(d, sql, commit time.Duration) {
 	m.count++
 	if d > 100*time.Millisecond {
 		m.slow++
+		if d-commit <= 100*time.Millisecond {
+			m.commitBound++
+		}
+		if d-sql > 100*time.Millisecond {
+			m.outsideBound++
+		}
 	}
 	if d > m.peak {
 		m.peak, m.peakSQL, m.peakCommit = d, sql, commit
@@ -100,7 +106,7 @@ func (m *huntMinute) log(t *testing.T, tick int) {
 	}
 	slices.Sort(m.durations[:])
 	ms := func(d time.Duration) float64 { return float64(d) / 1e6 }
-	t.Logf("minute=%d p95=%.3f p99=%.3f max=%.3f peak_sql=%.3f peak_commit=%.3f over100=%d", tick/600, ms(m.durations[569]), ms(m.durations[593]), ms(m.peak), ms(m.peakSQL), ms(m.peakCommit), m.slow)
+	t.Logf("minute=%d p95=%.3f p99=%.3f max=%.3f peak_sql=%.3f peak_commit=%.3f over100=%d commit_bound=%d outside_bound=%d", tick/600, ms(m.durations[569]), ms(m.durations[593]), ms(m.peak), ms(m.peakSQL), ms(m.peakCommit), m.slow, m.commitBound, m.outsideBound)
 }
 
 func TestHuntMinutePeak(t *testing.T) {
@@ -116,7 +122,7 @@ func TestHuntMinutePeak(t *testing.T) {
 		m.add(time.Duration(d)*time.Millisecond, time.Duration(sql)*time.Millisecond, time.Duration(commit)*time.Millisecond)
 	}
 	m.log(t, 600)
-	if m.slow != 2 || m.peak != 120*time.Millisecond || m.peakSQL != 51*time.Millisecond || m.peakCommit != 45*time.Millisecond {
+	if m.slow != 2 || m.commitBound != 2 || m.outsideBound != 0 || m.peak != 120*time.Millisecond || m.peakSQL != 51*time.Millisecond || m.peakCommit != 45*time.Millisecond {
 		t.Fatal("peak must use SQL and commit times from the same pulse")
 	}
 }
