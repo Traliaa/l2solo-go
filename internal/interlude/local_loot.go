@@ -17,9 +17,11 @@ func (w *localWorld) indexDrops(now time.Time) {
 	ground := &w.game.ground
 	ground.Lock()
 	defer ground.Unlock()
-	for _, s := range w.owned {
+	for _, s := range w.looters {
 		clear(s.seen)
 	}
+	clear(w.looters)
+	w.looters = w.looters[:0]
 	for id, v := range ground.items {
 		if v.claimed {
 			continue
@@ -31,6 +33,9 @@ func (w *localWorld) indexDrops(now time.Time) {
 		s := w.owners[v.owner]
 		if s == nil || !s.inside || s.actor == nil || s.actor.id != v.owner || !nearCell(cellID(v.point), s.cell) {
 			continue
+		}
+		if len(s.seen) == 0 {
+			w.looters = append(w.looters, s)
 		}
 		if s.seen == nil {
 			s.seen = make(map[int32]*pile)
@@ -108,9 +113,9 @@ func (b *pulseWrites) finishPickups(g *Game, rows []storage.InterludeItem) {
 	b.pickups = b.pickups[:0]
 }
 
-func (b *pulseWrites) flushPickups(ctx context.Context, g *Game) error {
+func (b *pulseWrites) writePickups(ctx context.Context, q *storage.Queries) ([]storage.InterludeItem, error) {
 	if len(b.pickups) == 0 {
-		return nil
+		return nil, nil
 	}
 	amounts := map[int32]storage.PickInterludeAdenaParams{}
 	seen := map[int32]bool{}
@@ -119,7 +124,7 @@ func (b *pulseWrites) flushPickups(ctx context.Context, g *Game) error {
 		entry := amounts[id]
 		v := q.drop
 		if seen[v.id] || !v.claimed || v.owner != id || v.count <= 0 || v.item != 57 || entry.Amount > math.MaxInt32-v.count {
-			return errors.New("invalid local adena pickup")
+			return nil, errors.New("invalid local adena pickup")
 		}
 		seen[v.id] = true
 		entry.ObjectID, entry.OwnerName = id, q.s.user
@@ -132,29 +137,24 @@ func (b *pulseWrites) flushPickups(ctx context.Context, g *Game) error {
 	}
 	data, err := json.Marshal(entries)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	results := make([]storage.InterludeItem, len(b.pickups))
-	err = pulseTransaction(ctx, g, func(q *storage.Queries, ctx context.Context) error {
-		rows, e := q.PickInterludeAdenaBatch(ctx, data)
-		if e != nil {
-			return e
-		}
-		byOwner := make(map[int32]storage.InterludeItem, len(rows))
-		for _, r := range rows {
-			byOwner[r.CharacterID] = r
-		}
-		for i, p := range b.pickups {
-			r, ok := byOwner[p.drop.owner]
-			if !ok {
-				return errors.New("pickup recipient changed")
-			}
-			results[i] = r
-		}
-		return nil
-	})
-	if err == nil {
-		b.finishPickups(g, results)
+
+	rows, e := q.PickInterludeAdenaBatch(ctx, data)
+	if e != nil {
+		return nil, e
 	}
-	return err
+	byOwner := make(map[int32]storage.InterludeItem, len(rows))
+	for _, r := range rows {
+		byOwner[r.CharacterID] = r
+	}
+	for i, p := range b.pickups {
+		r, ok := byOwner[p.drop.owner]
+		if !ok {
+			return nil, errors.New("pickup recipient changed")
+		}
+		results[i] = r
+	}
+	return results, nil
 }

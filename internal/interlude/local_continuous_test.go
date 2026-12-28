@@ -93,7 +93,14 @@ func TestBotContinuous(t *testing.T) {
 	}
 	groups := bots / 3
 	ctx := t.Context()
-	db := botWorldDB(t, "TEST_BOT_CONTINUOUS_DB")
+	switch os.Getenv("TEST_BOT_DURATION") {
+	case "minute":
+		ticks = 600
+	case "long":
+		ticks = 3600
+	}
+	trace := new(huntProfile)
+	db := tracedBotWorldDB(t, "TEST_BOT_CONTINUOUS_DB", trace)
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -156,16 +163,30 @@ func TestBotContinuous(t *testing.T) {
 	now := time.Now()
 	var m runtime.MemStats
 	var peak, warm uint64
-	var times []time.Duration
+	var times, other []time.Duration
+	stop := trace.begin(t)
+	defer func() {
+		if stop != nil {
+			stop()
+		}
+	}()
 	kills, respawns, slow, transfers := 0, 0, 0, 0
 	for tick := 1; tick <= ticks; tick++ {
 		now = now.Add(100 * time.Millisecond)
+		prior := trace.elapsed()
 		start := time.Now()
 		must(w.pulse(now))
 		elapsed := time.Since(start)
+		other = append(other, elapsed-(trace.elapsed()-prior))
 		times = append(times, elapsed)
 		if elapsed > 100*time.Millisecond {
 			slow++
+		}
+		if tick == 600 && ticks > 600 {
+			trace.report(t, times, slices.Clone(other))
+			window := slices.Clone(times)
+			slices.Sort(window)
+			t.Logf("window ticks=600 p50=%.3f p95=%.3f p99=%.3f over100=%d", float64(window[299])/1e6, float64(window[569])/1e6, float64(window[593])/1e6, slow)
 		}
 		for i, n := range g.mobiles {
 			if n.hp == 0 && !dead[i] {
@@ -224,6 +245,9 @@ func TestBotContinuous(t *testing.T) {
 			}
 		}
 	}
+	stop()
+	stop = nil
+	trace.report(t, times, other)
 	t.Logf("deaths=%d revivals=%d", deaths, revivals)
 	users := w.owned
 	left := len(g.ground.items)

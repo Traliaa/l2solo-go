@@ -337,6 +337,7 @@ type pendingPickup struct {
 	drop *pile
 }
 type pendingKill struct {
+	target *npc
 	shares []share
 	settle func(error) error
 }

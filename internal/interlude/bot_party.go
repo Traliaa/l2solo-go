@@ -258,7 +258,10 @@ type huntTarget struct {
 type huntCells map[point][]huntTarget
 
 func (p *botParty) choose(now time.Time, claims map[*npc]*botParty, nearby huntCells) error {
-	v := p.view(now)
+	return p.chooseView(now, claims, nearby, p.view(now))
+}
+
+func (p *botParty) chooseView(now time.Time, claims map[*npc]*botParty, nearby huntCells, v pop.FightView) error {
 	if len(v) == 0 {
 		return nil
 	}
@@ -355,41 +358,46 @@ func (p *botParty) choose(now time.Time, claims map[*npc]*botParty, nearby huntC
 			}
 		}
 	}
-	for _, candidate := range targets {
-		n := candidate.n
-		common := true
+	// Keep an existing common target even during recovery. Verify its
+	// presence in the supplied snapshot (which can be a restricted view).
+	common := func(n *npc) bool {
 		for _, b := range p.roster {
 			if p.members[b.ID].visible[n.id] != n {
-				common = false
+				return false
+			}
+		}
+		return true
+	}
+	if p.focus != nil && common(p.focus) {
+		for i := range targets {
+			if targets[i].n == p.focus {
+				focus = p.focus
 				break
 			}
 		}
-		if !common {
-			continue
-		}
-		if p.focus == n {
-			focus = n
-			break
-		}
-		dist := distance3(at, candidate.at)
-		if !canPull {
-			continue
-		}
-		if claims != nil {
-			if claims[n] == nil {
+	}
+	if focus == nil && canPull {
+		for _, candidate := range targets {
+			n := candidate.n
+			dist := distance3(at, candidate.at)
+			// With a free candidate, a farther camp cannot affect the result.
+			if focus != nil && (dist > best || dist == best && n.id >= focus.id) {
+				continue
+			}
+			if claims != nil {
+				if claims[n] != nil {
+					if focus == nil && (camp == nil || dist < nearest || dist == nearest && n.id < camp.id) && common(n) {
+						camp, nearest = n, dist
+					}
+					continue
+				}
 				if enemy := candidate.enemy; enemy != nil && p.members[int64(enemy.id)] == nil {
 					continue
 				}
 			}
-			if camp == nil || dist < nearest || dist == nearest && n.id < camp.id {
-				camp, nearest = n, dist
+			if common(n) {
+				focus, best = n, dist
 			}
-			if claims[n] != nil {
-				continue
-			}
-		}
-		if focus == nil || dist < best || dist == best && n.id < focus.id {
-			focus, best = n, dist
 		}
 	}
 	// Prefer a free spawn. When all are busy, follow the closest camp

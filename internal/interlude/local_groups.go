@@ -26,6 +26,7 @@ type localWorld struct {
 	parties []botParty
 	owned   []*play
 	owners  map[int32]*play
+	looters []*play
 	writes  pulseWrites
 	claims  map[*npc]*botParty
 	first   int
@@ -127,6 +128,7 @@ func (w *localWorld) close(ctx context.Context) error {
 	}
 	w.owned = nil
 	w.owners = nil
+	w.looters = nil
 	w.parties = nil
 	w.writes = pulseWrites{}
 	w.sight = localSight{}
@@ -199,8 +201,16 @@ func (w *localWorld) pulse(now time.Time) error {
 			return w.writes.settleKills(err)
 		}
 	}
-	if err := w.writes.flushRewards(ctx, w.game); err != nil {
-		return err
+	// Keep lethal hits out of target selection until commit. Their
+	// loot becomes visible at the next decision, never before settlement.
+	clear(w.sight.settling)
+	if len(w.writes.kills) > 0 {
+		if w.sight.settling == nil {
+			w.sight.settling = make(map[*npc]bool)
+		}
+		for _, k := range w.writes.kills {
+			w.sight.settling[k.target] = true
+		}
 	}
 	if indexed {
 		w.sight.refreshMoves(w.owned)
@@ -234,17 +244,14 @@ func (w *localWorld) pulse(now time.Time) error {
 		prev := p.focus
 		if err := w.decideParty(p, now); err != nil {
 			w.writes.clearPotions()
-			return err
+			return w.writes.settleKills(err)
 		}
 		if p.focus != prev && p.focus != nil {
 			w.claims[p.focus] = p
 			w.first = (i + 1) % len(w.parties)
 		}
 	}
-	if err := w.writes.flushPotions(ctx, w.game); err != nil {
-		return err
-	}
-	return w.writes.flushPickups(ctx, w.game)
+	return w.writes.flush(ctx, w.game)
 }
 
 func (w *localWorld) run(ctx context.Context) (err error) {

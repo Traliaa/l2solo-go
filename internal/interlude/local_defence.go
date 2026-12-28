@@ -57,6 +57,10 @@ func (w *localWorld) decideParty(p *botParty, now time.Time) error {
 		}
 	}
 	if count == 0 {
+		if !dead && p.focus != nil && w.sight.settling[p.focus] {
+			p.focus = nil
+			return nil
+		}
 		if r, ok := w.aid[p]; ok {
 			return p.protect(now, r)
 		}
@@ -108,7 +112,7 @@ func (w *localWorld) decideParty(p *botParty, now time.Time) error {
 		return p.withdraw(now, leader, target, v, w.sight.targets[leader.cell], w.exits[p])
 	}
 	if best == 2 && count == 1 && !critical && p.focus == target {
-		return p.choose(now, w.claims, w.sight.targets)
+		return p.chooseView(now, w.claims, w.sight.targets, v)
 	}
 	if healer != nil {
 		if err := p.triage(now, v, healer, tank, critical); err != nil {

@@ -8,6 +8,7 @@ import "time"
 // shared visibility maps per occupied cell, while keeping target state,
 // delayed hits and NPC reactions private to the appropriate actor.
 type localSight struct {
+	settling   map[*npc]bool
 	mobile     cells
 	slots      map[*npc]int
 	present    map[*npc]bool
@@ -191,7 +192,7 @@ func (x *localSight) respond(s *play, now time.Time) error {
 
 func (x *localSight) snapshot(now time.Time) {
 	for n := range x.seen {
-		if n.health(now, 0) > 0 {
+		if !x.settling[n] && n.health(now, 0) > 0 {
 			enemy := botEnemy(n)
 			if enemy != nil {
 				x.threats[enemy] = append(x.threats[enemy], n)

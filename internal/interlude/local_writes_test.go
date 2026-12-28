@@ -48,7 +48,7 @@ func TestBotWorldWrites(t *testing.T) {
 	}
 	queue(dd)
 	queue(dd)
-	if b.flushPotions(ctx, g) == nil {
+	if b.flush(ctx, g) == nil {
 		t.Fatal("duplicate accepted")
 	}
 	check(dd, 3, false)
@@ -56,7 +56,7 @@ func TestBotWorldWrites(t *testing.T) {
 	queue(dd)
 	queue(tank)
 	tank.bag()[0].Quantity = 2
-	if b.flushPotions(ctx, g) == nil {
+	if b.flush(ctx, g) == nil {
 		t.Fatal("stale stack accepted")
 	}
 	tank.bag()[0].Quantity = 3
@@ -66,7 +66,7 @@ func TestBotWorldWrites(t *testing.T) {
 	queue(dd)
 	queue(heal)
 	heal.user, tank.user = tank.user, heal.user
-	err := b.flushPotions(ctx, g)
+	err := b.flush(ctx, g)
 	heal.user, tank.user = tank.user, heal.user
 	if err == nil {
 		t.Fatal("invalid last potion owner accepted")
@@ -75,8 +75,8 @@ func TestBotWorldWrites(t *testing.T) {
 	check(heal, 1, false)
 	queue(dd)
 	queue(heal)
-	must(b.flushPotions(ctx, g))
-	must(b.flushPotions(ctx, g))
+	must(b.flush(ctx, g))
+	must(b.flush(ctx, g))
 	check(dd, 2, true)
 	check(heal, 0, true)
 	t.Log("duplicate and stale quantities rejected, mixed UPDATE/DELETE rollback and commit verified")
@@ -106,7 +106,7 @@ func TestBotWorldWrites(t *testing.T) {
 	}
 	first, second := kill(dd), kill(tank)
 	tank.actor.owner = heal.user
-	err = b.flushRewards(ctx, g)
+	err = b.flush(ctx, g)
 	tank.actor.owner = tank.user
 	if err == nil {
 		t.Fatal("wrong reward owner accepted")
@@ -119,8 +119,8 @@ func TestBotWorldWrites(t *testing.T) {
 	balance(dd, 0, 0)
 	balance(tank, 0, 0)
 	kills := []*npc{kill(dd), kill(dd), kill(tank)}
-	must(b.flushRewards(ctx, g))
-	must(b.flushRewards(ctx, g))
+	must(b.flush(ctx, g))
+	must(b.flush(ctx, g))
 	for _, n := range kills {
 		if n.resolving || n.hp != 0 || n.revive.IsZero() {
 			t.Fatal("unsettled kill")
@@ -152,16 +152,32 @@ func TestBotWorldWrites(t *testing.T) {
 		}
 	}
 	claim()
+	rollbackKill := kill(dd)
+	b.at = now.Add(time.Minute)
+	queue(dd)
+	if len(b.potions) != 1 {
+		t.Fatal("missing potion debit")
+	}
 	tank.user = heal.user
-	err = b.flushPickups(ctx, g)
+	err = b.flush(ctx, g)
 	tank.user = tank.actor.owner
-	b.finishPickups(g, nil)
+	if rollbackKill.hp != 10 || rollbackKill.resolving || len(b.pickups) != 0 || len(b.potions) != 0 {
+		t.Fatal("mixed batch not rolled back")
+	}
+	balance(dd, 200, 20)
+	check(dd, 2, true)
 	if err == nil || dd.count(57) != 0 || len(g.ground.items) != 3 {
 		t.Fatal("partial pickup")
 	}
 	claim()
-	must(b.flushPickups(ctx, g))
-	must(b.flushPickups(ctx, g))
+	committedKill := kill(dd)
+	queue(dd)
+	must(b.flush(ctx, g))
+	if committedKill.hp != 0 || dd.count(1060) != 1 {
+		t.Fatal("mixed batch not published")
+	}
+	balance(dd, 300, 30)
+	must(b.flush(ctx, g))
 	if dd.count(57) != 14 || tank.count(57) != 7 || len(g.ground.items) != 0 {
 		t.Fatal("lost or duplicated adena")
 	}

@@ -267,7 +267,7 @@ func (s *play) landMeasured(n *npc, now time.Time, damage int32, overHit bool, a
 	}
 	// Tutorial progress and its XP must stay in the same transaction.
 	if death == nil && s.writes != nil && !firstKill && len(shares) > 0 {
-		s.writes.kills = append(s.writes.kills, pendingKill{shares, settle})
+		s.writes.kills = append(s.writes.kills, pendingKill{n, shares, settle})
 		return nil
 	}
 	return settle(s.award(shares, firstKill, death))

@@ -65,6 +65,13 @@ func TestBotSharedFocus(t *testing.T) {
 	check(free)
 	clear(claims)
 	check(free)
+	// Both members still see the old focus, but the authoritative
+	// snapshot no longer offers it (e.g. a pending lethal hit).
+	candidates := huntCells{p.members[1].cell: {{n: closeMob, at: closeMob.point}}}
+	if err := p.choose(now, claims, candidates); err != nil || p.focus != closeMob {
+		t.Fatalf("stale focus=%p err=%v", p.focus, err)
+	}
+	p.focus = free
 	delete(p.members[2].visible, free.id)
 	check(closeMob)
 	p.focus = nil
