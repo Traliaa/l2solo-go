@@ -200,8 +200,8 @@ func (p *gamePack) loadTaxes(dir string) error {
 }
 
 type npcMenu struct {
-	shop, merchant, trainer int32
-	selling                 bool
+	shop, merchant, trainer, master int32
+	selling                         bool
 }
 
 func (s *play) serviceNPC() *npc {

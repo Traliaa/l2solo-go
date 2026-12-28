@@ -312,6 +312,13 @@ func (s *play) loadBags(ctx context.Context) error {
 		return nil
 	}
 	for _, c := range s.chars {
+		if c.ClassID == 4 || c.ClassID == 5 {
+			if _, ok := s.game.classes[c.ClassID]; !ok {
+				return errors.New("promoted character requires fighter pack")
+			}
+			// Promoted characters already have bags. Never claim a starter kit again.
+			continue
+		}
 		if err := s.game.q.InitInterludeBag(ctx, storage.InitInterludeBagParams{OwnerName: s.user, ObjectID: c.ObjectID, Kit: s.game.kits[c.ClassID]}); err != nil {
 			return err
 		}
@@ -493,6 +500,7 @@ func (b bag) attributes(t template) (template, int32, int32) {
 		case 7:
 			weapon = 40
 			t.pole = i.def.pole
+			t.swordOrBlunt = i.def.weaponType == "SWORD" || i.def.weaponType == "BLUNT"
 			hit = i.def.hit
 			t.reach, t.spread = stats["pAtkRange"], stats["randomDamage"]
 			t.pAtk, t.mAtk, t.pSpeed, t.crit = stats["pAtk"], stats["mAtk"], stats["pAtkSpd"], stats["critRate"]

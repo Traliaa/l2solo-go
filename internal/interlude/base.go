@@ -144,8 +144,16 @@ func (t *template) calculate(hit float64, baseSpeed int32) {
 	var attackBonus, armorBonus, evasionBonus float64
 	for _, s := range t.skills {
 		switch s.ID {
-		case 146:
-			magicDefBonus = s.Bonus
+		case 146, 147:
+			magicDefBonus += s.Bonus
+		case 232:
+			if t.heavyArmor {
+				armorBonus += s.Bonus
+			}
+		case 217:
+			if t.swordOrBlunt {
+				attackBonus += s.Bonus
+			}
 		case 294:
 			if t.night {
 				hit += s.Bonus
@@ -165,7 +173,8 @@ func (t *template) calculate(hit float64, baseSpeed int32) {
 			}
 			fallthrough
 		case 141:
-			weaponFactor, attackBonus = s.Factor, s.Bonus
+			weaponFactor = s.Factor
+			attackBonus += s.Bonus
 		case 142, 244:
 			armorBonus += s.Bonus
 			if t.lightArmor {

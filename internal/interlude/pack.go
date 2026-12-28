@@ -64,6 +64,8 @@ func loadExperience(root string) (*experienceData, error) {
 }
 
 type PackReport struct {
+	FighterRanks             int  `json:",omitempty"`
+	FighterTrainable         int  `json:",omitempty"`
 	JSONFiles                int  `json:",omitempty"`
 	JSONNPCs                 int  `json:",omitempty"`
 	JSONItems                int  `json:",omitempty"`
@@ -78,8 +80,9 @@ type PackReport struct {
 type npcBatchReader func(string) ([]*npcData, error)
 
 type gamePack struct {
-	catalog *gamedata.Catalog
-	levian  map[int]string
+	catalog  *gamedata.Catalog
+	fighters map[int32]fighterMenu
+	levian   map[int]string
 	stories
 	services
 	tutorial   map[string]string
@@ -198,6 +201,9 @@ func buildGamePack(root, dir string, catalog *gamedata.Catalog) (gamePack, error
 		return p, err
 	}
 	if err = p.loadStories(root); err != nil {
+		return p, err
+	}
+	if err = p.loadFighters(root); err != nil {
 		return p, err
 	}
 	if err = p.loadServices(root); err != nil {
