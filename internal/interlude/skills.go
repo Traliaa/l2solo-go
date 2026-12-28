@@ -79,7 +79,10 @@ type skillDefinition struct {
 		Add   struct {
 			Stat   string `xml:"stat,attr"`
 			Nested string `xml:"value"`
-			Value  string `xml:",chardata"`
+			Using  struct {
+				Kind string `xml:"kind,attr"`
+			} `xml:"using"`
+			Value string `xml:",chardata"`
 		} `xml:"add"`
 		Sub struct {
 			Value float64 `xml:"value"`
@@ -403,6 +406,27 @@ func (d *skillDefinition) resolve() error {
 				return errors.New("invalid mastery bonus")
 			}
 			return nil
+		case 147, 217, 232:
+			stat, kind := "mDef", ""
+			switch d.ID {
+			case 217:
+				stat, kind = "pAtk", "SWORD,BLUNT"
+			case 232:
+				stat, kind = "pDef", "HEAVY"
+			}
+			if d.Mode != "P" || e.Name != "Buff" || e.Add.Stat != stat || e.Add.Using.Kind != kind {
+				return errors.New("unexpected fighter mastery")
+			}
+			ref := strings.TrimSpace(e.Add.Value)
+			if ref == "" {
+				ref = e.Add.Nested
+			}
+			value, err := d.scalar(ref)
+			if err != nil || !finitePositive(value) {
+				return errors.New("invalid fighter mastery bonus")
+			}
+			d.Bonus = value
+			return nil
 		case 146, 150, 251, 252, 253, 294:
 			if e.Name != "Buff" {
 				continue
@@ -486,7 +510,7 @@ func (d *skillDefinition) resolve() error {
 		}
 	}
 	switch d.ID {
-	case 146, 150, 251, 252, 253, 294, 141, 142, 244, 249, 250, 1216, 1001, 214, 118, 163:
+	case 147, 217, 232, 146, 150, 251, 252, 253, 294, 141, 142, 244, 249, 250, 1216, 1001, 214, 118, 163:
 		return fmt.Errorf("missing effect for %d", d.ID)
 	}
 	return nil

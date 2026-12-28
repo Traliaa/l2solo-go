@@ -86,6 +86,36 @@ func testWizardSchema(t *testing.T, db *sql.DB) {
 	if snapshot() != before {
 		t.Fatal("rollback changed characters")
 	}
+	// Exercise the real 015 -> 017 upgrade on the same nine original classes.
+	goose.SetBaseFS(l2solo.Assets)
+	reject(4)
+	reject(5)
+	for range 2 {
+		must(goose.UpToContext(ctx, db, "migrations", 17))
+		version(17)
+		if snapshot() != before {
+			t.Fatal("fighter schema mutated existing characters")
+		}
+	}
+	reject(11)
+	reject(6)
+	for _, class := range []int{4, 5} {
+		exec(change, class)
+		promoted := snapshot()
+		checkViolation(goose.DownContext(ctx, db, "migrations"))
+		version(17)
+		if snapshot() != promoted {
+			t.Fatal("failed rollback lost fighter")
+		}
+	}
+	exec(change, 10)
+	must(goose.DownContext(ctx, db, "migrations"))
+	version(15)
+	reject(4)
+	reject(5)
+	if snapshot() != before {
+		t.Fatal("fighter rollback changed existing characters")
+	}
 	exec("DELETE FROM interlude_characters WHERE owner_name IN ('wiz_a','wiz_b')")
 	exec("DELETE FROM player_accounts WHERE username IN ('wiz_a','wiz_b')")
 }
