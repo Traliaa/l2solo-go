@@ -15,6 +15,8 @@ import (
 )
 
 type npcData struct {
+	SkillList      []npcSkillRef `xml:"skillList>skill"`
+	bowDefence     float32
 	fractionalWalk float64 // Only set for fractional local JSON values.
 	Name           string  `xml:"name,attr"`
 	pages          map[int]string
@@ -232,6 +234,7 @@ func (p *gamePack) loadNPCs(root string) error {
 	}
 	p.defs[57] = money
 	data := map[int32]*npcData{}
+	var resist bowResistanceTable
 	p.npcs = cells{}
 	for index, file := range files {
 		extra := index >= first404
@@ -277,6 +280,9 @@ func (p *gamePack) loadNPCs(root string) error {
 					return err
 				}
 				if d.Type == "Monster" {
+					if err := resist.apply(dir, d); err != nil {
+						return fmt.Errorf("monster %d: %w", d.ID, err)
+					}
 					if !d.validMonster() || p.mods == nil {
 						return fmt.Errorf("unsupported monster %d", d.ID)
 					}

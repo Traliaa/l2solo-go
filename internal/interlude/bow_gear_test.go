@@ -105,10 +105,11 @@ func TestBowGearPostgres(t *testing.T) {
 			t.Fatalf("hands %d/%d arrows %d, want %d/%d %d", r, l, total, right, left, qty)
 		}
 	}
-	shoot := func(accepted bool, atBoundary bool) {
+	shoot := func(wantDamage int32, atBoundary bool, defence float32) {
 		t.Helper()
 		n := &npc{id: 2, hp: 100, maxHP: 100, point: point{regionX + 24, regionY + 8, 0}, data: &npcData{Type: "Monster", Level: 11}}
 		n.data.Stats.Defence.Physical = 76
+		n.data.bowDefence = defence
 		n.data.Radius.Value = 11.8
 		stats, _, weapon := s.attributes()
 		// Human Mystic level 1, STR 22. Bow 23 * 0.63 * 0.90 = 13.041.
@@ -123,12 +124,12 @@ func TestBowGearPostgres(t *testing.T) {
 		s.visible = map[int32]*npc{n.id: n}
 		mp := s.mp
 		must(s.beginWithRoll(now, n, stats, weapon, nil, func(int32) int32 { return 0 }))
-		if accepted {
+		if wantDamage > 0 {
 			if len(s.pending) != 1 || s.mp >= mp || s.bowReady.IsZero() {
 				t.Fatal("equipped bow failed after reconnect")
 			}
 			// Critical from behind, two minimum rolls, P.Def 76.
-			if s.pending[0].damage != 28 {
+			if s.pending[0].damage != wantDamage {
 				t.Fatal("unexpected Bow damage", s.pending[0].damage, stats.attack, stats.crit)
 			}
 			return
@@ -141,13 +142,13 @@ func TestBowGearPostgres(t *testing.T) {
 	check(1, 0, 0)
 	use(14)
 	check(14, 0, 0)
-	shoot(false, false)
+	shoot(0, false, 0)
 	use(1)
 	exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,1341,5)")
 	login()
 	use(14)
 	check(14, 0, 0)
-	shoot(false, false)
+	shoot(0, false, 0)
 	use(1)
 	exec("INSERT INTO interlude_items(character_id,item_id,quantity,equipped_slot) VALUES ($1,18,1,8),($1,17,3,-1)")
 	login()
@@ -161,9 +162,9 @@ func TestBowGearPostgres(t *testing.T) {
 	check(14, 17, 2)
 	login()
 	check(14, 17, 2)
-	shoot(false, true)
+	shoot(0, true, 0)
 	check(14, 17, 2)
-	shoot(true, false)
+	shoot(28, false, 0)
 	check(14, 17, 1)
 	use(1) // pending shot blocks equipment changes
 	check(14, 17, 1)
@@ -178,4 +179,10 @@ func TestBowGearPostgres(t *testing.T) {
 	must(s.process(ctx, packet{0x11}.ints(7)))
 	login()
 	check(0, 0, 1)
+	// Same attacker and target stats, now with Marsh Zombie's 4071 passive.
+	use(14)
+	shoot(14, false, packBowDefence(t, root, 20015))
+	check(14, 0, 0)
+	login()
+	check(14, 0, 0)
 }
