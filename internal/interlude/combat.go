@@ -539,6 +539,8 @@ func (s *play) beginWithRoll(now time.Time, n *npc, t template, weapon int32, w 
 		}
 		return s.cast(now, n, t, w, weapon != 20)
 	}
+	// CT0 Creature.doAttack turns after line of sight, before canUseRangeWeapon.
+	c.Heading = combatHeading(position(c), loc)
 	for _, item := range s.bag() {
 		if item.EquippedSlot != 7 || !item.def.bow {
 			continue

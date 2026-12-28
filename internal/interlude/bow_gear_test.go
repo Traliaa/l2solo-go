@@ -128,8 +128,12 @@ func TestBowGearPostgres(t *testing.T) {
 		}
 		s.target = n.id
 		s.visible = map[int32]*npc{n.id: n}
+		s.selected.Heading = 32767
 		mp := s.mp
 		must(s.beginWithRoll(now, n, stats, weapon, nil, func(int32) int32 { return 0 }))
+		if (atBoundary && s.selected.Heading != 32767) || (!atBoundary && s.selected.Heading != 0) {
+			t.Fatalf("boundary %v heading %d", atBoundary, s.selected.Heading)
+		}
 		if wantDamage > 0 {
 			if len(s.pending) != 1 || s.mp >= mp || s.bowReady.IsZero() {
 				t.Fatal("equipped bow failed after reconnect")

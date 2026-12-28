@@ -63,3 +63,58 @@ func TestCombatHeadingSectors(t *testing.T) {
 		}
 	}
 }
+
+func TestPlayerAttackFacing(t *testing.T) {
+	geo, err := parseRegion(flatMap(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mods := &statMods{}
+	cls := template{hp: 100, pDef: 1000, mods: mods, reach: 40, pSpeed: 500}
+	for _, tc := range []struct {
+		name     string
+		distance int32
+		bow      bool
+		want     int32
+	}{
+		{"out of range", 64, false, 0}, {"miss", 32, false, 32767}, {"no arrows", 32, true, 32767},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n := &npc{id: 2, hp: 100, maxHP: 100, point: point{regionX + 104, regionY + 104, 0}, data: &npcData{Type: "Monster", Level: 1}}
+			n.data.Stats.Attack.Speed = 300
+			n.data.Stats.Attack.Reach = 80
+			s := testFighter(gamePack{geo: geo, mods: mods, classes: roster{0: cls}}, 0, n)
+			defer s.leave()
+			s.selected.PosX += tc.distance
+			if tc.bow {
+				equipTestWeapon(s, itemDef{bow: true})
+			}
+			now := time.Unix(100, 0)
+			if err := s.beginWithRoll(now, n, cls, 0, nil, func(int32) int32 { return 999 }); err != nil {
+				t.Fatal(err)
+			}
+			if s.selected.Heading != tc.want {
+				t.Fatalf("heading %d, want %d", s.selected.Heading, tc.want)
+			}
+			s.publishPeer()
+			if v := s.actor.view.Load(); v == nil || v.heading != tc.want {
+				t.Fatal("stale peer heading")
+			}
+			if tc.bow || tc.distance > cls.reach {
+				if len(s.pending) != 0 || !s.ready.IsZero() || !s.bowReady.IsZero() {
+					t.Fatal("rejected attack queued")
+				}
+				return
+			}
+			if len(s.pending) != 1 || s.pending[0].flags&128 == 0 {
+				t.Fatal("expected miss")
+			}
+			// 801 misses from the front but hits from behind with this bonus.
+			s.game.bonus = hitBonus{Back: bonusValue{10}}
+			msg := s.counterWithRoll(n, now, func(int32) int32 { return 801 })
+			if len(msg) < 14 || msg[13] != 128 {
+				t.Fatal("counter used stale heading")
+			}
+		})
+	}
+}
