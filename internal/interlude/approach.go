@@ -92,8 +92,13 @@ func (s *play) attackOrFollow(now time.Time, n *npc, t template, weapon int32, w
 			if err := s.stopAttack(); err != nil {
 				return err
 			}
+			bow := w == nil && s.bag().hasBow()
+			if bow && n.isRunning() {
+				return s.routeRunningBow(now, n, to, max(10, t.reach-100))
+			}
 			if next := s.approach(to, limit, true, now); next != nil {
-				s.bowPursuit = w == nil && s.bag().hasBow()
+				s.bowOffset = 0
+				s.bowPursuit = bow
 				s.closingOn, s.closingSpell, s.destination = n, w, to
 				s.followCheck = now.Add(500 * time.Millisecond)
 				return s.send(next)
@@ -107,6 +112,7 @@ func (s *play) attackOrFollow(now time.Time, n *npc, t template, weapon int32, w
 		}
 		if now.Before(s.ready) && s.auto == nil {
 			s.bowPursuit = false
+			s.bowOffset = 0
 			s.closingOn, s.closingSpell, s.destination = n, w, to
 			s.followCheck = now.Add(500 * time.Millisecond)
 			return nil
@@ -118,11 +124,13 @@ func (s *play) attackOrFollow(now time.Time, n *npc, t template, weapon int32, w
 func (s *play) followTick(now time.Time) error {
 	n := s.closingOn
 	if s.health <= 0 || s.visible[s.target] != n || n.health(now, 0) == 0 {
+		s.bowPursuit, s.bowOffset = false, 0
 		s.closingOn, s.closingSpell = nil, nil
 		return s.send(s.stopMoving(), packet{37})
 	}
 	// CreatureFollowTaskManager checks attack targets every 500 ms.
-	if len(s.move.path) > 0 || len(s.move.remaining) > 0 {
+	moving := len(s.move.path) > 0 || len(s.move.remaining) > 0
+	if moving {
 		if now.Before(s.followCheck) {
 			return nil
 		}
@@ -133,27 +141,40 @@ func (s *play) followTick(now time.Time) error {
 	} else if now.Before(s.ready) {
 		return nil
 	}
-	pursuing := s.bowPursuit
-	s.bowPursuit = false
 	spell := s.closingSpell
-	s.closingOn, s.closingSpell = nil, nil
 	t, _, weapon := s.attributes()
-	// A mob can move while we approach. Never replay a clipped path
-	// to an unchanged destination.
-	if to := n.location(); to != s.destination {
-		// CreatureAI.maybeMoveToPawn grants 100 extra units only on
-		// reevaluation during follow. Keep the route and subsequent shots
-		// at normal range. begin rechecks position and sight before payment.
-		if pursuing && spell == nil && s.bag().hasBow() && !now.Before(s.ready) {
-			shot := t
-			shot.reach += 100
-			if distance2(position(s.selected), to) <= s.attackLimit(shot, n, nil) {
-				if err := s.send(s.stopMoving()); err != nil {
-					return err
-				}
-				return s.begin(now, n, shot, weapon, nil)
-			}
+	to := n.location()
+	// CreatureAI.maybeMoveToPawn grants 100 extra units only on
+	// reevaluation during follow. Keep the route and subsequent shots
+	// at normal range. begin rechecks position and sight before payment.
+	if to != s.destination && s.bowPursuit && spell == nil && s.bag().hasBow() {
+		// The follow manager drops distant targets before moveToPawn throttles rerouting.
+		if s.bowOffset > 0 && distance3(position(s.selected), to) >= 3000 {
+			s.bowPursuit, s.bowOffset = false, 0
+			s.closingOn = nil
+			return s.send(s.stopMoving(), packet{37})
 		}
+		shot := t
+		shot.reach += 100
+		if distance2(position(s.selected), to) > s.attackLimit(shot, n, nil) {
+			if s.bowOffset > 0 {
+				if moving && now.Before(s.bowRepath) {
+					return nil
+				}
+				return s.routeRunningBow(now, n, to, s.bowOffset)
+			}
+		} else if !now.Before(s.ready) {
+			s.closingOn, s.bowPursuit, s.bowOffset = nil, false, 0
+			if err := s.send(s.stopMoving()); err != nil {
+				return err
+			}
+			return s.begin(now, n, shot, weapon, nil)
+		}
+	}
+	s.bowPursuit, s.bowOffset = false, 0
+	s.closingOn, s.closingSpell = nil, nil
+	// Never replay a clipped path to an unchanged destination.
+	if to != s.destination {
 		return s.attackOrFollow(now, n, t, weapon, spell)
 	}
 	return s.begin(now, n, t, weapon, spell)

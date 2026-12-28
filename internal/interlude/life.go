@@ -18,6 +18,8 @@ type life struct {
 	npcMenu
 	shots        shots
 	followCheck  time.Time
+	bowOffset    int32
+	bowRepath    time.Time
 	bowPursuit   bool // Valid only while closingOn is set. Waiting for reuse is not pursuit.
 	destination  point
 	closingOn    *npc

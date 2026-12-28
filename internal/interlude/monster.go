@@ -9,6 +9,7 @@ import (
 )
 
 type battle struct {
+	running                 bool // Active ground chase, guarded by npc.mu.
 	homePath                []point
 	weakness                attackModifier
 	weakUntil               time.Time
@@ -199,12 +200,14 @@ func (s *play) counterWithRoll(n *npc, now time.Time, roll func(int32) int32) pa
 	reach := float64(a.Reach) + t.radius[c.Sex] + n.data.Radius.Value
 	if distance3(from, p) > reach {
 		if n.step.IsZero() {
+			n.running = false
 			n.step = now
 			return nil
 		}
 		if now.Sub(n.step) < 100*time.Millisecond {
 			return nil
 		}
+		n.running = false
 		elapsed := now.Sub(n.step).Seconds()
 		n.step = now
 		route := s.game.geo.destinations(from, p)
@@ -222,9 +225,11 @@ func (s *play) counterWithRoll(n *npc, now time.Time, roll func(int32) int32) pa
 			return nil
 		}
 		to := path[i]
+		n.running = i < len(path)-1
 		n.moved.Store(&to)
 		return nil // syncNPCs broadcasts the movement to every observer.
 	}
+	n.running = false
 	n.step = time.Time{}
 	if !s.game.geo.canMoveToTarget(from, p, geoPolicy{avoidObstructed: true, pathfinding: true}) {
 		return nil
@@ -255,6 +260,7 @@ func (s *play) counterWithRoll(n *npc, now time.Time, roll func(int32) int32) pa
 func (s *play) walkHome(n *npc, now time.Time) {
 	const maxDriftRange = 300 // 0.1.27 NPC.ini
 	if n.homePath == nil {
+		n.running = false
 		n.victim = nil
 		n.step = time.Time{}
 		n.travel = 0

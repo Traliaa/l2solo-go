@@ -210,4 +210,9 @@ func TestBowGearPostgres(t *testing.T) {
 	}
 	login()
 	check(14, 17, left)
+
+	checkRunningBowRoute(t, s, now)
+	check(14, 17, left-1)
+	login()
+	check(14, 17, left-1)
 }
