@@ -53,6 +53,10 @@ func (s *play) drink(ctx context.Context, item *held, now time.Time) error {
 	if s.actor == nil || s.health <= 0 || now.Before(s.potion.ready) {
 		return s.send(packet{37})
 	}
+	if s.writes != nil {
+		s.writes.potions = append(s.writes.potions, pendingPotion{s, item, now})
+		return nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	c := s.selected
@@ -69,6 +73,10 @@ func (s *play) drink(ctx context.Context, item *held, now time.Time) error {
 	if n != 1 {
 		return errors.New("potion quantity changed")
 	}
+	return s.applyPotion(item, now)
+}
+func (s *play) applyPotion(item *held, now time.Time) error {
+	c := s.selected
 	p := *item.def.potion
 	p.next = now.Add(p.period())
 	p.until = now.Add(time.Duration(p.Seconds) * time.Second)

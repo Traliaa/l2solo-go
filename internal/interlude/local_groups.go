@@ -24,6 +24,7 @@ type localWorld struct {
 	game    *Game
 	parties []botParty
 	owned   []*play
+	writes  pulseWrites
 }
 
 func (g *Game) localGroups(login net.Listener) (func(context.Context) error, error) {
@@ -146,17 +147,36 @@ func (w *localWorld) pulse(now time.Time) error {
 			return err
 		}
 	}
+	if len(w.owned) == 0 {
+		return nil
+	}
+	ctx := w.owned[0].ctx
 	for _, s := range w.owned {
-		if err := s.tick(now); err != nil {
-			return err
+		s.writes = &w.writes
+		err := s.tick(now)
+		s.writes = nil
+		if err != nil {
+			return w.writes.settleKills(err)
 		}
+	}
+	if err := w.writes.flushRewards(ctx, w.game); err != nil {
+		return err
 	}
 	for i := range w.parties {
-		if err := w.parties[i].step(now); err != nil {
+		p := &w.parties[i]
+		for _, s := range p.members {
+			s.writes = &w.writes
+		}
+		err := p.step(now)
+		for _, s := range p.members {
+			s.writes = nil
+		}
+		if err != nil {
+			w.writes.clearPotions()
 			return err
 		}
 	}
-	return nil
+	return w.writes.flushPotions(ctx, w.game)
 }
 
 func (w *localWorld) run(ctx context.Context) (err error) {

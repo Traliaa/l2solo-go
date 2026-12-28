@@ -328,3 +328,28 @@ AND i.item_id=$3 AND i.equipped_slot=-1;
 -- name: LockFighterTraining :one
 SELECT class_id FROM interlude_characters WHERE owner_name=$1 AND object_id=$2
 AND xp>=sqlc.arg(min_xp)::bigint FOR UPDATE;
+
+-- name: AwardInterludeBatch :many
+UPDATE interlude_characters AS c
+SET xp=c.xp+b.gain_xp, sp=c.sp+b.gain_sp
+FROM jsonb_to_recordset(sqlc.arg(entries)::jsonb)
+    AS b(object_id int, owner_name text, gain_xp bigint, gain_sp int)
+WHERE c.object_id=b.object_id AND c.owner_name=b.owner_name
+  AND b.gain_xp>=0 AND b.gain_sp>=0
+RETURNING c.object_id,c.xp,c.sp;
+
+-- name: ConsumeInterludePotions :execrows
+UPDATE interlude_items AS i SET quantity=i.quantity-1
+FROM interlude_characters AS c, jsonb_to_recordset(sqlc.arg(entries)::jsonb)
+    AS b(character_id int, owner_name text, object_id int, quantity int)
+WHERE c.object_id=b.character_id AND c.owner_name=b.owner_name
+  AND i.character_id=c.object_id AND i.object_id=b.object_id AND i.item_id=1060
+  AND i.quantity=b.quantity AND i.quantity>1;
+
+-- name: FinishInterludePotions :execrows
+DELETE FROM interlude_items AS i
+USING interlude_characters AS c, jsonb_to_recordset(sqlc.arg(entries)::jsonb)
+    AS b(character_id int, owner_name text, object_id int, quantity int)
+WHERE c.object_id=b.character_id AND c.owner_name=b.owner_name
+  AND i.character_id=c.object_id AND i.object_id=b.object_id AND i.item_id=1060
+  AND i.quantity=b.quantity AND i.quantity=1;

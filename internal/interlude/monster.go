@@ -109,41 +109,48 @@ func (s *play) landSkill(n *npc, now time.Time, damage int32, overHit bool) erro
 	n.resolving = true
 	n.mu.Unlock()
 	firstKill := (n.data.ID == 18342 || n.data.ID == 20001) && s.quest.Stage == 1
-	err := s.award(shares, firstKill)
-	n.mu.Lock()
-	n.resolving = false
-	if err != nil {
-		n.damage[s.actor] -= int64(damage)
-		n.hate[s.actor] -= int64(damage) * 100 / int64(n.data.Level+7)
-		if n.damage[s.actor] == 0 {
-			delete(n.damage, s.actor)
-			delete(n.hate, s.actor)
+	settle := func(err error) error {
+		n.mu.Lock()
+		n.resolving = false
+		if err != nil {
+			n.damage[s.actor] -= int64(damage)
+			n.hate[s.actor] -= int64(damage) * 100 / int64(n.data.Level+7)
+			if n.damage[s.actor] == 0 {
+				delete(n.damage, s.actor)
+				delete(n.hate, s.actor)
+			}
+			n.mu.Unlock()
+			return err
 		}
+		n.homePath, n.homeLegs = nil, nil
+		n.hp = 0
+		n.revive = now.Add(n.respawn)
 		n.mu.Unlock()
-		return err
-	}
-	n.homePath, n.homeLegs = nil, nil
-	n.hp = 0
-	n.revive = now.Add(n.respawn)
-	n.mu.Unlock()
-	level := s.base().level
-	if owner == 0 {
-		owner = s.actor.id
-	} else {
-		for _, r := range shares {
-			if r.a.id == owner {
-				level = r.level
-				break
+		level := s.base().level
+		if owner == 0 {
+			owner = s.actor.id
+		} else {
+			for _, r := range shares {
+				if r.a.id == owner {
+					level = r.level
+					break
+				}
 			}
 		}
-	}
-	s.game.ground.drop(n, owner, now, level, &s.game.gamePack, rates)
-	if overHit {
-		if e := s.send(packet{0x64}.ints(361, 0)); e != nil {
-			return e
+		s.game.ground.drop(n, owner, now, level, &s.game.gamePack, rates)
+		if overHit {
+			if e := s.send(packet{0x64}.ints(361, 0)); e != nil {
+				return e
+			}
 		}
+		return s.tutorialKill(n, now)
 	}
-	return s.tutorialKill(n, now)
+	// Tutorial progress and its XP must stay in the same transaction.
+	if s.writes != nil && !firstKill && len(shares) > 0 {
+		s.writes.kills = append(s.writes.kills, pendingKill{shares, settle})
+		return nil
+	}
+	return settle(s.award(shares, firstKill))
 }
 func (n *npc) enemy() *participant {
 	var enemy *participant

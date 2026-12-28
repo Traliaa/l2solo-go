@@ -285,7 +285,23 @@ func (g *Game) handle(ctx context.Context, c net.Conn, trace *connectionTrace) e
 	}
 }
 
+// Only the single-owner local world can defer these effects. Network
+// sessions always persist and publish each command synchronously.
+type pulseWrites struct {
+	kills   []pendingKill
+	potions []pendingPotion
+}
+type pendingKill struct {
+	shares []share
+	settle func(error) error
+}
+type pendingPotion struct {
+	s    *play
+	item *held
+	at   time.Time
+}
 type play struct {
+	writes *pulseWrites
 	social
 	observed map[int32]point
 	ctx      context.Context

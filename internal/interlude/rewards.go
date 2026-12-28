@@ -108,17 +108,20 @@ func (s *play) award(shares []share, firstKill bool) error {
 		return err
 	}
 	for i, r := range shares {
-		for {
-			old := r.a.progress.Load()
-			if old != nil && old.Xp >= results[i].Xp && old.Sp >= results[i].Sp {
-				break
-			}
-			if r.a.progress.CompareAndSwap(old, &results[i]) {
-				break
-			}
-		}
+		r.a.publishAward(results[i])
 	}
 	return nil
+}
+func (a *participant) publishAward(result storage.AwardInterludeRow) {
+	for {
+		old := a.progress.Load()
+		if old != nil && old.Xp >= result.Xp && old.Sp >= result.Sp {
+			break
+		}
+		if a.progress.CompareAndSwap(old, &result) {
+			break
+		}
+	}
 }
 
 type pile struct {

@@ -204,6 +204,45 @@ func (q *Queries) AwardInterlude(ctx context.Context, arg AwardInterludeParams) 
 	return i, err
 }
 
+const awardInterludeBatch = `-- name: AwardInterludeBatch :many
+UPDATE interlude_characters AS c
+SET xp=c.xp+b.gain_xp, sp=c.sp+b.gain_sp
+FROM jsonb_to_recordset($1::jsonb)
+    AS b(object_id int, owner_name text, gain_xp bigint, gain_sp int)
+WHERE c.object_id=b.object_id AND c.owner_name=b.owner_name
+  AND b.gain_xp>=0 AND b.gain_sp>=0
+RETURNING c.object_id,c.xp,c.sp
+`
+
+type AwardInterludeBatchRow struct {
+	ObjectID int32 `json:"object_id"`
+	Xp       int64 `json:"xp"`
+	Sp       int32 `json:"sp"`
+}
+
+func (q *Queries) AwardInterludeBatch(ctx context.Context, entries json.RawMessage) ([]AwardInterludeBatchRow, error) {
+	rows, err := q.db.QueryContext(ctx, awardInterludeBatch, entries)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AwardInterludeBatchRow{}
+	for rows.Next() {
+		var i AwardInterludeBatchRow
+		if err := rows.Scan(&i.ObjectID, &i.Xp, &i.Sp); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const beginCharacterQuest = `-- name: BeginCharacterQuest :execrows
 INSERT INTO interlude_quests(character_id,quest_id,stage)
 SELECT c.object_id,$3::integer,1 FROM interlude_characters c
@@ -379,6 +418,23 @@ func (q *Queries) ConsumeInterludePotion(ctx context.Context, arg ConsumeInterlu
 		arg.ObjectID,
 		arg.Quantity,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const consumeInterludePotions = `-- name: ConsumeInterludePotions :execrows
+UPDATE interlude_items AS i SET quantity=i.quantity-1
+FROM interlude_characters AS c, jsonb_to_recordset($1::jsonb)
+    AS b(character_id int, owner_name text, object_id int, quantity int)
+WHERE c.object_id=b.character_id AND c.owner_name=b.owner_name
+  AND i.character_id=c.object_id AND i.object_id=b.object_id AND i.item_id=1060
+  AND i.quantity=b.quantity AND i.quantity>1
+`
+
+func (q *Queries) ConsumeInterludePotions(ctx context.Context, entries json.RawMessage) (int64, error) {
+	result, err := q.db.ExecContext(ctx, consumeInterludePotions, entries)
 	if err != nil {
 		return 0, err
 	}
@@ -609,6 +665,23 @@ type FinishInterludePotionParams struct {
 
 func (q *Queries) FinishInterludePotion(ctx context.Context, arg FinishInterludePotionParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, finishInterludePotion, arg.CharacterID, arg.OwnerName, arg.ObjectID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const finishInterludePotions = `-- name: FinishInterludePotions :execrows
+DELETE FROM interlude_items AS i
+USING interlude_characters AS c, jsonb_to_recordset($1::jsonb)
+    AS b(character_id int, owner_name text, object_id int, quantity int)
+WHERE c.object_id=b.character_id AND c.owner_name=b.owner_name
+  AND i.character_id=c.object_id AND i.object_id=b.object_id AND i.item_id=1060
+  AND i.quantity=b.quantity AND i.quantity=1
+`
+
+func (q *Queries) FinishInterludePotions(ctx context.Context, entries json.RawMessage) (int64, error) {
+	result, err := q.db.ExecContext(ctx, finishInterludePotions, entries)
 	if err != nil {
 		return 0, err
 	}
