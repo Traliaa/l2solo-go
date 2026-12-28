@@ -32,6 +32,18 @@ func TestDefinitionEvents(t *testing.T) {
 }
 func TestDefinitionManifest(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("CT0_REQUIRE_JSON", "1")
+	t.Setenv("CT0_ITEMS_JSON", "")
+	if _, err := VerifyDefinitions(dir); err == nil {
+		t.Fatal("missing required manifest accepted")
+	}
+	if _, err := VerifyDefinitions(""); err == nil {
+		t.Fatal("empty pack path accepted")
+	}
+	if c, err := Optional(dir); err != nil || c != nil {
+		t.Fatal("picked up machine default catalog")
+	}
+	t.Setenv("CT0_REQUIRE_JSON", "")
 	if n, err := VerifyDefinitions(dir); err != nil || n != 0 {
 		t.Fatal(n, err)
 	}

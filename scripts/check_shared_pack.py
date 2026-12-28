@@ -1,0 +1,151 @@
+"""Run standard Go services on loopback with two disposable PostgreSQL databases."""
+import argparse
+from contextlib import contextmanager, ExitStack
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess as sp
+import sys
+import tempfile
+import time
+
+
+def run(*cmd, **kwargs):
+    return sp.run(cmd, check=True, timeout=180, **kwargs)
+
+
+def require(ok, detail):
+    if not ok:
+        raise RuntimeError(detail)
+
+
+@contextmanager
+def service(binary, name, env, ready):
+    with tempfile.TemporaryFile() as logs:
+        proc = sp.Popen([binary, name], env=env, stdout=logs, stderr=sp.STDOUT)
+        try:
+            for _ in range(300):
+                if proc.poll() is not None:
+                    break
+                if ready():
+                    yield
+                    return
+                time.sleep(.1)
+            logs.seek(0)
+            raise RuntimeError(logs.read().decode())
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(12)
+                except sp.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+
+
+def rejected(binary, name, env, message):
+    with tempfile.TemporaryFile() as logs:
+        proc = sp.run([binary, name], env=env, timeout=25, stdout=logs, stderr=sp.STDOUT)
+        logs.seek(0)
+        output = logs.read().decode()
+        require(proc.returncode != 0 and message in output, output)
+
+
+def test(tmp, args):
+    binary = tmp/'solo'
+    run('go', 'build', '-trimpath', '-o', binary, './cmd/l2solo')
+    pack = tmp/'pack'
+    shutil.copytree(args.pack, pack)
+    require(not any(pack.rglob('*.xml')), 'mixed pack')
+    sock = tmp/'observer.sock'
+    with socket.socket() as probe:
+        probe.bind(('127.0.0.1', 0))
+        port = probe.getsockname()[1]
+    addr = ('127.0.0.1', port)
+    env = dict(PATH=os.environ['PATH'], CT0_DATAPACK=str(pack), CT0_REQUIRE_JSON='1',
+               CT0_OBSERVER_SOCKET=str(sock), LOGIN_LISTEN='127.0.0.1:0',
+               GAME_LISTEN=f'127.0.0.1:{port}')
+    if args.items:
+        shutil.copyfile(args.items, pack/'items.json')
+        env['CT0_ITEMS_JSON'] = str(pack/'items.json')
+    host = f'host={tmp} user=postgres sslmode=disable'
+    psql = ['psql', '-XqAt', '-v', 'ON_ERROR_STOP=1']
+    run(*psql, host+' dbname=postgres', input=b'CREATE ROLE l2solo_web LOGIN; CREATE DATABASE packed; CREATE DATABASE legacy;')
+
+    def request(endpoint):
+        return json.loads(run('curl', '-fsS', '--max-time', '8', '--unix-socket', sock,
+                              'http://observer/world/api/'+endpoint, stdout=sp.PIPE).stdout)
+
+    def listening():
+        with socket.socket() as probe:
+            return probe.connect_ex(addr) == 0
+
+    def observe():
+        with socket.socket() as probe:
+            probe.bind(('127.0.0.1', 18090))
+        with ExitStack() as stack:
+            stack.enter_context(service(binary, 'login-server', env, listening))
+            stack.enter_context(service(binary, 'observer', web, sock.exists))
+            meta = request('meta')
+            frame = request('snapshot')
+            cells = frame['cells']
+            mobs = sum(c['alive'] + c['dead'] for c in cells)
+            actors = sum(c['npcs'] for c in cells) + mobs
+            weapons = request('catalog?kind=items&page=1&category=weapons&grade=S')['total']
+            counts = actors, mobs, frame['regions'], weapons
+            print(name, counts, meta, flush=True)
+            require(counts == (2123, 562, 158, 68), counts)
+            return counts, meta
+
+    for name in ('packed', 'legacy'):
+        dsn = host+' dbname='+name
+        env['DATABASE_URL'] = dsn
+        if name == 'legacy':
+            env.pop('CT0_REQUIRE_JSON')
+            if args.items:
+                env['CT0_ITEMS_JSON'] = str(args.items)
+            env['CT0_DATAPACK'] = str(args.xml)
+        web = dict(env, DATABASE_URL=dsn.replace('user=postgres', 'user=l2solo_web'))
+        run(binary, 'migrate', env=env)
+        run(*psql, dsn, '-c', f"INSERT INTO game_servers VALUES (1,'Test','127.0.0.1',{port},true)")
+        source = ['--definitions', pack] if name == 'packed' else [args.archive]
+        with tempfile.TemporaryFile() as sql:
+            run(sys.executable, '-B', 'scripts/observer_catalog.py', *source, stdout=sql)
+            sql.seek(0)
+            run(*psql, dsn, stdin=sql)
+        digest = run(*psql, dsn, '-c', """SELECT encode(sha256(convert_to(string_agg(
+          encode(sha256(convert_to(to_jsonb(c)::text,'UTF8')),'hex'),'' ORDER BY path,seq),'UTF8')),'hex')
+          FROM world_observer.catalog c""", stdout=sp.PIPE).stdout
+        if name == 'packed':
+            baseline = observe(), digest
+            bad = next((pack/'extra').rglob('*.xml.json'))
+            original = bad.read_bytes()
+            bad.write_bytes(original+b' ')
+            for cmd, config in [('observer', web), ('login-server', env)]:
+                rejected(binary, cmd, config, 'CT0 checksum mismatch')
+            bad.write_bytes(original)
+            run(*psql, dsn, '-c', "DELETE FROM world_observer.catalog WHERE path='Recipes.xml'")
+            rejected(binary, 'observer', web, 'observer catalog checksum mismatch')
+            run(*psql, dsn, '-c', "UPDATE world_observer.source SET payload='bad' WHERE path='Recipes.xml'")
+            rejected(binary, 'observer', web, 'observer definition checksum mismatch')
+        else:
+            require((observe(), digest) == baseline, 'rollback catalog or snapshot differs')
+            print('catalog SHA256', digest.decode().strip())
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    for arg in ('pack', 'xml', 'archive'):
+        parser.add_argument(arg, type=Path)
+    parser.add_argument('--items', type=Path, help='include the verified standard item snapshot')
+    inputs = parser.parse_args()
+    with tempfile.TemporaryDirectory(dir='/tmp') as root:
+        pg = Path(root)/'pg'
+        run('initdb', '-D', pg, '-A', 'trust', '-U', 'postgres', '-E', 'UTF8', '--locale=C', stdout=sp.DEVNULL)
+        run('pg_ctl', '-D', pg, '-l', root+'/pg.log', '-o', "-k "+root+" -h ''", '-w', 'start')
+        try:
+            test(Path(root), inputs)
+        finally:
+            run('pg_ctl', '-D', pg, '-w', 'stop')
