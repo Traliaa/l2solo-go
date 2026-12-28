@@ -99,6 +99,12 @@ type InterludeQuest struct {
 	CharacterID int32 `json:"character_id"`
 	QuestID     int32 `json:"quest_id"`
 	Stage       int32 `json:"stage"`
+	PathCounter int32 `json:"path_counter"`
+}
+
+type InterludeRecipe struct {
+	CharacterID int32 `json:"character_id"`
+	RecipeID    int32 `json:"recipe_id"`
 }
 
 type InterludeTraining struct {

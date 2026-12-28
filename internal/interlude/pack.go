@@ -72,6 +72,18 @@ type PackReport struct {
 	JSONFiles                int  `json:",omitempty"`
 	JSONNPCs                 int  `json:",omitempty"`
 	JSONItems                int  `json:",omitempty"`
+	LittleWing               bool `json:",omitempty"`
+	GetAPet                  bool `json:",omitempty"`
+	Artisan                  bool `json:",omitempty"`
+	ShamanScavenger          bool `json:",omitempty"`
+	OrcPaths                 bool `json:",omitempty"`
+	DarkMystics              bool `json:",omitempty"`
+	DarkFighters             bool `json:",omitempty"`
+	ElvenMystics             bool `json:",omitempty"`
+	ElvenPaths               bool `json:",omitempty"`
+	FighterPaths             bool `json:",omitempty"`
+	ClericQuest              bool `json:",omitempty"`
+	WizardQuest              bool `json:",omitempty"`
 	HumanWizardPreview       bool `json:",omitempty"`
 	AttackModifierRanks      int
 	NPCs, Monsters           int
@@ -83,15 +95,30 @@ type PackReport struct {
 type npcBatchReader func(string) ([]*npcData, error)
 
 type gamePack struct {
-	recipes     map[int32]craftRecipe
-	scrolls     map[int32]int32
-	damageArea  *damageArea
-	trials      map[string]string
-	duty        *dutyData
-	knightPages map[string]string
-	catalog     *gamedata.Catalog
-	fighters    map[int32]fighterMenu
-	levian      map[int]string
+	wing             *wingPack
+	wolf             *wolfPack
+	recipes          map[int32]craftRecipe
+	scrolls          map[int32]int32
+	damageArea       *damageArea
+	trials           map[string]string
+	duty             *dutyData
+	knightPages      map[string]string
+	catalog          *gamedata.Catalog
+	fighters         map[int32]fighterMenu
+	tomaData         *npcData
+	pathSummons      map[int32]*npcData
+	warehouseMasters map[int32]map[string]string
+	kuruka           *npcData
+	orcPages         map[int32]map[string]string
+	orcMasters       map[int32]map[string]string
+	oracleMobs       map[int32]*npcData
+	darkMysticPages  map[string]string
+	darkMasters      map[int32]map[string]string
+	mageMasters      map[int32]map[string]string
+	pathPages        map[string]string
+	clericPages      map[string]string
+	wizardPages      map[string]string
+	levian           map[int]string
 	stories
 	services
 	tutorial   map[string]string
@@ -224,14 +251,56 @@ func buildGamePack(root, dir string, catalog *gamedata.Catalog) (gamePack, error
 			return p, fmt.Errorf("quest 212: %w", err)
 		}
 	}
+	if err = p.loadClericPages(root); err != nil {
+		return p, fmt.Errorf("quest 405: %w", err)
+	}
+	if err = p.loadPathPages(root); err != nil {
+		return p, err
+	}
+	if err = p.loadOrcPages(root); err != nil {
+		return p, err
+	}
+	if err = p.loadShamanScavenger(root); err != nil {
+		return p, err
+	}
+	if err = p.loadArtisan(root); err != nil {
+		return p, err
+	}
+	if err = p.loadDarkMysticPages(root); err != nil {
+		return p, err
+	}
+	if err = p.loadMagePages(root); err != nil {
+		return p, err
+	}
+	if err = p.loadWolf(root); err != nil {
+		return p, err
+	}
+	if err = p.loadWing(root); err != nil {
+		return p, err
+	}
 	if err = p.loadNPCs(root); err != nil {
 		return p, err
+	}
+	if p.wing != nil {
+		if err = p.checkWing(root); err != nil {
+			return p, err
+		}
+	}
+	if p.wolf != nil {
+		if err = p.checkWolf(root); err != nil {
+			return p, err
+		}
 	}
 	if err = p.loadStories(root); err != nil {
 		return p, err
 	}
 	if err = p.loadFighters(root); err != nil {
 		return p, err
+	}
+	if p.pathPages != nil {
+		if err = p.enableFighterPaths(root); err != nil {
+			return p, err
+		}
 	}
 	if p.knightPages != nil {
 		if err = p.checkKnightWorld(root); err != nil {
@@ -248,11 +317,29 @@ func buildGamePack(root, dir string, catalog *gamedata.Catalog) (gamePack, error
 			return p, err
 		}
 	}
+	if err = p.loadWizardQuest(root); err != nil {
+		return p, fmt.Errorf("quest 404: %w", err)
+	}
+	if p.clericPages != nil {
+		if err = p.enableCleric(root); err != nil {
+			return p, fmt.Errorf("quest 405: %w", err)
+		}
+	}
 	if os.Getenv("CT0_STARTER_ZONES") == "1" {
 		if err = p.loadRecipes(root); err != nil {
 			return p, err
 		}
 		if err = p.loadDamageZone(root); err != nil {
+			return p, err
+		}
+	}
+	if p.report.DarkMystics {
+		if err = p.enableDarkMystics(root); err != nil {
+			return p, err
+		}
+	}
+	if p.report.ElvenMystics {
+		if err = p.enableMages(root); err != nil {
 			return p, err
 		}
 	}

@@ -35,6 +35,91 @@ func checkField(t *testing.T, p gamePack) {
 			}
 		}
 	}
+	if p.report.ClericQuest {
+		if counts[20026] != 8 || counts[20029] != 27 {
+			t.Fatal("Ruin Zombie population", counts)
+		}
+		delete(counts, 20026)
+		delete(counts, 20029)
+	}
+	if p.report.FighterPaths {
+		for id, want := range map[int32]int{20035: 31, 20038: 81, 20042: 54, 20043: 94, 20045: 45, 20051: 12, 20054: 43, 20060: 23, 27038: 9} {
+			if counts[id] != want {
+				t.Fatal("fighter population", id, counts[id])
+			}
+			delete(counts, id)
+		}
+	}
+	if p.report.ElvenPaths {
+		for id, want := range map[int32]int{20782: 10, 20053: 13, 27031: 2} {
+			if counts[id] != want {
+				t.Fatal("elven population", id, counts[id])
+			}
+			delete(counts, id)
+		}
+	}
+	if p.report.ElvenMystics {
+		for id, want := range map[int32]int{20466: 52, 20019: 42, 20047: 11} {
+			if counts[id] != want {
+				t.Fatal("mage population", id, counts[id])
+			}
+			delete(counts, id)
+		}
+	}
+	if p.report.DarkFighters {
+		for id, want := range map[int32]int{20049: 22, 20369: 31, 27036: 1} {
+			if counts[id] != want {
+				t.Fatal("dark fighter population", id, counts[id])
+			}
+			delete(counts, id)
+		}
+	}
+	if p.report.Artisan {
+		for id, want := range map[int32]int{20389: 17, 20390: 16} {
+			if counts[id] != want {
+				t.Fatal("artisan population", id, counts[id])
+			}
+			delete(counts, id)
+		}
+	}
+	if p.report.ShamanScavenger {
+		for id, want := range map[int32]int{20335: 6, 20403: 26, 20508: 32, 20777: 20, 27319: 5} {
+			if counts[id] != want {
+				t.Fatal("shaman/scavenger population", id, counts[id])
+			}
+			delete(counts, id)
+		}
+	}
+	if p.report.OrcPaths {
+		for id, want := range map[int32]int{20014: 16, 20017: 33, 20024: 9, 20320: 49, 20415: 5, 20476: 55, 20478: 48, 20479: 74, 21118: 47, 27054: 10, 27320: 2} {
+			if counts[id] != want {
+				t.Fatal("orc population", id, counts[id])
+			}
+			delete(counts, id)
+		}
+	}
+	if p.report.DarkMystics {
+		for id, want := range map[int32]int{20015: 24, 20022: 7, 20517: 14, 20518: 6, 20776: 17, 20457: 36, 20458: 14, 20514: 19, 20515: 25} {
+			if counts[id] != want {
+				t.Fatal("dark mystic population", id, counts[id])
+			}
+			delete(counts, id)
+		}
+	}
+	if p.report.GetAPet {
+		for id := range wolfHunts {
+			if wolfExtra(id) {
+				delete(counts, id)
+			}
+		}
+	}
+	if p.report.LittleWing {
+		for id := range counts {
+			if wingHunt(id) {
+				delete(counts, id)
+			}
+		}
+	}
 	if len(counts) != 24 || counts[18342] != 80 || counts[20120] != 32 || counts[20432] != 8 || counts[20545] != 13 {
 		t.Fatal(counts)
 	}

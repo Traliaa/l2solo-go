@@ -91,7 +91,7 @@ func (s *play) craftLimit() int {
 			}
 		}
 	}
-	if !canCraft || s.selected.ClassID != 53 {
+	if !canCraft || (s.selected.ClassID != 53 && s.selected.ClassID != 54 && s.selected.ClassID != 56) {
 		return 0
 	}
 	return limit
@@ -129,7 +129,7 @@ func (s *play) recipeAction(op byte, id int32, scroll *held) error {
 	defer func() { _ = tx.Rollback() }()
 	char := s.selected.ObjectID
 	var locked int32
-	err = tx.QueryRowContext(ctx, "SELECT object_id FROM interlude_characters WHERE object_id=$1 AND owner_name=$2 AND class_id=53 FOR UPDATE", char, s.user).Scan(&locked)
+	err = tx.QueryRowContext(ctx, "SELECT object_id FROM interlude_characters WHERE object_id=$1 AND owner_name=$2 AND class_id IN (53,54,56) FOR UPDATE", char, s.user).Scan(&locked)
 	if err != nil {
 		return s.exchangeResult(err)
 	}

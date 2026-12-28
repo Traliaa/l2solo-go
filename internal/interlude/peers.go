@@ -12,6 +12,7 @@ type peerLook struct {
 	walking                                          bool
 }
 type peerView struct {
+	pet        petView
 	generation uint64
 	peerLook
 	point
@@ -27,7 +28,7 @@ type knownPeer struct {
 func (s *play) publishPeer() {
 	c := s.selected
 	t, _, _ := s.attributes()
-	v := peerView{point: position(c), heading: c.Heading, hp: int32(s.health), maxHP: int32(t.hp), dead: s.health <= 0,
+	v := peerView{pet: s.pet, point: position(c), heading: c.Heading, hp: int32(s.health), maxHP: int32(t.hp), dead: s.health <= 0,
 		peerLook: peerLook{name: c.Name, race: t.race, sex: c.Sex, class: c.ClassID, hair: c.Hair, color: c.Color, face: c.Face,
 			run: t.run, walk: t.walk, swimRun: t.swimRun, swimWalk: t.swimWalk, pSpeed: t.pSpeed, mSpeed: t.mSpeed, cp: int32(t.cp),
 			speed: t.mods.dexAt(t.dex), attackSpeed: t.atkSpeedRatio, radius: t.radius[c.Sex], height: t.height[c.Sex], walking: s.walking}}
@@ -127,6 +128,9 @@ func (s *play) syncPeers() error {
 	if s.actor == nil {
 		return nil
 	}
+	if err := s.followPet(); err != nil {
+		return err
+	}
 	c := s.selected
 	next := s.nearbyPeers()
 	var out []packet
@@ -136,6 +140,9 @@ func (s *play) syncPeers() error {
 		if s.target == id && (gone || s.health <= 0 || !peer.view.selectable(position(c))) {
 			s.target = 0
 			out = append(out, packet{0x2a}.ints(c.ObjectID, c.PosX, c.PosY, c.PosZ, 0))
+		}
+		if prev.view.pet.id != 0 && (gone || peer.view.pet.id != prev.view.pet.id) {
+			out = append(out, packet{0x12}.ints(prev.view.pet.id, 0))
 		}
 		if gone {
 			out = append(out, packet{0x12}.ints(id, 0))
@@ -148,6 +155,14 @@ func (s *play) syncPeers() error {
 		fresh := prev.actor != peer.actor || old.generation != v.generation
 		if fresh || old.peerLook != v.peerLook || old.dead != v.dead {
 			out = append(out, v.info(id))
+		}
+		if v.pet.id != 0 {
+			if fresh || old.pet.id != v.pet.id {
+				pet := &npc{id: v.pet.id, point: v.pet.pos, data: v.pet.template.npc}
+				out = append(out, pet.info(s.game.mods))
+			} else if old.pet.pos != v.pet.pos {
+				out = append(out, v.pet.moveFrom(old.pet.pos))
+			}
 		}
 		if v.moving && (fresh || !old.moving || old.dest != v.dest) {
 			out = append(out, packet{1}.ints(id, v.dest.x, v.dest.y, v.dest.z, v.x, v.y, v.z))

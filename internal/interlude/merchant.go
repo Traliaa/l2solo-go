@@ -112,7 +112,7 @@ func (s *play) trade(b []byte) error {
 		order = append(order, v)
 	}
 	maxSlots := 80
-	if s.selected.ClassID == 53 {
+	if s.selected.ClassID == 53 || s.selected.ClassID == 54 || s.selected.ClassID == 56 {
 		maxSlots = 100
 	}
 	if !s.selling && (slots > maxSlots || total > int64(s.count(57))) {

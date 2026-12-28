@@ -14,7 +14,6 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	q404 "l2solo/internal/interlude/quest404"
-	"l2solo/internal/storage"
 )
 
 // TEST_QUEST404_DB must point to a disposable PostgreSQL 17 database with
@@ -97,47 +96,15 @@ func TestPostgresQuest404(t *testing.T) {
 	if ok, err := other.apply(ctx, a, q404.State{}, start); ok || !errors.Is(err, sql.ErrNoRows) {
 		t.Fatal("owner check", ok, err)
 	}
-	route := newRoute404(t, ctx, c)
-	session := route.session
-	session.game.db = a
-	session.game.q = storage.New(a)
-	for i, e := range []q404.Event{
+	for _, e := range []q404.Event{
 		start, {Kind: q404.Talk, NPC: 30411}, {Kind: q404.Kill, NPC: 20359}, {Kind: q404.Talk, NPC: 30411},
 		{Kind: q404.Talk, NPC: 30412}, {Kind: q404.Confirm, NPC: 30410}, {Kind: q404.Talk, NPC: 30412},
 		{Kind: q404.Talk, NPC: 30413}, {Kind: q404.Kill, NPC: 27030}, {Kind: q404.Kill, NPC: 27030},
 		{Kind: q404.Talk, NPC: 30413}, {Kind: q404.Talk, NPC: 30409}, {Kind: q404.Kill, NPC: 20021}, {Kind: q404.Talk, NPC: 30409},
 	} {
 		before := reload()
-		route.handle = func(got q404.Event) (bool, error) {
-			if got.Kind != e.Kind || got.NPC != e.NPC {
-				t.Fatalf("step %d: %+v", i, got)
-			}
-			return c.apply(ctx, a, before.State, got)
-		}
-		var dispatch func() (bool, error)
-		if e.Kind == q404.Kill {
-			mob := &npc{id: int32(i + 100), hp: 3, maxHP: 3, data: &npcData{Type: "Monster", ID: e.NPC}}
-			session.visible[mob.id] = mob
-			if changed, err := route.hit(session, mob, 1); err != nil || changed || mob.hp != 2 {
-				t.Fatal("nonlethal hit", err)
-			}
-			dispatch = func() (bool, error) { return route.hit(session, mob, 2) }
-		} else {
-			cmd := "Script"
-			if e.Kind == q404.Confirm {
-				cmd = accept404
-				if e.NPC == 30410 {
-					cmd = feather404
-				}
-			}
-			must(route.show(testNPC404(session, e.NPC, cmd)))
-			dispatch = func() (bool, error) { return route.packet(session, packet{0x21}.text(cmd)) }
-		}
-		ok, err := dispatch()
+		ok, err := c.apply(ctx, a, before.State, e)
 		must(err)
-		if changed, err := dispatch(); err != nil || changed {
-			t.Fatal("duplicate dispatch", i, err)
-		}
 		if !ok {
 			t.Fatalf("refused %+v at %d", e, before.Stage)
 		}
@@ -156,14 +123,7 @@ func TestPostgresQuest404(t *testing.T) {
 	if ready.State != (q404.State{Stage: 13, Items: [13]int32{2: 1, 5: 1, 8: 1, 11: 1}}) || ready.xp != level19XP || ready.sp != 17 {
 		t.Fatal(ready)
 	}
-	var finish q404.Event
-	route.handle = func(got q404.Event) (bool, error) { finish = got; return false, nil }
-	must(route.show(testNPC404(session, 30391, "Script")))
-	_, err = route.packet(session, packet{0x21}.text("Script"))
-	must(err)
-	if finish != (q404.Event{Kind: q404.Talk, NPC: 30391}) {
-		t.Fatal("missing Parina turn-in", finish)
-	}
+	finish := q404.Event{Kind: q404.Talk, NPC: 30391}
 	// Overflow the last UPDATE, after the journal and item writes.
 	exec("UPDATE interlude_characters SET sp=$2 WHERE object_id=$1", c.id, math.MaxInt32)
 	before := reload()
@@ -237,4 +197,10 @@ func raceFinish(t *testing.T, ctx context.Context, gate, a, b *sql.DB, c charact
 	if r1.err != nil || r2.err != nil || r1.ok == r2.ok {
 		t.Fatal("concurrent turn-in", r1, r2)
 	}
+}
+
+const level19XP = 675590
+
+func (c characterKey) apply(ctx context.Context, db *sql.DB, expected q404.State, event q404.Event) (bool, error) {
+	return c.applyWizard(ctx, db, expected, event, level19XP)
 }

@@ -1,5 +1,5 @@
 // Package quest404 models Q00404_PathOfTheHumanWizard.java from the supplied
-// Living Worlds CT0 0.1.27 pack. See ../NOTICE. No runtime registration.
+// Living Worlds CT0 0.1.27 pack. See ../NOTICE.
 package quest404
 
 import "math"
@@ -23,6 +23,7 @@ const (
 	Confirm Kind = iota + 1
 	Talk
 	Kill
+	Abandon
 )
 
 // Event is server-side. Confirm means the validated final choice at that NPC.
@@ -66,12 +67,20 @@ var steps = [...]transition{
 	13: {Talk, 30391, 0, Proof, []int32{1282, 1285, 1288, 1291}},
 }
 
+// Hunt matches the current objective before drawing a random number.
+func Hunt(stage, npc int32) bool {
+	return stage >= 0 && stage < int32(len(steps)) && steps[stage].kind == Kill && steps[stage].npc == npc
+}
+
 // Advance returns the original snapshot and zero reward on refusal or miss.
-// A future caller must atomically compare the complete input snapshot (including
+// The caller must atomically compare the complete input snapshot (including
 // counts at stage 8), save the result and pay out before reporting success.
 func (s State) Advance(e Event) (State, Reward) {
 	if s.Stage < 0 || s.Stage >= int32(len(steps)) || s.Items[Proof-FirstItem] != 0 {
 		return s, Reward{}
+	}
+	if e.Kind == Abandon && s.Stage > 0 {
+		return State{}, Reward{}
 	}
 	step := steps[s.Stage]
 	if e.Kind != step.kind || e.NPC != step.npc {

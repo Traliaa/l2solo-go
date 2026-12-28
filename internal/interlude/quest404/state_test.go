@@ -112,3 +112,17 @@ func TestKillThresholds(t *testing.T) {
 		unchanged(t, s, Event{Kind: Kill, NPC: 30391})
 	}
 }
+
+func TestHuntAndAbandon(t *testing.T) {
+	for _, stage := range []int32{-1, 0, 2, 8, 11, 13, 14} {
+		if Hunt(stage, 27030) != (stage == 8) {
+			t.Fatal(stage)
+		}
+	}
+	e := Event{Kind: Abandon}
+	unchanged(t, snapshot(0, Proof), e)
+	unchanged(t, snapshot(0), e)
+	if next, reward := snapshot(8, 1282, 1285, 1286, 1287).Advance(e); next != (State{}) || reward != (Reward{}) {
+		t.Fatal(next, reward)
+	}
+}

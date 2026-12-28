@@ -103,6 +103,11 @@ def build(archive, target):
                 if raw != xml.read_bytes():
                     raise ValueError(f'import mismatch: {name}')
                 xml.unlink()
+                # These trees are imported for legacy XML packs. The shared
+                # JSON v1 manifest already verifies both under extra/.
+                if name in ('stats/players/skillTrees/1stClass/HumanKnight.xml',
+                            'stats/players/skillTrees/2ndClass/Paladin.xml'):
+                    active = False
             dest = root/('data' if active else 'extra')/(name+'.json')
             dest.parent.mkdir(parents=True, exist_ok=True)
             with dest.open('xb') as f:

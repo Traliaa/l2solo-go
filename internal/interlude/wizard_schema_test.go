@@ -7,11 +7,11 @@ import (
 	"l2solo/internal/storage"
 )
 
-// Test-only roster. Schema support must not register a new starting class.
+// Schema support must not register a new starting class.
 func TestWizardSchemaReconnect(t *testing.T) {
 	root, dsn := os.Getenv("TEST_CT0_WIZARD"), os.Getenv("TEST_WIZARD_DB")
 	if root == "" || dsn == "" {
-		t.Skip("requires operator pack and disposable PostgreSQL through 016")
+		t.Skip("requires operator pack and disposable PostgreSQL through 018")
 	}
 	must := func(err error) {
 		t.Helper()
@@ -19,9 +19,10 @@ func TestWizardSchemaReconnect(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	p, err := loadWizardPack(root, "")
+	t.Setenv("CT0_QUEST404_DIR", os.Getenv("TEST_QUEST404_PAGES"))
+	p, err := loadGamePack(root, "")
 	must(err)
-	if p.classes[11].class != 11 || p.geo == nil || len(p.classes[10].points) == 0 || p.levian != nil {
+	if p.classes[11].class != 11 || p.geo == nil || len(p.classes[10].points) == 0 || p.levian == nil {
 		t.Fatal("invalid Wizard read configuration")
 	}
 	if _, ok := starter(11); ok || len(p.kits[11]) != 0 {

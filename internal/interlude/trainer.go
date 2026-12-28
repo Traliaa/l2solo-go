@@ -56,10 +56,13 @@ func (s *play) available() []skillLearn {
 	}
 	var list []skillLearn
 	for _, v := range t.training {
+		if promotedFighter(t.class) && t.class != 4 && t.class != 5 && v.Def.ID == 0 {
+			continue
+		}
 		// Only offer ranks whose effects are executable. Never charge for a placeholder.
 		switch v.ID {
 		case 147, 153, 217, 232, 318, 322:
-			if (t.class != 4 && t.class != 5) || v.Def.ID != v.ID || v.Def.DisplayLevel != v.Level || !v.NPC || v.Auto || v.Cost <= 0 {
+			if !promotedFighter(t.class) || v.Def.ID != v.ID || v.Def.DisplayLevel != v.Level || !v.NPC || v.Auto || v.Cost <= 0 {
 				continue
 			}
 		case 1010, 1040, 1068, 1164:
@@ -67,7 +70,7 @@ func (s *play) available() []skillLearn {
 				continue
 			}
 		case 172, 1368:
-			if t.class != 53 || len(s.game.recipes) == 0 || v.Required > 20 || v.Def.ID != v.ID || !v.NPC || v.Auto || v.ID == 1368 && len(v.Books) != 1 {
+			if (t.class != 53 && t.class != 54 && t.class != 56) || len(s.game.recipes) == 0 || v.Required > 20 || v.Def.ID != v.ID || !v.NPC || v.Auto || v.ID == 1368 && len(v.Books) != 1 {
 				continue
 			}
 		case 295:
@@ -124,7 +127,7 @@ func (s *play) learn(b []byte) error {
 		var gain storage.SpendSPRow
 		before := s.actor.progress.Load()
 		err := s.exchange(func(ctx context.Context, q *storage.Queries) error {
-			if c.ClassID == 4 || c.ClassID == 5 {
+			if promotedFighter(c.ClassID) {
 				class, e := q.LockFighterTraining(ctx, storage.LockFighterTrainingParams{OwnerName: s.user, ObjectID: c.ObjectID, MinXp: s.game.experience.ToLevel[v.Required]})
 				if e != nil {
 					return e

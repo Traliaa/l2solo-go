@@ -19,6 +19,9 @@ type social struct {
 	inbox       chan packet
 	flood       *rate.Limiter
 	approaching int32
+	pageSource  *npc
+	pathDraw    func(int) int
+	wizardRoll  func() int
 	page        string
 }
 
@@ -162,6 +165,14 @@ func (s *play) talk(n *npc, page int) error {
 	if page == 0 && s.game.levian != nil && isLevian(n) {
 		html = s.game.levian[0]
 	}
+	if page == 0 && s.selected != nil && (s.selected.ClassID != 38 || s.game.report.DarkMystics) && s.game.darkMasters[n.data.ID] != nil {
+		html = s.game.darkMasters[n.data.ID][""]
+	}
+	if page == 0 && s.selected != nil && s.selected.ClassID == 25 {
+		if pages := s.game.mageMasters[n.data.ID]; pages != nil {
+			html = pages[""]
+		}
+	}
 	if page == 0 && s.game.tutorial != nil {
 		name, err := s.firstLesson(n.data.ID)
 		if err != nil {
@@ -179,6 +190,7 @@ func (s *play) showPage(n *npc, html string) error {
 	if html == "" || len(msg) > 16384 {
 		return s.send(packet{37})
 	}
+	s.pageSource = n
 	s.page = html
 	return s.send(msg, packet{37})
 }
@@ -198,8 +210,57 @@ func (s *play) interact(n *npc, now time.Time) error {
 	return s.talk(n, 0)
 }
 
+func hasBypass(html, cmd string) bool {
+	return strings.Contains(html, `"bypass `+cmd+`"`) || strings.Contains(html, `"bypass -h `+cmd+`"`)
+}
+
 func (s *play) bypass(b []byte) error {
 	cmd, rest := readText(b, 128)
+	if len(rest) == 0 && s.game.wing != nil {
+		if handled, err := s.wingDialog(cmd); handled {
+			return err
+		}
+	}
+	if len(rest) == 0 && s.game.wolf != nil {
+		if handled, err := s.wolfDialog(cmd); handled {
+			return err
+		}
+	}
+	if len(rest) == 0 && s.game.report.ShamanScavenger && strings.HasPrefix(cmd, warehouseScript) {
+		return s.dwarfTransfer(cmd, warehouseScript, 417, scavengerPath)
+	}
+	if len(rest) == 0 && s.game.report.Artisan && strings.HasPrefix(cmd, blacksmithScript) {
+		return s.dwarfTransfer(cmd, blacksmithScript, 418, artisanPath)
+	}
+	if len(rest) == 0 && s.game.report.OrcPaths && strings.HasPrefix(cmd, orcScript) {
+		return s.orcTransfer(cmd)
+	}
+	if len(rest) == 0 && s.game.report.DarkFighters && strings.HasPrefix(cmd, darkScript) {
+		return s.darkTransfer(cmd)
+	}
+	if len(rest) == 0 && s.game.report.ElvenMystics {
+		if handled, err := s.mageDialog(cmd); handled {
+			return err
+		}
+	}
+	if len(rest) == 0 && s.game.pathPages != nil {
+		if handled, err := s.fighterDialog(cmd); handled {
+			return err
+		}
+	}
+	if len(rest) == 0 && s.game.clericPages != nil && (cmd == "Script" || cmd == clericAccept) {
+		if n := s.visible[s.target]; n != nil && n.data != nil && clericNPC(n.data.ID) {
+			if n.id != s.target || s.pageSource != n || !s.ownsCharacter() || s.serviceNPC() != n || !strings.Contains(s.page, `"bypass `+cmd+`"`) {
+				return s.send(packet{37})
+			}
+			return s.clericEvent(n.data.ID, cmd, n)
+		}
+	}
+	if len(rest) == 0 && s.game.wizardPages != nil && (cmd == "Script" || strings.HasPrefix(cmd, wizardScript)) {
+		if handled, err := s.wizardDialog(cmd); handled {
+			return err
+		}
+	}
 	if len(rest) == 0 && s.duty != nil {
 		if s.game.report.PaladinTrials {
 			if handled, err := s.trialDialog(cmd); handled {

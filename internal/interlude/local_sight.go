@@ -64,8 +64,8 @@ func (x *localSight) begin(g *Game) {
 	}
 	mobiles := g.mobiles
 	var ghosts []*npc
-	if g.duty != nil {
-		ghosts = g.spirits.snapshot(time.Now())
+	if g.duty != nil || g.report.ElvenMystics || g.report.OrcPaths {
+		ghosts = g.temporaryNPCs(time.Now())
 		mobiles = append(mobiles[:len(mobiles):len(mobiles)], ghosts...)
 	}
 	x.update(mobiles, len(g.mobiles))

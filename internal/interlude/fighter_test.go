@@ -222,7 +222,48 @@ func TestFighterTrees(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.report.FighterRanks != 491 || p.report.FighterTrainable != 159 || len(p.kits) != 9 || p.report.Classes != 9 || len(p.classes) != 11 {
+	want := 11
+	if p.report.WizardQuest {
+		want++
+	}
+	if p.report.ClericQuest {
+		want++
+	}
+	if p.report.ElvenMystics {
+		want += 2
+	}
+	ranks := 491
+	if p.report.FighterPaths {
+		want += 2
+		ranks += 199
+	}
+	trainable := 159
+	if p.report.ElvenPaths {
+		want += 2
+		ranks += 216
+		trainable += 39
+	}
+	if p.report.DarkFighters {
+		want += 2
+		ranks += 219
+		trainable += 39
+	}
+	if p.report.Artisan {
+		want++
+		ranks += 87
+	}
+	if p.report.ShamanScavenger {
+		want += 2
+		ranks += 86
+	}
+	if p.report.OrcPaths {
+		want += 2
+		ranks += 185
+	}
+	if p.report.DarkMystics {
+		want += 2
+	}
+	if p.report.FighterRanks != ranks || p.report.FighterTrainable != trainable || len(p.kits) != 9 || p.report.Classes != 9 || len(p.classes) != want {
 		t.Fatal("starter roster changed")
 	}
 	prev := len(p.classes[0].training)

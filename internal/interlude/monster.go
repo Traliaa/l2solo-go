@@ -136,6 +136,7 @@ func (s *play) landMeasured(n *npc, now time.Time, damage int32, overHit bool, a
 		}
 		n.homePath, n.homeLegs = nil, nil
 		n.hp = 0
+		spoiledByKiller := n.spoil != nil && n.spoil.owner == s.actor.id
 		if n.spoil != nil {
 			n.rollSpoil(s.base().level, rand.Float64, rand.Int32N)
 		}
@@ -160,6 +161,20 @@ func (s *play) landMeasured(n *npc, now time.Time, damage int32, overHit bool, a
 				return e
 			}
 		}
+		// A hit queued before the summon's deadline may land after despawn.
+		summonExpired := false
+		if n.data.ID == 27045 || n.data.ID == 27056 || n.data.ID == 27058 {
+			_, live := s.game.spirits.claim(n, now)
+			summonExpired = !live
+		}
+		if oracleMob(n.data.ID) {
+			s.game.removeOracle(n)
+		}
+		if s.game.report.ElvenMystics && (s.journal[408] > 0 && mageHunt(n.data.ID) || s.journal[409] > 0 && oracleMob(n.data.ID)) {
+			if err := s.mageKill(n.data.ID); err != nil {
+				return err
+			}
+		}
 		// CT0 Attackable.doDie credits the killer, independently of loot ownership.
 		if s.duty != nil && s.game.report.PaladinTrials && (s.journal[217] > 0 && (trialField(n.data.ID) || n.data.ID == 27120 || n.data.ID == 27121) || s.journal[226] > 0 && trialSummon(n.data.ID) && n.data.ID >= 27123) {
 			s.duty.pending = append(s.duty.pending, dutyKill{now.Add(2500 * time.Millisecond), n.data.ID, n.location()})
@@ -167,8 +182,64 @@ func (s *play) landMeasured(n *npc, now time.Time, damage int32, overHit bool, a
 		if s.duty != nil && s.journal[212] > 0 && (dutyHunt(n.data.ID) || n.data.ID == 27119) {
 			s.duty.pending = append(s.duty.pending, dutyKill{now.Add(2500 * time.Millisecond), n.data.ID, n.location()})
 		}
-		if s.knight != nil && s.journal[402] > 0 && knightHunt(n.data.ID) {
+		if s.knight != nil && s.journal[402] > 0 && s.selected.ClassID == 0 && knightHunt(n.data.ID) {
 			s.knight.pending = append(s.knight.pending, knightKill{now.Add(2500 * time.Millisecond), n.data.ID})
+		}
+		if s.game.wing != nil && s.journal[420] > 0 {
+			if err := s.wingKill(n); err != nil {
+				return err
+			}
+		}
+		if s.game.wolf != nil && s.journal[419] == 1 {
+			if _, ok := wolfHunts[n.data.ID]; ok {
+				if err := s.wolfEvent(nil, wolfEvent{npc: n.data.ID, action: pathKill}); err != nil {
+					return err
+				}
+			}
+		}
+		if !summonExpired && s.game.report.ShamanScavenger {
+			if err := s.northernKill(n, spoiledByKiller); err != nil {
+				return err
+			}
+		}
+		if !summonExpired && s.game.report.OrcPaths && s.selected.ClassID == 44 {
+			if err := s.orcKill(n); err != nil {
+				return err
+			}
+		}
+		if s.game.report.DarkMystics && s.selected.ClassID == 38 {
+			if err := s.darkMysticKill(n.data.ID); err != nil {
+				return err
+			}
+		}
+		if s.game.report.DarkFighters && s.selected.ClassID == 31 {
+			var q int32
+			switch n.data.ID {
+			case 20049, 20038, 20043:
+				q = 410
+			case 20369, 27036:
+				q = 411
+			}
+			if q != 0 && s.journal[q] > 0 {
+				if err := s.fighterEvent(q, pathEvent{npc: n.data.ID, cmd: pathKill}, nil); err != nil {
+					return err
+				}
+			}
+		}
+		if s.game.pathPages != nil && (s.journal[401] > 0 || s.journal[403] > 0 || s.journal[406] > 0 || s.journal[407] > 0) && (pathMob(n.data.ID) || elvenMob(n.data.ID)) {
+			if err := s.fighterKill(n.data.ID); err != nil {
+				return err
+			}
+		}
+		if s.journal[405] == 1 && s.game.clericPages != nil && clericMob(n.data.ID) {
+			if err := s.clericEvent(n.data.ID, clericKill, nil); err != nil {
+				return err
+			}
+		}
+		if s.game.wizardPages != nil && s.journal[404] > 0 {
+			if err := s.wizardKill(n.data.ID); err != nil {
+				return err
+			}
 		}
 		return s.tutorialKill(n, now)
 	}

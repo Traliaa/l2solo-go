@@ -125,7 +125,8 @@ func (j Journal) Apply(ctx context.Context, db *sql.DB, expected State, event Ev
 	if err != nil {
 		return false, err
 	}
-	if saved.State != expected || saved.Class != 0 {
+	canAbandon := event.Kind == Abandon && (saved.Class == 1 || saved.Class == 7)
+	if saved.State != expected || saved.Class != 0 && !canAbandon {
 		return false, nil
 	}
 	var next State

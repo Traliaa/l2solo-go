@@ -45,7 +45,46 @@ func TestConditionAndConcurrentHits(t *testing.T) {
 }
 func checkStartingBattle(t *testing.T, p gamePack) {
 	t.Helper()
-	if len(p.kits) != 9 || p.report.Monsters != 562 || p.report.NPCs != 2123 {
+	extra := 0
+	if p.report.ClericQuest {
+		extra = 35
+	}
+	if p.report.FighterPaths {
+		extra += 392
+	}
+	if p.report.ElvenMystics {
+		extra += 105
+	}
+	if p.report.DarkFighters {
+		extra += 54
+	}
+	if p.report.DarkMystics {
+		extra += 162
+	}
+	if p.report.OrcPaths {
+		extra += 348
+	}
+	folk := 0
+	if p.report.LittleWing {
+		extra += 570
+		folk += 4
+	}
+	if p.report.GetAPet {
+		extra += 339
+	}
+	if p.report.Artisan {
+		extra += 33
+		folk++
+	}
+	if p.report.ShamanScavenger {
+		extra += 89
+		folk++
+	}
+	if p.report.ElvenPaths {
+		extra += 25
+		folk++
+	}
+	if len(p.kits) != 9 || p.report.Monsters != 562+extra || p.report.NPCs != 2123+extra+folk {
 		t.Fatal(p.report)
 	}
 	var n *npc

@@ -10,7 +10,7 @@ import (
 	"l2solo/internal/storage"
 )
 
-func TestLevianPreview(t *testing.T) {
+func TestLevian(t *testing.T) {
 	root := t.TempDir()
 	write := func(path, html string) {
 		t.Helper()
@@ -44,6 +44,8 @@ func TestLevianPreview(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	s.actor = &participant{}
+	s.health = 100
 	click := func(suffix string) { t.Helper(); must(s.process(t.Context(), packet{0x21}.text(levianScript+suffix))) }
 	reject := func(suffix string) {
 		t.Helper()
@@ -59,7 +61,7 @@ func TestLevianPreview(t *testing.T) {
 		t.Fatal("preview exposed by default")
 	}
 	reject("")
-	must(g.loadLevianPreview(root))
+	must(g.loadLevian(root))
 	must(s.talk(n, 0))
 	reject(" 11")
 	s.selected.PosX = 251
@@ -92,7 +94,7 @@ func TestLevianPreview(t *testing.T) {
 	}
 	write(dir+"30037-21.htm", "")
 	var incomplete gamePack
-	if incomplete.loadLevianPreview(root) == nil || incomplete.levian != nil {
+	if incomplete.loadLevian(root) == nil || incomplete.levian != nil {
 		t.Fatal("partial menu")
 	}
 }

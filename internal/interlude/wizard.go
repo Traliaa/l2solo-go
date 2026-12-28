@@ -7,11 +7,16 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+
+	"l2solo/internal/gamedata"
 )
 
-// Offline only. CT0 SkillTreeData follows parentClassId before applying child
+// CT0 SkillTreeData follows parentClassId before applying child
 // ranks. Keep the starter roster and the set of executable ranks unchanged.
 func (p *gamePack) previewHumanWizard(root string) (*template, error) {
+	return p.mysticTemplate(root, "HumanWizard", 11)
+}
+func (p *gamePack) mysticTemplate(root, name string, class int32) (*template, error) {
 	dir := filepath.Join(root, "data", "stats", "players")
 	var doc struct {
 		XMLName xml.Name `xml:"list"`
@@ -22,7 +27,26 @@ func (p *gamePack) previewHumanWizard(root string) (*template, error) {
 			Skills []skillLearn `xml:"skill"`
 		} `xml:"skillTree"`
 	}
-	err := readDataXML(filepath.Join(dir, "skillTrees", "1stClass", "HumanWizard.xml"), &doc)
+	var err error
+	parentID := int32(10)
+	if class == 26 || class == 29 {
+		parentID = 25
+	}
+	if class == 50 {
+		parentID = 49
+	}
+	if class == 39 || class == 42 {
+		parentID = 38
+	}
+	if class == 15 || parentID != 10 {
+		raw, e := os.ReadFile(filepath.Join(root, "extra", "stats", "players", "skillTrees", "1stClass", name+".xml.json"))
+		if e != nil {
+			return nil, e
+		}
+		err = gamedata.DecodeDefinition(raw, &doc)
+	} else {
+		err = readDataXML(filepath.Join(dir, "skillTrees", "1stClass", name+".xml"), &doc)
+	}
 	// Older imports contain only starting trees.
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -34,12 +58,12 @@ func (p *gamePack) previewHumanWizard(root string) (*template, error) {
 		return nil, errors.New("expected one skill tree")
 	}
 	tree := doc.Trees[0]
-	if tree.Type != "classSkillTree" || tree.Class != 11 || tree.Parent != 10 || len(tree.Skills) == 0 {
-		return nil, errors.New("expected class 11 with parent 10")
+	if tree.Type != "classSkillTree" || tree.Class != class || tree.Parent != parentID || len(tree.Skills) == 0 {
+		return nil, fmt.Errorf("expected Mystic child with parent %d", parentID)
 	}
 	parent, ok := p.classes[tree.Parent]
-	if !ok || parent.class != 10 || len(parent.skills) == 0 || len(parent.training) == 0 {
-		return nil, errors.New("missing Human Mystic skills")
+	if !ok || parent.class != parentID || len(parent.skills) == 0 || len(parent.training) == 0 {
+		return nil, errors.New("missing Mystic skills")
 	}
 	// A child override requires its own implementation. Never silently substitute
 	// a parent definition when the data requests a different one.
@@ -65,14 +89,14 @@ func (p *gamePack) previewHumanWizard(root string) (*template, error) {
 		ranks[key] = true
 	}
 	var data templateXML
-	if err := readDataXML(filepath.Join(dir, "templates", "1stClass", "HumanWizard.xml"), &data); err != nil {
+	if err := readDataXML(filepath.Join(dir, "templates", "1stClass", name+".xml"), &data); err != nil {
 		return nil, err
 	}
 	if data.Class == nil || *data.Class != tree.Class {
-		return nil, errors.New("wrong Wizard template class")
+		return nil, errors.New("wrong Mystic child template class")
 	}
 	if p.experience == nil || p.experience.Max <= 20 || p.mods == nil {
-		return nil, errors.New("missing progression or stat bonuses for Wizard")
+		return nil, errors.New("missing progression or stat bonuses for Mystic child")
 	}
 	w, err := data.build(template{class: tree.Class, race: parent.race}, p.experience.Max)
 	if err != nil {
@@ -81,7 +105,7 @@ func (p *gamePack) previewHumanWizard(root string) (*template, error) {
 	for level := 1; level < p.experience.Max; level++ {
 		g, ok := w.gains[level]
 		if !ok || g.HP <= 0 || g.MP <= 0 {
-			return nil, fmt.Errorf("missing Wizard gains at level %d", level)
+			return nil, fmt.Errorf("missing Mystic child gains at level %d", level)
 		}
 	}
 	if err := w.applyStatMods(p.mods); err != nil {
@@ -99,28 +123,22 @@ func (p *gamePack) previewHumanWizard(root string) (*template, error) {
 	return &w, nil
 }
 
-// loadWizardPack is the isolated reader for schema 016. ListenGame continues
-// to use loadGamePack. Loading existing Wizards alone does not enable Levian.
-func loadWizardPack(root, dir string) (gamePack, error) {
-	p, err := loadGamePack(root, dir)
-	if err != nil {
-		return gamePack{}, err
-	}
+func (p *gamePack) enableWizard(root string) error {
 	w, err := p.previewHumanWizard(root)
 	if err != nil {
-		return gamePack{}, err
+		return err
 	}
 	if w == nil || p.defs == nil || p.kits == nil {
-		return gamePack{}, errors.New("missing Wizard template or inventory")
+		return errors.New("missing Wizard template or inventory")
 	}
 	coupon, err := p.readItem(root, 8869)
 	if err != nil {
-		return gamePack{}, err
+		return err
 	}
 	if coupon.kind != 4 || !coupon.stackable || coupon.slot != -1 {
-		return gamePack{}, errors.New("invalid Wizard coupon")
+		return errors.New("invalid Wizard coupon")
 	}
 	p.defs[8869] = coupon
 	p.classes[11] = *w
-	return p, nil
+	return nil
 }

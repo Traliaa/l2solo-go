@@ -21,8 +21,10 @@ func TestStarterProgression(t *testing.T) {
 	var hunt [21]*npc
 	var counts [21]int
 	var teachers []*npc
+	population := map[int32]int{}
 	for _, group := range p.npcs {
 		for _, n := range group {
+			population[n.data.ID]++
 			if n.monster() && n.data.Level <= 20 {
 				if _, ok := huntApproach(p.geo, n); ok {
 					counts[n.data.Level]++
@@ -33,6 +35,55 @@ func TestStarterProgression(t *testing.T) {
 			}
 			if len(p.teachers[n.data.ID]) > 0 {
 				teachers = append(teachers, n)
+			}
+		}
+	}
+	if p.report.ElvenPaths {
+		for id, want := range map[int32]int{20782: 10, 20053: 13, 27031: 2, 30426: 1, 20042: 54, 20038: 81, 20043: 94} {
+			if population[id] != want {
+				t.Fatal("overlapping quest spawns", id, population[id])
+			}
+		}
+	}
+	if p.report.ElvenMystics {
+		for id, want := range map[int32]int{20466: 52, 20019: 42, 20047: 11} {
+			if population[id] != want {
+				t.Fatal("overlapping mage spawns", id, population[id])
+			}
+		}
+	}
+	if p.report.DarkFighters {
+		for id, want := range map[int32]int{20049: 22, 20369: 31, 27036: 1, 20038: 81, 20043: 94} {
+			if population[id] != want {
+				t.Fatal("overlapping dark fighter spawns", id, population[id])
+			}
+		}
+	}
+	if p.report.Artisan {
+		for id, want := range map[int32]int{20389: 17, 20390: 16} {
+			if population[id] != want {
+				t.Fatal("artisan population", id, population[id])
+			}
+		}
+	}
+	if p.report.ShamanScavenger {
+		for id, want := range map[int32]int{20335: 6, 20403: 26, 20508: 32, 20777: 20, 27319: 5} {
+			if population[id] != want {
+				t.Fatal("shaman/scavenger population", id, population[id])
+			}
+		}
+	}
+	if p.report.OrcPaths {
+		for id, want := range map[int32]int{20014: 16, 20017: 33, 20024: 9, 20320: 49, 20415: 5, 20476: 55, 20478: 48, 20479: 74, 21118: 47, 27054: 10, 27320: 2} {
+			if population[id] != want {
+				t.Fatal("orc population", id, population[id])
+			}
+		}
+	}
+	if p.report.DarkMystics {
+		for id, want := range map[int32]int{20045: 45, 20015: 24, 20022: 7, 20517: 14, 20518: 6, 20776: 17, 20457: 36, 20458: 14, 20514: 19, 20515: 25} {
+			if population[id] != want {
+				t.Fatal("overlapping dark mystic spawns", id, population[id])
 			}
 		}
 	}

@@ -3,23 +3,23 @@ package interlude
 import (
 	"bytes"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	q404 "l2solo/internal/interlude/quest404"
 	"l2solo/internal/storage"
 )
 
 // TEST_QUEST404_PAGES is the operator's Q00404_PathOfTheHumanWizard directory.
-// No production registration. Travel is replaced by placement beside each
+// Travel is replaced by placement beside each
 // loaded spawn, and successful kill rolls are deterministic.
 func TestQuest404World(t *testing.T) { runQuest404(t, false) }
 
 func TestWizardTransfer(t *testing.T) {
 	dsn := os.Getenv("TEST_WIZARD_DB")
 	if dsn == "" {
-		t.Skip("requires disposable PostgreSQL through 016")
+		t.Skip("requires disposable PostgreSQL through 018")
 	}
 	t.Setenv("TEST_QUEST404_DB", dsn)
 	runQuest404(t, true)
@@ -27,7 +27,7 @@ func TestWizardTransfer(t *testing.T) {
 
 func runQuest404(t *testing.T, transfer bool) {
 	root, pages := os.Getenv("TEST_CT0_0127"), os.Getenv("TEST_QUEST404_PAGES")
-	if root == "" || pages == "" {
+	if root == "" {
 		t.Skip("requires operator pack and local quest pages")
 	}
 	must := func(err error) {
@@ -36,19 +36,11 @@ func runQuest404(t *testing.T, transfer bool) {
 			t.Fatal(err)
 		}
 	}
-	loader := loadGamePack
-	if transfer {
-		loader = loadWizardPack
-	}
-	p, err := loader(root, "")
+	t.Setenv("CT0_QUEST404_DIR", pages)
+	p, err := loadGamePack(root, "")
 	must(err)
-	if p.levian != nil {
-		t.Fatal("live menu enabled")
-	}
-	if transfer {
-		must(p.loadLevianPreview(root))
-	} else if _, ok := p.classes[11]; ok {
-		t.Fatal("Wizard enabled by default")
+	if !p.report.WizardQuest || p.levian == nil || p.classes[11].class != 11 {
+		t.Fatal("missing Wizard session handlers")
 	}
 	ctx, open, db, c := quest404Database(t)
 	for id := int32(q404.FirstItem); id <= q404.Proof; id++ {
@@ -65,7 +57,7 @@ func runQuest404(t *testing.T, transfer bool) {
 		must(err)
 	}
 	var s *play
-	var r *route404
+
 	load := func() savedQuest {
 		t.Helper()
 		tx, e := db.BeginTx(ctx, nil)
@@ -103,7 +95,10 @@ func runQuest404(t *testing.T, transfer bool) {
 		if s.selected.Xp != saved.xp || s.selected.Sp != saved.sp || s.selected.ClassID != saved.class || s.count(57) != 123 {
 			t.Fatal("character changed")
 		}
-		r = &route404{session: s, owner: c, draw: func() int { return 0 }}
+		if s.journal[404] != saved.Stage {
+			t.Fatal("wrong journal", saved.Stage)
+		}
+		s.wizardRoll = func() int { return 0 }
 		t.Cleanup(s.leave)
 	}
 	reconnect()
@@ -217,7 +212,7 @@ func runQuest404(t *testing.T, transfer bool) {
 			if len(s.learned) != 1 || s.learned[0].ID != 1068 {
 				t.Fatal("lost Might")
 			}
-			if load() != want || s.selected.ClassID != 11 || s.base().class != 11 || s.count(q404.Proof) != 0 || s.count(8869) != 15 || len(s.bag()) != 2 {
+			if load() != want || s.selected.ClassID != 11 || s.actor.profession != 11 || s.base().class != 11 || s.count(q404.Proof) != 0 || s.count(8869) != 15 || len(s.bag()) != 2 {
 				t.Fatal("wrong transfer result", load(), s.count(8869))
 			}
 		}
@@ -237,8 +232,7 @@ func runQuest404(t *testing.T, transfer bool) {
 	} {
 		before := load()
 		n := visit(step.id)
-		r.handle = func(e q404.Event) (bool, error) { return c.apply(ctx, db, before.State, e) }
-		var dispatch func() (bool, error)
+		var dispatch func() error
 		if n.monster() {
 			if n.data.ID == 27030 {
 				if n.id == previousSeer {
@@ -246,46 +240,55 @@ func runQuest404(t *testing.T, transfer bool) {
 				}
 				previousSeer = n.id
 			}
-			dispatch = func() (bool, error) { return r.hit(s, n, n.maxHP) }
+			dispatch = func() error { return s.land(n, time.Now(), n.maxHP) }
 		} else {
-			must(r.show(n))
+			click := packet{4}.ints(n.id, s.selected.PosX, s.selected.PosY, s.selected.PosZ).bytes(0)
+			s.target = 0
+			must(s.process(ctx, click))
+			must(s.process(ctx, click))
+			if s.pageSource != n || !strings.Contains(s.page, `"bypass Script"`) {
+				t.Fatal("quest menu", step.id, s.page)
+			}
 			cmd := "Script"
-			var path []string
+			dispatch = func() error { return s.process(ctx, packet{0x21}.text(cmd)) }
 			if i == 0 {
-				path = []string{"30391-04"}
-			}
-			if step.id == 30410 {
-				path = []string{"30410-01", "30410-02"}
-			}
-			for _, page := range path {
-				if !strings.Contains(s.page, `"bypass `+cmd+`"`) {
-					t.Fatal("missing choice", page)
+				must(s.process(ctx, packet{0x21}.text(accept404)))
+				if load() != before {
+					t.Fatal("forged acceptance")
 				}
-				data, e := os.ReadFile(filepath.Join(pages, page+".htm"))
-				must(e)
-				must(s.showPage(n, string(data)))
-				switch page {
-				case "30391-04":
-					cmd = accept404
-				case "30410-01":
-					cmd = "Script Q00404_PathOfTheHumanWizard 30410-02.htm"
-				case "30410-02":
-					cmd = feather404
-				}
+				must(dispatch())
+				cmd = accept404
+			} else if step.id == 30410 {
+				must(dispatch())
+				cmd = wizardScript + "30410-02.htm"
+				must(dispatch())
+				cmd = feather404
 			}
-			dispatch = func() (bool, error) { return r.packet(s, packet{0x21}.text(cmd)) }
 		}
-		ok, e := dispatch()
-		must(e)
-		if !ok {
-			t.Fatalf("step %d NPC %d rejected", i, step.id)
-		}
+		must(dispatch())
 		after := load()
-		if after.Stage != step.stage {
-			t.Fatal(i, after)
+		if after.State == before.State || after.Stage != step.stage || s.journal[404] != step.stage {
+			t.Fatal(i, step.id, after, s.page)
 		}
-		if ok, e := dispatch(); e != nil || ok || load() != after {
+		if e := dispatch(); e != nil || load() != after {
 			t.Fatal("replayed event", i, e)
+		}
+		if i == 1 {
+			must(s.process(ctx, packet{0x64}.ints(404)))
+			if load().State != (q404.State{}) || s.count(1280) != 0 || s.journal[404] != 0 {
+				t.Fatal("abandon")
+			}
+			reconnect()
+			for _, id := range []int32{30391, 30411} {
+				must(s.talk(visit(id), 0))
+				must(s.process(ctx, packet{0x21}.text("Script")))
+				if id == 30391 {
+					must(s.process(ctx, packet{0x21}.text(accept404)))
+				}
+			}
+			if load() != after {
+				t.Fatal("restart")
+			}
 		}
 		if (step.id == 27030 && after.Stage == 8) || step.stage == 13 || step.stage == 0 {
 			pos := position(s.selected)

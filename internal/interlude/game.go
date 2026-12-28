@@ -426,6 +426,9 @@ func (s *play) process(ctx context.Context, b []byte) error {
 		case 0x3f:
 			return s.send(s.base().skillList())
 		case 0x1c, 0x45:
+			if b[0] == 0x45 && len(b) == 10 && le.Uint32(b[1:]) == 19 && s.pet.id != 0 {
+				return s.dismissPet()
+			}
 			if b[0] == 0x45 && len(b) == 10 && le.Uint32(b[1:]) == 0 {
 				return s.rest(time.Now(), nil)
 			}

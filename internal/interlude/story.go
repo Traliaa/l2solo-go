@@ -17,7 +17,7 @@ const letters = "Q00001_LettersOfLove"
 const women = "Q00002_WhatWomenWant"
 
 type stories map[string]string
-type journal [403]int32
+type journal [421]int32
 
 func (p *gamePack) loadStories(root string) error {
 	dir := filepath.Join(root, "data", "scripts", "quests")
@@ -66,6 +66,39 @@ func (s *play) resumeStories(ctx context.Context) error {
 		return e
 	}
 	for _, r := range rows {
+		if r.QuestID == 420 && s.game.wing != nil {
+			if r.Stage < 0 || r.Stage > wingBrokenAtCronos {
+				return fmt.Errorf("invalid little wing stage %d", r.Stage)
+			}
+			s.journal[420] = r.Stage
+		}
+		if r.QuestID == 419 && s.game.wolf != nil {
+			if !validWolfStage(r.Stage) {
+				return fmt.Errorf("invalid wolf stage %d", r.Stage)
+			}
+			s.journal[419] = r.Stage
+		}
+		if s.game.hasFighterPath(r.QuestID) {
+			if r.Stage < 0 || r.Stage > pathLimit(r.QuestID) {
+				return fmt.Errorf("invalid quest %d stage %d", r.QuestID, r.Stage)
+			}
+			s.journal[r.QuestID] = r.Stage
+			if r.QuestID == 416 || r.QuestID == 417 {
+				s.pathCounters[r.QuestID-416] = r.PathCounter
+			}
+		}
+		if r.QuestID == 405 && s.game.clericPages != nil {
+			if r.Stage < 0 || r.Stage > 6 {
+				return fmt.Errorf("invalid quest 405 stage %d", r.Stage)
+			}
+			s.journal[405] = r.Stage
+		}
+		if r.QuestID == 404 && s.game.wizardPages != nil {
+			if r.Stage < 0 || r.Stage > 13 {
+				return fmt.Errorf("invalid quest 404 stage %d", r.Stage)
+			}
+			s.journal[404] = r.Stage
+		}
 		if r.QuestID == 1 || r.QuestID == 2 || r.QuestID == 4 && s.game.stories["30578-00"] != "" {
 			s.journal[r.QuestID] = r.Stage
 		}
@@ -76,6 +109,12 @@ func (j journal) list() packet {
 	msg := packet{0x80, 0, 0}
 	for id, cond := range j {
 		if cond > 0 {
+			if id == 420 {
+				cond = wingCondition(cond)
+			}
+			if id == 419 {
+				cond = 1
+			}
 			msg[1]++
 			msg = msg.ints(int32(id), cond)
 		}
@@ -313,6 +352,21 @@ func (s *play) abortStory(b []byte) error {
 	}
 	if id == 212 && s.duty != nil {
 		return s.abandonDuty()
+	}
+	if id == 420 && s.game.wing != nil {
+		return s.runWing(nil, wingEvent{action: pathAbort})
+	}
+	if id == 419 && s.game.wolf != nil {
+		return s.wolfEvent(nil, wolfEvent{action: pathAbort})
+	}
+	if s.game.hasFighterPath(id) {
+		return s.fighterEvent(id, pathEvent{cmd: pathAbort}, nil)
+	}
+	if id == 405 && s.game.clericPages != nil {
+		return s.clericEvent(0, clericAbort, nil)
+	}
+	if id == 404 && s.game.wizardPages != nil {
+		return s.abandonWizard()
 	}
 	if id == 402 && s.knight != nil && s.journal[402] > 0 {
 		return s.abandonKnight()

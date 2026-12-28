@@ -10,9 +10,13 @@ import (
 // Temporary NPCs are shared by all sessions. The static spawn index is
 // immutable after pack loading. Never hold this lock across a database call.
 type dutySpirits struct {
-	mu   sync.Mutex
-	next int32
-	live map[*npc]time.Time
+	mimyu      *npc
+	mimyuIndex int
+	mu         sync.Mutex
+	next       int32
+	live       map[*npc]time.Time
+	toma       *npc
+	tomaUntil  time.Time
 }
 
 func (g *Game) spawnDuty(o q.Outcome, where point, now time.Time) {
@@ -21,7 +25,9 @@ func (g *Game) spawnDuty(o q.Outcome, where point, now time.Time) {
 	g.spawnDutyLocked(o, where, now)
 }
 func (g *Game) spawnDutyLocked(o q.Outcome, where point, now time.Time) {
-	d := g.duty.spirits[o.Spawn]
+	g.spawnTemporaryLocked(g.duty.spirits[o.Spawn], where, now.Add(o.Lifetime))
+}
+func (g *Game) spawnTemporaryLocked(d *npcData, where point, end time.Time) {
 	n := &npc{data: d, point: where}
 	if n.monster() {
 		n.maxHP = int32(float64(float32(d.Stats.HP.Value)) * g.mods.conAt(d.Stats.Con))
@@ -33,7 +39,7 @@ func (g *Game) spawnDutyLocked(o q.Outcome, where point, now time.Time) {
 	}
 	w.next++
 	n.id = 0x28000000 + w.next
-	w.live[n] = now.Add(o.Lifetime)
+	w.live[n] = end
 }
 
 func (w *dutySpirits) snapshot(now time.Time) []*npc {
@@ -41,7 +47,7 @@ func (w *dutySpirits) snapshot(now time.Time) []*npc {
 	defer w.mu.Unlock()
 	var list []*npc
 	for n, end := range w.live {
-		if !now.Before(end) {
+		if !end.IsZero() && !now.Before(end) {
 			delete(w.live, n)
 			continue
 		}
@@ -79,7 +85,7 @@ func (g *Game) spawnTrial(id int32, where point, now time.Time, repeat bool, dra
 	}
 	add := func(kind, count int32, seconds time.Duration) {
 		for n, end := range w.live {
-			if !now.Before(end) {
+			if !end.IsZero() && !now.Before(end) {
 				delete(w.live, n)
 				continue
 			}
@@ -121,4 +127,41 @@ func trialOffset(draw func(int) int) int32 {
 		return -v
 	}
 	return v
+}
+
+// CT0 409 has no timed despawn. Keep at most one living NPC per fixed
+// location across sessions. A fresh conversation can replace a lost target.
+func (g *Game) spawnOracle(stage int32) {
+	w := &g.spirits
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.live == nil {
+		w.live = map[*npc]time.Time{}
+	}
+	for idx, pos := range []point{{-92319, 154235, -3284}, {-92361, 154190, -3284}, {-92375, 154278, -3278}, {-93194, 147587, -2672}} {
+		if (idx == 3) != (stage == 4) {
+			continue
+		}
+		id := int32(27032 + idx)
+		found := false
+		for n := range w.live {
+			if n.data.ID == id {
+				found = true
+				break
+			}
+		}
+		if found {
+			continue
+		}
+		d := g.oracleMobs[id]
+		w.next++
+		hp := int32(float64(float32(d.Stats.HP.Value)) * g.mods.conAt(d.Stats.Con))
+		n := &npc{id: 0x28000000 + w.next, point: pos, data: d, hp: hp, maxHP: hp, heading: 2000}
+		w.live[n] = time.Time{}
+	}
+}
+func (g *Game) removeOracle(n *npc) {
+	g.spirits.mu.Lock()
+	delete(g.spirits.live, n)
+	g.spirits.mu.Unlock()
 }

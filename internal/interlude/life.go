@@ -10,6 +10,8 @@ import (
 const regenPeriod = 3 * time.Second
 
 type life struct {
+	pet                 petView
+	petControl          int32
 	sitting             bool
 	relax               *skillDefinition
 	relaxTick, zoneNext time.Time
@@ -17,8 +19,9 @@ type life struct {
 	shieldWalk          *shieldApproach
 	peers               map[int32]knownPeer
 	journal
-	skillReuse map[int32]time.Time
-	learned    []skillDefinition
+	pathCounters [2]int32
+	skillReuse   map[int32]time.Time
+	learned      []skillDefinition
 	npcMenu
 	shots        shots
 	followCheck  time.Time

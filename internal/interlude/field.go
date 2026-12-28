@@ -40,7 +40,7 @@ func (d *npcData) validMonster() bool {
 		}
 	}
 	rewards := len(d.Groups) > 0 && d.Reward.XP > 0 && d.Reward.SP >= 0
-	if d.ID == 27024 || d.ID == 27030 || d.ID == 27119 || trialSummon(d.ID) {
+	if d.ID == 27024 || d.ID == 27030 || oracleMob(d.ID) || d.ID == 27056 || d.ID == 27058 || d.ID == 27319 || d.ID == 27045 || d.ID == 27054 || d.ID == 27320 || d.ID == 27031 || d.ID == 27036 || d.ID == 27038 || d.ID == 27119 || trialSummon(d.ID) {
 		// These CT0 quest mobs have no ordinary acquisition or drop table.
 		rewards = len(d.Groups) == 0 && d.Reward.XP == 0 && d.Reward.SP == 0
 	}

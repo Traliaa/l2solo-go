@@ -121,7 +121,7 @@ func TestWizardImportedPack(t *testing.T) {
 	if !reflect.DeepEqual(w.skills, m.skills) || !reflect.DeepEqual(w.training, m.training) || !reflect.DeepEqual(w.unlocks, m.unlocks) {
 		t.Fatal("incomplete inheritance")
 	}
-	if w.atXP(p.experience.ToLevel[20]).level != 20 || p.classes[11].class == 11 || p.report.Classes != 9 || len(p.kits) != 9 {
+	if w.atXP(p.experience.ToLevel[20]).level != 20 || (p.classes[11].class == 11) != p.report.WizardQuest || p.report.Classes != 9 || len(p.kits) != 9 {
 		t.Fatal("progression or starter roster")
 	}
 	for _, id := range []int32{1068, 1164} {

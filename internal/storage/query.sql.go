@@ -327,7 +327,7 @@ func (q *Queries) ChangeBlock(ctx context.Context, arg ChangeBlockParams) (int64
 }
 
 const characterQuests = `-- name: CharacterQuests :many
-SELECT q.character_id, q.quest_id, q.stage FROM interlude_quests q JOIN interlude_characters c ON c.object_id=q.character_id
+SELECT q.character_id, q.quest_id, q.stage, q.path_counter FROM interlude_quests q JOIN interlude_characters c ON c.object_id=q.character_id
 WHERE c.owner_name=$1 AND c.object_id=$2 ORDER BY q.quest_id
 `
 
@@ -345,7 +345,12 @@ func (q *Queries) CharacterQuests(ctx context.Context, arg CharacterQuestsParams
 	items := []InterludeQuest{}
 	for rows.Next() {
 		var i InterludeQuest
-		if err := rows.Scan(&i.CharacterID, &i.QuestID, &i.Stage); err != nil {
+		if err := rows.Scan(
+			&i.CharacterID,
+			&i.QuestID,
+			&i.Stage,
+			&i.PathCounter,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -441,19 +446,20 @@ func (q *Queries) ConsumeInterludePotions(ctx context.Context, entries json.RawM
 	return result.RowsAffected()
 }
 
-const consumeWizardProof = `-- name: ConsumeWizardProof :execrows
+const consumeMysticProof = `-- name: ConsumeMysticProof :execrows
 DELETE FROM interlude_items i USING interlude_characters c
 WHERE c.object_id=i.character_id AND c.object_id=$1 AND c.owner_name=$2
-AND c.class_id=11 AND i.item_id=1292 AND i.equipped_slot=-1
+AND ((c.class_id=11 AND i.item_id=1292) OR (c.class_id=15 AND i.item_id=1201))
+AND i.quantity=1 AND i.equipped_slot=-1
 `
 
-type ConsumeWizardProofParams struct {
+type ConsumeMysticProofParams struct {
 	ObjectID  int32  `json:"object_id"`
 	OwnerName string `json:"owner_name"`
 }
 
-func (q *Queries) ConsumeWizardProof(ctx context.Context, arg ConsumeWizardProofParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, consumeWizardProof, arg.ObjectID, arg.OwnerName)
+func (q *Queries) ConsumeMysticProof(ctx context.Context, arg ConsumeMysticProofParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, consumeMysticProof, arg.ObjectID, arg.OwnerName)
 	if err != nil {
 		return 0, err
 	}
@@ -1275,19 +1281,25 @@ func (q *Queries) PromoteFighter(ctx context.Context, arg PromoteFighterParams) 
 	return result.RowsAffected()
 }
 
-const promoteHumanWizard = `-- name: PromoteHumanWizard :execrows
-UPDATE interlude_characters SET class_id=11
-WHERE object_id=$1 AND owner_name=$2 AND class_id=10 AND xp>=$3::bigint
+const promoteHumanMystic = `-- name: PromoteHumanMystic :execrows
+UPDATE interlude_characters SET class_id=$3::integer
+WHERE $3::integer IN (11,15) AND object_id=$1 AND owner_name=$2 AND class_id=10 AND xp>=$4::bigint
 `
 
-type PromoteHumanWizardParams struct {
-	ObjectID  int32  `json:"object_id"`
-	OwnerName string `json:"owner_name"`
-	MinXp     int64  `json:"min_xp"`
+type PromoteHumanMysticParams struct {
+	ObjectID   int32  `json:"object_id"`
+	OwnerName  string `json:"owner_name"`
+	Profession int32  `json:"profession"`
+	MinXp      int64  `json:"min_xp"`
 }
 
-func (q *Queries) PromoteHumanWizard(ctx context.Context, arg PromoteHumanWizardParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, promoteHumanWizard, arg.ObjectID, arg.OwnerName, arg.MinXp)
+func (q *Queries) PromoteHumanMystic(ctx context.Context, arg PromoteHumanMysticParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, promoteHumanMystic,
+		arg.ObjectID,
+		arg.OwnerName,
+		arg.Profession,
+		arg.MinXp,
+	)
 	if err != nil {
 		return 0, err
 	}

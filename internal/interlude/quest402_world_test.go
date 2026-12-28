@@ -201,6 +201,9 @@ func testKnightPath(t *testing.T, route int32) {
 		near(n)
 		must(s.talk(n, 0))
 		click("Script")
+		if s.page == beziqueMenu {
+			click("Script")
+		}
 		for i, page := range route {
 			name := fmt.Sprintf("%d-%02d.htm", id, page)
 			if i != 0 {

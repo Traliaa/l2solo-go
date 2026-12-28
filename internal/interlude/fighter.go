@@ -16,6 +16,14 @@ import (
 	"l2solo/internal/storage"
 )
 
+func promotedFighter(class int32) bool {
+	switch class {
+	case 1, 4, 5, 7, 19, 22, 32, 35, 45, 47, 54, 56:
+		return true
+	}
+	return false
+}
+
 type fighterStep struct {
 	parent, class, level, coupon int32
 	tree, script                 string
@@ -226,15 +234,33 @@ func (step fighterStep) menu(dir string, id int32) (fighterMenu, error) {
 
 func (s *play) fighterAction(cmd string) error {
 	n := s.serviceNPC()
-	if n == nil || n.id != s.master || n.id != s.target || n.data.Type != "VillageMasterFighter" || (!strings.Contains(s.page, `"bypass `+cmd+`"`) && !strings.Contains(s.page, `"bypass -h `+cmd+`"`)) {
+	if n == nil || n != s.pageSource || n.id != s.master || n.id != s.target || n.data.Type != "VillageMasterFighter" || (!strings.Contains(s.page, `"bypass `+cmd+`"`) && !strings.Contains(s.page, `"bypass -h `+cmd+`"`)) {
 		return s.send(packet{37})
 	}
 	m, ok := s.game.fighters[n.data.ID]
 	script, arg, _ := strings.Cut(strings.TrimPrefix(cmd, "Script "), " ")
-	if !ok || script != m.script || s.selected.ClassID != m.parent {
+	if !ok || script != m.script {
+		return s.send(packet{37})
+	}
+	if m.class == 4 && s.game.report.ElvenPaths && s.selected.ClassID == 18 {
+		if arg == "22" {
+			m.fighterStep = elfScoutPath
+		} else {
+			m.fighterStep = elfKnightPath
+		}
+	}
+	if s.selected.ClassID != m.parent {
 		return s.send(packet{37})
 	}
 	id := n.data.ID
+	if m.class == 4 && s.game.report.FighterPaths {
+		switch arg {
+		case "1":
+			m.fighterStep = warriorPath
+		case "7":
+			m.fighterStep = roguePath
+		}
+	}
 	if m.class == 5 {
 		id = 30109
 	}
@@ -281,7 +307,7 @@ func (s *play) promoteFighter(step fighterStep) error {
 			if e != nil {
 				return e
 			}
-			if removed == 0 {
+			if removed != 1 {
 				return errRefused
 			}
 		}

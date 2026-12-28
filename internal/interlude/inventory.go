@@ -314,9 +314,9 @@ func (s *play) loadBags(ctx context.Context) error {
 		return nil
 	}
 	for _, c := range s.chars {
-		if c.ClassID == 4 || c.ClassID == 5 {
+		if promotedFighter(c.ClassID) || c.ClassID == 11 || c.ClassID == 15 || c.ClassID == 26 || c.ClassID == 29 || c.ClassID == 39 || c.ClassID == 42 || c.ClassID == 50 {
 			if _, ok := s.game.classes[c.ClassID]; !ok {
-				return errors.New("promoted character requires fighter pack")
+				return errors.New("promoted character requires class pack")
 			}
 			// Promoted characters already have bags. Never claim a starter kit again.
 			continue
@@ -382,6 +382,9 @@ func (s *play) changeGear(ctx context.Context, b []byte) error {
 			target = v
 			break
 		}
+	}
+	if target != nil && s.game.petFor(target.ItemID) != nil && b[0] == 0x14 {
+		return s.callPet(target)
 	}
 	if target != nil && b[0] == 0x14 && s.game.scrolls[target.ItemID] != 0 {
 		return s.recipeAction(0x14, s.game.scrolls[target.ItemID], target)
@@ -478,16 +481,22 @@ func (s *play) changeGear(ctx context.Context, b []byte) error {
 		target.EquippedSlot = slot
 	}
 	if slot == 7 || clearOther == 7 {
-		for _, id := range s.shots.auto {
-			if id != 0 {
-				if err := s.send(autoShot(id, 0)); err != nil {
-					return err
-				}
-			}
+		if err := s.resetWeaponShots(); err != nil {
+			return err
 		}
-		s.shots = shots{}
 	}
 	return s.send(bag.list(0), s.info())
+}
+func (s *play) resetWeaponShots() error {
+	for _, id := range s.shots.auto {
+		if id != 0 {
+			if err := s.send(autoShot(id, 0)); err != nil {
+				return err
+			}
+		}
+	}
+	s.shots = shots{}
+	return nil
 }
 
 func (b bag) attributes(t template) (template, int32, int32) {

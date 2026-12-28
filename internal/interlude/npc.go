@@ -281,6 +281,52 @@ func (p *gamePack) loadWorldNPCs(root string, include func(int32) bool) error {
 			files = append(files, filepath.Join(dir, "spawns", file+".xml"))
 		}
 	}
+	firstCleric := len(files)
+	if p.clericPages != nil {
+		files = append(files, filepath.Join(dir, "spawns", "Others", "18_21.xml"))
+	}
+	firstPath := len(files)
+	if p.pathPages != nil {
+		for _, tile := range []string{"17_20", "17_21", "17_22", "17_23", "18_20", "18_21", "18_22", "18_23", "19_20"} {
+			files = append(files, filepath.Join(dir, "spawns", "Others", tile+".xml"))
+		}
+	}
+	if p.report.DarkFighters {
+		files = append(files, filepath.Join(dir, "spawns", "Others", "18_19.xml"))
+	}
+	if p.report.DarkMystics {
+		for _, tile := range []string{"19_18", "19_19", "19_22"} {
+			files = append(files, filepath.Join(dir, "spawns", "Others", tile+".xml"))
+		}
+	}
+	if p.report.OrcPaths {
+		for _, file := range []string{"OrcTerritory/OrcStarting", "Others/18_24", "Others/20_14", "Others/21_14"} {
+			files = append(files, filepath.Join(dir, "spawns", file+".xml"))
+		}
+	}
+	if p.report.ShamanScavenger {
+		files = append(files, filepath.Join(dir, "spawns", "DwarvenTerritory", "DwarvenStarting.xml"))
+	}
+	if p.report.Artisan {
+		for _, file := range []string{"23_13", "24_12"} {
+			files = append(files, filepath.Join(dir, "spawns", "Others", file+".xml"))
+		}
+	}
+	if p.wolf != nil {
+		for _, file := range []string{"TalkingIsland/TalkingIslandMonsters", "ElvenTerritory/ElvenStarting"} {
+			files = append(files, filepath.Join(dir, "spawns", file+".xml"))
+		}
+	}
+	firstMage := len(files)
+	if p.report.ElvenMystics {
+		files = append(files, filepath.Join(dir, "spawns", "ElvenTerritory", "ElvenStarting.xml"), filepath.Join(dir, "spawns", "Others", "20_20.xml"))
+	}
+	firstWing := len(files)
+	if p.wing != nil {
+		for _, file := range []string{"Dion/CrumaMarshlands", "Dion/ExecutionGrounds", "Giran/BrekasStronghold", "Giran/DeathPass", "Oren/PlainsOfTheLizardmen", "Hunters/EnchantedValley", "Others/21_20", "Others/21_21", "Others/22_19", "Others/23_19"} {
+			files = append(files, filepath.Join(dir, "spawns", file+".xml"))
+		}
+	}
 	firstStarter := len(files)
 	if os.Getenv("CT0_STARTER_ZONES") == "1" {
 		for _, file := range []string{"TalkingIsland/TalkingIslandMonsters", "ElvenTerritory/ElvenStarting", "DarkElfTerritory/DarkElfStarting", "OrcTerritory/OrcStarting", "DwarvenTerritory/DwarvenStarting", "DwarvenTerritory/MithrilMines", "Dion/ExecutionGrounds"} {
@@ -309,9 +355,13 @@ func (p *gamePack) loadWorldNPCs(root string, include func(int32) bool) error {
 	p.npcs = cells{}
 	for index, file := range files {
 		starterZone := index >= firstStarter
-		trialZone := index >= firstTrials && !starterZone
+		wingZone := index >= firstWing && !starterZone
+		mageZone := index >= firstMage && index < firstWing
+		pathZone := index >= firstPath && index < firstMage
+		clericZone := index >= firstCleric && index < firstPath
+		trialZone := index >= firstTrials && index < firstCleric
 		dutyZone := index >= firstDuty && index < firstTrials
-		extra := index >= first404 && index < firstDuty
+		extra := index >= first404 && index < firstDuty || clericZone || pathZone
 		parent := filepath.Base(filepath.Dir(file))
 		if parent == "SevenSigns" || parent == "Others" && strings.HasSuffix(file, "NPCs.xml") {
 			continue
@@ -326,15 +376,28 @@ func (p *gamePack) loadWorldNPCs(root string, include func(int32) bool) error {
 		}
 		for _, group := range doc.Groups {
 			for _, row := range group.NPCs {
-				if starterZone && (row.ID < 20000 || row.ID >= 27000 || quest404Spawn(row.ID) || include != nil && include(row.ID) || p.trials != nil && trialField(row.ID) || p.duty != nil && dutyHunt(row.ID)) {
+				if wingZone && (!wingSpawn(row.ID) || p.duty != nil && dutyHunt(row.ID) || p.trials != nil && trialField(row.ID)) {
+					continue
+				}
+				if mageZone && (!mageHunt(row.ID) || p.trials != nil && trialField(row.ID)) {
+					continue
+				}
+				// Knight may have loaded the same spider spawns already.
+				if pathZone && (!p.fighterSpawn(row.ID) || include != nil && include(row.ID)) {
+					continue
+				}
+				if clericZone && !clericMob(row.ID) {
+					continue
+				}
+				if starterZone && (p.wing != nil && wingSpawn(row.ID) || row.ID < 20000 || row.ID >= 27000 || quest404Spawn(row.ID) || p.report.ElvenMystics && mageHunt(row.ID) || p.fighterSpawn(row.ID) || p.clericPages != nil && clericMob(row.ID) || include != nil && include(row.ID) || p.trials != nil && trialField(row.ID) || p.duty != nil && dutyHunt(row.ID)) {
 					continue
 				}
 				if trialZone && !trialField(row.ID) {
 					continue
 				}
 				trialNPC := p.trials != nil && (row.ID == 30674 || row.ID == 30665)
-				additional := extra && include != nil && include(row.ID)
-				if dutyZone && !dutyHunt(row.ID) || row.Period != "" || extra && !trialNPC && !quest404Spawn(row.ID) && !additional {
+				additional := extra && !pathZone && !clericZone && include != nil && include(row.ID)
+				if dutyZone && !dutyHunt(row.ID) || row.Period != "" || extra && !pathZone && !clericZone && !trialNPC && !quest404Spawn(row.ID) && !additional {
 					continue
 				}
 				if data[row.ID] == nil {
@@ -356,13 +419,25 @@ func (p *gamePack) loadWorldNPCs(root string, include func(int32) bool) error {
 				if additional {
 					validType = (d.ID == 30653 && d.Type == "Folk") || (knightHunt(d.ID) && d.Type == "Monster")
 				}
-				if extra && (row.X == nil || row.Y == nil || row.Z == nil || row.Count > 1 || row.Delay <= 0 || !validType) {
+				orcSpawn := pathZone && (p.wolf != nil && wolfExtra(row.ID) || p.report.Artisan && artisanRat(row.ID) || p.report.OrcPaths && orcFixed(row.ID) || p.report.ShamanScavenger && northernSpawn(row.ID) && row.ID != 32090)
+				if orcSpawn && (d.Type != "Monster" || row.Delay <= 0) {
+					return fmt.Errorf("invalid orc spawn %d", row.ID)
+				}
+				if extra && !orcSpawn && (row.X == nil || row.Y == nil || row.Z == nil || row.Count > 1 || row.Delay <= 0 || !validType) {
 					return fmt.Errorf("%s: invalid fixed quest spawn %d", file, d.ID)
 				}
 				if dutyZone && (d.Type != "Monster" || row.Delay <= 0 || len(group.Zone.Nodes) == 0) {
 					return fmt.Errorf("invalid duty spawn %d", row.ID)
 				}
-				if starterZone {
+				if wingZone {
+					if row.Delay <= 0 || wingHunt(d.ID) != (d.Type == "Monster") {
+						return fmt.Errorf("invalid little wing spawn %d", d.ID)
+					}
+				} else if mageZone {
+					if d.Type != "Monster" || row.Delay <= 0 {
+						return fmt.Errorf("invalid mage spawn %d", row.ID)
+					}
+				} else if starterZone {
 					if d.Type != "Monster" || d.Level > 20 || d.Level <= 4 || row.Delay <= 0 {
 						continue
 					}
@@ -495,8 +570,8 @@ func (s *play) syncNPCs() error {
 	}
 	k := cellID(position(s.selected))
 	var ghosts []*npc
-	if s.game.duty != nil {
-		ghosts = s.game.spirits.snapshot(time.Now())
+	if s.game.wing != nil || s.game.duty != nil || s.game.report.ElvenMystics || s.game.report.OrcPaths {
+		ghosts = s.game.temporaryNPCs(time.Now())
 	}
 	if s.visible != nil && s.cell == k {
 		// A temporary spirit elsewhere must not invalidate every player's view.
@@ -558,6 +633,9 @@ func (s *play) syncNPCs() error {
 	}
 	s.observed = seen
 	s.game.npcs.near(k, func(n *npc) {
+		if s.game.wing != nil && s.game.wing.mimyu == n {
+			return
+		}
 		if n.monster() {
 			return
 		}

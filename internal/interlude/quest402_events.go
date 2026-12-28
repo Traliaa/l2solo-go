@@ -318,7 +318,7 @@ func (s *play) resumeKnight(ctx context.Context) error {
 	c := s.selected
 	j := q402.Journal{Owner: s.user, Character: c.ObjectID, Level19XP: s.game.experience.ToLevel[19]}
 	saved := q402.Snapshot{Class: c.ClassID, XP: c.Xp, SP: c.Sp}
-	if c.ClassID == 0 {
+	if c.ClassID == 0 || c.ClassID == 1 || c.ClassID == 7 {
 		ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
 		var err error
