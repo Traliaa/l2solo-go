@@ -200,7 +200,9 @@ func (w *localWorld) pulse(now time.Time) error {
 	for i := range w.parties {
 		p := &w.parties[i]
 		if n := p.focus; n != nil {
-			if n.health(now, 0) <= 0 {
+			// A previous claim must not prevent the new victim's tank from responding.
+			enemy := w.sight.states[n].enemy
+			if n.health(now, 0) <= 0 || enemy != nil && p.members[int64(enemy.id)] == nil {
 				p.focus = nil
 				continue
 			}
@@ -212,7 +214,7 @@ func (w *localWorld) pulse(now time.Time) error {
 		i := (start + offset) % len(w.parties)
 		p := &w.parties[i]
 		prev := p.focus
-		if err := p.choose(now, w.claims, w.sight.targets); err != nil {
+		if err := w.decideParty(p, now); err != nil {
 			w.writes.clearPotions()
 			return err
 		}

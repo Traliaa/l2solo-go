@@ -17,6 +17,7 @@ type botParty struct {
 	assembling map[int64]bool
 	resting    bool
 	focus      *npc
+	escape     *point
 	// Private scratch space for one synchronous decision, never captured by impacts.
 	fighters pop.FightView
 	vitals   map[int64]pop.Recovery
@@ -148,6 +149,17 @@ func (p botParty) support(now time.Time, cast pop.PartyCast, hp float64) error {
 	return nil
 }
 
+func (s *play) emergencyPotion(now time.Time, maxHP float64) error {
+	if s.health > 0 && s.health < .25*maxHP && len(s.pending) == 0 && s.potion.next.IsZero() && !now.Before(s.potion.ready) {
+		for _, item := range s.bag() {
+			if item.ItemID == 1060 && item.def.potion != nil && item.Quantity > 0 {
+				return s.process(s.ctx, packet{0x14}.ints(item.ObjectID, 0))
+			}
+		}
+	}
+	return nil
+}
+
 // Read the server's actual hate list. A selected NPC alone is not aggro.
 func botEnemy(n *npc) *participant {
 	n.mu.Lock()
@@ -192,6 +204,32 @@ func (p *botParty) ready(v pop.FightView, at point) bool {
 	return together && !p.resting
 }
 
+// Movement requests use the session handler, then follow the owner's
+// clock, including during accelerated recovery and regrouping tests.
+func (s *play) partyMove(now time.Time, dest point) error {
+	from := position(s.selected)
+	if err := s.process(s.ctx, packet{1}.ints(dest.x, dest.y, dest.z, from.x, from.y, from.z, 1)); err != nil {
+		return err
+	}
+	if len(s.move.path) > 0 {
+		s.move.start = now
+	}
+	return nil
+}
+
+func (s *play) engage(now time.Time, focus *npc, attack bool) error {
+	click := packet{4}.ints(focus.id, 0, 0, 0).bytes(0)
+	if s.target != focus.id {
+		if err := s.action(click, now); err != nil {
+			return err
+		}
+	}
+	if attack && s.target == focus.id && s.auto == nil && s.closingOn == nil {
+		return s.action(click, now)
+	}
+	return nil
+}
+
 // Decide once per world pulse, after session ticks. Movement, attacks and
 // town restarts go through play.process. Support impacts run in play.tick.
 func (p *botParty) step(now time.Time) error {
@@ -228,15 +266,8 @@ func (p *botParty) choose(now time.Time, claims map[*npc]*botParty, nearby huntC
 				return nil
 			}
 		}
-		if s.health > 0 && s.health < .25*v[b.ID].MaxHP && len(s.pending) == 0 && s.potion.next.IsZero() && !now.Before(s.potion.ready) {
-			for _, item := range s.bag() {
-				if item.ItemID == 1060 && item.def.potion != nil && item.Quantity > 0 {
-					if err := s.process(s.ctx, packet{0x14}.ints(item.ObjectID, 0)); err != nil {
-						return err
-					}
-					break
-				}
-			}
+		if err := s.emergencyPotion(now, v[b.ID].MaxHP); err != nil {
+			return err
 		}
 		if b.Role == "tank" {
 			tank = b.ID
@@ -367,12 +398,8 @@ func (p *botParty) choose(now time.Time, claims map[*npc]*botParty, nearby huntC
 		}
 		for _, b := range p.roster {
 			s := p.members[b.ID]
-			from := position(s.selected)
-			if err := s.process(s.ctx, packet{1}.ints(dest.x, dest.y, dest.z, from.x, from.y, from.z, 1)); err != nil {
+			if err := s.partyMove(now, dest); err != nil {
 				return err
-			}
-			if len(s.move.path) > 0 {
-				s.move.start = now
 			}
 		}
 		return nil
@@ -399,7 +426,7 @@ func (p *botParty) choose(now time.Time, claims map[*npc]*botParty, nearby huntC
 			delete(p.assembling, b.ID)
 		}
 		if distance > 100 || p.assembling[b.ID] {
-			if err := s.process(s.ctx, packet{1}.ints(at.x, at.y, at.z, from.x, from.y, from.z, 1)); err != nil {
+			if err := s.partyMove(now, at); err != nil {
 				return err
 			}
 			continue
@@ -410,19 +437,9 @@ func (p *botParty) choose(now time.Time, claims map[*npc]*botParty, nearby huntC
 		if s.target == focus.id && (b.Role == "healer" || s.auto != nil || s.closingOn != nil || assist && defender != p.members[tank].actor) {
 			continue
 		}
-		click := packet{4}.ints(focus.id, 0, 0, 0).bytes(0)
-		if s.target != focus.id {
-			if err := s.action(click, now); err != nil {
-				return err
-			}
-		}
-		if assist && defender != p.members[tank].actor {
-			continue
-		}
-		if b.Role != "healer" && s.target == focus.id && s.auto == nil && s.closingOn == nil {
-			if err := s.action(click, now); err != nil {
-				return err
-			}
+		attack := b.Role != "healer" && (!assist || defender == p.members[tank].actor)
+		if err := s.engage(now, focus, attack); err != nil {
+			return err
 		}
 	}
 	return nil

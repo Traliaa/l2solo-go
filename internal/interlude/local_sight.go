@@ -21,6 +21,7 @@ type localSight struct {
 	seen       map[*npc]*play
 	reactions  map[*participant][]*npc
 	states     map[*npc]huntTarget
+	threats    map[*participant][]*npc
 }
 
 type localView struct {
@@ -43,10 +44,12 @@ func (x *localSight) begin(g *Game) {
 		x.positions = make(map[*npc]point)
 		x.seen = make(map[*npc]*play)
 		x.states = make(map[*npc]huntTarget)
+		x.threats = make(map[*participant][]*npc)
 		x.reactions = make(map[*participant][]*npc)
 	}
 	clear(x.seen)
 	clear(x.states)
+	clear(x.threats)
 	clear(x.reactions)
 	for _, v := range x.views {
 		v.observer = nil
@@ -179,7 +182,11 @@ func (x *localSight) respond(s *play, now time.Time) error {
 func (x *localSight) snapshot(now time.Time) {
 	for n := range x.seen {
 		if n.health(now, 0) > 0 {
-			x.states[n] = huntTarget{n, n.location(), botEnemy(n)}
+			enemy := botEnemy(n)
+			if enemy != nil {
+				x.threats[enemy] = append(x.threats[enemy], n)
+			}
+			x.states[n] = huntTarget{n, n.location(), enemy}
 		}
 	}
 	for k := range x.targets {

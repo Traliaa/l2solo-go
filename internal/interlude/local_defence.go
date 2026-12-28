@@ -1,0 +1,188 @@
+//go:build localdev && botworldtest
+
+package interlude
+
+import (
+	"math"
+	"time"
+
+	pop "l2solo/internal/bots/population"
+)
+
+// Use the enemy selected by each NPC after impacts. Never assign hate
+// directly: a tank has to land an attack before the party can assist.
+func (w *localWorld) decideParty(p *botParty, now time.Time) error {
+	var tank, healer, leader *play
+	var target *npc
+	count, best := 0, 4
+	dead, moving := false, false
+	for _, b := range p.roster {
+		s := p.members[b.ID]
+		if s == nil || !s.inside || s.actor == nil {
+			return nil
+		}
+		if s.health <= 0 {
+			dead = true
+			continue
+		}
+		if leader == nil {
+			leader = s
+		}
+		if len(s.move.path) > 0 {
+			moving = true
+		}
+		rank := 1
+		switch b.Role {
+		case "tank":
+			tank = s
+			rank = 2
+		case "healer":
+			healer = s
+			rank = 0
+		}
+		for _, n := range w.sight.threats[s.actor] {
+			if s.visible[n.id] != n {
+				continue
+			}
+			count++
+			if rank < best || rank == best && n.id < target.id {
+				best, target = rank, n
+			}
+		}
+	}
+	if dead {
+		p.focus = nil
+		p.resting = true
+		if leader != nil {
+			p.anchor = int64(leader.actor.id)
+		}
+	}
+	if count == 0 {
+		if p.escape != nil {
+			if moving {
+				return nil
+			}
+			p.escape = nil
+		}
+		return p.choose(now, w.claims, w.sight.targets)
+	}
+	v := p.view(now)
+	if len(v) == 0 {
+		return nil
+	}
+	critical := false
+	for _, b := range p.roster {
+		f := v[b.ID]
+		if f.HP > 0 && f.HP <= .30*f.MaxHP {
+			critical = true
+		}
+	}
+	// Local policy: break contact on loss of a member or when three
+	// attackers coincide with critical HP. Keep the same rally point.
+	if p.escape != nil || dead || tank == nil || count >= 3 && critical {
+		return p.withdraw(now, leader, target, v)
+	}
+	if best == 2 && count == 1 && !critical && p.focus == target {
+		return p.choose(now, w.claims, w.sight.targets)
+	}
+	if healer != nil {
+		if err := p.triage(now, v, healer, tank, critical); err != nil {
+			return err
+		}
+	}
+	if other := w.claims[target]; other != nil && other != p {
+		return nil
+	}
+	p.focus = target
+	for _, b := range p.roster {
+		s := p.members[b.ID]
+		if err := s.emergencyPotion(now, v[b.ID].MaxHP); err != nil {
+			return err
+		}
+		if s == healer {
+			continue
+		}
+		attack := s == tank || best == 2
+		if s.auto != nil && (!attack || s.auto != target) {
+			if err := s.stopAttack(); err != nil {
+				return err
+			}
+		}
+		if !attack || v[b.ID].CombatBlocked || s.visible[target.id] != target || s.auto == target {
+			continue
+		}
+		if err := s.engage(now, target, true); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *botParty) triage(now time.Time, v pop.FightView, h, tank *play, critical bool) error {
+	id := int64(h.actor.id)
+	if len(h.pending) > 0 {
+		if h.pending[0].support != nil && h.target != h.actor.id && supportDanger(h, v[id].MaxHP) {
+			return h.action(packet{0x37}.short(0), now)
+		}
+		return nil
+	}
+	priority := int64(tank.actor.id)
+	if critical {
+		priority = 0 // Choose the lowest HP ratio regardless of role.
+	}
+	cast := p.roster.Heal(v, id, priority, now.UnixMilli())
+	if cast.Skill == 0 {
+		return nil
+	}
+	for _, a := range v[id].Skills {
+		if a.ID == cast.Skill && !critical && (p.resting || v[id].MP-a.MP < .18*v[id].MaxMP) {
+			return nil
+		}
+	}
+	return p.support(now, cast, 0)
+}
+
+func (p *botParty) withdraw(now time.Time, leader *play, threat *npc, v pop.FightView) error {
+	p.focus = nil
+	p.resting = true
+	origin := position(leader.selected)
+	if p.escape == nil || distance3(origin, *p.escape) < 16 {
+		source := threat.location()
+		dx, dy := float64(origin.x-source.x), float64(origin.y-source.y)
+		if dx == 0 && dy == 0 {
+			dx = 1
+		}
+		length := max(1100, 2*float64(threat.data.AI.AggroRange)+250)
+		scale := min(9000, length) / math.Hypot(dx, dy)
+		// Prefer a direct retreat, then either flank if the route is blocked.
+		for _, dir := range [][2]float64{{dx, dy}, {-dy, dx}, {dy, -dx}} {
+			dest := point{origin.x + int32(dir[0]*scale), origin.y + int32(dir[1]*scale), origin.z}
+			route := leader.game.geo.destinations(origin, dest)
+			if len(route) > 0 && distance2(route[len(route)-1], dest) < 32 {
+				dest = route[len(route)-1]
+				p.escape = &dest
+				break
+			}
+		}
+		if p.escape == nil {
+			return nil
+		}
+	}
+	dest := *p.escape
+	for _, b := range p.roster {
+		s := p.members[b.ID]
+		if s.health <= 0 {
+			continue
+		}
+		if err := s.emergencyPotion(now, v[b.ID].MaxHP); err != nil {
+			return err
+		}
+		if len(s.move.path) > 0 && s.closingOn == nil && (s.move.path[len(s.move.path)-1] == dest || len(s.move.remaining) > 0 && s.move.remaining[len(s.move.remaining)-1] == dest) {
+			continue
+		}
+		if err := s.partyMove(now, dest); err != nil {
+			return err
+		}
+	}
+	return nil
+}
