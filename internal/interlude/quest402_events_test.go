@@ -10,7 +10,7 @@ import (
 	q402 "l2solo/internal/interlude/quest402"
 )
 
-// Test-only CT0 route for Bathis, Levian, Raymond and Bezique. The live server never
+// Test-only CT0 route for Bathis, Levian, Raymond, Biotin and Bezique. The live server never
 // installs it. Pages must come from the operator's 0.1.27 script directory.
 const knightScript = "Script Q00402_PathOfTheHumanKnight "
 
@@ -22,7 +22,9 @@ type route402 struct {
 	draw   func() int
 }
 
-func knightHunt(id int32) bool { return id == 27024 || id == 20775 || id == 20030 || id == 20038 }
+func knightHunt(id int32) bool {
+	return id == 20404 || id == 27024 || id == 20775 || id == 20030 || id == 20038
+}
 
 func (r *route402) opened(n *npc, page int) {
 	r.source = nil
@@ -57,6 +59,11 @@ func (r *route402) kill(s *play, n *npc) error {
 	}
 	e := q402.Event{Kind: q402.Defeat, NPC: n.data.ID}
 	switch n.data.ID {
+	case 20404:
+		if r.saved.Count(1178) == 0 || r.saved.Count(1179) >= 10 {
+			return nil
+		}
+		e.Roll = r.draw()
 	case 27024:
 		if r.saved.Count(1170) == 0 || r.saved.Count(1171) >= 12 {
 			return nil
@@ -80,7 +87,7 @@ func (r *route402) dialog(s *play, cmd string) (bool, error) {
 	}
 	id := n.data.ID
 	switch id {
-	case 30417, 30289, 30332, 30037, 30379:
+	case 30417, 30031, 30289, 30332, 30037, 30379:
 	default:
 		return false, nil
 	}
@@ -92,7 +99,7 @@ func (r *route402) dialog(s *play, cmd string) (bool, error) {
 	var e q402.Event
 	if cmd == "Script" {
 		if id == 30417 {
-			switch r.saved.Count(1162) + r.saved.Count(1163) + r.saved.Count(1165) + r.saved.Count(1164) {
+			switch r.saved.Count(1162) + r.saved.Count(1163) + r.saved.Count(1164) + r.saved.Count(1165) + r.saved.Count(1167) {
 			case 3:
 				page = 10
 			default:
@@ -106,7 +113,7 @@ func (r *route402) dialog(s *play, cmd string) (bool, error) {
 			if r.saved.Count(1271) == 0 {
 				return refuse()
 			}
-			coin := map[int32]int32{30289: 1163, 30332: 1162, 30037: 1165, 30379: 1164}[id]
+			coin := map[int32]int32{30031: 1167, 30289: 1163, 30332: 1162, 30037: 1165, 30379: 1164}[id]
 			mark := 1168 + 2*(coin-1162)
 			accept := knightAcceptPage(id)
 			next, _ := r.saved.Talk(id)

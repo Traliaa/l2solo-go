@@ -245,6 +245,9 @@ func (p *gamePack) loadWorldNPCs(root string, include func(int32) bool) error {
 	tiles := []string{"17_20", "17_21", "18_20", "18_21", "18_22", "18_23", "19_21", "19_22"}
 	if include != nil {
 		tiles = append(tiles, "17_22", "17_23")
+		if include(20404) {
+			tiles = append(tiles, "21_25")
+		}
 	}
 	for _, tile := range tiles {
 		file := filepath.Join(dir, "spawns", "Others", tile+".xml")

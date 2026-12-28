@@ -12,6 +12,7 @@ import (
 )
 
 func TestKnightWorldPostgres(t *testing.T)   { testKnightPath(t, 30037) }
+func TestKnightBiotinPostgres(t *testing.T)  { testKnightPath(t, 30031) }
 func TestKnightRaymondPostgres(t *testing.T) { testKnightPath(t, 30289) }
 
 func priestApproach(g *region, n *npc) (point, bool) {
@@ -52,6 +53,9 @@ func testKnightPath(t *testing.T, priest int32) {
 	p.report.NPCs, p.report.Monsters = 0, 0
 	p.mobiles = nil
 	hunt := int32(20030)
+	if priest == 30031 {
+		hunt = 20404
+	}
 	original := map[point]bool{}
 	if priest == 30289 {
 		hunt = 27024
@@ -71,15 +75,15 @@ func testKnightPath(t *testing.T, priest int32) {
 	for _, group := range p.npcs {
 		for _, n := range group {
 			switch n.data.ID {
-			case 27024:
-				if !original[n.point] {
+			case 27024, 20404:
+				if n.data.ID != hunt || hunt == 27024 && !original[n.point] {
 					continue
 				}
-				if a, ok := priestApproach(p.geo, n); ok && (actors[27024] == nil || n.id < actors[27024].id) {
-					actors[27024] = n
+				if a, ok := priestApproach(p.geo, n); ok && (actors[hunt] == nil || n.id < actors[hunt].id) {
+					actors[hunt] = n
 					approach = a
 				}
-			case 30417, 30332, 30289, 30037, 30379, 20775, 20030, 20038:
+			case 30417, 30031, 30332, 30289, 30037, 30379, 20775, 20030, 20038:
 				if n.data.ID == priest {
 					if n.data.Type != "VillageMasterPriest" {
 						t.Fatal("wrong priest type")
@@ -92,11 +96,11 @@ func testKnightPath(t *testing.T, priest int32) {
 			}
 		}
 	}
-	if priest == 30289 {
+	if priest == 30289 || priest == 30031 {
 		if actors[hunt] == nil {
-			t.Fatal("no visible and reachable original Undead Priest position")
+			t.Fatal("no visible and reachable spawn", hunt)
 		}
-		t.Logf("approach %v to unchanged spawn %v", approach, actors[hunt].point)
+		t.Logf("approach %v to loaded spawn %v", approach, actors[hunt].point)
 	}
 	for _, id := range []int32{30417, 30332, priest, 30379, 20775, hunt, 20038} {
 		n := actors[id]
@@ -141,7 +145,7 @@ func testKnightPath(t *testing.T, priest int32) {
 		s.target = n.id
 		s.visible = map[int32]*npc{n.id: n}
 		pos := n.point
-		if n.data.ID == 27024 {
+		if n.data.ID == 27024 || n.data.ID == 20404 {
 			pos = approach
 		}
 		s.selected.PosX, s.selected.PosY, s.selected.PosZ = pos.x, pos.y, pos.z
@@ -189,7 +193,18 @@ func testKnightPath(t *testing.T, priest int32) {
 	if priest == 30289 {
 		jobs[1] = job{30289, 27024, 1171, 1163, 12}
 	}
+	if priest == 30031 {
+		jobs = []job{{30031, 20404, 1179, 1167, 10}}
+	}
 	for i, h := range jobs {
+		if h.id == 30031 {
+			n := actors[h.mob]
+			near(n)
+			must(s.land(n, now, n.health(now, 0)))
+			if s.count(h.item) != 0 {
+				t.Fatal("skull without church mark")
+			}
+		}
 		offset := 0
 		if h.id == 30289 {
 			visit(h.id, 1, 2, 3)
@@ -206,10 +221,13 @@ func testKnightPath(t *testing.T, priest int32) {
 			if hp <= 0 {
 				t.Fatal("failed respawn", h.mob)
 			}
-			if i == 1 && k == 0 {
+			if h.id == priest && k == 0 {
 				roll = 5
+				if h.id == 30031 {
+					roll = 4
+				}
 				must(s.land(n, now, hp))
-				roll = 4
+				roll--
 				if s.count(h.item) != 0 {
 					t.Fatal("failed roll awarded item")
 				}
@@ -225,11 +243,11 @@ func testKnightPath(t *testing.T, priest int32) {
 			if int(s.count(h.item)) != k+1 {
 				t.Fatal("bad drop", h.mob, k)
 			}
-			if h.id == 30289 && k+1 == 10 {
+			if (h.id == 30031 && k+1 == 9) || (h.id == 30289 && k+1 == 10) {
 				login()
-				visit(30289, 4)
-				if s.count(1163) != 0 || s.count(1170) != 1 || s.count(1171) != 10 {
-					t.Fatal("premature Raymond exchange")
+				visit(h.id, 3+offset)
+				if s.count(h.coin) != 0 || s.count(h.item-1) != 1 || int(s.count(h.item)) != k+1 {
+					t.Fatal("premature exchange", h.id)
 				}
 			}
 			if k == 4 {
@@ -239,22 +257,33 @@ func testKnightPath(t *testing.T, priest int32) {
 				}
 			}
 		}
-		if h.id == 30289 {
-			if s.count(1171) != 12 || s.count(1163) != 0 {
-				t.Fatal("expected 12 crucifixes before exchange")
-			}
+		if h.id == 30031 {
+			now = now.Add(n.respawn + time.Second)
+			near(n)
+			must(s.land(n, now, n.health(now, 0)))
+		}
+		if int(s.count(h.item)) != h.quota || s.count(h.coin) != 0 {
+			t.Fatal("incorrect inventory before exchange", h.id)
 		}
 		visit(h.id, 4+offset)
-		if h.id == 30289 {
+		if h.id == 30289 || h.id == 30031 {
 			login()
-			if s.count(1170) != 0 {
-				t.Fatal("church mark retained")
+			// Each church mark immediately precedes its trophy in the CT0 item table.
+			if s.count(h.item-1) != 0 || s.count(h.item) != 0 || s.count(h.coin) != 1 {
+				t.Fatal("invalid church exchange", h.id)
 			}
 		}
 		visit(h.id, 5+offset)
 		if s.count(h.coin) != 1 || s.count(h.item) != 0 {
 			t.Fatal("coin", i)
 		}
+	}
+	if priest == 30031 {
+		login()
+		if s.count(1167) != 1 || s.count(1161) != 0 || s.count(1271) != 1 {
+			t.Fatal("invalid persisted Biotin reward")
+		}
+		return
 	}
 	login()
 	before := r.saved
