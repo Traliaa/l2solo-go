@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// Player selection is independent of permission to transfer buffs.
+// A visible player without geodata must not receive a buff through unknown terrain.
 func TestShieldTargetBoundary(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -16,7 +16,9 @@ func TestShieldTargetBoundary(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			mod := &attackModifier{group: "PD_UP", priority: 1, factor: 1.08, duration: 20 * time.Minute}
 			spell := &attackSkill{id: tc.id, rank: 1, initial: 2, cost: 8, hit: 2000, reuse: 5000, reach: 400, escape: 900, modifier: mod}
-			checkShieldSelection(t, tc.class, skillDefinition{ID: tc.id, DisplayLevel: 1, Attack: spell, Modifier: mod})
+			d := skillDefinition{ID: tc.id, DisplayLevel: 1, Attack: spell, Modifier: mod}
+			checkShieldSelection(t, tc.class, d)
+			checkPeerShield(t, d)
 		})
 	}
 }
@@ -60,7 +62,7 @@ func checkShieldSelection(t *testing.T, class int32, skill skillDefinition) {
 	selectID(peer.selected.ObjectID)
 	act(cast)
 	if caster.target != peer.selected.ObjectID || caster.mp != 100 || len(caster.pending) != 0 || len(caster.skillReuse) != 0 || len(caster.boosts) != 0 || len(peer.boosts) != 0 {
-		t.Fatal("player selection incorrectly allowed buff transfer")
+		t.Fatal("missing geodata allowed buff transfer")
 	}
 	before, _, _ := caster.attributes()
 	selectID(caster.selected.ObjectID)
@@ -98,6 +100,7 @@ func TestShieldTargetPack(t *testing.T) {
 				t.Fatalf("class %d skill %d target parameters changed", class, id)
 			}
 			checkShieldSelection(t, class, v.Def)
+			checkPeerShield(t, v.Def)
 		}
 		if matches != 1 {
 			t.Fatalf("class %d skill %d offers: %d", class, id, matches)

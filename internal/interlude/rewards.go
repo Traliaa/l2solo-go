@@ -27,6 +27,7 @@ type presence struct {
 	level int32
 }
 type participant struct {
+	shields    shieldInbox
 	view       atomic.Pointer[peerView]
 	name       string
 	profession int32

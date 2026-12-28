@@ -66,7 +66,7 @@ func (s *play) movement(b []byte, now time.Time) []packet {
 		}
 		reported := readPoint(b[1:])
 		if absDelta(reported.x, from.x) > 96 || absDelta(reported.y, from.y) > 96 || absDelta(reported.z, from.z) > 64 || le.Uint32(b[17:]) != 0 {
-			if (s.closingOn != nil || s.picking != 0) && len(s.move.path) > 0 {
+			if (s.closingOn != nil || s.shieldWalk != nil || s.picking != 0) && len(s.move.path) > 0 {
 				// A stale ValidatePosition is not a request to cancel a server route.
 				dest := s.move.path[len(s.move.path)-1]
 				return []packet{location(*c), packet{1}.ints(c.ObjectID, dest.x, dest.y, dest.z, from.x, from.y, from.z)}

@@ -57,7 +57,7 @@ func (s *play) publishPeer() {
 			return
 		}
 	}
-	s.actor.view.Store(&v)
+	s.actor.publishView(&v)
 }
 
 func (v *peerView) info(id int32) packet {
