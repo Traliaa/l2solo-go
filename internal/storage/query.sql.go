@@ -942,27 +942,35 @@ func (q *Queries) ConsumeVisibleLoot(ctx context.Context, arg ConsumeVisibleLoot
 	return result.RowsAffected()
 }
 
-const createInterludeCharacter = `-- name: CreateInterludeCharacter :execrows
-INSERT INTO interlude_characters (owner_name,slot,name,class_id,sex,hair,color,face,pos_x,pos_y,pos_z)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT DO NOTHING
+const createInterludeCharacter = `-- name: CreateInterludeCharacter :one
+WITH created AS (
+ INSERT INTO interlude_characters (owner_name,slot,name,class_id,sex,hair,color,face,pos_x,pos_y,pos_z)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT DO NOTHING RETURNING object_id
+), shortcuts AS (
+ INSERT INTO interlude_shortcuts(character_id,class_slot,position_id,kind,target_id)
+ SELECT c.object_id,0,s.position_id,s.kind,s.target_id FROM created c
+ CROSS JOIN jsonb_to_recordset($12::jsonb) s(position_id int,kind int,target_id int)
+)
+SELECT count(*) FROM created
 `
 
 type CreateInterludeCharacterParams struct {
-	OwnerName string `json:"owner_name"`
-	Slot      int32  `json:"slot"`
-	Name      string `json:"name"`
-	ClassID   int32  `json:"class_id"`
-	Sex       int32  `json:"sex"`
-	Hair      int32  `json:"hair"`
-	Color     int32  `json:"color"`
-	Face      int32  `json:"face"`
-	PosX      int32  `json:"pos_x"`
-	PosY      int32  `json:"pos_y"`
-	PosZ      int32  `json:"pos_z"`
+	OwnerName  string          `json:"owner_name"`
+	Slot       int32           `json:"slot"`
+	Name       string          `json:"name"`
+	ClassID    int32           `json:"class_id"`
+	Sex        int32           `json:"sex"`
+	Hair       int32           `json:"hair"`
+	Color      int32           `json:"color"`
+	Face       int32           `json:"face"`
+	PosX       int32           `json:"pos_x"`
+	PosY       int32           `json:"pos_y"`
+	PosZ       int32           `json:"pos_z"`
+	StarterBar json.RawMessage `json:"starter_bar"`
 }
 
 func (q *Queries) CreateInterludeCharacter(ctx context.Context, arg CreateInterludeCharacterParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, createInterludeCharacter,
+	row := q.db.QueryRowContext(ctx, createInterludeCharacter,
 		arg.OwnerName,
 		arg.Slot,
 		arg.Name,
@@ -974,11 +982,11 @@ func (q *Queries) CreateInterludeCharacter(ctx context.Context, arg CreateInterl
 		arg.PosX,
 		arg.PosY,
 		arg.PosZ,
+		arg.StarterBar,
 	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const createPlayer = `-- name: CreatePlayer :execrows

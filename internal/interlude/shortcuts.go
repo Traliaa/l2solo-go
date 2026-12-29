@@ -10,6 +10,32 @@ import (
 
 const shortcutSlots = 11 * 12
 
+// Keep the same keys across classes. Never seed on login: an empty bar
+// can be a deliberate player choice.
+func starterShortcuts(t template) []storage.ListShortcutsRow {
+	bar := []storage.ListShortcutsRow{
+		{PositionID: 0, Kind: 3, TargetID: 2},  // Attack
+		{PositionID: 3, Kind: 3, TargetID: 5},  // Pick Up
+		{PositionID: 4, Kind: 3, TargetID: 1},  // Walk/Run
+		{PositionID: 10, Kind: 3, TargetID: 0}, // Sit/Stand
+	}
+	var primary int32 = 1177 // Wind Strike
+	if t.class == 49 {
+		primary = 1001 // Soul Cry
+	}
+	for _, key := range []struct{ slot, id int32 }{
+		{1, primary}, {2, 1216}, {8, 1321}, {9, 1322},
+	} {
+		for _, skill := range t.skills {
+			if skill.ID == key.id && skill.Mode != "P" && !skill.disabled && skill.DisplayID > 0 && skill.DisplayLevel > 0 {
+				bar = append(bar, storage.ListShortcutsRow{PositionID: key.slot, Kind: 2, TargetID: skill.DisplayID})
+				break
+			}
+		}
+	}
+	return bar
+}
+
 // CT0 indexes slots across pages. Skill ranks come from the same list the
 // client sees. A shortcut never grants the right to cast or use its target.
 func (s *play) shortcutEntry(kind, slot, id int32, init bool, skills []skillDefinition) packet {

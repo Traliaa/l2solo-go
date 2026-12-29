@@ -20,6 +20,11 @@ func testInterlude(t *testing.T, db *sql.DB) {
 	}
 	q := storage.New(db)
 	a := storage.CreateInterludeCharacterParams{OwnerName: "arrival", Name: "TestHero", PosX: -84141, PosY: 244623, PosZ: -3729}
+	invalid := a
+	invalid.StarterBar = []byte(`[{"position_id":132,"kind":3,"target_id":2}]`)
+	if _, err := q.CreateInterludeCharacter(ctx, invalid); err == nil {
+		t.Fatal("out-of-range shortcut should roll back character creation")
+	}
 	if n, err := q.CreateInterludeCharacter(ctx, a); err != nil || n != 1 {
 		t.Fatal(n, err)
 	}
