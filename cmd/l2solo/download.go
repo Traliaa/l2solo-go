@@ -9,15 +9,6 @@ import (
 )
 
 // Serve only release archives from the operator-managed directory outside web/dist.
-func (a *console) download(w http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("archive")
-	if a.releaseDir == "" || (name != "Solo746-Windows.zip" && name != "Interlude-C6.zip" && name != "Interlude-Mac.zip") {
-		http.NotFound(w, r)
-		return
-	}
-	serveArchive(w, r, a.releaseDir, name)
-}
-
 func serveArchive(w http.ResponseWriter, r *http.Request, dir, name string) {
 	path := filepath.Join(dir, name)
 	info, err := os.Lstat(path)

@@ -41,7 +41,7 @@ func localHandler(a *console) http.Handler {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
-		if strings.HasPrefix(r.URL.Path, "/auth/") || r.URL.Path == "/api/logout" || strings.HasPrefix(r.URL.Path, "/api/downloads/") {
+		if strings.HasPrefix(r.URL.Path, "/auth/") || r.URL.Path == "/api/logout" {
 			http.NotFound(w, r)
 			return
 		}

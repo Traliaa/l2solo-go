@@ -170,17 +170,7 @@
    if(!validQuery)return
    void run('',undefined,undefined,{q:query,status})
  }
- const archives=['Solo746-Windows.zip','Interlude-C6.zip','Interlude-Mac.zip']
- let available=$state<string[]>([])
- async function checkDownloads(){
-   for(const name of archives){
-     try {
-       const response=await fetch('/api/downloads/'+name,{method:'HEAD',signal:controller.signal})
-       if(response.ok && response.headers.get('content-type')==='application/zip') available.push(name)
-     } catch { if(controller.signal.aborted)return }
-   }
- }
- onMount(()=>{void run('');if(admin)void checkDownloads();const timer=setInterval(poll,3000);return ()=>{clearInterval(timer);controller.abort()}})
+ onMount(()=>{void run('');const timer=setInterval(poll,3000);return ()=>{clearInterval(timer);controller.abort()}})
 </script>
 {#snippet icon(id:string)}
  <svg aria-hidden="true"><use href={sprite+'#'+id}/></svg>
@@ -324,24 +314,6 @@
    {/if}
 
    </article>
- {#if admin && available.length}
-  <details class="download">
-   <summary>{t('Клиент и лаунчеры','Client and launchers')} · Interlude C6</summary>
-   <div>
-    <strong>Interlude C6 · 746</strong>
-    {#if available.includes(archives[0])}
-     <p>{t('Распакуйте ZIP в папку игры рядом с maps и запустите Solo746.exe.','Extract the ZIP beside the maps folder and run Solo746.exe.')}</p>
-     <small>{t('Нужны клиент Interlude и 7 ГБ для копии. При установке загружается патч RUSaCis.','Requires Interlude and 7 GB for a copy. Setup downloads the RUSaCis patch.')}</small>
-    {/if}
-   </div>
-   {#each available as name}
-    <a href={'/api/downloads/'+name} download={name}>
-     {name===archives[0]?t('Скачать для Windows 10/11 · ZIP','Download for Windows 10/11 · ZIP'):name===archives[1]?t('Скачать клиент (ZIP)','Download client (ZIP)'):t('Лаунчер для Mac (Apple Silicon)','Mac launcher (Apple Silicon)')}
-    </a>
-   {/each}
-  </details>
- {/if}
-
    <article class="history">
     <h2>{@render icon('history')}{t('Последние действия','Recent actions')}</h2>
     {#each data.events as event}
@@ -421,7 +393,7 @@
  .heading p{margin:6px 0 0}
  .workspace{display:grid;grid-template-columns:minmax(0,1fr) clamp(315px,30%,380px);gap:20px;align-items:start}
  .rail{display:grid;gap:16px;min-width:0}
- article,.download,dialog{border:1px solid var(--rim);border-radius:11px;background:var(--paper);box-shadow:none;padding:18px 20px}
+ article,dialog{border:1px solid var(--rim);border-radius:11px;background:var(--paper);box-shadow:none;padding:18px 20px}
  button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:6px 12px;border-radius:6px;color:var(--text);background:var(--paper);border:1px solid var(--rim);font-weight:500;white-space:nowrap;transition:background .16s,border-color .16s}
  button:hover:enabled,button[aria-pressed=true]{color:var(--brass);background:var(--wash);border-color:color-mix(in srgb,var(--brass) 50%,transparent)}
  button.create{background:linear-gradient(120deg,#dfc88c,#b49b60);border-color:#b49b60;color:#22291c;font-weight:650;padding:7px 17px;box-shadow:0 3px 12px #b49b601c}
@@ -475,10 +447,6 @@
  .world-actions button,.realms .heading button{min-height:29px;font-size:11px;padding:5px 9px}
  .realms details{margin-top:13px}
  summary{font-size:12px}
- .download{padding-block:14px}
- .download summary{color:var(--brass);font-weight:600}
- .download div,.download a{display:block;margin-top:12px}
- .download a{text-decoration:underline;text-underline-offset:3px}
  .history h2{margin-bottom:8px}
  .event{padding:10px 0;color:var(--green)}
  .event+.event{border-top:1px solid var(--line-soft)}
@@ -501,9 +469,9 @@
  .secret{position:relative}
  .secret input{padding-right:98px}
  .secret button{position:absolute;right:5px;bottom:4px;min-height:32px;border:0;background:transparent;color:var(--brass)}
- @media(max-width:1180px){.workspace{grid-template-columns:1fr}.rail{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}.history{grid-column:2;grid-row:1 / span 2}.download{grid-column:1}}
+ @media(max-width:1180px){.workspace{grid-template-columns:1fr}.rail{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}.history{grid-column:2;grid-row:1 / span 2}}
  @media(max-width:720px){
-  .workspace,.rail{grid-template-columns:minmax(0,1fr)}.history,.download{grid-area:auto}
+  .workspace,.rail{grid-template-columns:minmax(0,1fr)}.history{grid-area:auto}
   .directory>.heading{margin-bottom:14px}.tools{padding:12px}
   form[role=search]{max-width:none;flex-basis:100%}
   .filters button{font-size:11px;padding:6px 7px}

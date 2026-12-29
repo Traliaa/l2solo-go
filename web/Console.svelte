@@ -46,6 +46,7 @@ type State = {
  let c=$derived(draft??data?.settings)
  const menu=$derived([
   ['home','castle',t('Обзор','Overview')],
+  ['portal','globe',t('Сайт для игроков','Player website')],
   ['world','map',t('Обзор мира','World observer')],
   ['players','users',t('Игроки и серверы','Players and servers')],
   ...(data?.admin?[['gm','shield',t('Права GM','GM access')],['settings','settings',t('Настройки сервера','Server settings')]]:[])
@@ -108,7 +109,9 @@ type State = {
  <p class="app-nav-label">{t('Управление','Administration')}</p>
  <nav>
   {#each menu as [id,icon,label]}
-   {#if id==='world'}
+   {#if id==='portal'}
+    <a href="https://l2.etk3.xyz/" target="_blank" rel="noopener noreferrer">{@render symbol(icon)}{label}<span aria-hidden="true">↗</span></a>
+   {:else if id==='world'}
     <a href={worldURL} target="_blank" rel="noopener">{@render symbol(icon)}{label}<span aria-hidden="true">↗</span></a>
    {:else}
     <a href={'#'+id} aria-current={page===id?'page':undefined} onclick={e=>{e.preventDefault();openPage(id)}}>{@render symbol(icon)}{label}</a>

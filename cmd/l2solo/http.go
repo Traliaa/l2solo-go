@@ -29,15 +29,14 @@ type snapshot struct {
 	Revision  int64
 }
 type console struct {
-	db         *sql.DB
-	gateway    botconfig.Gateway
-	releaseDir string
-	accounts   *players.Service
-	q          *storage.Queries
-	start      time.Time
-	enabled    bool
-	settings   atomic.Pointer[storage.CurrentRow]
-	live       atomic.Pointer[snapshot]
+	db       *sql.DB
+	gateway  botconfig.Gateway
+	accounts *players.Service
+	q        *storage.Queries
+	start    time.Time
+	enabled  bool
+	settings atomic.Pointer[storage.CurrentRow]
+	live     atomic.Pointer[snapshot]
 }
 
 func (a *console) status() snapshot {
@@ -92,14 +91,6 @@ func (a *console) handler(login *auth) http.Handler {
 			return
 		}
 		admin := user.admin
-		if r.PathValue("archive") != "" {
-			if !admin {
-				w.WriteHeader(403)
-				return
-			}
-			a.download(w, r)
-			return
-		}
 		if r.URL.Path == "/metrics" {
 			metrics.ServeHTTP(w, r)
 			return
@@ -166,7 +157,6 @@ func (a *console) handler(login *auth) http.Handler {
 	mux.HandleFunc("POST /api/directory/servers", private)
 	mux.HandleFunc("POST /api/directory/control", private)
 	mux.HandleFunc("GET /api/directory/servers", private)
-	mux.HandleFunc("GET /api/downloads/{archive}", private)
 	mux.HandleFunc("GET /metrics", private)
 	mux.HandleFunc("GET /api/status", private)
 	mux.HandleFunc("PUT /api/settings", private)

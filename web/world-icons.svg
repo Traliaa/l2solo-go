@@ -51,4 +51,9 @@
     <symbol id="warehouse" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
         <path d="M3 9.5 12 4l9 5.5M5 10.5V20h14v-9.5M9 20v-6h6v6M3 20h18"/>
     </symbol>
+    <symbol id="globe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+        <circle cx="12" cy="12" r="9.5"/>
+        <ellipse cx="12" cy="12" rx="4" ry="9.5"/>
+        <path d="M2.5 12h19M5 5.6Q12 9 19 5.6M5 18.4Q12 15 19 18.4"/>
+    </symbol>
 </svg>

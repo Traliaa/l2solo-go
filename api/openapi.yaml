@@ -43,38 +43,6 @@ components:
 security:
   - session: []
 paths:
-  /api/downloads/{archive}:
-    parameters:
-      - name: archive
-        in: path
-        required: true
-        schema: {type: string, enum: [Solo746-Windows.zip, Interlude-C6.zip, Interlude-Mac.zip]}
-    get:
-      summary: Download a release as administrator
-      parameters:
-        - {name: Range, in: header, schema: {type: string}}
-      responses:
-        '200':
-          description: Complete archive
-          content:
-            application/zip:
-              schema: {type: string, format: binary}
-        '206': {description: Single byte range}
-        '401': {description: Missing or expired session}
-        '403': {description: Administrator access required}
-        '404': {description: Archive unavailable}
-        '416': {description: Invalid or multiple ranges}
-        '429': {description: Rate limited}
-        '503': {description: Archive cannot be served}
-    head:
-      summary: Check release availability as administrator
-      responses:
-        '200': {description: Archive available}
-        '401': {description: Missing or expired session}
-        '403': {description: Administrator access required}
-        '404': {description: Archive unavailable}
-        '429': {description: Rate limited}
-        '503': {description: Archive cannot be served}
   /auth/login:
     get:
       security: []
