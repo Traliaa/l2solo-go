@@ -10,6 +10,8 @@ import (
 type offenseSpec struct{ element, group string }
 
 var professionOffense = map[int32]offenseSpec{
+	1336: {"", "SILENCE_ALL"}, 1337: {"", "ULTIMATE_DEBUFF"}, 1338: {"", "MULTI_DEBUFF"},
+	1350: {"", ""}, 1351: {"", ""}, 1358: {"", "PD_UP"}, 1359: {"", "SPEED_UP"}, 1412: {"", ""},
 	1049: {"", "TURN_PASSIVE"},
 	1213: {"", ""}, 1273: {"", ""}, 1381: {"", ""}, 1344: {"", ""}, 1345: {"", ""},
 	1210: {"", "DOT_MP"}, 1399: {"", ""}, 1417: {"", ""},
@@ -194,7 +196,7 @@ func (d skillDefinition) bindOffense(w *attackSkill, spec offenseSpec, params ma
 			return bad
 		}
 		e = d.Effects[1]
-	} else if d.ID != 1072 && d.ID != 1208 && len(d.Effects) != 1 {
+	} else if d.ID != 1336 && d.ID != 1072 && d.ID != 1208 && len(d.Effects) != 1 {
 		return bad
 	}
 	switch d.Group {
@@ -261,7 +263,30 @@ func (d skillDefinition) bindOffense(w *attackSkill, spec offenseSpec, params ma
 			return bad
 		}
 		c.value, err = d.scalar(e.Mul[0].Raw)
+	case "SILENCE_ALL":
+		if len(d.Effects) != 2 || e.Name != "Mute" || d.Effects[1].Name != "PhysicalMute" || d.Trait != "DERANGEMENT" {
+			return bad
+		}
+	case "MULTI_DEBUFF":
+		if d.spirit == nil || len(d.spirit.Add) != 2 || d.spirit.Add[0].Stat != "cancelVuln" || d.spirit.Add[0].Raw != "30" || d.spirit.Add[1].Stat != "debuffVuln" || d.spirit.Add[1].Raw != "30" || e.Name != "ManaDamOverTime" || e.Ticks != 5 || e.Power != "24" || len(e.Mul) != 2 || e.Mul[0].Stat != "magicalMpConsumeRate" || e.Mul[0].Raw != "1.3" || e.Mul[1].Stat != "physicalMpConsumeRate" || e.Mul[1].Raw != "1.1" || d.Trait != "DERANGEMENT" {
+			return bad
+		}
+		c.value = 24
+		c.period = time.Duration(e.Ticks) * 666 * time.Millisecond
 	case "ULTIMATE_DEBUFF":
+		if d.ID == 1337 {
+			if e.Name != "Debuff" || len(e.Mul) != 5 || e.Sub.Stat != "rEvas" || e.Sub.Raw != "6" || d.Trait != "DEATH" {
+				return bad
+			}
+			for i, m := range e.Mul {
+				if m.Stat != [5]string{"runSpd", "pDef", "mAtk", "mAtkSpd", "mCritRate"}[i] || m.Raw != [5]string{"0.9", "0.7", "0.7", "0.8", "0.7"}[i] {
+					return bad
+				}
+			}
+			c.abyss = true
+			c.value = 1
+			break
+		}
 		if e.Name != "Debuff" || len(e.Mul) != 6 || e.Sub.Stat != "accCombat" || e.Sub.Raw != "6" || d.Trait != "DEATH" {
 			return bad
 		}
@@ -288,6 +313,9 @@ func (n *npc) spellDefence(now time.Time) float64 {
 func (n *npc) activeFactor(group string, now time.Time) float64 {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if group == "PD_UP" {
+		return n.physicalDebuffs(now)
+	}
 	if c, ok := n.curses[group]; ok && now.Before(c.until) {
 		return c.value
 	}

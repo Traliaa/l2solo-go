@@ -3,6 +3,7 @@ package interlude
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"strconv"
 	"time"
@@ -11,7 +12,8 @@ import (
 // A fresh handle per match prevents stale hits and delayed end events from
 // affecting a later match, including one between the same two characters.
 type matchSeat struct {
-	defeated bool // written by the owning session only
+	deferred *deferredReaction // only accessed by the owning session
+	defeated bool              // written by the owning session only
 	olympiad bool
 	practice bool
 	opponent *participant
@@ -19,6 +21,10 @@ type matchSeat struct {
 	hits     chan matchHit
 }
 type matchHit struct {
+	control   controlHit
+	lethal    lethalResult
+	attempt   *physicalAttempt
+	twice     bool
 	debuff    *attackSkill
 	damage    int32
 	animation packet
@@ -138,6 +144,9 @@ func (s *play) matchTickAt(now time.Time) error {
 		return s.syncMatch()
 	}
 	for {
+		if !seat.flushReaction() {
+			return nil
+		}
 		select {
 		case h := <-seat.hits:
 			if s.actor.match.Load() != seat {
@@ -149,21 +158,51 @@ func (s *play) matchTickAt(now time.Time) error {
 			if s.actor.match.Load() != seat {
 				return s.syncMatch()
 			}
-			if h.damage <= 0 && h.debuff == nil {
+			if err := s.reactToMatch(&h, rand.Int32N); err != nil {
+				return err
+			}
+			if h.control != (controlHit{}) {
+				if err := s.applyControl(h.control, seat.opponent); err != nil {
+					return err
+				}
+			}
+			if h.damage <= 0 && h.debuff == nil && h.lethal == noLethal {
 				continue
 			}
-			absorbed := min(s.matchCP, max(0, h.damage))
-			s.matchCP -= absorbed
-			s.health -= float64(max(0, h.damage) - absorbed)
-			if s.health <= 0 {
-				s.health = 1
-				s.game.mu.Lock()
-				if s.actor.match.Load() == seat {
-					seat.defeated = true
+			hits := 1
+			if h.twice {
+				hits = 2
+			}
+			for range hits {
+				absorbed := min(s.matchCP, max(0, h.damage))
+				s.matchCP -= absorbed
+				s.health -= float64(max(0, h.damage) - absorbed)
+				if s.health <= 0 {
+					s.health = 1
+					s.game.mu.Lock()
+					if s.actor.match.Load() == seat {
+						seat.defeated = true
+					}
+					s.game.endMatchLocked(s.actor, seat)
+					s.game.mu.Unlock()
+					return s.syncMatch()
 				}
-				s.game.endMatchLocked(s.actor, seat)
+			}
+			if h.lethal != noLethal {
+				s.game.mu.Lock()
+				if s.actor.match.Load() != seat {
+					s.game.mu.Unlock()
+					return s.syncMatch()
+				}
+				s.matchCP = 1
+				if h.lethal == fullLethal {
+					s.health = 1
+				}
+				s.game.notifyLocked(seat.opponent, h.lethal.notice(false))
 				s.game.mu.Unlock()
-				return s.syncMatch()
+				if err := s.send(h.lethal.notice(true)); err != nil {
+					return err
+				}
 			}
 			if h.debuff != nil {
 				if s.applyModifier(now, h.debuff.dotEffect(now)) {

@@ -105,7 +105,9 @@ func (s *play) chooseGuardTarget(n *npc, now time.Time) {
 			}
 		}
 		pos := position(s.selected)
-		add(guardFocus{owner: s.actor}, pos)
+		if !now.Before(s.boosts[366].until) || n.raid != nil {
+			add(guardFocus{owner: s.actor}, pos)
+		}
 		if s.pet.id != 0 && s.companion.hp > 0 && (distance3(from, pos) > 1000 || s.game.geo.canSeeTarget(from, pos)) {
 			add(guardFocus{s.actor, s.pet.id}, s.pet.pos)
 		}

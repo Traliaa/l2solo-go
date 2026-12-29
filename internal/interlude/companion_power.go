@@ -238,6 +238,7 @@ func (s *play) powerHit(n *npc, w *companionPower, x companionStats, now time.Ti
 		}
 		damage = int32(hit)
 	case 4068, 4708, 4709, 4710, 5135, 5136, 5138, 5141:
+		def *= n.physicalDebuffs(now)
 		if w.ID == 4709 && roll(100) >= int(w.BlowChance) {
 			return 0
 		}

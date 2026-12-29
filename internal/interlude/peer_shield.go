@@ -10,7 +10,8 @@ import (
 // Keep one winner per abnormal group until
 // the recipient's next tick. No foreign session writes its boosts or stream.
 type shieldDelivery struct {
-	hit *areaImpact
+	restore int32
+	hit     *areaImpact
 	herbEffect
 	from int32
 }
@@ -60,6 +61,12 @@ func (w *attackSkill) peerShield() bool {
 	if w.modifier == nil {
 		return false
 	}
+	if memberBlessing(w.id) {
+		return w.rank == 1
+	}
+	if protection(w.id) {
+		return w.rank == 1 && w.modifier.group == protectionGroup(w.id)
+	}
 	if seedSpell(w.id) {
 		return w.rank == 1 && w.modifier.group == "HOLY_ATTACK"
 	}
@@ -83,7 +90,7 @@ func (s *play) shieldView(peer knownPeer, w *attackSkill) *peerView {
 		!w.peerShield() || s.game.geo == nil {
 		return nil
 	}
-	if s.worldBot {
+	if s.worldBot || memberBlessing(w.id) {
 		if r := s.actor.roster(); r == nil || peer.actor.roster() != r {
 			return nil
 		}
@@ -176,13 +183,13 @@ func (q *shieldInbox) enqueue(now time.Time, next shieldDelivery) bool {
 	b := next.herbEffect
 	for i := len(q.pending) - 1; i >= 0; i-- {
 		old := q.pending[i]
-		if old.hit != nil {
+		if old.hit != nil || old.restore != 0 {
 			break
 		}
 		if seedSpell(b.id) || old.group != b.group {
 			continue
 		}
-		if b.id == 5105 && old.id == b.id && now.Before(old.until) && old.level >= b.level {
+		if forceEffect(b.id) && old.id == b.id && now.Before(old.until) && old.level >= b.level {
 			return true
 		}
 		if !now.Before(old.until) || old.priority < b.priority || old.priority == b.priority && !old.until.After(b.until) {

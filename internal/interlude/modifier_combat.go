@@ -37,7 +37,7 @@ func (n *npc) attackPower(power float64, now time.Time) float64 {
 }
 
 func (w *attackSkill) selfBuff() bool {
-	return w.modifier != nil && (w.selfOnly() || seedSpell(w.id) || w.id == 1323 || w.id == 1010 || w.id == 1040 || w.id == 1068 || w.id == 1243 || w.id == 1304)
+	return w.modifier != nil && (w.selfOnly() || memberBlessing(w.id) || protection(w.id) || seedSpell(w.id) || w.id == 1323 || w.id == 1010 || w.id == 1040 || w.id == 1068 || w.id == 1243 || w.id == 1304)
 }
 
 func (s *play) canCastModifier(now time.Time, t template, w *attackSkill) bool {
@@ -55,7 +55,11 @@ func (s *play) castAt(now time.Time, n *npc, t template, w *attackSkill, peer kn
 	if err := s.stopAttack(); err != nil {
 		return err
 	}
-	if w.consumeID != 0 {
+	if w.consumeID != 0 && memberBlessing(w.id) {
+		if ok, err := s.consumeBlessing(w); !ok || err != nil {
+			return err
+		}
+	} else if w.consumeID != 0 {
 		if ok, err := s.payNobleCast(w, t); !ok || err != nil {
 			return err
 		}
@@ -143,14 +147,16 @@ func (s *play) applyModifier(now time.Time, b herbEffect) bool {
 	if s.boosts == nil {
 		s.boosts = map[int32]herbEffect{}
 	}
+	var replaced int32
 	// Normal effects of equal or higher abnormal level replace the previous one.
 	for key, old := range s.boosts {
 		if key != b.id && (b.group == "" || old.group != b.group) {
 			continue
 		}
-		if now.Before(old.until) && (b.id == 5105 && old.id == b.id && old.level >= b.level || old.priority > b.priority || old.priority == b.priority && old.until.After(b.until) && b.group == "PD_UP") {
+		if now.Before(old.until) && (forceEffect(b.id) && old.id == b.id && old.level >= b.level || old.priority > b.priority || old.priority == b.priority && old.until.After(b.until) && b.group == "PD_UP") {
 			return false
 		}
+		replaced = key
 		delete(s.boosts, key)
 	}
 	if seedSpell(b.id) {
@@ -158,5 +164,8 @@ func (s *play) applyModifier(now time.Time, b herbEffect) bool {
 	}
 	b.applied = now
 	s.boosts[b.id] = b
+	if replaced != b.id {
+		s.limitAfterChant(replaced)
+	}
 	return true
 }

@@ -8,17 +8,32 @@ import (
 )
 
 func areaInstant(id int32) bool {
-	return id == 1213 || id == 1273 || id == 1381 || id == 1344 || id == 1345
+	return id == 1350 || id == 1351 || id == 1412 || id == 1213 || id == 1273 || id == 1381 || id == 1344 || id == 1345
 }
 
 func (d skillDefinition) bindAreaInstant(w *attackSkill, p map[*int32]string) error {
 	bad := fmt.Errorf("unexpected area effect %d", d.ID)
-	if d.Mode != "A1" || len(d.Effects) != 1 || d.AffectLimit != "10-10" {
+	if d.Mode != "A1" || len(d.Effects) != 1 || d.TargetKind != "ONE" && d.AffectLimit != "10-10" {
 		return bad
 	}
 	e := d.Effects[0]
 	delete(p, &w.power)
 	switch d.ID {
+	case 1412:
+		if e.Name != "SkillTurning" || e.Chance != "50" {
+			return bad
+		}
+		p[&w.activation] = e.Chance
+	case 1350, 1351:
+		slots := "ATTACK_TIME_DOWN;SPEED_UP"
+		if d.ID == 1351 {
+			slots = "MA_UP;CASTING_TIME_DOWN"
+		}
+		if e.Name != "DispelBySlotProbability" || e.Dispel != slots || e.Rate != "80" {
+			return bad
+		}
+		w.dispelSlots = strings.Split(e.Dispel, ";")
+		p[&w.activation] = e.Rate
 	case 1213:
 		if e.Name != "Confuse" || e.Chance != "20" || d.Trait != "DERANGEMENT" {
 			return bad

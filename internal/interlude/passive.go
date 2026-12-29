@@ -13,6 +13,7 @@ import (
 // CT0 0.1.27. Only complete reviewed Buff layouts are teachable. Every
 // value (including the multipliers) is read from the selected skill rank.
 var passiveLayouts = map[int32]string{
+	428: "*danceMpConsumeRate",
 	113: "+pAtkRange/BOW", 137: "*critRate", 144: "+pAtk/DUAL", 148: "+regHp/resting +regMp/resting",
 	168: "*pAtkSpd", 169: "+runSpd", 171: "+regHp/running +regMp/running", 191: "+regMp",
 	193: "+critDmgAdd", 198: "+rEvas", 208: "+pAtk/BOW", 209: "+pAtk/DAGGER",
@@ -24,8 +25,10 @@ var passiveLayouts = map[int32]string{
 	259: "+pDef/HEAVY *mAtkSpd/HEAVY *pAtkSpd/HEAVY",
 	290: "+pAtk/hp30", 291: "+pDef/hp30", 293: "+pAtk/lrhand +accCombat/lrhand",
 	316: "=shieldDefAngle", 319: "+runSpd/LIGHT +accCombat/LIGHT",
+	330: "+skillCritical", 331: "+skillCritical",
 	429: "+pDef/HEAVY *sDef", 430: "+pAtk/SWORD,BLUNT,POLE,DUAL,DUALFIST *maxCp",
 	431: "+pAtk/BOW +pAtkRange/BOW", 432: "+pAtk/DAGGER *blowRate",
+	433: "+fireRes +windRes +waterRes +earthRes *mAtk", 434: "+darkRes *mAtk",
 	435: "+pDef/LIGHT *mAtkSpd/LIGHT +pDef/MAGIC *mAtkSpd/MAGIC *magicalMpConsumeRate/MAGIC",
 	436: "*magicalMpConsumeRate", 1297: "+regMp/moving +regMp/standing",
 }
@@ -138,6 +141,9 @@ func (d *skillDefinition) bindPassive(effects []passiveNode) error {
 		if err != nil {
 			return err
 		}
+		if stat == "skillCritical" && (ranks != 1 || value != 2) {
+			return fmt.Errorf("unexpected CT0 mastery selector for %d", d.ID)
+		}
 		v := passiveOp{multiply: op == "*", stat: stat, when: when, value: value}
 		if strings.Contains(when, ",") {
 			v.weapons = strings.Split(when, ",")
@@ -148,6 +154,10 @@ func (d *skillDefinition) bindPassive(effects []passiveNode) error {
 }
 
 type passiveState struct {
+	rhythm                                   float64
+	masterySelector                          int32
+	masteryMultiplier                        float64
+	shield                                   bool
 	currentHP                                float64
 	weapon                                   string
 	twoHand, lowHP, moving, running, resting bool
@@ -182,12 +192,23 @@ func (v passiveOp) enabled(t *template) bool {
 
 // Skills belong to the shared pack. Adjust only this cast, keeping initial MP intact.
 func (t template) castDefinition(d skillDefinition) skillDefinition {
-	rate := t.pass.magicCost
-	magic := d.MagicKind == "1" && rate > 0 && rate != 1
+	if song(d.ID) {
+		return t.songDefinition(d)
+	}
+	rate, delay := t.songRates(d)
+	if d.MagicKind == "1" {
+		if t.pass.magicCost > 0 {
+			rate *= t.pass.magicCost
+		}
+		if d.StaticReuse != "true" && t.pass.reuse > 0 {
+			delay *= t.pass.reuse
+		}
+	}
+	magic := rate != 1
 	blow := d.Attack != nil && d.Attack.blow > 0 && t.pass.blow > 0 && t.pass.blow != 1
-	reuse := d.MagicKind == "1" && t.pass.reuse > 0 && t.pass.reuse != 1
+	reuse := delay != 1
 	if reuse {
-		d.Delay = int32(float64(d.Delay) * t.pass.reuse)
+		d.Delay = int32(float64(d.Delay) * delay)
 	}
 	if magic {
 		d.Cost = int32(float64(d.Cost) * rate)
@@ -195,7 +216,7 @@ func (t template) castDefinition(d skillDefinition) skillDefinition {
 	if d.Attack != nil && (magic || blow || reuse) {
 		w := *d.Attack
 		if reuse && !groundMagic(w.id) {
-			w.reuse = int32(float64(w.reuse) * t.pass.reuse)
+			w.reuse = int32(float64(w.reuse) * delay)
 		}
 		if magic {
 			w.cost = int32(float64(w.cost) * rate)
@@ -206,4 +227,21 @@ func (t template) castDefinition(d skillDefinition) skillDefinition {
 		d.Attack = &w
 	}
 	return d
+}
+
+// CT0 0.1.27 Formulas.calcSkillMastery. Both XML passives add 2,
+// which selects neither stat. The patch has no class-specific overrides.
+// Used for non-static fighter self skills. Never substitute class archetype
+// for the selector or interpret 2 as a flat two percent chance.
+func (t *template) masteryChance() float64 {
+	if t.mods == nil {
+		return 0
+	}
+	switch t.pass.masterySelector {
+	case 1:
+		return factor(&t.mods.str, t.str) * t.pass.masteryMultiplier
+	case 4:
+		return factor(&t.mods.intel, t.intel) * t.pass.masteryMultiplier
+	}
+	return 0
 }

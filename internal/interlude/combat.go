@@ -24,6 +24,8 @@ type hitBonus struct {
 	Low   bonusValue `xml:"low"`
 }
 type impact struct {
+	melee      bool
+	allies     []knownPeer
 	center     point
 	channel    *spellChannel
 	targets    []*npc
@@ -201,7 +203,7 @@ func (s *play) tickWithNPCs(now time.Time, observe func(*play, time.Time) error)
 			}
 			continue
 		}
-		if h.spell != nil && !seedSpell(h.spell.id) && elementalSpell(h.spell.id) {
+		if h.spell != nil && !seedSpell(h.spell.id) && !protection(h.spell.id) && !memberBlessing(h.spell.id) && elementalSpell(h.spell.id) {
 			if err := s.elementImpact(h, now, rand.IntN); err != nil {
 				return err
 			}
@@ -292,6 +294,10 @@ func (s *play) tickWithNPCs(now time.Time, observe func(*play, time.Time) error)
 		var applied int32
 		if err := s.landMeasured(n, now, h.damage, false, &applied); err != nil {
 			return err
+		}
+		if h.melee && applied > 0 && s.health > 0 && now.Before(s.boosts[1357].until) && h.damage >= 20 {
+			s.health = s.recoverHP(s.base().hp, float64(h.damage/20))
+			out = append(out, s.vitals())
 		}
 		if applied > 0 && h.spell != nil && h.spell.drain > 0 && s.health > 0 {
 			t, _, _ := s.attributes()
@@ -469,7 +475,7 @@ func (s *play) strike(now time.Time, n *npc, t template, roll func(int32) int32)
 	period := 500000 / max(1, t.pSpeed)
 	s.ready = now.Add(time.Duration(period) * time.Millisecond)
 	mod, proximity := s.game.bonus.condition(p, n, gameMinutes(s.game.reference, now) < 360)
-	chance := hitRate(t.accuracy, accuracy(n.data.Stats.Dex, n.data.Level, 0), mod)
+	chance := hitRate(t.accuracy, n.combatEvasion(now), mod)
 	def := n.activeFactor("PD_UP", now) * n.shadeDefence(now) * math.Trunc(n.data.Stats.Defence.Physical) * (float64(n.data.Level+89) / 100)
 	// CT0 passes the full period to doAttackHitByBow even on a miss.
 	// A bow occupies both hands but schedules only one impact.
@@ -496,7 +502,7 @@ func (s *play) strike(now time.Time, n *npc, t template, roll func(int32) int32)
 	charged, used := s.shots.loaded[1] != 0, false
 	msg := packet{5}.ints(s.selected.ObjectID)
 	for i := 1; i <= count; i++ {
-		h := impact{target: n, at: now.Add(time.Duration(hitDelay*int32(i)/int32(count)) * time.Millisecond)}
+		h := impact{melee: !bow, target: n, at: now.Add(time.Duration(hitDelay*int32(i)/int32(count)) * time.Millisecond)}
 		if charged {
 			h.flags = 0x10 | shotGrade[s.game.defs[s.shots.loaded[1]].grade]
 		}
@@ -508,9 +514,9 @@ func (s *play) strike(now time.Time, n *npc, t template, roll func(int32) int32)
 				d *= 2
 				used = true
 			}
-			if t.crit > roll(1000) {
+			if t.autoCritical(proximity, roll(1000)) {
 				h.flags |= 0x20
-				d = d*2*max(1, t.traits.criticalDamage)*s.powerStat(4699, "critDmg", 1) + t.critAdd*77/def
+				d = d*2*max(1, t.traits.criticalDamage)*t.criticalPosition(proximity)*s.powerStat(4699, "critDmg", 1) + t.critAdd*77/def
 			}
 			// Formulas.calcAttackTraitBonus precedes both spread rolls and the floor.
 			weaponBonus := 1.0
@@ -558,6 +564,12 @@ func (s *play) castPoint(now time.Time, n *npc, t template, w *attackSkill, arme
 	if !s.seeds.permits(w.id, now) || s.health <= float64(w.hpCost) || s.mp < w.initial+w.cost || now.Before(s.skillReuse[w.id]) || t.mSpeed <= 0 {
 		return s.send(packet{0x25})
 	}
+	if need := restorationForce(w.id); need > 0 {
+		f := s.boosts[5105]
+		if s.actor == nil || s.seat != nil && s.seat.olympiad || f.level < need || !now.Before(f.until) {
+			return s.send(packet{37})
+		}
+	}
 	if w.consumeID != 0 {
 		if !s.ownsCharacter() || s.stall != nil || s.managing || s.fishingSession != nil || s.count(w.consumeID) < w.consumeCount {
 			return s.send(packet{37})
@@ -571,16 +583,22 @@ func (s *play) castPoint(now time.Time, n *npc, t template, w *attackSkill, arme
 			return err
 		}
 	}
+	if song(w.id) {
+		return s.castSong(now, t, w)
+	}
 	if hateAura(w.id) {
 		return s.castHateAura(now, t, w)
 	}
 	if channelMagic(w.id) {
 		return s.beginChannel(now, w, center)
 	}
-	hit, mult := s.magicCharge(int32(float64(w.hit+w.cool) * 333 / float64(t.mSpeed)))
+	hit, mult := w.hit+w.cool, 1.0
+	if !battleSymbol(w.id) {
+		hit, mult = s.magicCharge(int32(float64(hit) * 333 / float64(t.mSpeed)))
+	}
 	reuse := int32(float32(w.reuse) * 333 / float32(t.mSpeed))
 	reuse = int32(float64(reuse) * s.powerStat(4703, "mReuse", 1))
-	if w.field != nil {
+	if w.field != nil || restorationForce(w.id) > 0 {
 		reuse = w.reuse
 	}
 	s.startReuse(w.id, w.rank, now, reuse)
@@ -593,7 +611,11 @@ func (s *play) castPoint(now time.Time, n *npc, t template, w *attackSkill, arme
 		return s.beginField(w, center, hit, mult > 1)
 	}
 	if elementalSpell(w.id) {
-		s.pending = []impact{{targets: s.spellTargets(n, w, now, rand.IntN), target: n, launch: true, checkSight: hit > 550, at: s.ready.Add(-400 * time.Millisecond), spell: w, charged: mult > 1, shot: mult}}
+		var targets []*npc
+		if !careerChant(w.id) {
+			targets = s.spellTargets(n, w, now, rand.IntN)
+		}
+		s.pending = []impact{{targets: targets, target: n, launch: true, checkSight: hit > 550, at: s.ready.Add(-400 * time.Millisecond), spell: w, charged: mult > 1, shot: mult}}
 		c, loc, id := s.selected, s.pet.pos, s.pet.id
 		if w.aura {
 			loc, id = position(c), c.ObjectID
@@ -616,7 +638,7 @@ func (s *play) castPoint(now time.Time, n *npc, t template, w *attackSkill, arme
 			d /= 2
 		}
 	}
-	crit := 5.0
+	crit := t.magicCriticalBase()
 	if armed {
 		crit *= factor(&t.mods.wit, t.wit)
 	}
@@ -690,6 +712,9 @@ func (s *play) skillAction(b []byte, now time.Time, center *point) error {
 		for _, d := range t.skills {
 			if d.ID == int32(le.Uint32(b[1:])) {
 				_, role := s.fieldRole()
+				if d.MagicKind != "1" && d.MagicKind != "2" && s.physicalMuted(now) {
+					return fail()
+				}
 				if role.Flying && d.ID != 327 || role.Strider && d.Attack != nil && d.Attack.physical() || d.disabled {
 					return fail()
 				}
@@ -733,14 +758,20 @@ func (s *play) skillAction(b []byte, now time.Time, center *point) error {
 						return fail()
 					}
 					from := position(c)
-					if d.ID == 427 {
+					if partyForce(d.ID) {
 						if r := s.actor.party.Load(); r == nil || len(r.members) < 2 {
 							return fail()
 						}
 						center = &from
 					} else {
 						force := s.boosts[5105]
-						if center == nil || force.level < forceRequired(d.ID) || !now.Before(force.until) || distance3(from, *center) > float64(w.reach) || !s.game.geo.canSeeTarget(from, *center) {
+						if battleSymbol(d.ID) {
+							force = s.boosts[5104]
+						}
+						if selfSymbol(d.ID) {
+							center = &from
+						}
+						if center == nil || force.level < forceRequired(d.ID) || !now.Before(force.until) || !selfSymbol(d.ID) && (distance3(from, *center) > float64(w.reach) || !s.game.geo.canSeeTarget(from, *center)) {
 							return fail()
 						}
 					}

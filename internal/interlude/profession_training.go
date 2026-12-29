@@ -37,7 +37,7 @@ func (p *gamePack) bindProfessionTraining(root string) error {
 	}
 	fields := map[int32]*fieldSpec{}
 	ops := map[int32]spiritXML{}
-	forceChecked := false
+	forceChecked := map[int32]bool{}
 	batches := map[int32]map[int32]skillDefinition{}
 	for id, t := range p.classes {
 		first := id == 1 || id == 45 || id == 47 || id == 4 || id == 7 || id == 22 || id == 35
@@ -93,11 +93,11 @@ func (p *gamePack) bindProfessionTraining(root string) error {
 				}
 			}
 			if fighterSelf(d.ID) || elementalSpell(d.ID) || starterAttack(d.ID) || d.ID == 1275 {
-				if d.ID == 427 && !forceChecked {
-					if err := validateForce(root); err != nil {
+				if partyForce(d.ID) && !forceChecked[d.ID] {
+					if err := validateForce(root, d.ID); err != nil {
 						return err
 					}
-					forceChecked = true
+					forceChecked[d.ID] = true
 				}
 				if detectWeakness(d.ID) && p.weakness == nil {
 					p.weakness, err = loadWeakness(root)
@@ -105,7 +105,7 @@ func (p *gamePack) bindProfessionTraining(root string) error {
 						return err
 					}
 				}
-				if fighterSpirit(d.ID) {
+				if fighterSpirit(d.ID) || protection(d.ID) || careerChant(d.ID) || memberBlessing(d.ID) || d.ID == 1338 {
 					if ops[d.ID].ID == 0 {
 						if err := loadSpiritOps(root, lo, ops); err != nil {
 							return err
@@ -169,6 +169,12 @@ func (p *gamePack) bindProfessionTraining(root string) error {
 // Copy the computed trait multipliers into peer views for area attacks.
 // DefenceTrait stores products as Java floats, including Wisdom with War Frenzy.
 type professionTraits struct {
+	immune, prophecy                        bool
+	victory                                 bool
+	resistance, power                       elements
+	debuff                                  int32
+	reactions                               skillReactions
+	mirrorPhys, mirrorMagic                 int32
 	lion, criticalDamage                    float64
 	cancel, fire, fireRes                   int32
 	reflect                                 int32

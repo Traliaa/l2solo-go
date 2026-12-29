@@ -10,14 +10,14 @@ import (
 )
 
 type npcCurse struct {
-	blocksTrait  bool
-	resist       [6]float64
-	vortex       *vortexEffect
-	group        string
-	priority     int32
-	life, period time.Duration
-	value        float64
-	con          bool
+	blocksTrait, abyss bool
+	resist             [6]float64
+	vortex             *vortexEffect
+	group              string
+	priority           int32
+	life, period       time.Duration
+	value              float64
+	con                bool
 }
 type appliedCurse struct {
 	*npcCurse
@@ -101,10 +101,10 @@ func (w *attackSkill) elementChance(d *npcData, mods *statMods, magic, shot, att
 		chance = chance * math.Sqrt(magic*shot) * 11 / def
 	}
 	// CT0 DefenceTrait 4045. Apply the multiplier before the skill chance clamp.
-	if stunStrike(w.id) || w.id == 361 || w.id == 48 || w.id == 452 || w.id == 107 || w.id == 404 || w.id == 437 || w.id == 1247 || w.id == 1092 || w.id == 1097 || w.id == 1072 || w.id == 1208 || w.id == 1246 || w.id == 1272 {
+	if w.id == 1336 || w.id == 1338 || controlStrike(w.id) || stunStrike(w.id) || w.id == 361 || w.id == 48 || w.id == 452 || w.id == 107 || w.id == 404 || w.id == 437 || w.id == 1247 || w.id == 1092 || w.id == 1097 || w.id == 1072 || w.id == 1208 || w.id == 1246 || w.id == 1272 {
 		for _, r := range d.SkillList {
 			if r.ID == 4045 {
-				if w.id == 437 || w.id == 1092 || w.id == 1246 || w.id == 1272 {
+				if w.id == 1336 || w.id == 1338 || w.id == 353 || w.id == 358 || w.id == 437 || w.id == 1092 || w.id == 1246 || w.id == 1272 {
 					return 0
 				}
 				chance *= .1
@@ -193,7 +193,7 @@ func (n *npc) tickCurses(now time.Time) {
 		n.tickVortexMana(now)
 	}
 	for key, v := range n.curses {
-		if v.vortex == nil && v.group != "DOT_MP" && v.period > 0 && !now.Before(v.next) {
+		if v.vortex == nil && !v.manaTicks() && v.period > 0 && !now.Before(v.next) {
 			for !now.Before(v.next) && v.next.Before(v.until) {
 				amount := min(n.hp-1, int32(v.value*float64(float32(v.period.Milliseconds())/1000)))
 				if amount > 0 {
@@ -218,7 +218,16 @@ func (n *npc) tickCurses(now time.Time) {
 }
 func (n *npc) curseFactor(group string) float64 {
 	factor := 1.0
-	if _, ok := n.curses["ULTIMATE_DEBUFF"]; ok {
+	if c, ok := n.curses["ULTIMATE_DEBUFF"]; ok && c.abyss {
+		switch group {
+		case "SPEED_DOWN":
+			factor = .9
+		case "MA_DOWN", "mCritRate":
+			factor = .7
+		case "vortexCast":
+			factor = .8
+		}
+	} else if ok {
 		switch group {
 		case "SPEED_DOWN":
 			factor = .8

@@ -110,7 +110,9 @@ func (s *play) base() template {
 	if len(s.learned) > 0 {
 		t = s.withTraining(t)
 	}
-	return s.bag().applyWeaponVitals(t)
+	t = s.bag().applyWeaponVitals(t)
+	t.chantCaps(s.boosts)
+	return t
 }
 func (s *play) attributes() (template, int32, int32) {
 	t := s.base()
@@ -229,6 +231,7 @@ func (s *play) expireBoosts(now time.Time) bool {
 	for id, h := range s.boosts {
 		if !now.Before(h.until) {
 			delete(s.boosts, id)
+			s.limitAfterChant(id)
 			changed = true
 		}
 	}
@@ -287,6 +290,11 @@ func (s *play) updateLife(now time.Time) error {
 				changed = changed || hit
 				continue
 			}
+			if incoming.restore != 0 {
+				s.restoreChant(incoming.restore)
+				changed = true
+				continue
+			}
 			if !now.Before(incoming.until) {
 				continue
 			}
@@ -303,6 +311,7 @@ func (s *play) updateLife(now time.Time) error {
 				continue
 			}
 			if s.applyModifier(now, incoming.herbEffect) {
+				s.chantVitals(incoming.id)
 				if msgs := s.controlPackets(incoming.group); len(msgs) > 0 {
 					if err := s.send(msgs...); err != nil {
 						return err
@@ -344,6 +353,7 @@ func (s *play) updateLife(now time.Time) error {
 	}
 	t.skills = s.learned
 	t = s.bag().applyWeaponVitals(t)
+	t.chantCaps(s.boosts)
 	s.healOverTime(now, t.hp)
 	bonus := s.relaxBonus(now, t.hp)
 	if d := s.cry; d != nil {
@@ -378,7 +388,7 @@ func (s *play) updateLife(now time.Time) error {
 			}
 		}
 		for !now.Before(s.regen) {
-			s.health = s.recoverHP(t.hp, (max(1, g.HPRegen*level*t.mods.conAt(t.con)+bonus)+t.pass.hpRegen)*mult)
+			s.health = s.recoverHP(t.hp, (max(1, g.HPRegen*level*t.mods.conAt(t.con)+bonus)*t.regenHPFactor()+t.pass.hpRegen)*mult)
 			s.setMana(min(t.mp, float64(s.mp)+s.mpPart+(max(1, s.powerStat(4702, "regMp", 1)*g.MPRegen*level*factor(&t.mods.men, t.men))*t.mpFactor+t.pass.mpRegen)*mult+t.setRegen))
 			s.regen = s.regen.Add(regenPeriod)
 		}
