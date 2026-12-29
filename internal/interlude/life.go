@@ -48,10 +48,11 @@ type life struct {
 	shieldWalk          *shieldApproach
 	peers               map[int32]knownPeer
 	journal
-	timestamps   map[int32]skillStamp
-	pathCounters [2]int32
-	skillReuse   map[int32]time.Time
-	learned      []skillDefinition
+	whisperWeapon, soulUsed int32
+	timestamps              map[int32]skillStamp
+	pathCounters            [2]int32
+	skillReuse              map[int32]time.Time
+	learned                 []skillDefinition
 	npcMenu
 	shots        shots
 	followCheck  time.Time

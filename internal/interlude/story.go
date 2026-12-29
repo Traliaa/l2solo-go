@@ -121,6 +121,7 @@ func (s *play) resumeStories(ctx context.Context) error {
 						return fmt.Errorf("invalid dwarf stage %d/%d", q.id, stage)
 					}
 					s.journal[q.id] = stage
+					s.rememberDestiny(q.id, r.Stage)
 				}
 			}
 		}

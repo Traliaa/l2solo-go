@@ -85,11 +85,18 @@ func (t *huntingParty) pulse(now time.Time) error {
 			return err
 		}
 		t.chooseField(now)
+		recovering := false
+		for _, s := range t.members {
+			if s.arenaRecovery() {
+				recovering = true
+				break
+			}
+		}
 		best := 901.
 		bestRank := 0
 		for _, n := range lead.visible {
 			rank := t.priority(n, now)
-			if rank == 0 {
+			if rank == 0 || recovering && rank == 1 {
 				continue
 			}
 			d := distance3(position(lead.selected), n.location())
@@ -206,6 +213,8 @@ func (s *play) trioChat(msg packet) {
 					reply = "В бою."
 				} else if s.health < .4*s.base().hp {
 					reply = "Восстанавливаю здоровье."
+				} else if plan := s.olympiadPlan(s.base()); plan != "" {
+					reply = plan
 				}
 				if g.partySend(a, packet{0x4a}.ints(s.actor.id, 3).text(s.selected.Name).text(reply)) {
 					s.trioReplyAfter = now.Add(3 * time.Second)

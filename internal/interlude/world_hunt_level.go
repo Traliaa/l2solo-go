@@ -11,6 +11,10 @@ func huntSpawn(n *npc) bool {
 	return n.data.Type == "Monster" && n.data.ID >= 20000 && n.data.ID < 27000 && n.data.Level > 0 && n.data.Reward.XP > 0 && n.raid == nil && !n.castleGuard && !n.castleTower && n.dwarfOwner == 0
 }
 
+func highFieldCost(cost float64, n *npc) float64 {
+	return math.Max(0, cost-math.Min(1200, math.Log1p(float64(n.data.Reward.XP))*80))
+}
+
 // Evaluate at the end of combat. Use the weakest member's level and
 // stay put while there are still suitable monsters in the current field.
 func (t *huntingParty) chooseField(now time.Time) {
@@ -43,6 +47,10 @@ func (t *huntingParty) chooseField(now time.Time) {
 			at := n.location()
 			d := distance3(from, at)
 			cost := d + math.Abs(float64(l-level))*600
+			if level >= 70 {
+				// Bound the XP advantage. Only route the winning destination through gates.
+				cost = highFieldCost(cost, n)
+			}
 			if distance3(t.home, at) <= 850 {
 				if blocked {
 					continue

@@ -27,6 +27,9 @@ func (s *play) gearUpgrade() int32 {
 	if len(b) == 0 {
 		return 0
 	}
+	if s.journal[234] == 7 && s.dutyHand() == 4665 {
+		return 0
+	}
 	// The quest evaluator checks the weapon actually worn at the hit.
 	if s.career != nil {
 		for _, id := range s.careerQuests() {

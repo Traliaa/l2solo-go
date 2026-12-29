@@ -163,13 +163,14 @@ func (t *worldTrio) refresh(ctx context.Context) error {
  EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('public.world_one_population_ready') AND attname='extended_paths' AND NOT attisdropped),
  EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('public.world_one_trio_ready') AND attname='third_paths' AND NOT attisdropped),
  EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('public.world_one_population_ready') AND attname='third_paths' AND NOT attisdropped),
+ EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('public.world_one_population_ready') AND attname='noble_paths' AND NOT attisdropped),
  jsonb_strip_nulls(jsonb_build_object(
  'ambientScenesEnabled',settings->>'BotPopulation.ambientScenesEnabled',
  'speechLanguage',settings->>'BotPopulation.speechLanguage',
  'ambientSceneCooldownMs',settings->>'BotPopulation.ambientSceneCooldownMs',
  'ambientPairCooldownMs',settings->>'BotPopulation.ambientPairCooldownMs',
  'ambientSceneTtlMs',settings->>'BotPopulation.ambientSceneTtlMs'))
- FROM public.bot_profile WHERE server_id=$1 AND current_schema()=$2 AND NOT pg_is_in_recovery()`, t.g.server.ID, schema, view).Scan(&t.rev, &enabled, &raw, &expanded, &t.campus.knight, &t.campus.racial, &t.campus.trioSecond, &t.campus.populationSecond, &t.campus.extended, &t.campus.trioThird, &t.campus.populationThird, &scenes); err != nil {
+ FROM public.bot_profile WHERE server_id=$1 AND current_schema()=$2 AND NOT pg_is_in_recovery()`, t.g.server.ID, schema, view).Scan(&t.rev, &enabled, &raw, &expanded, &t.campus.knight, &t.campus.racial, &t.campus.trioSecond, &t.campus.populationSecond, &t.campus.extended, &t.campus.trioThird, &t.campus.populationThird, &t.campus.noble, &scenes); err != nil {
 		return err
 	}
 	t.scenes = readScenePolicy(scenes)
@@ -303,6 +304,9 @@ func (t *worldTrio) organize() {
 	byClass := map[point][]*play{}
 	for i, s := range t.members {
 		c := starterFor(t.ids[i].class)
+		if s.activeSlot > 0 {
+			c = starterFor(s.baseClass)
+		}
 		// The three protected Cedric identities share a camp even after promotion.
 		if t.g.server.ID == 1 && i < 3 {
 			c = 0
@@ -325,7 +329,20 @@ func (t *worldTrio) organize() {
 func (t *huntingParty) assemble(now time.Time) bool {
 	lead := t.members[0].actor
 	g := t.members[0].game
-	for _, s := range t.members[1:] {
+	// A class change disconnects the old leader. Invite through the bot
+	// that inherited the roster, never through an accompanying player.
+	if lead.roster() == nil {
+		for _, s := range t.members[1:] {
+			if r := s.actor.roster(); r != nil && len(r.members) > 0 && r.members[0] == s.actor {
+				lead = s.actor
+				break
+			}
+		}
+	}
+	for _, s := range t.members {
+		if s.actor == lead {
+			continue
+		}
 		a := s.actor
 		if r := a.roster(); r != nil && r == lead.roster() {
 			continue

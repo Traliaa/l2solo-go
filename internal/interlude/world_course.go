@@ -12,15 +12,16 @@ import (
 // A plan contains only inputs to ordinary player commands. Quest state,
 // rolls, item consumption, skill ranks and transfers stay server-owned.
 type courseStep struct {
-	key      bool
-	buy      offer
-	list     int32
-	choice   string
-	trial    int
-	npc      int32
-	commands []string
-	mobs     []int32
-	lesson   skillLearn
+	use, unused int32
+	key         bool
+	buy         offer
+	list        int32
+	choice      string
+	trial       int
+	npc         int32
+	commands    []string
+	mobs        []int32
+	lesson      skillLearn
 }
 
 func dialog(id int32, commands ...string) courseStep { return courseStep{npc: id, commands: commands} }
@@ -34,6 +35,11 @@ func (s *play) careerStep(m *courseMap) courseStep {
 	}
 	class := s.selected.ClassID
 	expanded := m.racial && strings.HasPrefix(s.user, "w1_starter_")
+	if expanded && m.noble && s.game.dwarves != nil && s.game.dwarves.destiny {
+		if s.activeSlot != 0 || class == 118 || (class == 5 || class == 57) && s.journal[247] != -1 && (level == 75 || s.journal[234] != 0) {
+			return s.destinyStep(m, level)
+		}
+	}
 	if level >= 35 && (expanded && m.populationSecond || m.trioSecond && strings.HasPrefix(s.user, "world1_trio_")) {
 		if level >= 76 && (expanded && m.populationThird || m.trioThird && strings.HasPrefix(s.user, "world1_trio_")) && secondParent(class) != 0 && class < 88 {
 			return s.sagaStep(m)
@@ -125,6 +131,10 @@ func (s *play) nextLesson() skillLearn {
 			continue
 		}
 		score := 0
+		arena := s.activeSlot == 0 && s.journal[247] == -1 && s.selected.ClassID >= 88
+		if arena && v.Def.BlockedOlympiad == "true" {
+			continue
+		}
 		switch v.ID {
 		case 172, 254, 42:
 			score = 1
@@ -139,7 +149,13 @@ func (s *play) nextLesson() skillLearn {
 		case 70, 1090, 1147, 141, 142, 244, 249, 250:
 			score = 5
 		default:
-			continue
+			if !arena || v.Def.Attack == nil || v.Def.Attack.hit <= 0 {
+				continue
+			}
+			score = 3
+		}
+		if arena && v.Def.Attack != nil && v.Def.Attack.hit > 0 {
+			score = 0
 		}
 		if s.user == "world1_trio_2" && v.ID == 1177 {
 			score = 0
@@ -180,6 +196,16 @@ func (s *play) visitCourse(n *npc, step courseStep, now time.Time) error {
 	}
 	for _, cmd := range step.commands {
 
+		if step.trial >= 234 && destinyQuest(int32(step.trial)) && cmd != "Script" && !hasBypass(s.page, cmd) {
+			for _, mid := range destinyLinks(s.page, cmd, s.game.dwarves.pages[int32(step.trial)]) {
+				if s.pageSource != n || !hasBypass(s.page, mid) {
+					return nil
+				}
+				if err := s.process(s.ctx, packet{0x21}.text(mid)); err != nil {
+					return err
+				}
+			}
+		}
 		if s.pageSource != n || !hasBypass(s.page, cmd) {
 			return nil
 		}

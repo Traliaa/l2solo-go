@@ -609,4 +609,69 @@ waitOrder:
 		t.Fatal("third re-entry")
 	}
 	t.Log("Saga 88 acceptance, checkpoint 19 to Archmage, S helmet and level 80 persisted")
+	must(w.close())
+	w.campus = courseMap{}
+	g.npcs = cells{}
+	g.mobiles = nil
+	g.dwarves = &dwarfPack{destiny: true}
+	if g.stories == nil {
+		g.stories = map[string]string{}
+	}
+	for _, id := range []int32{118, 5} {
+		tpl := g.classes[57]
+		tpl.class = id
+		tpl.curve = exp
+		tpl.gains = c.gains
+		g.classes[id] = tpl
+	}
+	g.defs[7694] = itemDef{slot: 15}
+	g.dwarves.talks = map[int32]map[int32]bool{247: {31745: true}}
+	g.dwarves.pages = map[int32]map[string]string{247: {"31745-01.htm": link("Q00247_PossessorOfAPreciousSoul4 31745-02.htm"), "31745-02.htm": link("Q00247_PossessorOfAPreciousSoul4 31745-05.htm"), "31745-05.htm": "done"}}
+	spawn(31745, 0, home).data.pages[0] = "<html><body></body></html>"
+	master := spawn(30109, 0, home)
+	master.data.Type = "VillageMasterFighter"
+	master.data.pages[0] = "<html><body></body></html>"
+	sql(fmt.Sprintf("UPDATE bot_profile SET settings=jsonb_set(settings,'{BotPopulation.maxPlayingPopulation}','\"8\"') WHERE server_id=1; UPDATE interlude_characters SET class_id=118,xp=%d,pos_x=%d,pos_y=%d,pos_z=%d WHERE object_id=(SELECT actor FROM world_one_starters WHERE slot=8); INSERT INTO interlude_quests(character_id,quest_id,stage) SELECT actor,i,-1 FROM world_one_starters CROSS JOIN unnest(ARRAY[234,235]) i WHERE slot=8", exp.ToLevel[80], home.x, home.y, home.z))
+	must(w.refresh(ctx))
+	change := func(want int32) {
+		t.Helper()
+		actor := w.members[7]
+		p := huntingParty{members: []*play{actor, w.members[3], w.members[4]}, home: home, campus: &w.campus}
+		for _, member := range p.members {
+			g.dropPartyMember(member.actor, true)
+		}
+		if !p.assemble(now) {
+			t.Fatal("form subclass party")
+		}
+		for i := 0; i < 5 && actor.activeSlot != want; i++ {
+			now = now.Add(time.Second)
+			must(actor.syncNPCs())
+			_, e := p.coursePulse(now)
+			must(e)
+		}
+		if !p.assemble(now) || actor.actor.roster() == nil || len(actor.actor.roster().members) != 3 {
+			t.Fatal("rejoin after class change")
+		}
+		if actor.activeSlot != want {
+			t.Fatal("class visit", actor.activeSlot, actor.page, actor.careerStep(&w.campus), actor.journal[234], actor.journal[235], w.campus.noble)
+		}
+		must(w.refresh(ctx))
+		must(w.close())
+		must(w.refresh(ctx))
+		if w.members[7].activeSlot != want {
+			t.Fatal("class re-entry")
+		}
+	}
+	change(1)
+	if w.members[7].base().level != 40 || w.members[7].selected.ClassID != 5 {
+		t.Fatal("subclass")
+	}
+	must(w.close())
+	sql(fmt.Sprintf("UPDATE interlude_characters SET xp=%d WHERE object_id=(SELECT actor FROM world_one_starters WHERE slot=8); INSERT INTO interlude_quests(character_id,quest_id,stage) SELECT actor,i,CASE WHEN i=247 THEN 2 ELSE -1 END FROM world_one_starters CROSS JOIN unnest(ARRAY[241,242,246,247]) i WHERE slot=8", exp.ToLevel[75]))
+	must(w.refresh(ctx))
+	change(0)
+	if w.members[7].base().level != 80 || w.members[7].selected.ClassID != 118 || w.members[7].base().noble != 1 || w.members[7].count(7694) != 1 {
+		t.Fatal("main class")
+	}
+	t.Log("Maestro to Paladin 40 and back to noble Maestro 80 after quest checkpoints, final tiara dialogue and re-entry")
 }

@@ -496,6 +496,7 @@ func (s *play) runDwarf(x *dwarfStep) error {
 		s.sagaAlly = x.stage == 1701
 	}
 	s.journal[x.q] = dwarfCond(x.q, x.stage)
+	s.rememberDestiny(x.q, x.stage)
 	if x.stage < 0 {
 		s.actor.publishAward(gain)
 		s.selected.Xp, s.selected.Sp = gain.Xp, gain.Sp

@@ -58,6 +58,9 @@ func (s *play) alternate(class int32) bool {
 	return wave%2 == 1
 }
 func starterFor(class int32) int32 {
+	if class == 55 {
+		return 53
+	}
 	if parent := secondParent(class); parent != 0 {
 		class = parent
 	}

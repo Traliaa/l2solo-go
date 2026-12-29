@@ -10,6 +10,8 @@ import (
 // Read-only spawn lists shared by all parties in a world. NPC positions,
 // health and hostility are checked again at the time of each decision.
 type courseMap struct {
+	noble                                        bool
+	masters                                      []*npc
 	trioThird, populationThird                   bool
 	spoil                                        map[int32][]int32
 	extended                                     bool
@@ -58,6 +60,9 @@ func (m *courseMap) index(g *Game) {
 				}
 				continue
 			}
+			if subclassTeacher(n) != 0 {
+				m.masters = append(m.masters, n)
+			}
 			if n.data.Type == "Merchant" {
 				m.indexVendor(g, n)
 			}
@@ -83,7 +88,7 @@ func (m *courseMap) find(s *play, step courseStep, now time.Time) *npc {
 			if step.npc == 30556 && s.game.dwarves != nil && n != s.game.currentToma(now) {
 				continue
 			}
-			if n.monster() != (len(step.mobs) > 0) || n.raid != nil || n.castleGuard || n.castleTower || n.dwarfOwner != 0 && (step.trial == 0 || n.dwarfOwner != s.selected.ObjectID) {
+			if n.monster() != (len(step.mobs) > 0) || n.raid != nil && step.trial != 234 && step.trial != 246 || step.unused != 0 && step.unused&n.soulBit == 0 || n.castleGuard || n.castleTower || n.dwarfOwner != 0 && (step.trial == 0 || n.dwarfOwner != s.selected.ObjectID) {
 				continue
 			}
 			d := distance3(from, n.location())
@@ -102,6 +107,16 @@ func (m *courseMap) find(s *play, step courseStep, now time.Time) *npc {
 				}
 			}
 			distance, best = d, n
+		}
+	}
+	if step.trial == 234 || step.trial == 242 || step.trial == 348 {
+		for _, n := range s.game.temporaryNPCs(now) {
+			if n.data.ID == step.npc || slices.Contains(step.mobs, n.data.ID) {
+				consider([]*npc{n})
+			}
+		}
+		if best != nil {
+			return best
 		}
 	}
 	if step.trial != 0 {
@@ -225,11 +240,14 @@ func (t *huntingParty) chooseCourse(now time.Time) *courseTrip {
 			var step courseStep
 			if quest {
 				step = s.careerStep(t.campus)
-				if step.npc == 0 && len(step.mobs) == 0 {
+				if step.use == 0 && step.npc == 0 && len(step.mobs) == 0 {
 					step = s.supplyStep(t.campus, now)
 				}
 			} else {
 				step.lesson = s.nextLesson()
+			}
+			if step.use != 0 && s.count(step.use) > 0 {
+				return &courseTrip{actor: s, step: step, until: now.Add(time.Minute)}
 			}
 			if step.npc == 0 && step.lesson.ID == 0 && len(step.mobs) == 0 {
 				continue
@@ -300,7 +318,28 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 		return true, t.campus.walk(s, t.home, now)
 	}
 	n := trip.target
+	if n == nil {
+		t.trip = nil
+		if v := s.findItem(trip.step.use); v != nil {
+			return true, s.process(s.ctx, packet{0x14}.ints(v.ObjectID, 0))
+		}
+		return true, nil
+	}
 	if n.monster() {
+		if n.data.ID == 29020 && trip.step.trial == 234 {
+			if s.count(4673) > 0 {
+				if s.auto != nil || s.closingOn != nil {
+					return true, s.action(packet{0x37}.short(0), now)
+				}
+				return true, t.continueCourse(now)
+			}
+			if s.dutyHand() != 4665 {
+				t.trip = nil
+				t.nextCourse = now
+				return true, nil
+			}
+		}
+
 		if trip.step.trial >= 70 && trip.step.trial <= 98 && s.career != nil && s.career.saga.Hits == 15 && s.journal[trip.step.trial] == 17 {
 			if s.auto != nil || s.closingOn != nil {
 				return true, s.action(packet{0x37}.short(0), now)
@@ -330,9 +369,28 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 			return true, s.action(packet{4}.ints(n.id, 0, 0, 0).bytes(0), now)
 		}
 	} else if s.visible[n.id] == n && distance3(from, n.location()) <= 220 && s.game.geo.canSeeTarget(from, n.location()) {
+		actorID := s.selected.ObjectID
 		prev := s.selected.ClassID
 		if err := s.visitCourse(n, trip.step, now); err != nil {
 			return true, err
+		}
+		if s.selected == nil {
+			t.trip = nil
+			t.nextCourse = now.Add(10 * time.Second)
+			if len(s.chars) != 1 || s.chars[0].OwnerName != s.user || s.chars[0].ObjectID != actorID {
+				return true, errRefused
+			}
+			for _, msg := range []packet{packet{13}.ints(0), {3}} {
+				if err := s.process(s.ctx, msg); err != nil {
+					return true, err
+				}
+			}
+			if !s.ownsCharacter() {
+				return true, errRefused
+			}
+			s.publishPeer()
+			t.fieldLevel = 0
+			return true, nil
 		}
 		if prev != s.selected.ClassID {
 			if err := s.resumeTraining(s.ctx); err != nil {
