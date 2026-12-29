@@ -24,8 +24,10 @@ var passiveLayouts = map[int32]string{
 	259: "+pDef/HEAVY *mAtkSpd/HEAVY *pAtkSpd/HEAVY",
 	290: "+pAtk/hp30", 291: "+pDef/hp30", 293: "+pAtk/lrhand +accCombat/lrhand",
 	316: "=shieldDefAngle", 319: "+runSpd/LIGHT +accCombat/LIGHT",
+	330: "+skillCritical", 331: "+skillCritical",
 	429: "+pDef/HEAVY *sDef", 430: "+pAtk/SWORD,BLUNT,POLE,DUAL,DUALFIST *maxCp",
 	431: "+pAtk/BOW +pAtkRange/BOW", 432: "+pAtk/DAGGER *blowRate",
+	433: "+fireRes +windRes +waterRes +earthRes *mAtk", 434: "+darkRes *mAtk",
 	435: "+pDef/LIGHT *mAtkSpd/LIGHT +pDef/MAGIC *mAtkSpd/MAGIC *magicalMpConsumeRate/MAGIC",
 	436: "*magicalMpConsumeRate", 1297: "+regMp/moving +regMp/standing",
 }
@@ -138,6 +140,9 @@ func (d *skillDefinition) bindPassive(effects []passiveNode) error {
 		if err != nil {
 			return err
 		}
+		if stat == "skillCritical" && (ranks != 1 || value != 2) {
+			return fmt.Errorf("unexpected CT0 mastery selector for %d", d.ID)
+		}
 		v := passiveOp{multiply: op == "*", stat: stat, when: when, value: value}
 		if strings.Contains(when, ",") {
 			v.weapons = strings.Split(when, ",")
@@ -148,6 +153,9 @@ func (d *skillDefinition) bindPassive(effects []passiveNode) error {
 }
 
 type passiveState struct {
+	masterySelector                          int32
+	masteryMultiplier                        float64
+	shield                                   bool
 	currentHP                                float64
 	weapon                                   string
 	twoHand, lowHP, moving, running, resting bool
@@ -206,4 +214,21 @@ func (t template) castDefinition(d skillDefinition) skillDefinition {
 		d.Attack = &w
 	}
 	return d
+}
+
+// CT0 0.1.27 Formulas.calcSkillMastery. Both XML passives add 2,
+// which selects neither stat. The patch has no class-specific overrides.
+// Used for non-static fighter self skills. Never substitute class archetype
+// for the selector or interpret 2 as a flat two percent chance.
+func (t *template) masteryChance() float64 {
+	if t.mods == nil {
+		return 0
+	}
+	switch t.pass.masterySelector {
+	case 1:
+		return factor(&t.mods.str, t.str) * t.pass.masteryMultiplier
+	case 4:
+		return factor(&t.mods.intel, t.intel) * t.pass.masteryMultiplier
+	}
+	return 0
 }

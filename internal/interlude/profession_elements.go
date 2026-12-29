@@ -13,7 +13,7 @@ import (
 func isVortex(id int32) bool { return id >= 1339 && id <= 1343 }
 func elementalSpell(id int32) bool {
 	_, extra := professionOffense[id]
-	return fighterStrike(id) || energySkill(id) || hateAura(id) || fieldMagic(id) || channelMagic(id) || seedSpell(id) || extra || isVortex(id) || id == 1176 || id == 1295 || id == 1296
+	return fighterStrike(id) || energySkill(id) || hateAura(id) || fieldMagic(id) || channelMagic(id) || protection(id) || seedSpell(id) || extra || isVortex(id) || id == 1176 || id == 1295 || id == 1296
 }
 
 type vortexEffect struct {

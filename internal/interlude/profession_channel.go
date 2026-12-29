@@ -10,10 +10,25 @@ import (
 func groundMagic(id int32) bool {
 	return fieldMagic(id) || id == 1419 || id == 1420 || id == 1421 || id == 1423
 }
-func channelMagic(id int32) bool { return id == 427 || groundMagic(id) && !fieldMagic(id) }
+func partyForce(id int32) bool  { return id == 426 || id == 427 }
+func forceEffect(id int32) bool { return id == 5104 || id == 5105 }
 
-// Spell Force's proc is a separate buff, never a teachable skill.
-func validateForce(root string) error {
+type forceSpec struct {
+	id          int32
+	group, stat string
+}
+
+func forceFor(id int32) forceSpec {
+	if id == 426 {
+		return forceSpec{5104, "PHYSICAL_STANCE", "pAtk"}
+	}
+	return forceSpec{5105, "MAGICAL_STANCE", "mAtk"}
+}
+func channelMagic(id int32) bool { return partyForce(id) || groundMagic(id) && !fieldMagic(id) }
+
+// Both force effects are separate buffs, never teachable skills.
+func validateForce(root string, skill int32) error {
+	spec := forceFor(skill)
 	var batch struct {
 		Skills []skillDefinition `xml:"skill"`
 	}
@@ -21,15 +36,15 @@ func validateForce(root string) error {
 		return err
 	}
 	for _, d := range batch.Skills {
-		if d.ID != 5105 || d.Group != "MAGICAL_STANCE" || d.Lifetime != "15" || d.Priority != "#abnormalLevels" || len(d.Effects) != 1 || d.Effects[0].Name != "Buff" || len(d.Effects[0].Mul) != 1 {
+		if d.ID != spec.id || d.Group != spec.group || d.Mode != "A2" || d.TargetKind != "SELF" || d.MagicKind != "2" || d.RawMagic != "77" || d.Ranks != "3" || d.Lifetime != "15" || d.Priority != "#abnormalLevels" || len(d.Effects) != 1 || d.Effects[0].Name != "Buff" || len(d.Effects[0].Mul) != 1 {
 			continue
 		}
 		m := d.Effects[0].Mul[0]
-		if m.Stat == "mAtk" && m.Raw == "#mAtk" && len(d.Tables) == 2 && d.Tables[0].Name == d.Priority && d.Tables[0].Values == "1 2 3" && d.Tables[1].Name == m.Raw && d.Tables[1].Values == "1.05 1.10 1.15" {
+		if m.Stat == spec.stat && m.Raw == "#"+spec.stat && len(d.Tables) == 2 && d.Tables[0].Name == d.Priority && d.Tables[0].Values == "1 2 3" && d.Tables[1].Name == m.Raw && d.Tables[1].Values == "1.05 1.10 1.15" {
 			return nil
 		}
 	}
-	return fmt.Errorf("invalid Spell Force 5105")
+	return fmt.Errorf("invalid channel effect %d", spec.id)
 }
 func (d skillDefinition) bindChannel(w *attackSkill, p map[*int32]string) error {
 	bad := fmt.Errorf("invalid CT0 channel %d", d.ID)
@@ -37,8 +52,8 @@ func (d skillDefinition) bindChannel(w *attackSkill, p map[*int32]string) error 
 		return bad
 	}
 	p[&w.pulse] = d.ChannelCost
-	if d.ID == 427 {
-		if d.Mode != "CA5" || d.TargetKind != "PARTY_NOTME" || d.MagicKind != "2" || d.ChannelID != "5105" || d.ChannelPeriod != "" || d.ChannelCost != "15" || d.RawCost != "" || d.RawInitial != "" || d.RawEffectRange != "600" {
+	if partyForce(d.ID) {
+		if d.Mode != "CA5" || d.TargetKind != "PARTY_NOTME" || d.MagicKind != "2" || d.ChannelID != fmt.Sprint(forceFor(d.ID).id) || d.RawRange != "400" || d.RawDelay != "30000" || d.ChannelPeriod != "" || d.ChannelCost != "15" || d.RawCost != "" || d.RawInitial != "" || d.RawEffectRange != "600" {
 			return bad
 		}
 		delete(p, &w.cost)
@@ -118,7 +133,7 @@ func (s *play) pulseForce(w *attackSkill, at time.Time) error {
 				continue
 			}
 			u := other.view.Load()
-			if u != nil && !u.dead && at.UnixNano() < u.forceEnd && distance3(u.point, v.point) <= 1500+u.radius+v.radius {
+			if u != nil && !u.dead && u.forceID == w.id && at.UnixNano() < u.forceEnd && distance3(u.point, v.point) <= 1500+u.radius+v.radius {
 				rank++
 			}
 		}
@@ -126,7 +141,7 @@ func (s *play) pulseForce(w *attackSkill, at time.Time) error {
 		q := &peer.shields
 		q.mu.Lock()
 		if current := peer.view.Load(); current != nil && !current.dead && current.generation == v.generation && current.point == v.point && peer.party.Load() == r {
-			b := forceBuff(rank)
+			b := forceBuff(w.id, rank)
 			b.until = at.Add(b.duration)
 			q.enqueue(at, shieldDelivery{herbEffect: b, from: s.actor.id})
 		}
@@ -138,8 +153,9 @@ func (s *play) pulseForce(w *attackSkill, at time.Time) error {
 	return nil
 }
 
-func forceBuff(rank int32) herbEffect {
-	return herbEffect{id: 5105, level: rank, priority: rank, magicLevel: 77, group: "MAGICAL_STANCE", stat: "mAtk", amount: [3]float64{1.05, 1.10, 1.15}[rank-1], duration: 15 * time.Second}
+func forceBuff(skill, rank int32) herbEffect {
+	spec := forceFor(skill)
+	return herbEffect{id: spec.id, level: rank, priority: rank, magicLevel: 77, group: spec.group, stat: spec.stat, amount: [3]float64{1.05, 1.10, 1.15}[rank-1], duration: 15 * time.Second}
 }
 func (s *play) channelTick(h impact) error {
 	ch, at := h.channel, h.at
@@ -149,7 +165,7 @@ func (s *play) channelTick(h impact) error {
 		return abort()
 	}
 	if !at.Before(ch.end.Add(-400 * time.Millisecond)) {
-		if w.id == 427 {
+		if partyForce(w.id) {
 			return s.send(s.mana())
 		}
 		if len(ch.initial) == 0 || s.mp < w.cost {
@@ -163,7 +179,7 @@ func (s *play) channelTick(h impact) error {
 	}
 	s.mp -= w.pulse
 	ch.paid = true
-	if w.id == 427 {
+	if partyForce(w.id) {
 		if err := s.pulseForce(w, at); err != nil {
 			return err
 		}
@@ -188,7 +204,7 @@ func (s *play) channelTick(h impact) error {
 	}
 	h.at = at.Add(2 * time.Second)
 	launch := ch.end
-	if w.id != 427 {
+	if !partyForce(w.id) {
 		launch = launch.Add(-400 * time.Millisecond)
 	}
 	if h.at.After(launch) {

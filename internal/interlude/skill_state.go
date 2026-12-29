@@ -136,9 +136,10 @@ func (g *Game) effectCatalog() map[[2]int32]herbEffect {
 		index := make(map[[2]int32]herbEffect)
 		add := func(d *skillDefinition) {
 			key := [2]int32{d.ID, d.DisplayLevel}
-			if d.ID == 427 && d.Attack != nil {
+			if partyForce(d.ID) && d.Attack != nil {
 				for rank := int32(1); rank <= 3; rank++ {
-					index[[2]int32{5105, rank}] = forceBuff(rank)
+					b := forceBuff(d.ID, rank)
+					index[[2]int32{b.id, rank}] = b
 				}
 			}
 			if _, ok := index[key]; !ok {

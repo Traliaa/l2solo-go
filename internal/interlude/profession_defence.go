@@ -53,7 +53,14 @@ func (s *play) riposteHit(n *npc, damage int32) int32 {
 // Skill.activate redirects the continuous part only. Keep the direct hit
 // on the original target. The caller owns n.mu for both single and area casts.
 func (n *npc) acceptDebuff(w *attackSkill, t template, mods *statMods, now time.Time, roll func(int32) int32) bool {
-	if w.reflectable && t.traits.reflect > 0 && roll(100) < t.traits.reflect {
+	// Formulas.calcBuffDebuffReflection adds the matching stat to Riposte.
+	chance := t.traits.reflect
+	if monsterDotSpecs[w.id].magic {
+		chance += t.traits.mirrorMagic
+	} else {
+		chance += t.traits.mirrorPhys
+	}
+	if w.reflectable && chance > 0 && roll(100) < chance {
 		if w.activation > 99 || float64(roll(100)) < w.curseChance(n.data, mods, t.traits.magic, 1) {
 			n.setCurse(now, w.curse, point{}, nil)
 		}

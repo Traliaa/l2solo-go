@@ -23,8 +23,9 @@ func checkForce(t *testing.T, d skillDefinition) {
 	now := time.Now()
 	castShield(t, a, now)
 	if len(a.pending) > 0 {
-		t.Fatal("solo Spell Force")
+		t.Fatal("solo force", d.ID)
 	}
+	effect := forceFor(d.ID).id
 	r := &partyRoster{members: []*participant{a.actor, b.actor}}
 	casters := []*play{a}
 	for _, id := range []int32{3, 4} {
@@ -53,16 +54,16 @@ func checkForce(t *testing.T, d skillDefinition) {
 		if err := b.updateLife(now.Add(2 * time.Second)); err != nil {
 			t.Fatal(err)
 		}
-		if got := b.boosts[5105]; got.level != int32(i+1) || got.amount != [3]float64{1.05, 1.10, 1.15}[i] {
+		if got := b.boosts[effect]; got.level != int32(i+1) || got.amount != [3]float64{1.05, 1.10, 1.15}[i] {
 			t.Fatal("force rank", i, got)
 		}
 	}
-	old := b.boosts[5105]
+	old := b.boosts[effect]
 	channelStep(t, a)
 	if err := b.updateLife(now.Add(4 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if !b.boosts[5105].until.Equal(old.until) {
+	if !b.boosts[effect].until.Equal(old.until) {
 		t.Fatal("refreshed same rank")
 	}
 	a.mp = 14
@@ -222,4 +223,64 @@ func TestChannelSchedule(t *testing.T) {
 	if len(a.pending) != 0 || a.mp < 0 {
 		t.Fatal("overdraw", a.mp)
 	}
+}
+
+func checkMixedForce(t *testing.T, lessons []skillLearn, physical skillDefinition) {
+	t.Helper()
+	var magic skillDefinition
+	for _, lesson := range lessons {
+		if lesson.ID == 427 {
+			magic = lesson.Def
+			break
+		}
+	}
+	if magic.Attack == nil {
+		t.Fatal("missing Spell Force")
+	}
+	a, b := shieldPair(t, physical, 32)
+	c := &play{inside: true, game: a.game, selected: &character{ObjectID: 3, Name: "Third", PosX: a.selected.PosX, PosY: a.selected.PosY}, stream: &stream{Conn: &packetSink{}}}
+	c.enter()
+	c.learned = []skillDefinition{magic}
+	defer c.leave()
+	c.publishPeer()
+	roster := &partyRoster{members: []*participant{a.actor, b.actor, c.actor}}
+	for _, p := range roster.members {
+		p.party.Store(roster)
+	}
+	defer func() {
+		for _, p := range roster.members {
+			p.party.Store(nil)
+		}
+	}()
+	now := time.Now()
+	for _, src := range []*play{a, c} {
+		src.mp = 150
+		castShield(t, src, now)
+		channelStep(t, src)
+	}
+	if err := b.updateLife(now.Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if b.boosts[5104].level != 1 || b.boosts[5105].level != 1 || len(b.boosts) != 2 {
+		t.Fatal("mixed channels counted together", b.boosts)
+	}
+	if a.boosts[5104].id != 0 || c.boosts[5105].id != 0 {
+		t.Fatal("self buff")
+	}
+	v := template{mods: &statMods{}, pAtk: 100, mAtk: 200, level: 11, boosts: b.boosts}
+	v.calculate(0, 333)
+	if v.attack != 105 || v.magic != 210 {
+		t.Fatal("mixed attack modifiers", v.attack, v.magic)
+	}
+	b.expireBoosts(now.Add(17 * time.Second))
+	if len(b.boosts) != 0 {
+		t.Fatal("force duration")
+	}
+}
+
+func TestPartyForceSeparation(t *testing.T) {
+	skill := func(id int32) skillDefinition {
+		return skillDefinition{ID: id, DisplayID: id, DisplayLevel: 1, MagicKind: "2", Attack: &attackSkill{id: id, rank: 1, hit: 15000, reuse: 30000, pulse: 15, reach: 400, escape: 600}}
+	}
+	checkMixedForce(t, []skillLearn{{ID: 427, Def: skill(427)}}, skill(426))
 }

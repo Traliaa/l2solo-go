@@ -144,10 +144,13 @@ func (t *template) calculate(hit float64, baseSpeed int32) {
 	}
 	weaponFactor, magicFactor := 1.0, 1.0
 	var magicBonus, magicDefBonus float64
+	var wards elements
+	magicMastery := 1.0
 	var attackBonus, armorBonus, evasionBonus float64
 	critical := 1.0
 	var runBonus int32
 	t.pass.blow, t.pass.magicCost = 1, 1
+	t.pass.masterySelector, t.pass.masteryMultiplier = 0, 1
 	for _, s := range t.skills {
 		for _, op := range s.passive {
 			if !op.enabled(t) {
@@ -155,6 +158,20 @@ func (t *template) calculate(hit float64, baseSpeed int32) {
 			}
 			v := op.value
 			switch op.stat {
+			case "skillCritical":
+				t.pass.masterySelector += int32(v)
+			case "mAtk":
+				magicMastery *= v
+			case "fireRes":
+				wards[0] += int32(v)
+			case "waterRes":
+				wards[1] += int32(v)
+			case "windRes":
+				wards[2] += int32(v)
+			case "earthRes":
+				wards[3] += int32(v)
+			case "darkRes":
+				wards[5] += int32(v)
 			case "pAtk":
 				attackBonus += v
 			case "pDef":
@@ -249,6 +266,9 @@ func (t *template) calculate(hit float64, baseSpeed int32) {
 	for _, a := range t.stances {
 		v := a.spec
 		t.traits.applyStance(v)
+		if v.mastery > 0 {
+			t.pass.masteryMultiplier *= v.mastery
+		}
 		if v.reflect > 0 {
 			t.traits.reflect = v.reflect
 		}
@@ -279,10 +299,16 @@ func (t *template) calculate(hit float64, baseSpeed int32) {
 		}
 	}
 	spirit := t.spiritStats()
+	t.traits.reactions = spirit.reactions
+	t.focus = spirit.focus
+	critical *= spirit.criticalRate
+	t.pass.blow *= spirit.blowRate
 	t.traits.lion = spirit.lion
+	t.traits.mirrorPhys, t.traits.mirrorMagic = spirit.mirrorPhys, spirit.mirrorMagic
 	t.traits.cancel = spirit.cancel
-	t.traits.fireRes = int32(float64(t.baseFireRes) * spirit.fireRes)
+
 	t.traits.fire = spirit.fire
+	t.applyProtections(spirit.fireRes, wards)
 	t.traits.criticalDamage = spirit.criticalDamage
 	t.run = int32(float64(t.run) * spirit.run)
 	t.run += runBonus + spirit.runAdd
@@ -307,7 +333,7 @@ func (t *template) calculate(hit float64, baseSpeed int32) {
 			t.run += int32(h.amount)
 		}
 	}
-	t.magic = t.magic*magicFactor + magicBonus
+	t.magic = t.magic*magicFactor*magicMastery + magicBonus
 	t.traits.magic = t.magic
 	t.attack = t.attack*spirit.attack*weaponFactor + attackBonus + t.soul + spirit.attackAdd
 	if spirit.rangeAdd != 0 {

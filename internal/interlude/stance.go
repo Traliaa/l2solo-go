@@ -12,6 +12,7 @@ import (
 )
 
 type stanceSpec struct {
+	mastery                                           float64
 	transfer, reflect                                 int32
 	cost, angle                                       int32
 	critical, shock, paralysis, sleep, pole, accuracy float64
@@ -30,7 +31,7 @@ type activeStance struct {
 
 func professionToggle(id int32) bool {
 	switch id {
-	case 1262, 340, 222, 288, 312, 335, 336, 337, 338, 339, 422, 424, 1283:
+	case 334, 1262, 340, 222, 288, 312, 335, 336, 337, 338, 339, 422, 424, 1283:
 		return true
 	}
 	return false
@@ -50,7 +51,7 @@ func (d *skillDefinition) resolveStance() error {
 	e := d.Effects[0]
 	v := &stanceSpec{rate: 1, scale: 1}
 	cost := d.RawInitial
-	if d.ID == 222 || d.ID == 422 || d.ID == 424 || d.ID == 288 || d.ID >= 335 && d.ID <= 340 {
+	if d.ID == 222 || d.ID == 422 || d.ID == 424 || d.ID == 288 || d.ID >= 334 && d.ID <= 340 {
 		cost = d.RawCost
 	}
 	n, err := d.scalar(strings.TrimSpace(cost))
@@ -81,6 +82,11 @@ func (d *skillDefinition) resolveStance() error {
 		}
 	}
 	switch d.ID {
+	case 334:
+		if levels != 1 || v.drain != 1 || len(e.Mul) != 1 || e.Mul[0].Stat != "skillCriticalProbability" || e.Mul[0].Raw != "11" || v.cost != 36 {
+			return invalid()
+		}
+		v.mastery, err = d.scalar(e.Mul[0].Raw)
 	case 1262:
 		if e.Add.Stat != "transDam" || len(e.Mul) != 0 {
 			return invalid()

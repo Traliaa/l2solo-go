@@ -334,6 +334,7 @@ func (t template) skillList() packet {
 }
 
 type attackSkill struct {
+	cpHeal                                                                      int32
 	hate                                                                        int32
 	field                                                                       *fieldSpec
 	dispelSlots                                                                 []string
@@ -360,11 +361,14 @@ type attackSkill struct {
 }
 
 func (d skillDefinition) resolveAttack(rank int32) (*attackSkill, error) {
-	w := &attackSkill{id: d.ID, rank: rank}
+	w := &attackSkill{id: d.ID, rank: rank, element: -1}
 	params := map[*int32]string{&w.magicLevel: d.RawMagic, &w.power: d.RawPower, &w.cost: d.RawCost, &w.reach: d.RawRange, &w.hit: d.RawHit, &w.reuse: d.RawDelay}
 	effect := "MagicalDamage"
 	if fighterSelf(d.ID) {
 		effect = "Buff"
+		if d.ID == 440 {
+			effect = "CpHeal"
+		}
 		if d.ID == 287 {
 			effect = "DefenceTrait"
 		}
@@ -400,6 +404,11 @@ func (d skillDefinition) resolveAttack(rank int32) (*attackSkill, error) {
 		}
 	} else if channelMagic(d.ID) {
 		if err := d.bindChannel(w, params); err != nil {
+			return nil, err
+		}
+	} else if protection(d.ID) {
+		effect = "Buff"
+		if err := d.bindProtection(w, params); err != nil {
 			return nil, err
 		}
 	} else if seedSpell(d.ID) {
@@ -524,6 +533,10 @@ func (d skillDefinition) resolveAttack(rank int32) (*attackSkill, error) {
 		params[&w.initial] = d.RawInitial
 		params[&w.escape] = d.RawEffectRange
 	} else if d.ID == 1177 {
+		if d.Element == "2" {
+			w.element = 2
+			params[&w.elementPower] = d.ElementPower
+		}
 		params[&w.initial] = d.RawInitial
 	} else {
 		effect = "PhysicalDamage"

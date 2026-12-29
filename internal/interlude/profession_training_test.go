@@ -134,7 +134,7 @@ func checkProfessionTraining(t *testing.T, p gamePack) {
 			}
 			if id >= 88 {
 				lvl = 78
-				if id == 100 {
+				if id == 100 || id == 91 || id == 101 || id == 108 {
 					lvl = 79
 				}
 				if id == 94 || id == 95 || id == 96 || id == 104 || id == 111 || id == 103 || id == 110 {
@@ -154,7 +154,8 @@ func checkProfessionTraining(t *testing.T, p gamePack) {
 				must(err)
 			}
 			extras := map[int32][]struct{ skill, book, price int32 }{
-				92: {{131, 0, 49000}}, 93: {{4, 0, 3400}, {111, 0, 11000}}, 102: {{413, 0, 264000}}, 109: {{414, 0, 220000}}, 1: {{75, 0, 18000}, {287, 0, 31000}, {78, 0, 3700}, {245, 0, 1200}}, 45: {{287, 0, 17000}, {245, 0, 1100}}, 9: {{24, 0, 22000}}, 24: {{24, 0, 17000}}, 21: {{407, 0, 220000}}, 34: {{84, 0, 170000}, {408, 0, 170000}}, 89: {{361, 0, 12250000}, {347, 0, 12800000}}, 113: {{347, 0, 16000000}},
+				90: {{350, 0, 21340000}}, 91: {{439, 0, 80000000}, {350, 0, 21340000}}, 99: {{351, 0, 21340000}}, 106: {{351, 0, 21340000}},
+				92: {{131, 0, 49000}}, 101: {{446, 0, 80000000}, {355, 0, 16000000}, {356, 0, 16000000}}, 108: {{447, 0, 80000000}, {355, 0, 16000000}, {357, 0, 16000000}}, 93: {{356, 0, 16000000}, {357, 0, 16000000}, {4, 0, 3400}, {111, 0, 11000}}, 102: {{413, 0, 264000}}, 109: {{414, 0, 220000}}, 1: {{75, 0, 18000}, {287, 0, 31000}, {78, 0, 3700}, {245, 0, 1200}}, 45: {{287, 0, 17000}, {245, 0, 1100}}, 9: {{24, 0, 22000}}, 24: {{24, 0, 17000}}, 21: {{407, 0, 220000}}, 34: {{84, 0, 170000}, {408, 0, 170000}}, 89: {{361, 0, 12250000}, {347, 0, 12800000}}, 113: {{347, 0, 16000000}},
 				2:   {{287, 0, 31000}, {87, 0, 33000}, {104, 0, 43000}, {80, 0, 100000}, {88, 0, 153000}, {78, 0, 3700}, {297, 0, 320000}, {451, 0, 250000}, {260, 0, 11000}, {1, 0, 11000}, {190, 0, 11000}, {8, 0, 33000}, {5, 0, 14000}, {6, 0, 11000}, {7, 0, 22000}, {9, 0, 12000}, {261, 0, 44000}},
 				47:  {{83, 0, 5300}, {76, 0, 17000}, {95, 0, 5300}, {50, 0, 10000}, {54, 0, 3300}, {284, 0, 13000}},
 				48:  {{83, 0, 5300}, {76, 0, 17000}, {109, 0, 60000}, {282, 0, 39000}, {292, 0, 780000}, {298, 0, 400000}, {425, 0, 2000000}, {420, 0, 223000}, {423, 0, 223000}, {81, 0, 170000}, {95, 0, 5300}, {461, 0, 264000}, {281, 0, 13000}, {280, 0, 13000}, {50, 0, 10000}, {54, 0, 3300}, {284, 0, 13000}, {17, 0, 17000}, {35, 0, 36000}},
@@ -172,14 +173,17 @@ func checkProfessionTraining(t *testing.T, p gamePack) {
 				13:  {{1381, 8381, 88000}, {1234, 3067, 16000}, {1148, 3065, 35000}, {1298, 5811, 80000}, {1382, 8382, 88000}},
 				52:  {{1107, 1535, 2900}, {1244, 3115, 27000}},
 				88:  {{359, 0, 12250000}, {360, 0, 16000000}, {340, 0, 12250000}},
-				97:  {{1360, 7670, 11000000}, {1361, 7671, 16000000}},
-				94:  {{427, 0, 18000000}, {1419, 8899, 150000000}, {1339, 7649, 18000000}},
-				103: {{1421, 8901, 150000000}, {1340, 7650, 14670000}, {1342, 7652, 12500000}},
-				110: {{1420, 8900, 150000000}, {1341, 7651, 13000000}},
+				98:  {{1352, 7662, 8340000}},
+				105: {{1354, 7664, 8340000}, {1353, 7663, 11000000}},
+				112: {{1354, 7664, 10000000}},
+				97:  {{1353, 7663, 11000000}, {1360, 7670, 11000000}, {1361, 7671, 16000000}},
+				94:  {{433, 0, 21340000}, {427, 0, 18000000}, {1419, 8899, 150000000}, {1339, 7649, 18000000}},
+				103: {{433, 0, 21340000}, {1421, 8901, 150000000}, {1340, 7650, 14670000}, {1342, 7652, 12500000}},
+				110: {{433, 0, 21340000}, {1420, 8900, 150000000}, {1341, 7651, 13000000}},
 				96:  {{1424, 8904, 150000000}},
 				104: {{1424, 8904, 150000000}},
 				111: {{1424, 8904, 150000000}},
-				95:  {{1422, 8902, 75000000}, {1344, 7654, 11000000}, {1345, 7655, 16000000}, {1423, 8903, 75000000}, {1343, 7653, 8340000}},
+				95:  {{434, 0, 16000000}, {1422, 8902, 75000000}, {1344, 7654, 11000000}, {1345, 7655, 16000000}, {1423, 8903, 75000000}, {1343, 7653, 8340000}},
 				40:  {{1287, 4930, 320000}, {1288, 4931, 370000}, {1291, 4934, 470000}, {1176, 3089, 29000}, {1178, 1371, 1600}, {1266, 4908, 5800}, {1239, 3090, 14000}, {1267, 4909, 28000}, {1074, 3074, 28000}},
 				12:  {{1417, 8891, 129000}, {1285, 4928, 370000}, {1288, 4931, 410000}, {1289, 4932, 520000}, {1171, 3075, 16000}, {1296, 5810, 129000}, {1083, 1400, 5500}, {1230, 3076, 16000}, {1072, 3080, 41000}, {1233, 3078, 63000}, {1167, 1410, 5500}, {1181, 1052, 2900}},
 				27:  {{1174, 3083, 45000}, {1286, 4929, 320000}, {1288, 4931, 370000}, {1290, 4933, 430000}, {1236, 3086, 14000}, {1295, 5809, 110000}, {1071, 3082, 27000}, {1223, 1417, 21000}, {1175, 1370, 1600}, {1264, 4906, 6100}, {1235, 3085, 14000}, {1265, 4907, 27000}, {1237, 3087, 18000}, {1183, 3084, 35000}},
@@ -259,10 +263,29 @@ func checkProfessionTraining(t *testing.T, p gamePack) {
 				t.Fatal("no menu", teacher)
 			}
 			toggle := map[int32]int32{2: 424, 3: 422, 20: 288, 48: 222, 51: 1283, 9: 312, 91: 335, 97: 336, 94: 337, 96: 338, 89: 339}[id]
+			if lvl == 79 {
+				xp := s.selected.Xp
+				s.selected.Xp = p.experience.ToLevel[78]
+				for _, lesson := range s.available() {
+					if reactionSkill(lesson.ID) {
+						t.Fatal("premature reaction lesson", id, lesson.ID)
+					}
+				}
+				s.selected.Xp = xp
+			}
 			var choice skillLearn
 			for _, v := range s.available() {
 				if v.Def.ID != v.ID || v.Required > int32(lvl) {
 					t.Fatal("unsupported lesson", v.ID)
+				}
+				if (v.ID == 433 || v.ID == 434) && (v.Required != 78 || v.Level != 1 || len(v.Books) != 0) {
+					t.Fatal("mastery requirements", v.ID)
+				}
+				if protection(v.ID) && (v.Required != map[int32]int32{1352: 76, 1353: 77, 1354: 76}[v.ID] || v.Level != 1 || len(v.Books) != 1) {
+					t.Fatal("protection requirements", v.ID)
+				}
+				if reactionSkill(v.ID) && (v.Required != 79 || v.Cost != 80000000 || v.Level != 1 || len(v.Books) != 0 || map[int32]int32{91: 439, 101: 446, 108: 447}[id] != v.ID) {
+					t.Fatal("reaction lesson", id, v.ID)
 				}
 				if v.ID == toggle || fighterSelf(v.ID) || fighterStrike(v.ID) || energySkill(v.ID) || hateAura(v.ID) {
 					continue
@@ -293,7 +316,7 @@ func checkProfessionTraining(t *testing.T, p gamePack) {
 					bad, restore := int64(0), int64(start)
 					switch col {
 					case "xp":
-						bad, restore = p.experience.ToLevel[75], p.experience.ToLevel[78]
+						bad, restore = p.experience.ToLevel[75], p.experience.ToLevel[lvl]
 					case "class_id":
 						bad, restore = 6, 91
 					}
@@ -356,7 +379,8 @@ func checkProfessionTraining(t *testing.T, p gamePack) {
 			var mastery int32
 			if id >= 88 {
 				for _, v := range s.available() {
-					if v.ID < 429 || v.ID > 436 || len(v.Def.passive) == 0 {
+					// Arcane Roar and Necromancy have explicit price checks below.
+					if v.ID < 429 || v.ID > 436 || v.ID == 433 || v.ID == 434 || len(v.Def.passive) == 0 {
 						continue
 					}
 					if v.Required != 78 || v.Level != 1 {
@@ -464,6 +488,7 @@ func checkProfessionTraining(t *testing.T, p gamePack) {
 					}
 				}
 			}
+			spent += buyMasteryLessons(t, s, p.experience.ToLevel)
 			if id == 13 {
 				must(s.process(ctx, packet{0x6c}.ints(1262, 1, 0)))
 			}
@@ -482,6 +507,10 @@ func checkProfessionTraining(t *testing.T, p gamePack) {
 				}
 				if fighterSpirit(x.skill) && s.learned[i].DisplayLevel != int32(len(spiritPrices(id, x.skill))+1) {
 					t.Fatal("spirit rank after login", id, x.skill)
+				}
+				if x.skill == 433 || x.skill == 434 {
+					checkArcanePassive(t, s.learned[i])
+					continue
 				}
 				if fighterSelf(x.skill) {
 					checkFighterSelf(t, s.learned[i])
@@ -506,6 +535,8 @@ func checkProfessionTraining(t *testing.T, p gamePack) {
 					checkForce(t, s.learned[i])
 				} else if groundMagic(x.skill) {
 					continue
+				} else if protection(x.skill) {
+					checkProtection(t, s.learned[i])
 				} else if seedSpell(x.skill) {
 					checkSeed(t, s.learned[i])
 				} else if _, ok := professionOffense[x.skill]; ok {
@@ -528,6 +559,7 @@ func checkProfessionTraining(t *testing.T, p gamePack) {
 			if toggle != 0 {
 				checkCareerToggle(t, s, toggle, toggleRank)
 			}
+			checkMasteryLessons(t, s)
 			if mastery != 0 && !slices.ContainsFunc(s.learned, func(d skillDefinition) bool { return d.ID == mastery && len(d.passive) > 0 }) {
 				t.Fatal("lost mastery", mastery)
 			}

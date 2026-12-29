@@ -70,6 +70,24 @@ func TestRaidAndComboWorld(t *testing.T) {
 			t.Fatal("cast missing", id)
 		}
 	}
+	t.Run("physical replies", func(t *testing.T) {
+		for _, tc := range []struct{ id, skill, hits int32 }{{18244, 4606, 1}, {21296, 4579, 2}} {
+			a, _, n := setup(t, tc.id)
+			equipTestWeapon(a, itemDef{weaponType: "SWORD", stats: map[string]int32{"pAtk": 100, "pAtkSpd": 325}})
+			equipReaction(a, 447, now)
+			n.hp, n.maxHP = 100000, 100000
+			start(t, a, n, tc.skill)
+			v, _, _ := a.attributes()
+			want := int32(v.attack*10*70/n.counterSource(now).defence) * tc.hits
+			hp := a.health
+			if err := a.respondWithRoll(n, n.ready, zero); err != nil {
+				t.Fatal(err)
+			}
+			if want <= 0 || hp <= a.health || n.hp != 100000-want || n.damage[a.actor] != int64(want) {
+				t.Fatal(tc, want, hp, a.health, n.hp, n.damage[a.actor])
+			}
+		}
+	})
 	t.Run("raid aura versus one", func(t *testing.T) {
 		for _, tc := range []struct{ id, skill int32 }{{25038, 4182}, {25013, 4188}, {25002, 4198}, {25209, 4204}} {
 			a, b, n := setup(t, tc.id)

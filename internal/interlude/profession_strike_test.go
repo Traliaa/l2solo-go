@@ -287,8 +287,22 @@ func TestDuelStun(t *testing.T) {
 
 func checkFighterSelf(t *testing.T, d skillDefinition) {
 	t.Helper()
+	if reactionSkill(d.ID) {
+		checkReaction(t, d)
+		return
+	}
+	if shieldMirror(d.ID) {
+		checkMirror(t, d)
+		return
+	}
 	a := spellFixture(t, d, 1)
 	now := time.Now()
+	if daggerFocus(d.ID) {
+		castShield(t, a, now)
+		if len(a.pending) != 0 || a.mp != 500 || !a.skillReuse[d.ID].IsZero() {
+			t.Fatal("focus without dagger", d.ID)
+		}
+	}
 	if spiritTotem(d.ID) {
 		castShield(t, a, now)
 		if len(a.pending) != 0 || a.mp != 500 {
@@ -322,11 +336,14 @@ func checkFighterSelf(t *testing.T, d skillDefinition) {
 	kind := "DUAL"
 	if fighterSpirit(d.ID) {
 		kind = "DUALFIST"
+		if daggerFocus(d.ID) {
+			kind = "DAGGER"
+		}
 		if bowSpirit(d.ID) {
 			kind = "BOW"
 		}
 	}
-	equipTestWeapon(a, itemDef{weaponType: kind, stats: map[string]int32{"pAtk": 50, "pAtkSpd": 325}})
+	equipTestWeapon(a, itemDef{weaponType: kind, stats: map[string]int32{"pAtk": 50, "pAtkSpd": 325, "critRate": 10}})
 	before, _, _ := a.attributes()
 	castShield(t, a, now)
 	for range 2 {
@@ -349,6 +366,17 @@ func checkFighterSelf(t *testing.T, d skillDefinition) {
 		}
 	}
 	switch d.ID {
+	case 355, 356, 357:
+		if d.Attack.cost != 36 || d.Attack.reuse != 120000 || d.Attack.hit != 2000 || !a.boosts[d.ID].until.Equal(a.ready.Add(120*time.Second)) {
+			t.Fatal("focus cast parameters", d.ID)
+		}
+		if d.ID == 355 {
+			w := &attackSkill{id: 16, blow: 25}
+			cast := after.castDefinition(skillDefinition{Attack: w})
+			if cast.Attack.blow != 40 || w.blow != 25 || before.crit <= after.crit || after.criticalPosition(1.2) != 1.9 {
+				t.Fatal("Focus Death", before.crit, after.crit, cast.Attack.blow)
+			}
+		}
 	case 461:
 		if _, ok := a.boosts[1]; ok || a.boosts[3].priority != 4 || (a.boosts[2].priority > 0) != (d.DisplayLevel == 1) {
 			t.Fatal("dispel", a.boosts)
