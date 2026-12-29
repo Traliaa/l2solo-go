@@ -120,6 +120,7 @@ func (s *play) socialTick() error {
 		case msg := <-s.inbox:
 			if s.worldBot {
 				s.trioChat(msg)
+				s.hearQuestion(msg)
 				continue
 			}
 			if s.writes != nil && s.writes.solo != nil {

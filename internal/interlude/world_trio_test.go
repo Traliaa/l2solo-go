@@ -98,6 +98,7 @@ func TestWorldOneTrio(t *testing.T) {
 		pack.classes[0] = f
 	}
 	g := &Game{gamePack: pack, db: db, q: storage.New(db), active: map[string]bool{}, pending: map[string]pass{}, reference: midnight(time.Now())}
+	g.dialogue = make(chan botQuestion, 3)
 	g.server.ID = 1
 	t.Setenv("L2SOLO_WORLD_ONE_TRIO", "")
 	if g.trioEnabled() {
@@ -158,6 +159,7 @@ func TestWorldOneTrio(t *testing.T) {
 	wait(0)
 	exec(enabled)
 	wait(3)
+	testHunterDialogue(t, g, player, exec)
 	must(player.process(ctx, packet{0x38}.text("AldenVale, пати").ints(0)))
 	until := time.Now().Add(4 * time.Second)
 	for !player.actor.pendingInvite.Load() && time.Now().Before(until) {
@@ -171,6 +173,15 @@ func TestWorldOneTrio(t *testing.T) {
 		t.Fatal("player did not join")
 	}
 	t.Log("guest joined")
+	must(player.process(ctx, packet{0x38}.text("Куда идём?").ints(3)))
+	select {
+	case q := <-g.dialogue:
+		if q.group == nil || q.player != player.actor || q.bot.name != "AldenVale" || q.text != "Куда идём?" {
+			t.Fatal("unexpected party dialogue")
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("missing party dialogue")
+	}
 	if err := (&worldTrio{g: g}).run(ctx); err == nil {
 		t.Fatal("second owner")
 	}
