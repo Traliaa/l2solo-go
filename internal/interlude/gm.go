@@ -50,6 +50,9 @@ func (s *play) gmCommand(cmd string) error {
 	}
 	slog.Info("CT0 GM request", "account", s.user, "character", id, "action", action, "allowed", allowed)
 	if !allowed {
+		if action == "menu" {
+			return s.send(packet{0x4a}.ints(0, 0).text("GM").text("Панель недоступна. Проверьте права GM этого персонажа на выбранном сервере."), packet{37})
+		}
 		return s.send(packet{37})
 	}
 	if s.game.gmPractice && action == cmd {

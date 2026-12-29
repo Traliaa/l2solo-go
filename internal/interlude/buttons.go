@@ -99,6 +99,9 @@ func (s *play) community(cmd string) error {
 		switch cmd {
 		case "_bbshome":
 			body = fmt.Sprintf("Мир %d &nbsp; | &nbsp; %s<br>Уровень %d &nbsp; | &nbsp; SP %d", s.game.server.ID, html.EscapeString(c.Name), s.base().level, c.Sp)
+			if s.boardChecks != nil && s.boardChecks.Allow() && s.gmAllowed() {
+				body += `<br><a action="bypass admin_admin">Панель GM</a>`
+			}
 			if p := s.actor.roster(); p != nil {
 				body += "<br><br>Группа"
 				for _, m := range p.members {

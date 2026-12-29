@@ -22,6 +22,7 @@ type social struct {
 	partyWindow
 	inbox       chan packet
 	flood       *rate.Limiter
+	boardChecks *rate.Limiter
 	approaching int32
 	pageSource  *npc
 	pathDraw    func(int) int
@@ -30,7 +31,7 @@ type social struct {
 }
 
 func (s *play) joinChat() {
-	s.social = social{inbox: make(chan packet, 64), flood: rate.NewLimiter(2, 4)}
+	s.social = social{inbox: make(chan packet, 64), flood: rate.NewLimiter(2, 4), boardChecks: rate.NewLimiter(2, 4)}
 	g := s.game
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -67,6 +68,14 @@ func (s *play) say(b []byte) error {
 	}
 	if len(tail) != 4 {
 		return s.send(packet{37})
+	}
+	// Keep the menu command private even when a different chat tab is active.
+	switch le.Uint32(tail) {
+	case 0, 1, 3, 4, 8:
+		cmd := strings.TrimSpace(text)
+		if strings.EqualFold(cmd, "//admin") || strings.EqualFold(cmd, ".admin") {
+			return s.gmCommand("//admin")
+		}
 	}
 	if le.Uint32(tail) == 4 {
 		return s.clanMessage(text)
