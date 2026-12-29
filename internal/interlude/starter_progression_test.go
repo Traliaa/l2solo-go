@@ -1,6 +1,7 @@
 package interlude
 
 import (
+	"bytes"
 	"fmt"
 	"l2solo/internal/storage"
 	"os"
@@ -167,6 +168,14 @@ func TestStarterProgression(t *testing.T) {
 					}
 				}
 			}
+			// The player put Wind Strike on two pages. Other lessons must
+			// leave every empty slot alone, including after manual deletion.
+			if base.class == 10 {
+				for _, pos := range []int32{7, 25} {
+					must(s.shortcutRequest(ctx, packet{0x33}.ints(2, pos, 1177, 1)))
+				}
+			}
+			refreshed := false
 			total := 0
 			for level := 1; level <= 20; level++ {
 
@@ -268,7 +277,21 @@ func TestStarterProgression(t *testing.T) {
 						train()
 					}
 					before := s.selected.Sp
+					verify := base.class == 10 && v.ID == 1177 && v.Level == 2
+					if verify {
+						s.Conn.(*packetSink).buf.Reset()
+					}
 					must(s.learn(packet{0x6c}.ints(v.ID, v.Level, 0)))
+					if verify {
+						frames := peerPackets(t, s, 0x8e, 0x1b, 4, 0x58, 0x44, 0x44, 0x8a)
+						for i, pos := range []int32{7, 25} {
+							if !bytes.Equal(frames[4+i], packet{0x44}.ints(2, pos, 1177, 2).bytes(0).ints(1)) {
+								t.Fatal(frames[4+i])
+							}
+							must(s.shortcutRequest(ctx, packet{0x35}.ints(pos)))
+						}
+						refreshed = true
+					}
 					if before-s.selected.Sp != v.Cost {
 						t.Fatal("rank cost", v.ID, v.Level)
 					}
@@ -373,6 +396,12 @@ func TestStarterProgression(t *testing.T) {
 				}
 			} else if s.craftLimit() != 0 {
 				t.Fatal("wrong class")
+			}
+			if base.class == 10 && !refreshed {
+				t.Fatal("missing Wind Strike upgrade")
+			}
+			if rows, err := q.ListShortcuts(ctx, storage.ListShortcutsParams{CharacterID: c.id, OwnerName: c.owner}); err != nil || len(rows) != 0 {
+				t.Fatal("unexpected automatic shortcuts", rows, err)
 			}
 			t.Log("trained", total, "ranks", len(s.learned), "skills")
 		})

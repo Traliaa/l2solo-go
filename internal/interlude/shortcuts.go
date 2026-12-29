@@ -140,3 +140,42 @@ func (s *play) shortcutRequest(parent context.Context, b packet) error {
 	slog.Warn("shortcut update failed", "character", s.selected.ObjectID, "server", s.game.server.ID)
 	return fail()
 }
+
+// A rank change only refreshes existing bindings. The level is derived from
+// the reloaded skill list, so no shortcut writes are needed.
+func (s *play) refreshSkillShortcuts(skillID int32) error {
+	if s.worldBot || s.localMapBot || s.game.q == nil {
+		return nil
+	}
+	skills := s.base().shownSkills()
+	var displayID int32
+	for _, skill := range skills {
+		if skill.ID == skillID && skill.Mode != "P" {
+			displayID = skill.DisplayID
+			break
+		}
+	}
+	if displayID <= 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, 2*time.Second)
+	defer cancel()
+	rows, err := s.game.q.ListShortcuts(ctx, storage.ListShortcutsParams{CharacterID: s.selected.ObjectID, OwnerName: s.user, ClassSlot: s.activeSlot})
+	if err != nil {
+		// The purchase already committed. Login will restore the new rank.
+		slog.Warn("shortcut rank refresh failed", "character", s.selected.ObjectID, "server", s.game.server.ID, "skill", skillID)
+		return nil
+	}
+	for _, row := range rows {
+		if row.Kind != 2 || row.TargetID != displayID {
+			continue
+		}
+		entry := s.shortcutEntry(row.Kind, row.PositionID, displayID, false, skills)
+		if entry != nil {
+			if err := s.send(append(packet{0x44}, entry...)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}

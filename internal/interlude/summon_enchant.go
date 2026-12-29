@@ -146,6 +146,11 @@ func (s *play) enchantRequest(b []byte, roll func(int) int) error {
 	if err = s.send(msg, s.info(), s.base().skillList(), s.bag().list(0)); err != nil {
 		return err
 	}
+	if rank != w.Previous {
+		if err = s.refreshSkillShortcuts(w.ID); err != nil {
+			return err
+		}
+	}
 	return s.summonList(n)
 }
 func (s *play) summonEnchant(b []byte) error { return s.enchantRequest(b, rand.IntN) }

@@ -251,6 +251,11 @@ func (s *play) learn(b []byte) error {
 		if err = s.send(packet{0x8e}, s.bag().list(0), s.info(), s.base().skillList()); err != nil {
 			return err
 		}
+		if v.Level > 1 {
+			if err = s.refreshSkillShortcuts(v.ID); err != nil {
+				return err
+			}
+		}
 		if kind == 1 {
 			return s.fishTraining(n)
 		}
