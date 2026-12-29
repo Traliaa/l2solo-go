@@ -35,6 +35,7 @@ type search struct {
 	baseX, baseY, size int32
 	target             point
 	nodes              map[int32]*node
+	floors             map[point]*node
 	open               frontier
 }
 
@@ -42,6 +43,19 @@ func (s *search) get(x, y, z int32) *node {
 	i, j := x-s.baseX, y-s.baseY
 	if i < 0 || j < 0 || i >= s.size || j >= s.size {
 		return nil
+	}
+	if s.floors != nil {
+		l, ok := s.r.nearest(point{x*16 + 8, y*16 + 8, z})
+		if !ok {
+			return nil
+		}
+		key := point{x, y, l.z}
+		if v := s.floors[key]; v != nil {
+			return v
+		}
+		v := &node{point: key, mask: l.mask, slot: -1}
+		s.floors[key] = v
+		return v
 	}
 	key := i*s.size + j
 	if v := s.nodes[key]; v != nil {
@@ -62,6 +76,9 @@ func (s *search) high(x, y, z int32) bool {
 func (s *search) add(cur *node, dx, dy int32) *node {
 	x, y := cur.x+dx, cur.y+dy
 	n := s.get(x, y, cur.z)
+	if s.floors != nil && (n == nil || n.mask == 0 || n.z-cur.z > maxStep || !s.r.cross(cur.x, cur.y, cur.z, x, y)) {
+		return nil
+	}
 	if n == nil || n.closed {
 		return n
 	}
@@ -91,8 +108,7 @@ func heuristic(a, b point) float64 {
 	return math.Sqrt(float64(x*x+y*y) + float64(z*z)/256)
 }
 func (s *search) neighbors(cur *node) {
-	// Visit in NodeBuffer order, including diagonals. The cache keeps
-	// the first layer selected at each (x,y) for the duration of a search.
+	// Visit in NodeBuffer order, including diagonals.
 	var e, w, n, b *node
 	if cur.mask&1 != 0 {
 		e = s.add(cur, 1, 0)
@@ -121,6 +137,9 @@ func (s *search) neighbors(cur *node) {
 }
 func (r *region) searchNodes(a, b point, size int32) *node {
 	s := search{r: r, target: b, baseX: a.x + (b.x-a.x-size)/2, baseY: a.y + (b.y-a.y-size)/2, size: size, nodes: make(map[int32]*node)}
+	return s.route(a, b)
+}
+func (s *search) route(a, b point) *node {
 	start := s.get(a.x, a.y, a.z)
 	if start == nil {
 		return nil
@@ -129,7 +148,7 @@ func (r *region) searchNodes(a, b point, size int32) *node {
 	heap.Push(&s.open, start)
 	for i := 0; i < 7000 && len(s.open) > 0; i++ {
 		cur := heap.Pop(&s.open).(*node)
-		if cur.x == b.x && cur.y == b.y && absDelta(cur.z, b.z) < 64 {
+		if cur.x == b.x && cur.y == b.y && (cur.z == b.z || s.floors == nil && absDelta(cur.z, b.z) < 64) {
 			return cur
 		}
 		cur.closed = true

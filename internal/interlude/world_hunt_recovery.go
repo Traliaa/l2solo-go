@@ -24,6 +24,11 @@ func (w *huntWalk) waypoint(geo *region, from, goal point, now time.Time) (point
 	w.retry = now.Add(2 * time.Second)
 	w.attempts++
 	d := distance2(from, goal)
+	if d <= 2400 && absDelta(from.z, goal.z) > 64 && !geo.canMoveToTarget(from, goal, geoPolicy{}) {
+		if path := geo.huntPath(from, goal); len(path) > 0 {
+			return path[0], true
+		}
+	}
 	if d < 1 {
 		return point{}, false
 	}

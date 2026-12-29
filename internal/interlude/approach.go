@@ -42,7 +42,17 @@ func (s *play) approach(to point, limit float64, attack bool, now time.Time) pac
 		return nil
 	}
 	path := geo.destinations(from, to)
-	if attack && (len(path) == 0 || distance2(path[len(path)-1], to) > limit) {
+	sight := geo.canSeeTarget
+	if attack && s.worldBot {
+		sight = geo.huntSight
+	}
+	if attack && s.worldBot && !geo.validHuntRoute(from, to, path, limit) {
+		path = geo.huntPath(from, to)
+		if len(path) == 0 || distance2(path[len(path)-1], to) > limit {
+			return nil
+		}
+	}
+	if attack && !s.worldBot && (len(path) == 0 || distance2(path[len(path)-1], to) > limit) {
 		// Short clipped moves can miss the normal 30-unit pathfinding threshold.
 		if detour := geo.findPath(from, to, true); len(detour) > 0 {
 			path = detour
@@ -61,7 +71,7 @@ func (s *play) approach(to point, limit float64, attack bool, now time.Time) pac
 	}
 	// Stop at the first reachable point in range on the last segment.
 	for _, pt := range geo.segment(prev, path[last]) {
-		if distance2(pt, to) <= limit && (attack && geo.canSeeTarget(pt, to) || !attack && geo.canMoveToTarget(pt, to, geoPolicy{})) {
+		if distance2(pt, to) <= limit && (attack && sight(pt, to) || !attack && geo.canMoveToTarget(pt, to, geoPolicy{})) {
 			path[last] = pt
 			break
 		}
@@ -89,7 +99,7 @@ func (s *play) attackOrFollow(now time.Time, n *npc, t template, weapon int32, w
 		from, to := position(s.selected), n.location()
 		limit := s.attackLimit(t, n, w)
 		// Bots also need a path around cover inside attack range.
-		if distance2(from, to) > limit || s.worldBot && s.game.geo != nil && !s.game.geo.canSeeTarget(from, to) {
+		if distance2(from, to) > limit || s.worldBot && s.game.geo != nil && !s.game.geo.huntSight(from, to) {
 			if err := s.stopAttack(); err != nil {
 				return err
 			}
@@ -131,6 +141,18 @@ func (s *play) followTick(now time.Time) error {
 	}
 	// CreatureFollowTaskManager checks attack targets every 500 ms.
 	moving := len(s.move.path) > 0 || len(s.move.remaining) > 0
+	if moving && s.worldBot && !s.bowPursuit && !now.Before(s.ready) && n.location() != s.destination {
+		from, to := position(s.selected), n.location()
+		t, _, weapon := s.attributes()
+		if distance2(from, to) <= s.attackLimit(t, n, s.closingSpell) && s.game.geo != nil && s.game.geo.huntSight(from, to) {
+			spell := s.closingSpell
+			s.closingOn, s.closingSpell = nil, nil
+			if err := s.send(s.stopMoving()); err != nil {
+				return err
+			}
+			return s.begin(now, n, t, weapon, spell)
+		}
+	}
 	if moving {
 		if now.Before(s.followCheck) {
 			return nil

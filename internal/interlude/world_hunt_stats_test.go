@@ -97,7 +97,7 @@ func TestHuntWindowLost(t *testing.T) {
 	p.waitingParty = false
 	p.resting = true
 	h.observe(&p, now.Add(4*time.Second))
-	if h.assembly != 1 || h.resting != 1 || h.assigned != 1 || h.started != 0 || h.lost != 1 || h.none != 2 {
+	if h.assembly != 1 || h.resting != 1 || h.assigned != 1 || h.started != 0 || h.lost != 1 || h.lostLive != 1 || h.lostDead != 0 || h.none != 2 {
 		t.Fatal(h)
 	}
 }

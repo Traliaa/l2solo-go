@@ -141,22 +141,57 @@ func (t *huntingParty) pulse(now time.Time) error {
 			if rank == 0 || t.response.avoid(n, now) || rank == 1 && (recovering || apart && now.Before(t.regroupUntil)) {
 				continue
 			}
-			d := distance3(position(lead.selected), n.location())
-			if d <= 900 && (t.focus == nil || rank > bestRank || rank == bestRank && (d < best || d == best && n.id < t.focus.id)) {
+			at := n.location()
+			d := distance3(position(lead.selected), at)
+			if d > 900 {
+				continue
+			}
+			// Minimize the longest approach without delaying rescue attacks.
+			if rank == 1 {
+				for _, mate := range t.members[1:] {
+					if mate.visible[n.id] == n {
+						d = max(d, min(900., distance3(position(mate.selected), at)))
+					}
+				}
+			}
+			if t.focus == nil || rank > bestRank || rank == bestRank && (d < best || d == best && n.id < t.focus.id) {
 				bestRank, best, t.focus = rank, d, n
 			}
 		}
 		t.waitingParty = apart && now.Before(t.regroupUntil) && t.focus == nil
 		t.response.begin(t.focus, t.members, now)
-		if t.campus != nil && !recovering && t.survey.scan(now, position(lead.selected), t.home, t.focus != nil || len(lead.move.path) > 0 || apart && now.Before(t.regroupUntil)) {
-			t.nextField = now
-			t.chooseField(now)
+		if t.campus != nil && !recovering {
+			busy := t.focus != nil || len(lead.move.path) > 0 || len(lead.move.remaining) > 0 || apart && now.Before(t.regroupUntil)
+			firstScan := t.survey.empty == 0
+			rescan := t.survey.scan(now, position(lead.selected), t.home, busy)
+			if firstScan && t.survey.empty == 1 && t.depleted(now) {
+				rescan = true
+			}
+			if rescan {
+				t.nextField = now
+				t.chooseField(now)
+			}
 		}
 	}
 	home := t.home
 	for i, s := range t.members {
-		if s.auto != nil || s.closingOn != nil || len(s.pending) > 0 || len(s.move.path) > 0 || now.Before(s.ready) {
+		if s.auto != nil || s.closingOn != nil || len(s.pending) > 0 || now.Before(s.ready) {
 			continue
+		}
+		if len(s.move.path) > 0 || len(s.move.remaining) > 0 {
+			// A field click may still be taking us past a newly selected monster.
+			// Never cancel pursuit, aid, pickup or a detour behind cover.
+			n := t.focus
+			if n == nil || s.visible[n.id] != n || !s.partyReady(now) || s.controlled(now, false) {
+				continue
+			}
+			from, to := position(s.selected), n.location()
+			if distance3(from, to) > 900 || !s.game.geo.huntSight(from, to) || !s.game.geo.canMoveToTarget(from, to, geoPolicy{}) {
+				continue
+			}
+			if err := s.send(s.stopMoving()); err != nil {
+				return err
+			}
 		}
 		if n := t.focus; n != nil && s.visible[n.id] == n {
 			if err := s.engageMob(n, now); err != nil {
@@ -176,7 +211,7 @@ func (t *huntingParty) pulse(now time.Time) error {
 			continue
 		}
 		dest.x += int32(i-1) * 32
-		if distance2(from, dest) < 90 {
+		if distance3(from, dest) < 90 && absDelta(from.z, dest.z) <= 64 {
 			continue
 		}
 		if t.campus != nil {

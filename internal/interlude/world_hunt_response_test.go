@@ -88,6 +88,22 @@ func TestHuntDetour(t *testing.T) {
 	if s.closingOn != n || len(s.move.path) == 0 || len(s.pending) != 0 {
 		t.Fatal("expected detour", s.closingOn, s.move)
 	}
+	for range 20 {
+		now = now.Add(time.Second)
+		s.advance(now)
+		if len(s.move.path) == 0 && len(s.move.remaining) > 0 {
+			s.nextSegment(now)
+		}
+		if s.closingOn == nil {
+			break
+		}
+		if err = s.followTick(now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s.auto != n || len(s.pending) != 1 || !r.canSeeTarget(position(s.selected), n.point) {
+		t.Fatal("detour did not end in a visible attack", position(s.selected))
+	}
 }
 func TestHuntCamp(t *testing.T) {
 	r, err := parseRegion(flatMap(spawnZ))

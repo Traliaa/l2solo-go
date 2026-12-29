@@ -1,6 +1,7 @@
 package interlude
 
 import (
+	"os"
 	"testing"
 	"time"
 )
@@ -26,16 +27,27 @@ func testTenHunts(t *testing.T, g *Game, home point, spawn func(int32, point) *n
 		c.points = []point{home}
 		g.classes[id] = c
 	}
-	for i := range 40 {
+	travel := os.Getenv("TEST_HUNT_TRAVEL") == "1"
+	fields := 1
+	if travel {
+		fields = 2
+	}
+	for i := range 40 * fields {
 		at := home
 		at.x += int32(i%8-4) * 64
-		at.y += int32(i/8-2) * 64
+		at.y += int32(i%40/8-2) * 64
+		if i >= 40 {
+			at.x += 1500
+		}
 		n := spawn(20101, at)
 		n.data.Level = 1
 		n.data.Reward.XP = 12
 		n.data.Stats.HP.Value = 80
 		n.hp, n.maxHP = 80, 80
 		n.respawn = 4 * time.Second
+		if travel && i < 40 {
+			n.respawn = 3 * time.Minute
+		}
 	}
 	c, err := g.db.Conn(ctx)
 	must(err)
@@ -49,6 +61,7 @@ func testTenHunts(t *testing.T, g *Game, home point, spawn func(int32, point) *n
 	}
 	var stats huntWindow
 	var xp [10]int64
+	var crossed [10]bool
 	var last [10]time.Time
 	start := time.Now()
 	for i := range last {
@@ -116,19 +129,30 @@ func testTenHunts(t *testing.T, g *Game, home point, spawn func(int32, point) *n
 			}
 			gap = max(gap, now.Sub(last[i]))
 			if total > xp[i] {
+				if distance3(home, p.home) > 900 && distance3(home, position(p.members[0].selected)) > 900 {
+					crossed[i] = true
+				}
 				last[i] = now
 				xp[i] = total
 			}
 		}
 		if !now.Before(sample) || now.Sub(start) >= 2*time.Minute {
-			t.Logf("ten hunts elapsed=%v ticks=%d xp=%v max_gap=%v starts=%d same=%d lost=%d idle=%v contested=%d quick=%d/%d", now.Sub(start), ticks, xp, gap, stats.started, stats.immediate, stats.lost, stats.longest, contested, quick, ready)
+			t.Logf("ten hunts elapsed=%v ticks=%d xp=%v max_gap=%v starts=%d same=%d lost=%d dead=%d live=%d idle=%v contested=%d quick=%d/%d", now.Sub(start), ticks, xp, gap, stats.started, stats.immediate, stats.lost, stats.lostDead, stats.lostLive, stats.longest, contested, quick, ready)
 			sample = sample.Add(30 * time.Second)
 		}
 		if now.Sub(start) >= 2*time.Minute {
 			break
 		}
 	}
-	if ready == 0 || quick*100 < 95*ready || contested != 0 || gap > 30*time.Second || stats.longest > 2*time.Second || stats.started == 0 || ticks < 540 {
+	if travel {
+		t.Log("gained XP on second field", crossed)
+		for i, ok := range crossed {
+			if !ok {
+				t.Errorf("group %d did not resume", i)
+			}
+		}
+	}
+	if stats.lostLive != 0 || stats.lost != stats.lostDead+stats.lostLive || ready == 0 || quick*100 < 95*ready || contested != 0 || gap > 30*time.Second || stats.longest > 2*time.Second || stats.started == 0 || ticks < 540 {
 		t.Fatal("unstable hunt")
 	}
 }

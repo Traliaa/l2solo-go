@@ -18,6 +18,7 @@ type huntWindow struct {
 	assembly, support, resting                               int
 	ticks, assigned, started, immediate, late, lost          int
 	moving, cooldown, casting, control, waiting, none, other int
+	lostDead, lostLive                                       int
 	longest, slowest                                         time.Duration
 	actor, mob                                               int32
 }
@@ -51,6 +52,15 @@ func (h *huntWindow) sample(p *huntingParty, s *play, n *npc, now time.Time) {
 	if w.target != n {
 		if w.target != nil && !w.started {
 			h.lost++
+			old := w.target
+			old.mu.Lock()
+			dead := old.hp <= 0
+			old.mu.Unlock()
+			if dead {
+				h.lostDead++
+			} else {
+				h.lostLive++
+			}
 		}
 		*w = huntWatch{target: n, assigned: now}
 		if n != nil {
@@ -122,7 +132,7 @@ func (h *huntWindow) report(world int32, now time.Time) {
 	}
 	slog.Info("bot hunt window", "world", world, "window_ms", now.Sub(h.since).Milliseconds(),
 		"bot_ticks", h.ticks, "assigned", h.assigned, "started", h.started, "same_tick", h.immediate,
-		"over_1s", h.late, "max_start_ms", h.slowest.Milliseconds(), "lost_before_start", h.lost,
+		"over_1s", h.late, "max_start_ms", h.slowest.Milliseconds(), "lost_before_start", h.lost, "lost_dead", h.lostDead, "lost_live", h.lostLive,
 		"assembly_ticks", h.assembly, "support_ticks", h.support, "rest_ticks", h.resting, "moving_ticks", h.moving, "action_ticks", h.casting, "cooldown_ticks", h.cooldown,
 		"control_ticks", h.control, "no_target_ticks", h.none, "other_ticks", h.other,
 		"idle_target_ticks", h.waiting, "max_idle_ms", h.longest.Milliseconds(), "actor_id", h.actor, "npc_id", h.mob)

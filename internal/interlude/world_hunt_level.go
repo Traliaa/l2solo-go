@@ -15,6 +15,28 @@ func highFieldCost(cost float64, n *npc) float64 {
 	return math.Max(0, cost-math.Min(1200, math.Log1p(float64(n.data.Reward.XP))*80))
 }
 
+// Reconsider the field early only on positive evidence. An empty visibility
+// list after a cell change is not evidence that the spawn was exhausted.
+func (t *huntingParty) depleted(now time.Time) bool {
+	if t.fieldLevel < 1 {
+		return false
+	}
+	found := false
+	for _, n := range t.members[0].visible {
+		if !huntSpawn(n) || n.data.Level > t.fieldLevel+1 || n.data.Level+7 < t.fieldLevel || distance3(n.location(), t.home) > 900 {
+			continue
+		}
+		n.mu.Lock()
+		soon := n.hp > 0 || n.revive.IsZero() || !n.revive.After(now.Add(12*time.Second))
+		n.mu.Unlock()
+		if soon {
+			return false
+		}
+		found = true
+	}
+	return found
+}
+
 // Evaluate at the end of combat. Use the weakest member's level and
 // stay put while there are still suitable monsters in the current field.
 func (t *huntingParty) chooseField(now time.Time) {
@@ -55,7 +77,7 @@ func (t *huntingParty) chooseField(now time.Time) {
 			at := n.location()
 			d := distance3(from, at)
 			cost := d + math.Abs(float64(l-level))*600
-			if now.Before(t.survey.until) && distance3(at, t.survey.avoid) < 900 {
+			if now.Before(t.survey.until) && distance3(at, t.survey.avoid) < 900 && absDelta(at.z, t.survey.avoid.z) <= 64 {
 				continue
 			}
 			if level < 20 {
@@ -70,7 +92,7 @@ func (t *huntingParty) chooseField(now time.Time) {
 				// Bound the XP advantage. Only route the winning destination through gates.
 				cost = highFieldCost(cost, n)
 			}
-			if distance3(t.home, at) <= 850 && l >= level-3 && (known || d <= 900) {
+			if absDelta(t.home.z, at.z) <= 64 && distance3(t.home, at) <= 850 && l >= level-3 && (known || d <= 900) {
 				if blocked {
 					continue
 				}
