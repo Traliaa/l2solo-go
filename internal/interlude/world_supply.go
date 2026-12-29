@@ -17,7 +17,7 @@ func (m *courseMap) indexVendor(g *Game, n *npc) {
 			continue
 		}
 		for _, v := range g.buyOffers(n, list) {
-			if g.defs[v.id].grade == "C" {
+			if g.defs[v.id].grade == "C" || g.defs[v.id].grade == "B" {
 				m.vendors = append(m.vendors, vendorItem{n.data.ID, list, v})
 			}
 		}
@@ -37,7 +37,11 @@ func (s *play) candidateScore() func(int32) int64 {
 func (s *play) gather(m *courseMap, id int32) courseStep {
 	level := s.base().level
 	var mobs []int32
-	for _, mob := range m.drops[id] {
+	sources := m.drops[id]
+	if len(m.spoil[id]) > 0 && s.harvestSkill(254) != nil && s.harvestSkill(42) != nil {
+		sources = slices.Concat(sources, m.spoil[id])
+	}
+	for _, mob := range sources {
 		for _, n := range m.byID[mob] {
 			if huntSpawn(n) && n.data.Level <= level+2 {
 				mobs = append(mobs, mob)
@@ -51,11 +55,14 @@ func (s *play) gather(m *courseMap, id int32) courseStep {
 // The same ingredient can occur more than once. Only unequipped stacks
 // can be spent by payRecipe. A scroll may also be an ingredient.
 func (s *play) missing(r craftRecipe) int32 {
+	return s.shortage(r, !slices.Contains(s.botBook, r.ID))
+}
+func (s *play) shortage(r craftRecipe, scroll bool) int32 {
 	need := map[int32]int64{}
 	for _, v := range r.Materials {
 		need[v.ID] += int64(v.Count)
 	}
-	if !slices.Contains(s.botBook, r.ID) {
+	if scroll {
 		need[r.Scroll]++
 	}
 	for _, v := range s.bag() {
@@ -74,7 +81,44 @@ func (s *play) missing(r craftRecipe) int32 {
 	return 0
 }
 
+func supplyGrade(level int32) string {
+	switch {
+	case level >= 61:
+		return ""
+	case level >= 52:
+		return "B"
+	case level >= 40:
+		return "C"
+	}
+	return ""
+}
+
 func (s *play) production() craftRecipe {
+	r := s.finalRecipe()
+	seen := map[int32]bool{}
+	for depth := 0; depth < 8 && r.ID != 0; depth++ {
+		seen[r.ID] = true
+		id := s.missing(r)
+		if id == 0 || id == r.Scroll || !s.game.defs[id].stackable || s.game.defs[id].category == 3 {
+			break
+		}
+		var next craftRecipe
+		for _, part := range s.game.recipes {
+			if part.Output.ID != id || part.Level > s.craftRank() || seen[part.ID] || !slices.Contains(s.botBook, part.ID) && s.count(part.Scroll) == 0 {
+				continue
+			}
+			if next.ID == 0 || part.Chance > next.Chance || part.Chance == next.Chance && part.ID < next.ID {
+				next = part
+			}
+		}
+		if next.ID == 0 {
+			break
+		}
+		r = next
+	}
+	return r
+}
+func (s *play) finalRecipe() craftRecipe {
 	if s.craftRank() == 0 {
 		return craftRecipe{}
 	}
@@ -86,14 +130,15 @@ func (s *play) production() craftRecipe {
 			return s.game.recipes[314]
 		}
 	}
-	if s.selected.ClassID != 57 || s.base().level < 40 || s.base().level >= 52 {
+	if s.selected.ClassID != 57 || supplyGrade(s.base().level) == "" {
 		return craftRecipe{}
 	}
+	grade := supplyGrade(s.base().level)
 	gainFor := s.candidateScore()
 	var best craftRecipe
 	var gain int64
 	for _, r := range s.game.recipes {
-		if r.Level > s.craftRank() || s.game.defs[r.Output.ID].grade != "C" || s.count(r.Output.ID) > 0 || !slices.Contains(s.botBook, r.ID) && s.count(r.Scroll) == 0 {
+		if r.Level > s.craftRank() || s.game.defs[r.Output.ID].grade != grade || s.count(r.Output.ID) > 0 || !slices.Contains(s.botBook, r.ID) && s.count(r.Scroll) == 0 {
 			continue
 		}
 		score := gainFor(r.Output.ID)
@@ -132,15 +177,16 @@ func (s *play) supplyStep(m *courseMap, now time.Time) courseStep {
 			return courseStep{}
 		}
 	}
-	if secondParent(s.selected.ClassID) == 0 || s.base().level < 40 || s.base().level >= 52 || s.gearUpgrade() != 0 {
+	if secondParent(s.selected.ClassID) == 0 || supplyGrade(s.base().level) == "" || s.gearUpgrade() != 0 {
 		return courseStep{}
 	}
+	grade := supplyGrade(s.base().level)
 	gainFor := s.candidateScore()
 	budget := s.count(57) / 2
 	var best vendorItem
 	var gain int64
 	for _, v := range m.vendors {
-		if v.price > budget || s.count(v.id) != 0 {
+		if s.game.defs[v.id].grade != grade || v.price > budget || s.count(v.id) != 0 {
 			continue
 		}
 		delta := gainFor(v.id)

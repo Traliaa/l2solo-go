@@ -53,3 +53,37 @@ func TestBotSpecializations(t *testing.T) {
 		t.Fatal("existing mark")
 	}
 }
+
+func TestBotMarketLimits(t *testing.T) {
+	for level, grade := range map[int32]string{39: "", 40: "C", 51: "C", 52: "B", 60: "B", 61: ""} {
+		if supplyGrade(level) != grade {
+			t.Fatal(level)
+		}
+	}
+	g := &Game{}
+	g.classes = roster{12: {class: 12, maxLoad: 100}}
+	g.defs = itemDefs{1867: {stackable: true, price: 10, weight: 1}}
+	stock := func(id, n int32) held {
+		return held{InterludeItem: storage.InterludeItem{ItemID: id, Quantity: n, EquippedSlot: -1}}
+	}
+	buyer := &play{game: g, selected: &storage.InterludeCharacter{ClassID: 12}, bags: map[int32]bag{0: {stock(57, 100)}}}
+	seller := &play{game: g, selected: &storage.InterludeCharacter{ClassID: 57}, bags: map[int32]bag{0: {stock(1867, 3)}}}
+	r := craftRecipe{Materials: []craftItem{{1867, 1}, {1867, 1}}}
+	if deals, ok := buyer.quoteSupply(seller, r, 30); !ok || len(deals) != 1 || deals[0].cost != 20 {
+		t.Fatal(deals, ok)
+	}
+	if _, ok := buyer.quoteSupply(seller, r, 31); ok {
+		t.Fatal("budget")
+	}
+	seller.bags[0][0].Quantity = 2
+	if _, ok := buyer.quoteSupply(seller, r, 30); ok {
+		t.Fatal("last unit")
+	}
+	seller.bags[0][0].Quantity = 3
+	for _, d := range []itemDef{{stackable: true, price: 10, category: 3}, {stackable: true, price: 10, petRestricted: true}, {stackable: true, price: 10, weight: 51}, {price: 10}} {
+		g.defs[1867] = d
+		if _, ok := buyer.quoteSupply(seller, r, 30); ok {
+			t.Fatal("invalid offer")
+		}
+	}
+}

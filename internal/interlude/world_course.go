@@ -122,7 +122,7 @@ func (s *play) nextLesson() skillLearn {
 		}
 		score := 0
 		switch v.ID {
-		case 172:
+		case 172, 254, 42:
 			score = 1
 		case 1011, 1015, 1218:
 			score = 1

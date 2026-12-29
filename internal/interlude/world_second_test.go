@@ -34,14 +34,14 @@ func testSecondHunt(t *testing.T, g *Game, start int64) {
 	g.mobiles = nil
 	g.teachers = map[int32][]int32{}
 	g.defs[8870] = itemDef{slot: -1, stackable: true}
-	exp := &experienceData{Max: 53, ToLevel: make([]int64, 54)}
+	exp := &experienceData{Max: 62, ToLevel: make([]int64, 63)}
 	copy(exp.ToLevel, g.experience.ToLevel)
 	g.experience = exp
 	c := g.classes[11]
 	c.curve = exp
 	c.pAtk = 50
 	c.pSpeed = 450
-	for i := 21; i <= 53; i++ {
+	for i := 21; i <= 62; i++ {
 		c.gains[i] = levelGain{Level: i, HP: 100, MP: 200}
 		exp.ToLevel[i] = start + int64(i-20)*100
 	}
@@ -221,23 +221,33 @@ func testSecondHunt(t *testing.T, g *Game, start int64) {
 	t.Log("level 52, purchase with 10% tax, B gear persisted")
 	must(w.close())
 	w.campus = courseMap{}
-	// Isolated fixture for a trained smith. Only the scroll is supplied.
+	// Fixture with a trained smith, a component recipe and an equipment scroll.
 	sql(fmt.Sprintf("UPDATE interlude_characters SET xp=%d,class_id=57 WHERE object_id=(SELECT actor FROM world_one_starters WHERE slot=8)", exp.ToLevel[40]))
 	sql("INSERT INTO interlude_items(character_id,item_id,quantity) SELECT actor,6201,1 FROM world_one_starters WHERE slot=8; INSERT INTO interlude_training(character_id,skill_id,skill_level) SELECT actor,172,4 FROM world_one_starters WHERE slot=8; UPDATE bot_profile SET settings=jsonb_set(settings,'{BotPopulation.maxPlayingPopulation}','8') WHERE server_id=1")
 	c.class = 57
 	c.training = []skillLearn{{ID: 172, Level: 4, Def: skillDefinition{ID: 172, DisplayID: 172, DisplayLevel: 4}}}
+	for _, id := range []int32{254, 42} {
+		c.skills = append(c.skills[:len(c.skills):len(c.skills)], skillDefinition{ID: id, DisplayID: id, DisplayLevel: 1, Attack: &attackSkill{id: id, rank: 1, magicLevel: 50, cost: 1, reach: 160, escape: 300, hit: 200, reuse: 1000}})
+	}
 	g.classes[57] = c
+	g.report.Warsmith = true
 	g.defs[6201] = itemDef{slot: -1, stackable: true}
 	g.defs[1867] = itemDef{slot: -1, stackable: true}
 	g.defs[6202] = itemDef{slot: 6, grade: "C", stats: map[string]int32{"pDef": 50}}
 	recipe := craftRecipe{ID: 99, Scroll: 6201, Level: 4, Kind: "dwarven", Chance: 100, Materials: []craftItem{{1867, 1}, {1867, 1}}, Output: craftItem{6202, 1}}
 	recipe.Cost.MP = 2
-	g.recipes = map[int32]craftRecipe{99: recipe}
+	part := recipe
+	part.ID, part.Scroll = 98, 6203
+	part.Output = craftItem{1868, 1}
+	g.defs[1868] = itemDef{slot: -1, stackable: true}
+	recipe.Materials = []craftItem{{1868, 1}}
+	sql("INSERT INTO interlude_recipes(character_id,recipe_id) SELECT actor,98 FROM world_one_starters WHERE slot=8")
+	g.recipes = map[int32]craftRecipe{99: recipe, 98: part}
 	g.scrolls = map[int32]int32{6201: 99}
 	g.autoLoot = true
 	quarry := spawn(20400, 40, home)
 	quarry.data.Reward.XP = 10
-	quarry.data.Groups = []dropGroup{{Chance: 100, Items: []dropEntry{{ID: 1867, Min: 2, Max: 2, Chance: 100}}}}
+	quarry.data.Spoil = []dropEntry{{ID: 1867, Min: 2, Max: 2, Chance: 100}}
 	must(w.refresh(ctx))
 	s = w.members[7]
 	for _, p := range w.parties {
@@ -248,26 +258,96 @@ func testSecondHunt(t *testing.T, g *Game, start int64) {
 	if party.members[0] != s || s.craftRank() != 4 || s.count(1867) != 0 {
 		t.Fatal("smith admission", s.craftRank(), s.count(1867))
 	}
+	must(s.smithCraft())
 	now = time.Now()
 	trip := party.chooseCourse(now)
 	if trip == nil || trip.target != quarry {
-		t.Fatal("missing material not targeted", s.production(), s.count(6201), w.campus.drops)
+		t.Fatal("missing material not targeted", s.production(), s.count(6201), w.campus.spoil)
 	}
 	party.trip = trip
 	// Craft cooldown is verified against wall time by recipeAction.
-	for until := now.Add(24 * time.Second); time.Now().Before(until) && equipped(s) != 6202; {
+	for until := now.Add(32 * time.Second); time.Now().Before(until) && equipped(s) != 6202; {
 		must(party.pulse(time.Now()))
 		time.Sleep(100 * time.Millisecond)
 	}
-	if equipped(s) != 6202 || s.count(1867) != 0 || s.count(6201) != 0 || len(s.botBook) != 1 {
-		t.Fatal("craft", equipped(s), s.count(1867), s.count(6201), s.botBook, s.mp, s.base().level, position(s.selected), party.trip)
+	if equipped(s) != 6202 || s.count(1867) != 0 || s.count(6201) != 0 || len(s.botBook) != 2 {
+		t.Fatal("craft", equipped(s), s.count(1867), s.count(6201), s.botBook, s.mp, s.base().level, position(s.selected), party.trip, quarry.hp, quarry.spoil, s.target, s.botQuarry != nil, s.count(1868))
 	}
 	must(w.close())
 	must(w.refresh(ctx))
 	s = w.members[7]
 	must(s.smithCraft())
-	if equipped(s) != 6202 || len(s.botBook) != 1 || s.botBook[0] != 99 || s.production().ID != 0 {
+	if equipped(s) != 6202 || len(s.botBook) != 2 || s.botBook[1] != 99 || s.production().ID != 0 {
 		t.Fatal("craft re-entry", s.botBook)
 	}
-	t.Log("Warsmith hunted material, registered scroll and equipped crafted C helmet")
+	t.Log("Warsmith used Spoil, Sweeper and intermediate recipe before crafting C helmet")
+	must(w.close())
+	w.campus = courseMap{}
+	g.npcs = cells{}
+	g.mobiles = nil
+	g.defs[1867] = itemDef{slot: -1, stackable: true, price: 10}
+	g.defs[6204] = itemDef{slot: 6, grade: "B", price: 1000, stats: map[string]int32{"pDef": 90}}
+	order := part
+	order.ID, order.Scroll = 100, 6205
+	order.Output = craftItem{6204, 1}
+	g.recipes[100] = order
+	sql("INSERT INTO interlude_recipes(character_id,recipe_id) SELECT actor,100 FROM world_one_starters WHERE slot=8; INSERT INTO interlude_items(character_id,item_id,quantity) SELECT actor,1867,3 FROM world_one_starters WHERE slot=8")
+	sql(fmt.Sprintf("UPDATE interlude_characters SET pos_x=%d+CASE WHEN class_id=57 THEN 100 ELSE 0 END,pos_y=%d,pos_z=%d WHERE object_id IN (SELECT actor FROM world_one_starters WHERE slot IN (4,8))", home.x, home.y, home.z))
+	for i := int32(0); i < 3; i++ {
+		at := home
+		at.x += i*1100 + 300
+		n := spawn(20501+i, 52+i*3, at)
+		n.data.Reward.XP = 300
+	}
+	must(w.refresh(ctx))
+	buyer, smith := w.members[3], w.members[7]
+	must(smith.smithCraft())
+	for _, b := range []*play{buyer, smith} {
+		must(b.syncNPCs())
+		must(b.syncPeers())
+	}
+	now = time.Now()
+	cash, mp := smith.count(57), smith.mp
+	// Simulate stale inventory after quoting. Both sides must roll back.
+	sql("UPDATE interlude_items SET quantity=2 WHERE item_id=1867 AND character_id=(SELECT actor FROM world_one_starters WHERE slot=8)")
+	must(w.market(now))
+	must(buyer.loadBags(ctx))
+	must(smith.loadBags(ctx))
+	if buyer.count(57) != 780 || buyer.count(1867) != 0 || smith.count(57) != cash || smith.count(1867) != 2 {
+		t.Fatal("stale sale did not roll back")
+	}
+	sql("UPDATE interlude_items SET quantity=3 WHERE item_id=1867 AND character_id=(SELECT actor FROM world_one_starters WHERE slot=8)")
+	must(smith.loadBags(ctx))
+	now = now.Add(3 * time.Second)
+	must(w.market(now))
+	if buyer.count(57) != 760 || smith.count(57) != cash+20 || buyer.count(1867) != 2 || smith.count(1867) != 1 {
+		t.Fatal("material sale", buyer.count(57), smith.count(57), smith.botBook, smith.shopSite(), len(buyer.peers), len(smith.peers), position(buyer.selected), position(smith.selected), buyer.gearUpgrade())
+	}
+	must(w.market(now.Add(3 * time.Second)))
+	if buyer.count(6204) != 1 || buyer.count(1867) != 0 || buyer.count(57) != 710 || smith.count(57) != cash+70 || smith.mp != mp-2 {
+		t.Fatal("commission", buyer.count(6204), buyer.count(57), smith.count(57), smith.mp)
+	}
+	must(w.market(now.Add(6 * time.Second)))
+	if buyer.count(57) != 710 || smith.mp != mp-2 {
+		t.Fatal("duplicate commission")
+	}
+	for _, p := range w.parties {
+		if p.members[0] == buyer {
+			party = p
+		}
+	}
+	for i := 0; i < 500 && buyer.base().level < 61; i++ {
+		now = now.Add(time.Second)
+		must(party.pulse(now))
+	}
+	if buyer.base().level != 61 || equipped(buyer) != 6204 {
+		t.Fatal("level 61", buyer.base().level, equipped(buyer), position(buyer.selected), party.home)
+	}
+	must(w.close())
+	must(w.refresh(ctx))
+	buyer, smith = w.members[3], w.members[7]
+	if buyer.base().level != 61 || equipped(buyer) != 6204 || buyer.count(57) != 710 || smith.count(57) != cash+70 || smith.count(1867) != 1 {
+		t.Fatal("trade re-entry")
+	}
+	t.Log("material sale, paid B commission and level 61 persisted")
 }

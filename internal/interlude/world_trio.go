@@ -36,13 +36,15 @@ type trioSink struct{ net.Conn }
 func (trioSink) Write(b []byte) (int, error) { return len(b), nil }
 
 type worldTrio struct {
-	campus  courseMap
-	g       *Game
-	conn    *sql.Conn
-	ids     []trioID
-	parties []*huntingParty
-	members []*play
-	rev     int64
+	nextMarket time.Time
+	marketTurn int
+	campus     courseMap
+	g          *Game
+	conn       *sql.Conn
+	ids        []trioID
+	parties    []*huntingParty
+	members    []*play
+	rev        int64
 }
 
 func (g *Game) runTrio(ctx context.Context) {
@@ -113,6 +115,9 @@ func (t *worldTrio) run(ctx context.Context) error {
 				return err
 			}
 		case now := <-tick.C:
+			if err = t.market(now); err != nil {
+				return err
+			}
 			for _, party := range t.parties {
 				if err = party.pulse(now); err != nil {
 					return err

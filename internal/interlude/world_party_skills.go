@@ -130,6 +130,9 @@ func (s *play) attackWithSkill(now time.Time, n *npc) (bool, error) {
 	if !s.partyReady(now) {
 		return false, nil
 	}
+	if busy, err := s.markSpoil(now, n); busy || err != nil {
+		return busy, err
+	}
 	base := s.base()
 	for _, d := range base.skills {
 		switch d.ID {

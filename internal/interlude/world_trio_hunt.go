@@ -40,6 +40,11 @@ func (t *huntingParty) pulse(now time.Time) error {
 	if err := t.aid(now); err != nil {
 		return err
 	}
+	for _, s := range t.members {
+		if busy, err := s.harvest(now); busy || err != nil {
+			return err
+		}
+	}
 	if t.trip != nil {
 		if busy, err := t.coursePulse(now); busy || err != nil {
 			return err

@@ -428,6 +428,8 @@ type play struct {
 	worldBot        bool
 	maestroAccepted bool
 	botBook         []int32
+	botQuarry       *npc
+	sweepUntil      time.Time
 	nextSupply      time.Time
 	localMapBot     bool // Local simulation only. Does not grant world bot gameplay privileges.
 	dir             *login.Directory

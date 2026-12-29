@@ -10,6 +10,7 @@ import (
 // Read-only spawn lists shared by all parties in a world. NPC positions,
 // health and hostility are checked again at the time of each decision.
 type courseMap struct {
+	spoil                                        map[int32][]int32
 	extended                                     bool
 	drops                                        map[int32][]int32
 	vendors                                      []vendorItem
@@ -24,6 +25,7 @@ func (m *courseMap) index(g *Game) {
 	if m.byID != nil {
 		return
 	}
+	m.spoil = make(map[int32][]int32)
 	m.drops = make(map[int32][]int32)
 	m.grounds = make(map[int32][]*npc)
 	m.byID = make(map[int32][]*npc)
@@ -38,6 +40,11 @@ func (m *courseMap) index(g *Game) {
 			if n.monster() {
 				if huntSpawn(n) {
 					if len(m.byID[id]) == 1 {
+						for _, v := range n.data.Spoil {
+							if v.Chance > 0 && v.Max > 0 {
+								m.spoil[v.ID] = append(m.spoil[v.ID], id)
+							}
+						}
 						for _, group := range n.data.Groups {
 							for _, item := range group.Items {
 								if group.Chance > 0 && item.Chance > 0 && item.Max > 0 {
