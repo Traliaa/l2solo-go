@@ -10,6 +10,7 @@ import (
 const regenPeriod = 3 * time.Second
 
 type life struct {
+	huntWatch   huntWatch
 	hero        bool
 	arenaStatus string
 	retailState

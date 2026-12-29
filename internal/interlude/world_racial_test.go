@@ -157,10 +157,12 @@ func testRacialHunt(t *testing.T, g *Game) {
 			t.Fatal("expected beginner")
 		}
 		now := time.Now()
+		var stats huntWindow
 		visited := map[point]bool{}
 		for i := 0; i < 120 && s.base().level < 20; i++ {
 			now = now.Add(time.Second)
 			must(p.pulse(now))
+			stats.observe(p, now)
 			visited[p.home] = true
 		}
 		if s.base().level != 20 || s.selected.Sp != 20 || len(visited) < 4 {
@@ -170,6 +172,10 @@ func testRacialHunt(t *testing.T, g *Game) {
 			t.Log("state", s.health, s.base().hp, s.sitting, s.picking, len(s.visible), p.fieldLevel, p.focus != nil, s.inside, s.ready)
 			t.Fatal("level", s.user, s.base().level, s.selected.Xp, s.selected.Sp, position(s.selected), p.home, len(visited), s.target, len(s.pending), len(s.move.path))
 		}
+		if stats.lost != 0 || stats.started < 4 || stats.started > stats.assigned || stats.immediate > stats.started {
+			t.Fatal("hunt counters", stats)
+		}
+		t.Logf("hunt sample %s ticks=%d assigned=%d started=%d same_tick=%d lost=%d idle=%d", s.user, stats.ticks, stats.assigned, stats.started, stats.immediate, stats.lost, stats.waiting)
 		t.Log("level 1 to 20", s.user, s.selected.Xp, s.selected.Sp, position(s.selected))
 		base := s.selected.ClassID
 		want := firstPaths[base].class

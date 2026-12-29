@@ -8,6 +8,7 @@ import (
 // Run the ordinary session tick, including visibility, signed-off rewards,
 // party distribution and persisted drops. No synthetic combat or inventory.
 func (t *huntingParty) pulse(now time.Time) error {
+	t.waitingParty, t.resting = false, false
 	for _, s := range t.members {
 		s.advance(now)
 		if len(s.move.path) == 0 && len(s.move.remaining) > 0 {
@@ -33,6 +34,7 @@ func (t *huntingParty) pulse(now time.Time) error {
 		return err
 	}
 	if !t.assemble(now) {
+		t.waitingParty = true
 		return nil
 	}
 
@@ -80,6 +82,7 @@ func (t *huntingParty) pulse(now time.Time) error {
 				return nil
 			}
 			if s.health < .4*s.base().hp {
+				t.resting = true
 				return nil
 			}
 		}
@@ -111,9 +114,22 @@ func (t *huntingParty) pulse(now time.Time) error {
 		recovering := false
 		for _, s := range t.members {
 			if s.arenaRecovery() {
+				t.resting = true
 				recovering = true
 				break
 			}
+		}
+		// Let the previous hit and level changes settle before committing
+		// an entire party still on cooldown to another pull.
+		available := false
+		for _, s := range t.members {
+			if !now.Before(s.ready) {
+				available = true
+				break
+			}
+		}
+		if !available {
+			return nil
 		}
 		best := 901.
 		bestRank := 0
@@ -127,8 +143,8 @@ func (t *huntingParty) pulse(now time.Time) error {
 				bestRank, best, t.focus = rank, d, n
 			}
 		}
-		t.response.last = t.focus
-		t.response.since = now
+		t.waitingParty = apart && now.Before(t.regroupUntil) && t.focus == nil
+		t.response.begin(t.focus, t.members, now)
 		if t.campus != nil && !recovering && t.survey.scan(now, position(lead.selected), t.home, t.focus != nil || len(lead.move.path) > 0 || apart && now.Before(t.regroupUntil)) {
 			t.nextField = now
 			t.chooseField(now)
@@ -142,6 +158,9 @@ func (t *huntingParty) pulse(now time.Time) error {
 		if n := t.focus; n != nil && s.visible[n.id] == n {
 			if err := s.engageMob(n, now); err != nil {
 				return err
+			}
+			if huntBusy(n, []*play{s}, now) {
+				t.response.since = time.Time{}
 			}
 			continue
 		}

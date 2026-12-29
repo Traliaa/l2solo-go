@@ -44,16 +44,16 @@ func (r *huntResponse) avoid(n *npc, now time.Time) bool {
 // A cooldown, cast or pursuit is progress. Only abandon repeated refusals
 // when nobody in the party has started doing anything about this target.
 func (r *huntResponse) stalled(n *npc, members []*play, now time.Time) bool {
-	if n == nil || n != r.last {
-		r.last = n
-		r.since = now
+	if n == nil {
 		return false
 	}
-	for _, s := range members {
-		if s.auto == n || s.closingOn == n || len(s.pending) > 0 || len(s.move.path) > 0 || len(s.move.remaining) > 0 || now.Before(s.ready) || now.Before(s.bowReady) || s.controlled(now, false) {
-			r.since = now
-			return false
-		}
+	if n != r.last || r.since.IsZero() {
+		r.begin(n, members, now)
+		return false
+	}
+	if huntBusy(n, members, now) {
+		r.since = time.Time{}
+		return false
 	}
 	if now.Sub(r.since) < time.Second {
 		return false
@@ -62,6 +62,25 @@ func (r *huntResponse) stalled(n *npc, members []*play, now time.Time) bool {
 	r.cursor = (r.cursor + 1) % len(r.missed)
 	r.last = nil
 	return true
+}
+
+// The first available tick after movement or reuse gets an attack attempt,
+// even when the previous tick was more than one second ago.
+func (r *huntResponse) begin(n *npc, members []*play, now time.Time) {
+	r.last = n
+	r.since = time.Time{}
+	if n != nil && !huntBusy(n, members, now) {
+		r.since = now
+	}
+}
+
+func huntBusy(n *npc, members []*play, now time.Time) bool {
+	for _, s := range members {
+		if s.auto == n || s.closingOn == n || len(s.pending) > 0 || len(s.move.path) > 0 || len(s.move.remaining) > 0 || now.Before(s.ready) || now.Before(s.bowReady) || s.controlled(now, false) {
+			return true
+		}
+	}
+	return false
 }
 
 // Clear an abandoned selection even if no replacement is in sight.
@@ -120,8 +139,7 @@ func (t *huntingParty) guardCamp(now time.Time) error {
 			}
 		}
 		t.campMob = n
-		t.campResponse.last = n
-		t.campResponse.since = now
+		t.campResponse.begin(n, idle, now)
 	}
 	if n == nil {
 		return nil
@@ -129,6 +147,9 @@ func (t *huntingParty) guardCamp(now time.Time) error {
 	for _, s := range idle {
 		if err := s.engageMob(n, now); err != nil {
 			return err
+		}
+		if huntBusy(n, []*play{s}, now) {
+			t.campResponse.since = time.Time{}
 		}
 	}
 	return nil

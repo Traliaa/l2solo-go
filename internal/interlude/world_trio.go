@@ -36,6 +36,7 @@ type trioSink struct{ net.Conn }
 func (trioSink) Write(b []byte) (int, error) { return len(b), nil }
 
 type worldTrio struct {
+	huntStats  huntWindow
 	league     botLeague
 	listeners  map[int32]time.Time
 	scenes     scenePolicy
@@ -128,8 +129,10 @@ func (t *worldTrio) run(ctx context.Context) error {
 				if err = party.pulse(now); err != nil {
 					return err
 				}
+				t.huntStats.observe(party, now)
 				party.converse(now, t.scenes, t.listeners)
 			}
+			t.huntStats.report(t.g.server.ID, now)
 		}
 	}
 }
@@ -287,8 +290,10 @@ func (t *worldTrio) refresh(ctx context.Context) error {
 }
 
 type huntingParty struct {
-	survey                 fieldSurvey
-	regroupUntil           time.Time
+	survey       fieldSurvey
+	regroupUntil time.Time
+
+	waitingParty, resting  bool
 	response, campResponse huntResponse
 	campMob                *npc
 	scene                  fieldScene
