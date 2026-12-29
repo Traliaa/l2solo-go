@@ -23,7 +23,14 @@ type combatBuff struct {
 	ranks                  int32
 }
 
+func shieldMirror(id int32) bool { return id == 350 || id == 351 }
+
 var combatBuffs = map[int32]combatBuff{
+	355: {"FOCUS_DAGGER", "120", "*critRate *blowRate *critDmgPos *critDmgPos", 1},
+	356: {"FOCUS_DAGGER", "120", "*critRatePos *critRatePos *critRatePos", 1},
+	357: {"FOCUS_DAGGER", "120", "*critDmgPos *critDmgPos *critDmgPos", 1},
+	350: {"REFLECT_ABNORMAL", "300", "+reflectSkillPhysic +reflectSkillMagic", 1},
+	351: {"REFLECT_ABNORMAL", "300", "+reflectSkillPhysic +reflectSkillMagic", 1},
 	4:   {"SPEED_UP_SPECIAL", "15", "+runSpd", 2},
 	82:  {"MAJESTY", "300", "-rEvas *pDef", 3},
 	94:  {"PA_UP_SPECIAL", "90", "+accCombat -rEvas *pAtk *pAtk *pAtk *pDef", 2},
@@ -45,7 +52,8 @@ func pinchSkill(id int32) bool { return id == 420 || id == 139 || id == 176 || i
 func bowSpirit(id int32) bool  { return id == 413 || id == 414 }
 
 type spiritOp struct {
-	And []struct {
+	Side []focusCondition `xml:"and>player"`
+	And  []struct {
 		Kind string `xml:"kind,attr"`
 		Slot string `xml:"slot,attr"`
 	} `xml:"and>using"`
@@ -56,7 +64,9 @@ type spiritOp struct {
 		Kind string `xml:"kind,attr"`
 	} `xml:"using"`
 	Player struct {
-		HP int32 `xml:"hp,attr"`
+		Front  string `xml:"front,attr"`
+		Behind string `xml:"behind,attr"`
+		HP     int32  `xml:"hp,attr"`
 	} `xml:"player"`
 }
 type spiritXML struct {
@@ -66,6 +76,7 @@ type spiritXML struct {
 	Mul []spiritOp `xml:"effects>effect>mul"`
 }
 type spiritRule struct {
+	sector       int
 	twoHand, add bool
 	stat         string
 	weapons      []string
@@ -105,6 +116,18 @@ func (d skillDefinition) bindSpirit(w *attackSkill, p map[*int32]string) error {
 	group, seconds := "POSSESSION", "120"
 	spec := new(spiritSpec)
 	if desc, ok := combatBuffs[d.ID]; ok {
+		if daggerFocus(d.ID) {
+			kind := "DAGGER,DUALDAGGER"
+			if d.ID == 355 {
+				kind = "DAGGER"
+			}
+			if d.Conditions.Using.Kind != kind || len(d.Effects) != 1 || d.Effects[0].Name != "Buff" {
+				return bad
+			}
+		}
+		if shieldMirror(d.ID) && (d.Conditions.Using.Kind != "SHIELD" || len(d.Effects) != 1 || d.Effects[0].Name != "Buff") {
+			return bad
+		}
 		if w.rank > desc.ranks || pinchSkill(d.ID) != (d.Conditions.Player.HP == "30") || bowSpirit(d.ID) != (d.Conditions.Using.Kind == "BOW") {
 			return bad
 		}
@@ -190,6 +213,16 @@ func (x spiritXML) bind(d skillDefinition, w *attackSkill) error {
 				v = -v
 			}
 			r := spiritRule{add: i == 0, stat: op.Stat, value: v, hp: op.Player.HP}
+			if op.Stat == "critDmgPos" || op.Stat == "critRatePos" {
+				r.sector = op.focusSector()
+				expectedSector := len(keys) - 1
+				if d.ID == 355 {
+					expectedSector = (len(keys) - 3) * 2
+				}
+				if r.sector < 0 || r.sector != expectedSector {
+					return bad
+				}
+			}
 			if d.ID == 292 {
 				thresholds := [...]int32{0, 60, 30, 60}
 				if len(keys) > len(thresholds) || r.hp != thresholds[len(keys)-1] {
@@ -198,7 +231,11 @@ func (x spiritXML) bind(d skillDefinition, w *attackSkill) error {
 			} else if r.hp != 0 {
 				return bad
 			}
-			if op.Using.Kind != "" {
+			if shieldMirror(d.ID) {
+				if op.Using.Kind != "SHIELD" || len(op.And) != 0 || v > 100 || float64(int32(v)) != v {
+					return bad
+				}
+			} else if op.Using.Kind != "" {
 				r.weapons = strings.Split(op.Using.Kind, ",")
 			}
 			for _, cond := range op.And {
@@ -224,6 +261,9 @@ func (x spiritXML) bind(d skillDefinition, w *attackSkill) error {
 }
 
 type spiritStats struct {
+	focus                                                                focusFactors
+	criticalRate, blowRate                                               float64
+	mirrorPhys, mirrorMagic                                              int32
 	attackAdd                                                            float64
 	rangeAdd                                                             int32
 	attack, defence, magicDef, speed, run, criticalDamage, heal, fireRes float64
@@ -232,7 +272,7 @@ type spiritStats struct {
 }
 
 func (t template) spiritStats() spiritStats {
-	v := spiritStats{attack: 1, defence: 1, magicDef: 1, speed: 1, run: 1, criticalDamage: 1, heal: 1, fireRes: 1}
+	v := spiritStats{criticalRate: 1, blowRate: 1, attack: 1, defence: 1, magicDef: 1, speed: 1, run: 1, criticalDamage: 1, heal: 1, fireRes: 1}
 	for _, h := range t.boosts {
 		if h.spirit == nil {
 			continue
@@ -245,6 +285,14 @@ func (t template) spiritStats() spiritStats {
 				continue
 			}
 			switch r.stat {
+			case "reflectSkillPhysic":
+				if t.pass.shield {
+					v.mirrorPhys += int32(r.value)
+				}
+			case "reflectSkillMagic":
+				if t.pass.shield {
+					v.mirrorMagic += int32(r.value)
+				}
 			case "pAtk":
 				if r.add {
 					v.attackAdd += r.value
@@ -270,7 +318,17 @@ func (t template) spiritStats() spiritStats {
 			case "rEvas":
 				v.evasion += int32(r.value)
 			case "critRate":
-				v.crit += int32(r.value)
+				if r.add {
+					v.crit += int32(r.value)
+				} else {
+					v.criticalRate *= r.value
+				}
+			case "blowRate":
+				v.blowRate *= r.value
+			case "critDmgPos":
+				v.focus.damage[r.sector] = r.value
+			case "critRatePos":
+				v.focus.rate[r.sector] = r.value
 			case "critDmg":
 				v.criticalDamage *= r.value
 			case "healEffect":

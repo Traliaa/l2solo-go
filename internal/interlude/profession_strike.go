@@ -95,7 +95,8 @@ func (s *play) matchStrike(peer knownPeer, v *peerView, t template, w *attackSki
 			dmg, _ = s.matchDamage(at, t, current, w, pvpPhysical, shot, mult, rand.Int32N)
 		}
 		hit := matchHit{damage: dmg, animation: anim}
-		if w.curse != nil && w.affectsPeer(current, rand.IntN(100)) {
+		landed, reflected := w.strikeDebuff(current, t, rand.IntN)
+		if landed && !reflected {
 			hit.debuff = w
 		}
 		select {
@@ -113,6 +114,11 @@ func (s *play) matchStrike(peer knownPeer, v *peerView, t template, w *attackSki
 				return err
 			}
 		}
+		if landed && reflected && s.applyModifier(at, w.dotEffect(at)) {
+			s.publishPeer()
+			out := append(s.controlPackets(w.curse.group), s.effects(at), s.info(), s.vitals(), s.penaltyStatus())
+			return s.send(out...)
+		}
 		return s.send(s.vitals(), s.penaltyStatus())
 	}
 	s.pending = []impact{{at: s.ready.Add(-400 * time.Millisecond), support: func(time.Time) error {
@@ -127,6 +133,21 @@ func (s *play) matchStrike(peer knownPeer, v *peerView, t template, w *attackSki
 	return s.send(anim)
 }
 
+// Both supported stun strikes and Cripple are physical debuffs with
+// explicit activation rates. Redirect once, then test the recipient's stats.
+// The match queue must accept the direct hit before either effect is applied.
+func (w *attackSkill) strikeDebuff(target *peerView, caster template, roll func(int) int) (landed, reflected bool) {
+	if w.curse == nil {
+		return false, false
+	}
+	chance := target.traits.reflect + target.traits.mirrorPhys
+	if chance > 0 && roll(100) < int(chance) {
+		self := peerView{level: caster.level, con: caster.con, men: caster.men, traits: caster.traits}
+		return w.affectsPeer(&self, roll(100)), true
+	}
+	return w.affectsPeer(target, roll(100)), false
+}
+
 func (w *attackSkill) affectsPeer(v *peerView, roll int) bool {
 	stat := v.con
 	if w.id == 95 {
@@ -139,7 +160,7 @@ func (w *attackSkill) affectsPeer(v *peerView, roll int) bool {
 
 func (d skillDefinition) bindCripple(w *attackSkill, p map[*int32]string) error {
 	bad := fmt.Errorf("invalid Cripple/%d", w.rank)
-	if d.Mode != "A2" || d.TargetKind != "ONE" || d.MagicKind != "" || d.Group != "SPEED_DOWN" || d.Lifetime != "30" || d.Property != "MEN" || d.Conditions.Using.Kind != "DUALFIST" || len(d.Effects) != 1 || len(d.Effects[0].Mul) != 1 || d.Effects[0].Mul[0].Stat != "runSpd" {
+	if d.Debuff != "true" || d.Activation == "-1" || d.Mode != "A2" || d.TargetKind != "ONE" || d.MagicKind != "" || d.Group != "SPEED_DOWN" || d.Lifetime != "30" || d.Property != "MEN" || d.Conditions.Using.Kind != "DUALFIST" || len(d.Effects) != 1 || len(d.Effects[0].Mul) != 1 || d.Effects[0].Mul[0].Stat != "runSpd" {
 		return bad
 	}
 	d.DisplayLevel = w.rank
