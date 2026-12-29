@@ -21,20 +21,28 @@ func (n *npc) rollSpoil(level int32, draw func() float64, amount func(int32) int
 	if n.spoil == nil {
 		return
 	}
+	n.spoil.loot = n.rollSpoilItems(level, draw, amount)
+}
+func (n *npc) spoilRoll(level int32) map[int32]int32 {
+	return n.rollSpoilItems(level, rand.Float64, rand.Int32N)
+}
+func (n *npc) rollSpoilItems(level int32, draw func() float64, amount func(int32) int32) map[int32]int32 {
 	drops := npcData{Level: n.data.Level, Groups: []dropGroup{{Chance: 100, Items: n.data.Spoil}}}
-	n.spoil.loot = map[int32]int32{}
+	loot := map[int32]int32{}
 	for _, v := range drops.roll(level, draw) {
-		n.spoil.loot[v.ID] += v.Min + amount(v.Max-v.Min+1)
+		loot[v.ID] += v.Min + amount(v.Max-v.Min+1)
 	}
+	return loot
 }
 func (s *play) sweep(n *npc, now time.Time) error {
 	n.mu.Lock()
 	claim := n.spoil
 	r := s.actor.roster()
-	if n.hp != 0 || claim == nil || claim.owner != s.selected.ObjectID && !r.contains(claim.owner) || claim.busy || n.revive.IsZero() || !now.Before(n.revive) {
+	if n.hp != 0 || n.resolving || claim == nil || claim.owner != s.selected.ObjectID && !r.contains(claim.owner) || claim.busy || n.revive.IsZero() || !now.Before(n.revive) {
 		n.mu.Unlock()
 		return s.send(packet{37})
 	}
+	token := n.corpseToken
 	claim.busy = true
 	center := n.location()
 	n.mu.Unlock()
@@ -57,11 +65,11 @@ func (s *play) sweep(n *npc, now time.Time) error {
 		return s.send(packet{37})
 	}
 	if r != nil {
-		err := s.shareLoot(r, claim.loot, center, true)
+		err := s.distributeLoot(r, claim.loot, center, true, nil, token)
 		if err == errRefused {
 			return s.send(packet{37})
 		}
-		if err != nil && !errors.Is(err, errPartyCommit) {
+		if err != nil && (token != "" || !errors.Is(err, errPartyCommit)) {
 			return err
 		}
 		n.mu.Lock()
@@ -75,6 +83,9 @@ func (s *play) sweep(n *npc, now time.Time) error {
 		return s.syncPartyLoot()
 	}
 	err := s.exchange(func(ctx context.Context, q *storage.Queries) error {
+		if err := takeSpoil(ctx, q, token); err != nil {
+			return err
+		}
 		for id, count := range claim.loot {
 			if s.game.defs[id].stackable {
 				if err := s.give(ctx, q, id, count); err != nil {
@@ -93,7 +104,7 @@ func (s *play) sweep(n *npc, now time.Time) error {
 	// exchange may report a bag refresh failure after a successful commit.
 	// Never make an ambiguous claim payable twice.
 	n.mu.Lock()
-	if n.spoil == claim && err != errRefused {
+	if n.spoil == claim && (err == nil || token == "" && err != errRefused) {
 		n.spoil = nil
 	}
 	n.mu.Unlock()

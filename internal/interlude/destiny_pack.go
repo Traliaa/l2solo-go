@@ -169,7 +169,7 @@ func (p *gamePack) destinyBosses(root string) error {
 			}
 			for _, shadow := range shadows {
 				hp := int32(float64(float32(d.Stats.HP.Value)) * p.mods.conAt(d.Stats.Con))
-				n := &npc{id: 0x20000000 + int32(p.report.NPCs), data: d, point: shadow.point, respawn: shadow.respawn, hp: hp, maxHP: hp}
+				n := &npc{id: 0x20000000 + int32(p.report.NPCs), data: d, spawnSlot: "chimera/" + shadow.spoilSlot(), point: shadow.point, respawn: shadow.respawn, hp: hp, maxHP: hp}
 				k := cellID(n.point)
 				p.npcs[k] = append(p.npcs[k], n)
 				p.mobiles = append(p.mobiles, n)

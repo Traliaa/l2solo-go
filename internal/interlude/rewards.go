@@ -27,6 +27,7 @@ type presence struct {
 	level int32
 }
 type participant struct {
+	localSocial
 	indexed    bool // Written and read only by the owning session.
 	cellSlot   int  // guarded by peerIndex.mu
 	pkChanged  atomic.Bool
@@ -143,7 +144,10 @@ func (n *npc) splitRated(finisher *participant, excess int32, rates rewardRates)
 	return
 }
 func (s *play) award(shares []share, firstKill bool, death *storage.CommitRaidDeathParams) error {
-	if death == nil && len(shares) == 0 && !firstKill {
+	return s.awardKill(shares, firstKill, death, nil, nil)
+}
+func (s *play) awardKill(shares []share, firstKill bool, death *storage.CommitRaidDeathParams, drops []*pile, corpse *spoilRecord) error {
+	if death == nil && len(shares) == 0 && !firstKill && len(drops) == 0 && corpse == nil {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
@@ -196,8 +200,25 @@ func (s *play) award(shares []share, firstKill bool, death *storage.CommitRaidDe
 			}
 		}
 	}
-	if err = tx.Commit(); err != nil {
+	if corpse != nil {
+		if err = saveCorpses(ctx, q, []*spoilRecord{corpse}); err != nil {
+			return err
+		}
+	}
+	if err = saveKillDrops(ctx, q, drops); err != nil {
 		return err
+	}
+	if err = tx.Commit(); err != nil {
+		if len(drops) == 0 && corpse == nil {
+			return err
+		}
+		committed, probeErr := s.game.killCommitted(ctx, drops, corpse)
+		if probeErr != nil {
+			return errors.Join(errKillUnknown, err, probeErr)
+		}
+		if !committed {
+			return err
+		}
 	}
 	for i, r := range shares {
 		if len(r.dragons) > 0 || r.penance != nil {
@@ -223,35 +244,55 @@ func (a *participant) publishAward(result storage.AwardInterludeRow) {
 }
 
 type pile struct {
-	raidDrop    bool
-	item, stack int32
-	duration    time.Duration
+	token         string
+	saved, saving bool
+	picker        *participant // Set under lootStore lock only after a committed pickup.
+	raidDrop      bool
+	item, stack   int32
+	duration      time.Duration
 	point
 	id, owner, source, count int32
 	at                       time.Time
 	claimed                  bool
 }
 type lootStore struct {
+	restored  bool
+	uncertain map[string]soloPickup
 	sync.Mutex
 	next  int32
 	items map[int32]*pile
 }
 
-func (g *lootStore) drop(n *npc, owner int32, now time.Time, level int32, pack *gamePack, rates rewardRates) {
+// Keep unpublished rolls private until the transaction awarding XP commits.
+func planDrops(n *npc, owner int32, now time.Time, level int32, pack *gamePack, rates rewardRates) []*pile {
+	var drops []*pile
+	for _, item := range n.data.rollRated(level, rand.Float64, rates.drop) {
+		drops = append(drops, planPile(n, owner, now, item.ID, rates.amount(item.ID, item.Min+rand.Int32N(item.Max-item.Min+1)), pack))
+	}
+	return drops
+}
+
+func (g *lootStore) publish(drops []*pile) {
+	if len(drops) == 0 {
+		return
+	}
 	g.Lock()
 	defer g.Unlock()
+	g.publishLocked(drops)
+}
+func (g *lootStore) publishLocked(drops []*pile) {
 	if g.items == nil {
 		g.items = map[int32]*pile{}
-		g.next = 0x30000000
 	}
-	for _, item := range n.data.rollRated(level, rand.Float64, rates.drop) {
-		g.place(n, owner, now, item.ID, rates.amount(item.ID, item.Min+rand.Int32N(item.Max-item.Min+1)), pack)
+	g.next = max(g.next, 0x30000000)
+	for _, v := range drops {
+		g.next++
+		v.id = g.next
+		g.items[v.id] = v
 	}
 }
 
-// Caller holds the loot store lock.
-func (g *lootStore) place(n *npc, owner int32, now time.Time, id, count int32, pack *gamePack) {
-	g.next++
+func planPile(n *npc, owner int32, now time.Time, id, count int32, pack *gamePack) *pile {
 	origin := n.location()
 	p := origin
 	p.x += rand.Int32N(141) - 70
@@ -262,14 +303,16 @@ func (g *lootStore) place(n *npc, owner int32, now time.Time, id, count int32, p
 		p = pack.geo.getValidLocation(origin, p, geoPolicy{pathfinding: true})
 	}
 	defs := pack.defs
-	v := &pile{raidDrop: n.raid != nil && n.raid.boss == n, point: p, id: g.next, owner: owner, source: n.id, item: id, count: count, at: now, duration: 600 * time.Second}
+	v := &pile{raidDrop: n.raid != nil && n.raid.boss == n, point: p, owner: owner, source: n.id, item: id, count: count, at: now, duration: 600 * time.Second}
 	if defs[v.item].stackable {
 		v.stack = 1
 	}
 	if defs[v.item].herb != nil {
 		v.duration = 60 * time.Second
 	}
-	g.items[g.next] = v
+	v.token = newDropToken()
+	v.saved = true
+	return v
 }
 func (s *play) syncLoot(now time.Time) error {
 	// The local world indexes owned drops once after reward settlement.
@@ -277,12 +320,20 @@ func (s *play) syncLoot(now time.Time) error {
 		return nil
 	}
 	g := &s.game.ground
+	if s.dir != nil {
+		if err := s.saveVisible(now); err != nil {
+			return err
+		}
+	}
 	next := map[int32]*pile{}
 	var out []packet
 	g.Lock()
 	for id, v := range g.items {
 		if !v.claimed && now.Sub(v.at) >= v.duration {
 			delete(g.items, id)
+			continue
+		}
+		if s.dir != nil && !v.saved && s.game.defs[v.item].herb == nil {
 			continue
 		}
 		k := cellID(v.point)
@@ -298,12 +349,16 @@ func (s *play) syncLoot(now time.Time) error {
 			}
 		}
 	}
-	g.Unlock()
-	for id := range s.seen {
+	for id, v := range s.seen {
 		if next[id] == nil {
-			out = append(out, packet{18}.ints(id, 0))
+			if a := v.picker; a != nil && s.peers[a.id].actor == a && a.here.Load() != nil {
+				out = append(out, packet{13}.ints(a.id, id, v.x, v.y, v.z))
+			} else {
+				out = append(out, packet{18}.ints(id, 0))
+			}
 		}
 	}
+	g.Unlock()
 	s.seen = next
 	return s.send(out...)
 }
@@ -316,7 +371,7 @@ func (s *play) pick(id int32, now time.Time) error {
 	g.Lock()
 	v := g.items[id]
 	roster := s.actor.roster()
-	if v == nil || v.claimed || now.Sub(v.at) >= v.duration || v.owner != 0 && v.owner != c.ObjectID && !roster.contains(v.owner) && v.protected(now) || !s.withinPickupRange(v.point) {
+	if v == nil || v.claimed || v.saving || (v.token != "" && !v.saved) || (s.dir != nil && (s.seen[id] != v || !v.saved && s.game.defs[v.item].herb == nil)) || now.Sub(v.at) >= v.duration || v.owner != 0 && v.owner != c.ObjectID && !roster.contains(v.owner) && v.protected(now) || !s.withinPickupRange(v.point) {
 		g.Unlock()
 		return s.send(packet{0x25})
 	}
@@ -324,11 +379,14 @@ func (s *play) pick(id int32, now time.Time) error {
 	g.Unlock()
 	if s.actor != nil && s.game.defs[v.item].herb == nil {
 		if r := roster; r != nil {
+			if s.writes != nil && s.writes.solo != nil && s.writes.solo.partyLoot != nil && s.writes.solo.partyLoot(s, r, v) {
+				return nil
+			}
 			return s.partyPickup(r, v, s.actor.id)
 		}
 	}
 	if s.writes != nil && v.item == 57 {
-		s.writes.pickups = append(s.writes.pickups, pendingPickup{s, v})
+		s.writes.pickups = append(s.writes.pickups, pendingPickup{s: s, drop: v})
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
@@ -338,18 +396,26 @@ func (s *play) pick(id int32, now time.Time) error {
 	i := slices.IndexFunc(b, func(i held) bool { return def.stackable && i.ItemID == v.item })
 	var row storage.InterludeItem
 	var err error
-	switch {
-	case def.herb != nil:
-	case v.item == 57:
-		row, err = s.game.q.PickInterludeAdena(ctx, storage.PickInterludeAdenaParams{OwnerName: s.user, ObjectID: c.ObjectID, Amount: v.count})
-	case i >= 0:
-		row, err = s.game.q.AddInterludeStack(ctx, storage.AddInterludeStackParams{OwnerName: s.user, CharacterID: c.ObjectID, ItemID: v.item, ObjectID: b[i].ObjectID, Amount: v.count})
-	default:
-		row, err = s.game.q.StoreInterludeLoot(ctx, storage.StoreInterludeLootParams{OwnerName: s.user, ObjectID: c.ObjectID, TemplateID: v.item, Amount: v.count})
+	var reserved bool
+	if def.herb != nil && v.saved {
+		err = consumeVisible(ctx, s.game.q, v.token, v.item, v.count)
+	} else if def.herb == nil {
+		p := soloPickup{OwnerName: s.user, CharacterID: c.ObjectID, ItemID: v.item, Amount: v.count}
+		if i >= 0 {
+			p.StackID = b[i].ObjectID
+		}
+		if s.dir == nil && !v.saved {
+			row, err = p.write(ctx, s.game.q)
+		} else {
+			row, reserved, err = s.game.reserveAndDeliver(ctx, p, v.token)
+		}
 	}
 	g.Lock()
-	if err == nil {
+	if err == nil || reserved {
 		delete(g.items, id)
+		if s.writes != nil && s.writes.solo != nil {
+			v.picker = s.actor
+		}
 	} else {
 		v.claimed = false
 	}

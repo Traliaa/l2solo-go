@@ -362,24 +362,30 @@ func (g *Game) handle(ctx context.Context, c net.Conn, trace *connectionTrace) e
 	}
 }
 
+// Installed only on the local hunter's decision loop.
+type soloControl struct {
+	partyLoot func(*play, *partyRoster, *pile) bool
+	chat      func(*play, packet) error
+	target    *npc
+}
+
 // Only the single-owner local world can defer these effects. Network
 // sessions always persist and publish each command synchronously.
 type pulseWrites struct {
-	at time.Time
+	solo *soloControl
+	at   time.Time
 	// The last immutable movement segment in this local pulse.
 	segment []point
 	kills   []pendingKill
 	potions []pendingPotion
 	pickups []pendingPickup
 }
-type pendingPickup struct {
-	s    *play
-	drop *pile
-}
 type pendingKill struct {
 	target *npc
 	shares []share
 	settle func(error) error
+	drops  []*pile
+	corpse *spoilRecord
 }
 type pendingPotion struct {
 	s    *play
@@ -426,7 +432,7 @@ type play struct {
 func (s *play) check(ctx context.Context) error {
 	q, stop := context.WithTimeout(ctx, 3*time.Second)
 	defer stop()
-	rows, err := s.dir.Servers(q)
+	rows, err := checkDirectory(q, s.inside, s.dir.Servers)
 	if err != nil || !s.game.available(rows, byte(s.game.server.ID)) {
 		return login.ErrDenied
 	}
@@ -443,6 +449,11 @@ func (s *play) list(ctx context.Context) error {
 		return err
 	}
 	s.chars = chars
+	if s.dir != nil && s.game.kits != nil {
+		if err := s.game.resumeSolo(q, s.user); err != nil {
+			return err
+		}
+	}
 	if err := s.loadBags(q); err != nil {
 		return err
 	}

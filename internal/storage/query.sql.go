@@ -10,6 +10,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"time"
+
+	"github.com/sqlc-dev/pqtype"
 )
 
 const accountBaseClasses = `-- name: AccountBaseClasses :many
@@ -909,6 +911,37 @@ func (q *Queries) ConsumeMysticProof(ctx context.Context, arg ConsumeMysticProof
 	return result.RowsAffected()
 }
 
+const consumeSpoilBody = `-- name: ConsumeSpoilBody :execrows
+UPDATE public.spoil_corpses SET consumed=true
+WHERE world_name=current_schema() AND token=$1 AND NOT consumed AND expires_at>clock_timestamp()
+`
+
+func (q *Queries) ConsumeSpoilBody(ctx context.Context, token string) (int64, error) {
+	result, err := q.db.ExecContext(ctx, consumeSpoilBody, token)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const consumeVisibleLoot = `-- name: ConsumeVisibleLoot :execrows
+DELETE FROM public.visible_loot WHERE world_name=current_schema() AND token=$1 AND item_id=$2 AND amount=$3
+`
+
+type ConsumeVisibleLootParams struct {
+	Token  string `json:"token"`
+	ItemID int32  `json:"item_id"`
+	Amount int32  `json:"amount"`
+}
+
+func (q *Queries) ConsumeVisibleLoot(ctx context.Context, arg ConsumeVisibleLootParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, consumeVisibleLoot, arg.Token, arg.ItemID, arg.Amount)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const createInterludeCharacter = `-- name: CreateInterludeCharacter :execrows
 INSERT INTO interlude_characters (owner_name,slot,name,class_id,sex,hair,color,face,pos_x,pos_y,pos_z)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT DO NOTHING
@@ -1343,6 +1376,24 @@ WHERE c.object_id=b.character_id AND c.owner_name=b.owner_name
 
 func (q *Queries) FinishInterludePotions(ctx context.Context, entries json.RawMessage) (int64, error) {
 	result, err := q.db.ExecContext(ctx, finishInterludePotions, entries)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const finishSoloPickup = `-- name: FinishSoloPickup :execrows
+UPDATE public.solo_pickups SET result=$2,delivered_at=clock_timestamp()
+WHERE token=$1 AND world_name=current_schema() AND delivered_at IS NULL
+`
+
+type FinishSoloPickupParams struct {
+	Token  string                `json:"token"`
+	Result pqtype.NullRawMessage `json:"result"`
+}
+
+func (q *Queries) FinishSoloPickup(ctx context.Context, arg FinishSoloPickupParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, finishSoloPickup, arg.Token, arg.Result)
 	if err != nil {
 		return 0, err
 	}
@@ -2026,6 +2077,72 @@ func (q *Queries) LiveClan(ctx context.Context, member int32) (InterludeClan, er
 	return i, err
 }
 
+const loadSpoilCorpses = `-- name: LoadSpoilCorpses :many
+SELECT token,payload,swept,consumed FROM public.spoil_corpses WHERE world_name=current_schema() AND expires_at>now()
+`
+
+type LoadSpoilCorpsesRow struct {
+	Token    string          `json:"token"`
+	Payload  json.RawMessage `json:"payload"`
+	Swept    bool            `json:"swept"`
+	Consumed bool            `json:"consumed"`
+}
+
+func (q *Queries) LoadSpoilCorpses(ctx context.Context) ([]LoadSpoilCorpsesRow, error) {
+	rows, err := q.db.QueryContext(ctx, loadSpoilCorpses)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LoadSpoilCorpsesRow{}
+	for rows.Next() {
+		var i LoadSpoilCorpsesRow
+		if err := rows.Scan(
+			&i.Token,
+			&i.Payload,
+			&i.Swept,
+			&i.Consumed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const loadVisibleLoot = `-- name: LoadVisibleLoot :many
+SELECT payload FROM public.visible_loot WHERE world_name=current_schema() AND expires_at>now() ORDER BY token
+`
+
+func (q *Queries) LoadVisibleLoot(ctx context.Context) ([]json.RawMessage, error) {
+	rows, err := q.db.QueryContext(ctx, loadVisibleLoot)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []json.RawMessage{}
+	for rows.Next() {
+		var payload json.RawMessage
+		if err := rows.Scan(&payload); err != nil {
+			return nil, err
+		}
+		items = append(items, payload)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockArmorItems = `-- name: LockArmorItems :many
 SELECT i.object_id, i.character_id, i.item_id, i.quantity, i.equipped_slot, i.enchant_level FROM interlude_items i
 JOIN interlude_characters c ON c.object_id=i.character_id
@@ -2604,6 +2721,19 @@ func (q *Queries) NewSubclass(ctx context.Context, arg NewSubclassParams) error 
 		arg.Training,
 	)
 	return err
+}
+
+const nextSoloPickup = `-- name: NextSoloPickup :one
+SELECT token FROM public.solo_pickups
+WHERE world_name=current_schema() AND owner_name=$1 AND delivered_at IS NULL
+ORDER BY created_at,token LIMIT 1
+`
+
+func (q *Queries) NextSoloPickup(ctx context.Context, ownerName string) (string, error) {
+	row := q.db.QueryRowContext(ctx, nextSoloPickup, ownerName)
+	var token string
+	err := row.Scan(&token)
+	return token, err
 }
 
 const observerServers = `-- name: ObserverServers :many
@@ -3348,6 +3478,46 @@ func (q *Queries) SaveSkillState(ctx context.Context, arg SaveSkillStateParams) 
 	return result.RowsAffected()
 }
 
+const saveSpoilCorpses = `-- name: SaveSpoilCorpses :execrows
+WITH expired AS (
+ SELECT token FROM public.spoil_corpses WHERE world_name=current_schema() AND expires_at<=now()
+ ORDER BY expires_at LIMIT 1024 FOR UPDATE SKIP LOCKED
+), trimmed AS (
+ DELETE FROM public.spoil_corpses WHERE world_name=current_schema() AND token IN (SELECT token FROM expired)
+)
+INSERT INTO public.spoil_corpses(token,payload,expires_at)
+SELECT d->>'Token',d,(d->>'Expires')::timestamptz
+FROM jsonb_array_elements($1::jsonb) d ON CONFLICT DO NOTHING
+`
+
+func (q *Queries) SaveSpoilCorpses(ctx context.Context, dollar_1 json.RawMessage) (int64, error) {
+	result, err := q.db.ExecContext(ctx, saveSpoilCorpses, dollar_1)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const saveVisibleLoot = `-- name: SaveVisibleLoot :execrows
+WITH expired AS (
+ SELECT token FROM public.visible_loot WHERE world_name=current_schema() AND expires_at<=now()
+ ORDER BY expires_at LIMIT 256
+), trimmed AS (
+ DELETE FROM public.visible_loot WHERE world_name=current_schema() AND token IN (SELECT token FROM expired)
+)
+INSERT INTO public.visible_loot(token,item_id,amount,payload,expires_at)
+SELECT d->>'Token',(d->>'Item')::integer,(d->>'Count')::integer,d,(d->>'Expires')::timestamptz
+FROM jsonb_array_elements($1::jsonb) d ON CONFLICT DO NOTHING
+`
+
+func (q *Queries) SaveVisibleLoot(ctx context.Context, dollar_1 json.RawMessage) (int64, error) {
+	result, err := q.db.ExecContext(ctx, saveVisibleLoot, dollar_1)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const selectServer = `-- name: SelectServer :execrows
 UPDATE player_sessions s SET server_id=$1::integer,
     digest=$2::bytea, expires_at=now()+interval '30 seconds'
@@ -3466,6 +3636,37 @@ func (q *Queries) SkillStateAccess(ctx context.Context) (bool, error) {
 	return ready, err
 }
 
+const soloPickup = `-- name: SoloPickup :one
+SELECT character_id,item_id,amount,stack_id,result FROM public.solo_pickups
+WHERE token=$1 AND world_name=current_schema() AND owner_name=$2 FOR UPDATE
+`
+
+type SoloPickupParams struct {
+	Token     string `json:"token"`
+	OwnerName string `json:"owner_name"`
+}
+
+type SoloPickupRow struct {
+	CharacterID int32                 `json:"character_id"`
+	ItemID      int32                 `json:"item_id"`
+	Amount      int32                 `json:"amount"`
+	StackID     int32                 `json:"stack_id"`
+	Result      pqtype.NullRawMessage `json:"result"`
+}
+
+func (q *Queries) SoloPickup(ctx context.Context, arg SoloPickupParams) (SoloPickupRow, error) {
+	row := q.db.QueryRowContext(ctx, soloPickup, arg.Token, arg.OwnerName)
+	var i SoloPickupRow
+	err := row.Scan(
+		&i.CharacterID,
+		&i.ItemID,
+		&i.Amount,
+		&i.StackID,
+		&i.Result,
+	)
+	return i, err
+}
+
 const spendSP = `-- name: SpendSP :one
 UPDATE interlude_characters SET sp=sp-$3::integer
 WHERE owner_name=$1 AND object_id=$2 AND sp>=$3::integer AND $3::integer>=0
@@ -3514,6 +3715,49 @@ func (q *Queries) SpendStack(ctx context.Context, arg SpendStackParams) (int64, 
 		arg.ItemID,
 		arg.Quantity,
 		arg.Amount,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const stageSoloPickup = `-- name: StageSoloPickup :execrows
+WITH expired AS (
+ SELECT j.token FROM public.solo_pickups j
+ WHERE j.world_name=current_schema() AND j.delivered_at<statement_timestamp()-interval '24 hours'
+ ORDER BY j.delivered_at LIMIT 4 FOR UPDATE SKIP LOCKED
+), trimmed AS (
+ DELETE FROM public.solo_pickups j USING expired e WHERE j.token=e.token
+)
+INSERT INTO public.solo_pickups(token,owner_name,character_id,item_id,amount,stack_id)
+SELECT $1::text,$2::text,$3::integer,$4::integer,$5::integer,$6::integer
+FROM interlude_characters c JOIN interlude_bags b ON b.character_id=c.object_id
+WHERE c.object_id=$3 AND c.owner_name=$2 AND $5>0 AND $4>0
+ AND ($6=0 OR EXISTS (SELECT FROM interlude_items i WHERE i.character_id=$3 AND i.item_id=$4
+   AND i.object_id=$6 AND i.quantity::bigint+$5<=2147483647))
+ AND ($4<>57 OR NOT EXISTS (SELECT FROM interlude_items i WHERE i.character_id=$3 AND i.item_id=57
+   AND i.quantity::bigint+$5>2147483647))
+ON CONFLICT(token) DO NOTHING
+`
+
+type StageSoloPickupParams struct {
+	Token       string `json:"token"`
+	OwnerName   string `json:"owner_name"`
+	CharacterID int32  `json:"character_id"`
+	ItemID      int32  `json:"item_id"`
+	Amount      int32  `json:"amount"`
+	StackID     int32  `json:"stack_id"`
+}
+
+func (q *Queries) StageSoloPickup(ctx context.Context, arg StageSoloPickupParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, stageSoloPickup,
+		arg.Token,
+		arg.OwnerName,
+		arg.CharacterID,
+		arg.ItemID,
+		arg.Amount,
+		arg.StackID,
 	)
 	if err != nil {
 		return 0, err
@@ -3783,6 +4027,19 @@ func (q *Queries) TakeSkillState(ctx context.Context, arg TakeSkillStateParams) 
 	var skills json.RawMessage
 	err := row.Scan(&skills)
 	return skills, err
+}
+
+const takeSpoil = `-- name: TakeSpoil :execrows
+UPDATE public.spoil_corpses SET swept=true
+WHERE world_name=current_schema() AND token=$1 AND NOT swept AND NOT consumed AND expires_at>clock_timestamp()
+`
+
+func (q *Queries) TakeSpoil(ctx context.Context, token string) (int64, error) {
+	result, err := q.db.ExecContext(ctx, takeSpoil, token)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const takeTutorialItem = `-- name: TakeTutorialItem :execrows

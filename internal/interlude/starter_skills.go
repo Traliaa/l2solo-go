@@ -76,6 +76,12 @@ func (s *play) finishRestoration(h impact) error {
 	target := id
 	if a := h.recipient.actor; a != nil {
 		a.shields.mu.Lock()
+		if s.writes != nil && s.writes.solo != nil {
+			if r := s.actor.roster(); r == nil || a.roster() != r {
+				a.shields.mu.Unlock()
+				return cancel()
+			}
+		}
 		if s.shieldView(h.recipient, w) == nil {
 			a.shields.mu.Unlock()
 			return cancel()

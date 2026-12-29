@@ -804,6 +804,76 @@ UPDATE interlude_characters SET xp=xp-sqlc.arg(experience)::bigint,sp=sp-sqlc.ar
 WHERE object_id=$1 AND owner_name=$2 AND class_id=$3 AND xp=sqlc.arg(before_xp)::bigint
 AND sp>=sqlc.arg(required_sp)::integer AND xp-sqlc.arg(experience)>=sqlc.arg(level_floor)::bigint RETURNING xp,sp;
 
+-- name: StageSoloPickup :execrows
+WITH expired AS (
+ SELECT j.token FROM public.solo_pickups j
+ WHERE j.world_name=current_schema() AND j.delivered_at<statement_timestamp()-interval '24 hours'
+ ORDER BY j.delivered_at LIMIT 4 FOR UPDATE SKIP LOCKED
+), trimmed AS (
+ DELETE FROM public.solo_pickups j USING expired e WHERE j.token=e.token
+)
+INSERT INTO public.solo_pickups(token,owner_name,character_id,item_id,amount,stack_id)
+SELECT sqlc.arg(token)::text,sqlc.arg(owner_name)::text,sqlc.arg(character_id)::integer,sqlc.arg(item_id)::integer,sqlc.arg(amount)::integer,sqlc.arg(stack_id)::integer
+FROM interlude_characters c JOIN interlude_bags b ON b.character_id=c.object_id
+WHERE c.object_id=sqlc.arg(character_id) AND c.owner_name=sqlc.arg(owner_name) AND sqlc.arg(amount)>0 AND sqlc.arg(item_id)>0
+ AND (sqlc.arg(stack_id)=0 OR EXISTS (SELECT FROM interlude_items i WHERE i.character_id=sqlc.arg(character_id) AND i.item_id=sqlc.arg(item_id)
+   AND i.object_id=sqlc.arg(stack_id) AND i.quantity::bigint+sqlc.arg(amount)<=2147483647))
+ AND (sqlc.arg(item_id)<>57 OR NOT EXISTS (SELECT FROM interlude_items i WHERE i.character_id=sqlc.arg(character_id) AND i.item_id=57
+   AND i.quantity::bigint+sqlc.arg(amount)>2147483647))
+ON CONFLICT(token) DO NOTHING;
+
+-- name: SoloPickup :one
+SELECT character_id,item_id,amount,stack_id,result FROM public.solo_pickups
+WHERE token=$1 AND world_name=current_schema() AND owner_name=$2 FOR UPDATE;
+
+-- name: FinishSoloPickup :execrows
+UPDATE public.solo_pickups SET result=$2,delivered_at=clock_timestamp()
+WHERE token=$1 AND world_name=current_schema() AND delivered_at IS NULL;
+
+-- name: NextSoloPickup :one
+SELECT token FROM public.solo_pickups
+WHERE world_name=current_schema() AND owner_name=$1 AND delivered_at IS NULL
+ORDER BY created_at,token LIMIT 1;
+
+-- name: SaveVisibleLoot :execrows
+WITH expired AS (
+ SELECT token FROM public.visible_loot WHERE world_name=current_schema() AND expires_at<=now()
+ ORDER BY expires_at LIMIT 256
+), trimmed AS (
+ DELETE FROM public.visible_loot WHERE world_name=current_schema() AND token IN (SELECT token FROM expired)
+)
+INSERT INTO public.visible_loot(token,item_id,amount,payload,expires_at)
+SELECT d->>'Token',(d->>'Item')::integer,(d->>'Count')::integer,d,(d->>'Expires')::timestamptz
+FROM jsonb_array_elements($1::jsonb) d ON CONFLICT DO NOTHING;
+
+-- name: LoadVisibleLoot :many
+SELECT payload FROM public.visible_loot WHERE world_name=current_schema() AND expires_at>now() ORDER BY token;
+
+-- name: ConsumeVisibleLoot :execrows
+DELETE FROM public.visible_loot WHERE world_name=current_schema() AND token=$1 AND item_id=$2 AND amount=$3;
+
+-- name: SaveSpoilCorpses :execrows
+WITH expired AS (
+ SELECT token FROM public.spoil_corpses WHERE world_name=current_schema() AND expires_at<=now()
+ ORDER BY expires_at LIMIT 1024 FOR UPDATE SKIP LOCKED
+), trimmed AS (
+ DELETE FROM public.spoil_corpses WHERE world_name=current_schema() AND token IN (SELECT token FROM expired)
+)
+INSERT INTO public.spoil_corpses(token,payload,expires_at)
+SELECT d->>'Token',d,(d->>'Expires')::timestamptz
+FROM jsonb_array_elements($1::jsonb) d ON CONFLICT DO NOTHING;
+
+-- name: LoadSpoilCorpses :many
+SELECT token,payload,swept,consumed FROM public.spoil_corpses WHERE world_name=current_schema() AND expires_at>now();
+
+-- name: TakeSpoil :execrows
+UPDATE public.spoil_corpses SET swept=true
+WHERE world_name=current_schema() AND token=$1 AND NOT swept AND NOT consumed AND expires_at>clock_timestamp();
+
+-- name: ConsumeSpoilBody :execrows
+UPDATE public.spoil_corpses SET consumed=true
+WHERE world_name=current_schema() AND token=$1 AND NOT consumed AND expires_at>clock_timestamp();
+
 -- name: ObserverServers :many
 SELECT id,name,port,
  CASE WHEN reported_at IS NULL THEN online ELSE (runtime_state='online' AND reported_at>now()-interval '15 seconds') END::boolean AS online

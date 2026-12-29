@@ -1,6 +1,6 @@
 <script lang="ts">
  import {onMount} from 'svelte'
- let {en,edited=$bindable(false)}:{en:boolean,edited:boolean}=$props()
+ let {en,bots=false,edited=$bindable(false)}:{en:boolean,bots?:boolean,edited:boolean}=$props()
  type Values=Record<string,string>
  type Field={tab:string,id:string,type:string,label?:string,group:string,ru?:string,description?:string,options?:string[],featured:boolean,value:string}
  type Server={id:number,name:string,chronicle:string,port:number}
@@ -125,19 +125,38 @@
   "playerWarehouseSlots": "Ячейки склада"
 })
  const words=(s:string)=>s.replace(/([a-z])([A-Z])/g,'$1 $2').replace(/^./,x=>x.toUpperCase())
- const title=(f:Field)=>{const k=f.id.split('.')[1];return (!en&&labels[k])||f.label||words(k)}
+ const title=(f:Field)=>{if(f.id==='BotPopulation.enabled')return t('Включить ботов','Enable bots');const k=f.id.split('.')[1];return (!en&&labels[k])||f.label||words(k)}
  const active=new Set(['General.expRate','General.spRate','General.adenaRate','General.dropChanceRate','AI.apiUrl','AI.model','AI.partyRouterModel','AI.npcModel','AI.temperature','AI.reasoningEffort','AI.strictSchema','AI.maxConcurrentRequests','AI.timeoutMs','AI.requestsPerMinute','AI.maxTokens'])
  const options:Values={off:'Отключено',low:'Низкая',medium:'Средняя',high:'Высокая'}
- const category=(id:string)=>en?(id==='Quick'?'Quick setup':words(id)):names[id]
- let p=$state<Profile>(),v=$state<Values>({}),tab=$state('General'),search=$state(''),key=$state(''),clear=$state(false),busy=$state(false),error=$state(''),notice=$state(''),bad=$state('')
+ const category=(id:string)=>id==='Controls'?t('Управление','Controls'):id==='Profile'?t('Профиль L2Solo','L2Solo profile'):en?(id==='Quick'?'Quick setup':words(id)):names[id]
+ let p=$state<Profile>(),v=$state<Values>({}),tab=$state(''),search=$state(''),key=$state(''),clear=$state(false),busy=$state(false),error=$state(''),notice=$state(''),bad=$state('')
  let changed=$derived(p?Object.keys(v).filter(k=>p!.values[k]!==v[k]).length+Number(!!key||clear):0)
  $effect(()=>{edited=changed>0})
- let rows=$derived((p?.fields??[]).filter(f=>active.has(f.id)).filter(f=>search.trim()?[f.id,f.id===endpoint?"API key ключ":"",title(f),category(f.tab),f.ru,f.description,f.group,groups[f.group]].join(' ').toLowerCase().includes(search.trim().toLowerCase()):tab===f.tab))
+ const liveKeys=['BotPopulation.enabled','BotPopulation.maxPlayingPopulation']
+ const visible=(f:Field)=>bots?f.tab==='BotPopulation':active.has(f.id)
+ const section=(f:Field)=>bots?(liveKeys.includes(f.id)?'Controls':'Profile'):f.tab
+ type Runtime={world:number,revision:number,state:string,active:number}
+ let runtime=$state<Runtime[]>([]),offline=$state(false),loaded=$state(false)
+ async function poll(){
+  try{
+   const r=await fetch('/api/bots/runtime',{cache:'no-store',signal:controller.signal})
+   if(!r.ok)throw Error()
+   runtime=await r.json();offline=false
+  }catch{offline=true}finally{loaded=true}
+ }
+ let rows=$derived((p?.fields??[]).filter(visible).filter(f=>search.trim()?[f.id,f.id===endpoint?"API key ключ":"",title(f),category(f.tab),f.ru,f.description,f.group,groups[f.group]].join(' ').toLowerCase().includes(search.trim().toLowerCase()):tab===section(f)))
  const profiles=['lineage2-user:latest','lineage2-user:fast','lineage2-npc:latest']
  const modelKeys=['AI.model','AI.partyRouterModel','AI.npcModel']
  const endpoint='AI.apiUrl'
  const controller=new AbortController()
- onMount(()=>{void load();return ()=>controller.abort()})
+ onMount(()=>{
+ tab=bots?'Controls':'General'
+ void load()
+ let timer:number
+ async function update(){await poll();if(!controller.signal.aborted)timer=window.setTimeout(update,2000)}
+ if(bots)void update()
+ return ()=>{controller.abort();clearTimeout(timer)}
+ })
  function reset(){results={};v={...p?.values};key='';clear=false;error='';notice='';bad=''}
  let servers=$state<Server[]>([])
  let selected=$state(0)
@@ -178,7 +197,7 @@
    const r=await fetch('/api/bots'+target(world.id),opts)
    if(!r.ok)throw Error()
    const data:Profile=await r.json()
-   if(data.server_id!==world.id||!data.postgres||data.fields.some(f=>active.has(f.id)&&(!f.ru||!groups[f.group]||!labels[f.id.split('.')[1]])))throw Error()
+   if(data.server_id!==world.id||!data.postgres||data.fields.some(f=>visible(f)&&(!f.ru||!groups[f.group]||!labels[f.id.split('.')[1]])))throw Error()
    p=data
    reset()
   }catch{error=t('Не удалось получить настройки. Повторите загрузку.','Cannot load settings. Please retry.')}
@@ -202,7 +221,7 @@
  if(test){checking=role;delete results[role]}
  try{
  const r=await fetch((test?'/api/bots/test':'/api/bots')+target(p.server_id),{method:test?'POST':'PUT',headers:{'Content-Type':'application/json'},signal:controller.signal,body:JSON.stringify({server_id:p.server_id,revision:p.revision,values:v,key,clear,party,npc})})
- if(r.status===400){bad=(await r.json()).field;tab=p.fields.find(f=>f.id===bad)?.tab??'AI';search='';error=t('Проверьте значение','Check value')+' · '+(p.fields.find(f=>f.id===bad)?title(p.fields.find(f=>f.id===bad)!):bad);return}
+ if(r.status===400){bad=(await r.json()).field;const field=p.fields.find(f=>f.id===bad);if(field&&visible(field))tab=section(field);search='';error=t('Проверьте значение','Check value')+' · '+(p.fields.find(f=>f.id===bad)?title(p.fields.find(f=>f.id===bad)!):bad);return}
  if(!r.ok){error=({409:t('Профиль изменён другим администратором. Перезагрузите его.','Profile changed. Reload it.'),429:t('Лимит запросов. Повторите позже.','Rate limit. Retry later.'),502:t('Модель не подтвердила JSON. Проверьте адрес, ключ, модель и тайм-аут.','No valid JSON response. Check model, endpoint, key and timeout.')} as Record<number,string>)[r.status]??t('Ошибка запроса','Request failed')+' · '+r.status;return}
  const a=await r.json()
  if(test){results[role]=(v[role]||v['AI.model'])+' · '+a.ms+' '+t('мс','ms')+' · '+a.tokens+' '+t('токенов','tokens');notice=t('Ответ получен','Response received')+' · '+results[role]}
@@ -212,7 +231,7 @@
 </script>
 <svelte:window onbeforeunload={e=>{if(changed){e.preventDefault();e.returnValue=true}}}/>
 <div class="bar">
- <h1>{t('Настройки сервера','Server settings')}</h1>
+ <h1>{bots?t('Управление ботами','Bot management'):t('Настройки сервера','Server settings')}</h1>
  <div class="server">
   <label for="settings-server">{t('Игровой сервер','Game server')}</label>
   <select id="settings-server" disabled={busy||!!pending||!servers.length} value={selected} onchange={e=>switchWorld(e.currentTarget)}>
@@ -238,7 +257,7 @@
 <div class="layout">
  <aside>
   <input type="search" placeholder={t('Найти настройку…','Find a setting…')} bind:value={search}/>
-  {#each ['AI','General'] as id}
+  {#each (bots?['Controls','Profile']:['AI','General']) as id}
    <button class:active={!search&&tab===id} onclick={()=>{search='';tab=id}}>{category(id)}</button>
   {/each}
   <section class="storage">
@@ -249,6 +268,30 @@
   </section>
  </aside>
  <fieldset disabled={busy||!!pending}>
+ {#if bots}
+ <article class="checks">
+ <header><strong>{t('Игровые сессии','Game sessions')}</strong><small>{t('Профиль','Profile')} #{p.revision}</small></header>
+ {#if offline}<p role="alert">{t('Статус мира недоступен','World status unavailable')}</p>
+ {:else if !loaded}<p>…</p>
+ {:else if !runtime.some(world=>world.world===selected)}<p>{t('Нет связи с управляемым миром. Можно сохранить профиль. Запуск ботов требует подключённого локального мира.','No managed world connected. You can save the profile. Starting bots requires a connected local world.')}</p>
+ {:else}
+ {#each runtime.filter(item=>item.world===selected) as world (world.world)}
+ <div class="role">
+ <span>{t('Мир','World')} #{world.world}
+ <em>{world.state==='running'?t('В игре','In game'):world.state==='off'?t('Остановлены','Stopped'):t('Ожидание подходящих персонажей','Waiting for compatible characters')}</em></span>
+ <strong>{world.active} / 12</strong>
+ <small>{world.revision===p.revision?'#'+world.revision:world.revision<p.revision?t('Применяется…','Applying…'):t('Обновите профиль','Reload profile')}</small>
+ </div>
+ {/each}
+ {/if}
+ </article>
+ {#if tab==='Controls'||search.trim()}
+ <p class="hint">{t('Сохраните изменения, чтобы применить их в выбранном локальном мире. Боты выходят на охоту тройками, до четырёх групп на мир. Лимит меньше трёх останавливает группы. При смене числа групп боты перезаходят в игру.','Save to apply to the selected local world. Bots hunt in groups of three, up to four groups per world. A limit below three stops the groups. Changing the group count reconnects the bots.')}</p>
+ {/if}
+ {#if tab==='Profile'||search.trim()}
+ <p class="hint">{t('Параметры профиля L2Solo сохраняются для дальнейшего переноса. В игре сейчас работают переключатель популяции и лимит.','L2Solo profile options are saved for future integration. The game currently uses the population switch and limit.')}</p>
+ {/if}
+ {/if}
  {#if rows.some(f=>f.id===endpoint)}
  <article class="checks">
  <header><strong>{t('Домашние модели','Home models')}</strong><button onclick={local}>Ollama · 501</button></header>
@@ -267,16 +310,20 @@
  <p class="hint">{t('Сервер читает сохранённые множители каждые 5 секунд. Они действуют со следующего убийства после обновления. Значение 1 сохраняет обычную награду. Диапазон от 0.01 до 10000.','Kill rates refresh every 5 seconds. Use 1 for normal rewards. Range 0.01 to 10000.')}</p>
  {/if}
  {#if rows.some(f=>f.tab==='AI')}
- <p class="hint">{t('Настройки используются при проверке моделей в панели. Боты и игровой чат отключены.','Settings apply to panel probes. In-game bots and chat integration are off.')}</p>
+ <p class="hint">{t('Настройки используются при проверке моделей в панели. Чат в игре к моделям не подключён.','Settings apply to panel probes. In-game chat is not connected to the models.')}</p>
  {/if}
  <datalist id="home-models">{#each profiles as name}<option value={name}></option>{/each}</datalist>
  <article>
  {#each rows as f,i (f.id)}
- {#if !i||rows[i-1].tab!==f.tab||rows[i-1].group!==f.group}<h3>{category(f.tab)}　/　{en?f.group:groups[f.group]}</h3>{/if}
+ {#if !i||section(rows[i-1])!==section(f)||(section(f)!=='Controls'&&rows[i-1].group!==f.group)}
+ <h3>{category(section(f))}{#if section(f)!=='Controls'}　/　{en?f.group:groups[f.group]}{/if}</h3>
+ {/if}
  <label class:bad={bad===f.id} class:dirty={v[f.id]!==p.values[f.id]}>
- <span>{title(f)}<em>{en?f.description:f.ru}</em></span>
+ <span>{title(f)}<em>{#if f.id==='BotPopulation.maxPlayingPopulation'}{t('План для локального мира','Local target')} · {v['BotPopulation.enabled']==='true'?Math.min(4,Math.max(0,Math.floor(Number(v[f.id]) / 3)||0))*3:0} / 12{:else}{en?f.description:f.ru}{/if}</em></span>
  {#if f.type==='boolean'}
  <input type="checkbox" checked={v[f.id]==='true'} onchange={e=>set(f.id,String(e.currentTarget.checked))}/>
+  {:else if f.id==='BotPopulation.maxPlayingPopulation'}
+ <input type="number" min="0" max="100000" step="1" value={v[f.id]} oninput={e=>set(f.id,e.currentTarget.value)}/>
  {:else if f.id===endpoint}
  <strong>{v[endpoint]==='http://127.0.0.1:11435/v1/chat/completions'?'Ollama · 501':v[endpoint]}</strong>
  {:else if f.options}

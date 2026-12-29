@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 	"l2solo/internal/interlude"
 	"l2solo/internal/login"
+	"l2solo/internal/worlddb"
 )
 
 func (m *worldManager) hostWorld(ctx context.Context, task *worldTask) error {
@@ -66,6 +67,7 @@ func runWorker(id string) error {
 	if err != nil {
 		return errors.New("invalid worker database config")
 	}
+	cfg = worlddb.Writer(cfg)
 	cfg.Password = config.Password
 	cfg.ConnectTimeout = 3 * time.Second
 	accounts := stdlib.OpenDB(*cfg)

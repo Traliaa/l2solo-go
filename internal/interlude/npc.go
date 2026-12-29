@@ -93,6 +93,7 @@ type npcData struct {
 	} `xml:"collision>height"`
 }
 type npc struct {
+	spawnSlot   string
 	guardSkill  *attackSkill
 	castleTower bool
 	destroyed   atomic.Bool
@@ -456,7 +457,9 @@ func (p *gamePack) loadSpawnSet(root string, include func(int32) bool, missing m
 			return err
 		}
 	}
+	occurrences := map[string]int{}
 	for index, file := range files {
+		occurrences[file]++
 		dwarfZone := index >= firstDwarf
 		if index == firstDwarf {
 			preDwarf = map[int32]bool{}
@@ -492,8 +495,8 @@ func (p *gamePack) loadSpawnSet(root string, include func(int32) bool, missing m
 		if !doc.Enabled {
 			continue
 		}
-		for _, group := range doc.Groups {
-			for _, row := range group.NPCs {
+		for groupIndex, group := range doc.Groups {
+			for rowIndex, row := range group.NPCs {
 				if missing != nil && !missing[row.ID] {
 					continue
 				}
@@ -655,7 +658,7 @@ func (p *gamePack) loadSpawnSet(root string, include func(int32) bool, missing m
 				if row.Count < 0 || row.Count > 10000 {
 					return fmt.Errorf("invalid spawn count %d", row.Count)
 				}
-				for range max(row.Count, 1) {
+				for slot := range max(row.Count, 1) {
 					n := &npc{id: 0x20000000 + int32(p.report.NPCs), data: d, heading: row.Heading, respawn: time.Duration(row.Delay) * time.Second}
 					if row.X != nil && row.Y != nil && row.Z != nil {
 						n.point = point{*row.X, *row.Y, *row.Z}
@@ -684,6 +687,7 @@ func (p *gamePack) loadSpawnSet(root string, include func(int32) bool, missing m
 					n.maxHP = int32(float64(float32(d.Stats.HP.Value)) * p.mods.conAt(d.Stats.Con))
 					n.hp = n.maxHP
 					if n.monster() {
+						n.spawnSlot = fmt.Sprintf("%s/%s/%d/%d/%d/%d", parent, filepath.Base(file), occurrences[file], groupIndex, rowIndex, slot)
 						p.mobiles = append(p.mobiles, n)
 						p.report.Monsters++
 					}

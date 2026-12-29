@@ -117,6 +117,12 @@ func (s *play) socialTick() error {
 	for range 16 {
 		select {
 		case msg := <-s.inbox:
+			if s.writes != nil && s.writes.solo != nil {
+				if err := s.writes.solo.chat(s, msg); err != nil {
+					return err
+				}
+				continue
+			}
 			if err := s.send(msg); err != nil {
 				return err
 			}

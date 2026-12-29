@@ -122,6 +122,18 @@ func (s *play) observeAttack(n *npc, a, b point, msg packet) {
 	if v == nil || v.dead {
 		return
 	}
+	// An isolated hunter can travel well beyond the compact arena sectors.
+	// Use only occupied peer sectors, once per sector. The receiver still
+	// verifies both endpoints and the session generation at delivery.
+	var audience map[combatview.Sector]struct{}
+	if s.writes != nil && s.writes.solo != nil {
+		audience = make(map[combatview.Sector]struct{})
+		for _, peer := range s.nearbyPeers() {
+			if peer.view != nil {
+				audience[sectorAt(peer.view.point)] = struct{}{}
+			}
+		}
+	}
 	h := &s.game.animations
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -129,11 +141,18 @@ func (s *play) observeAttack(n *npc, a, b point, msg packet) {
 		return
 	}
 	e := &animation{s.actor, n, v.generation, time.Now(), msg}
-	combatview.Visit(sectorAt(a), sectorAt(b), func(key combatview.Sector) {
+	add := func(key combatview.Sector) {
 		if l := h.groups[key]; l != nil {
 			l.add(e)
 		}
-	})
+	}
+	if audience != nil {
+		for key := range audience {
+			add(key)
+		}
+		return
+	}
+	combatview.Visit(sectorAt(a), sectorAt(b), add)
 }
 
 type animationBuffer struct {

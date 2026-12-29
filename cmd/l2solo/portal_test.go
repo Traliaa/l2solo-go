@@ -88,7 +88,11 @@ func testPortal(t *testing.T, db *sql.DB) {
 	if err = db.QueryRowContext(t.Context(), "SELECT count(*) FROM player_accounts WHERE username='secondqa'").Scan(&count); err != nil || count != 0 {
 		t.Fatal("orphaned account", err)
 	}
-	if err = goose.Down(db, "migrations"); err == nil {
+	// Exercise the identity guard on 059 even with newer loot migrations.
+	if err = goose.DownTo(db, "migrations", 59); err != nil {
+		t.Fatal(err)
+	}
+	if err = goose.Down(db, "migrations"); err == nil || !strings.Contains(err.Error(), "preserve linked Keycloak profiles") {
 		t.Fatal("unsafe identity downgrade")
 	}
 	if _, err = db.ExecContext(t.Context(), "DELETE FROM player_identities WHERE subject='test-portal-1'"); err != nil {

@@ -126,6 +126,12 @@ var errPartyCommit = errors.New("party loot commit outcome unknown")
 // Lock the participant rows in character order. Commit the entire pickup or
 // sweep before advancing the turn. Only owners reload their live bags.
 func (s *play) shareLoot(r *partyRoster, loot map[int32]int32, center point, spoil bool) error {
+	return s.shareDrop(r, loot, center, spoil, nil)
+}
+func (s *play) shareDrop(r *partyRoster, loot map[int32]int32, center point, spoil bool, drop *pile) error {
+	return s.distributeLoot(r, loot, center, spoil, drop, "")
+}
+func (s *play) distributeLoot(r *partyRoster, loot map[int32]int32, center point, spoil bool, drop *pile, token string) error {
 	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
 	defer cancel()
 	r.cursor.mu.Lock()
@@ -161,6 +167,14 @@ func (s *play) shareLoot(r *partyRoster, loot map[int32]int32, center point, spo
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := storage.New(tx)
+	if err = takeSpoil(ctx, q, token); err != nil {
+		return err
+	}
+	if drop != nil && drop.saved {
+		if err = consumeVisible(ctx, q, drop.token, drop.item, drop.count); err != nil {
+			return err
+		}
+	}
 	for _, m := range ordered {
 		var key int32
 		if err = tx.QueryRowContext(ctx, "SELECT object_id FROM interlude_characters WHERE object_id=$1 AND owner_name=$2 FOR UPDATE", m.a.id, m.a.owner).Scan(&key); err != nil {
@@ -247,9 +261,12 @@ func (s *play) syncPartyLoot() error {
 	return s.send(s.bag().list(0), s.info())
 }
 func (s *play) partyPickup(r *partyRoster, v *pile, source int32) error {
-	err := s.shareLoot(r, map[int32]int32{v.item: v.count}, position(s.selected), false)
+	err := s.shareDrop(r, map[int32]int32{v.item: v.count}, position(s.selected), false, v)
 	g := &s.game.ground
 	g.Lock()
+	if err == nil && s.writes != nil && s.writes.solo != nil {
+		v.picker = s.actor
+	}
 	if err == nil || errors.Is(err, errPartyCommit) {
 		delete(g.items, v.id)
 	} else {

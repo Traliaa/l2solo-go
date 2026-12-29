@@ -19,6 +19,8 @@ type peerLook struct {
 	walking                                          bool
 }
 type peerView struct {
+	leaderTarget          *npc // Private AI observation, never serialized.
+	monsterTarget         *npc
 	partyMP, partyMax     int32
 	bowGuard              bool
 	cancelVulnerability   int32
@@ -92,8 +94,16 @@ func (s *play) publishPeer() {
 		v.moving = true
 		v.dest = s.move.path[n-1]
 	}
+	if r := s.actor.roster(); r != nil && !v.dead && r.members[0] == s.actor {
+		v.leaderTarget = s.visible[s.target]
+	}
 	if _, ok := s.peers[s.target]; ok && !v.dead {
 		v.target = s.target
+	} else if s.writes != nil && s.writes.solo != nil && !v.dead {
+		if n := s.writes.solo.target; n != nil && n.id == s.target && s.visible[s.target] == n {
+			v.monsterTarget = n
+			v.target = n.id
+		}
 	}
 	if old := s.actor.view.Load(); old != nil {
 		v.generation = old.generation
@@ -199,6 +209,15 @@ func (s *play) syncPeers() error {
 	for id, peer := range next {
 		prev := s.peers[id]
 		old, v := prev.view, peer.view
+		// Track only targets this particular observer can resolve. A mob
+		// entering or leaving view must update targeting even on a stationary bot.
+		if v.monsterTarget != nil && s.visible[v.target] != v.monsterTarget {
+			masked := *v
+			masked.target, masked.monsterTarget = 0, nil
+			peer.view = &masked
+			next[id] = peer
+			v = peer.view
+		}
 		fresh := prev.actor != peer.actor || old.generation != v.generation
 		if fresh || old.peerLook != v.peerLook || old.dead != v.dead {
 			out = append(out, v.info(id))
@@ -228,8 +247,8 @@ func (s *play) syncPeers() error {
 		if s.target == id && !fresh && (v.hp != old.hp || v.maxHP != old.maxHP) {
 			out = append(out, v.status(id))
 		}
-		if fresh || old.target != v.target {
-			if v.target != 0 && (v.target == c.ObjectID || next[v.target].actor != nil) {
+		if fresh || old.target != v.target || old.monsterTarget != v.monsterTarget {
+			if v.target != 0 && (v.target == c.ObjectID || next[v.target].actor != nil || v.monsterTarget != nil) {
 				targeting = append(targeting, peerPacket(0x29, id, v.target, v.x, v.y, v.z, 0))
 			} else if !fresh && old.target != 0 {
 				targeting = append(targeting, peerPacket(0x2a, id, v.x, v.y, v.z, 0))

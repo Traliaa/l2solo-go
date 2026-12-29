@@ -11,6 +11,7 @@ import (
 // Only for bot sessions exclusively owned by one world loop. Never attach
 // network sessions: their play state belongs to their connection goroutine.
 type botParty struct {
+	live                      bool
 	roster                    pop.Party
 	members                   map[int64]*play
 	anchor                    int64
@@ -107,6 +108,9 @@ func (p botParty) supportMember(now time.Time, cast pop.PartyCast, hp float64, r
 			return nil
 		}
 		valid := func() bool {
+			if p.live && (actor.roster() == nil || actor.roster() != recipient.roster()) {
+				return false
+			}
 			if p.members[cast.Caster] != s || recipients[cast.Target] != to || !s.inside || !to.inside || s.actor != actor || to.actor != recipient {
 				return false
 			}
@@ -239,6 +243,26 @@ func (s *play) engage(now time.Time, focus *npc, attack bool) error {
 	return nil
 }
 
+// Only start a solo pull against an ordinary, reachable monster. Leave
+// raids, quest summons and existing engagements to their current owners.
+func (s *play) soloCandidate(candidate huntTarget, from point) bool {
+	n := candidate.n
+	if !ordinaryHuntMob(n) || s.game.geo == nil {
+		return false
+	}
+	if enemy := candidate.enemy; enemy != nil && enemy != s.actor {
+		r := s.actor.roster()
+		if r == nil || enemy.roster() != r {
+			return false
+		}
+	}
+	if distance3(from, candidate.at) <= float64(s.base().reach) && s.game.geo.canSeeTarget(from, candidate.at) {
+		return true
+	}
+	path := s.game.geo.destinations(from, candidate.at)
+	return len(path) > 0 && distance3(path[len(path)-1], candidate.at) <= float64(s.base().reach)+n.data.Radius.Value
+}
+
 // Decide once per world pulse, after session ticks. Movement, attacks and
 // town restarts go through play.process. Support impacts run in play.tick.
 func (p *botParty) step(now time.Time) error {
@@ -322,7 +346,7 @@ func (p *botParty) chooseView(now time.Time, claims map[*npc]*botParty, nearby h
 		}
 	}
 	for _, b := range p.roster {
-		if len(v[b.ID].Skills) == 0 {
+		if p.live || len(v[b.ID].Skills) == 0 {
 			continue
 		}
 		if cast := p.roster.Heal(v, b.ID, tank, now.UnixMilli()); cast.Skill != 0 {
@@ -391,9 +415,12 @@ func (p *botParty) chooseView(now time.Time, claims map[*npc]*botParty, nearby h
 					}
 					continue
 				}
-				if enemy := candidate.enemy; enemy != nil && p.members[int64(enemy.id)] == nil {
+				if enemy := candidate.enemy; enemy != nil && !p.ally(enemy) {
 					continue
 				}
+			}
+			if leader.writes != nil && leader.writes.solo != nil && !leader.soloCandidate(candidate, at) {
+				continue
 			}
 			if common(n) {
 				focus, best = n, dist
@@ -426,10 +453,12 @@ func (p *botParty) chooseView(now time.Time, claims map[*npc]*botParty, nearby h
 		defender = botEnemy(focus)
 	}
 	p.focus = focus
+	// A guest may draw aggro after the tank opens. Keep assisting that pull.
+	assistReady := tank != 0 && (defender == p.members[tank].actor || p.live && defender != nil && p.members[int64(defender.id)] == nil && p.ally(defender))
 	for _, b := range p.roster {
 		s := p.members[b.ID]
 		assist := b.Role == "dps" && tank != 0
-		if assist && s.auto != nil && (focus == nil || s.auto != focus || defender != p.members[tank].actor) {
+		if assist && s.auto != nil && (focus == nil || s.auto != focus || !assistReady) {
 			if err := s.stopAttack(); err != nil {
 				return err
 			}
@@ -451,13 +480,29 @@ func (p *botParty) chooseView(now time.Time, claims map[*npc]*botParty, nearby h
 		if focus == nil {
 			continue
 		}
-		if s.target == focus.id && (b.Role == "healer" || s.auto != nil || s.closingOn != nil || assist && defender != p.members[tank].actor) {
+		if s.target == focus.id && (b.Role == "healer" || s.auto != nil || s.closingOn != nil || assist && !assistReady) {
 			continue
 		}
-		attack := b.Role != "healer" && (!assist || defender == p.members[tank].actor)
+		attack := b.Role != "healer" && (!assist || assistReady)
 		if err := s.engage(now, focus, attack); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func ordinaryHuntMob(n *npc) bool {
+	return n != nil && n.data != nil && n.data.Type == "Monster" && n.raid == nil && !n.castleGuard && !n.castleTower && n.dwarfOwner == 0
+}
+
+func (p *botParty) ally(a *participant) bool {
+	if s := p.members[int64(a.id)]; s != nil {
+		return s.actor == a
+	}
+	if !p.live {
+		return false
+	}
+	leader := p.members[p.roster[0].ID].actor
+	r := leader.roster()
+	return r != nil && a.roster() == r
 }

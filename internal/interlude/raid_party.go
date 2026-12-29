@@ -74,7 +74,8 @@ func (p *gamePack) addRaid(row raidSpawn, defs map[int32]*npcData, roll func(int
 			}
 		}
 	}
-	for _, n := range append([]*npc{b}, r.guards...) {
+	for i, n := range append([]*npc{b}, r.guards...) {
+		n.spawnSlot = fmt.Sprintf("raid/%d/%d/%d/%d/%d", row.id, row.x, row.y, row.z, i)
 		n.raid = r
 		n.id = 0x20000000 + int32(p.report.NPCs)
 		p.report.NPCs++

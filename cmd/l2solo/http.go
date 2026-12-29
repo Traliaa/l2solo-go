@@ -126,6 +126,10 @@ func (a *console) handler(login *auth) http.Handler {
 				w.WriteHeader(403)
 				return
 			}
+			if r.URL.Path == "/api/bots/runtime" {
+				a.botRuntime(ctx, w)
+				return
+			}
 			a.bots(ctx, w, r, user.subject)
 			return
 		}
@@ -156,6 +160,7 @@ func (a *console) handler(login *auth) http.Handler {
 	mux.HandleFunc("GET /observer/api/snapshot", private)
 	mux.HandleFunc("GET /observer/{$}", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/#observer", http.StatusFound) })
 	mux.HandleFunc("GET /api/bots", private)
+	mux.HandleFunc("GET /api/bots/runtime", private)
 	mux.HandleFunc("PUT /api/bots", private)
 	mux.HandleFunc("POST /api/bots/test", private)
 	mux.HandleFunc("GET /api/directory", private)

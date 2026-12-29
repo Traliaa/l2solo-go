@@ -3,6 +3,7 @@
 package interlude
 
 import (
+	"errors"
 	"l2solo/internal/storage"
 	"math"
 	"math/rand/v2"
@@ -15,6 +16,7 @@ type homeLeg struct {
 }
 
 type battle struct {
+	corpseToken             string
 	attackTimeout           time.Time
 	threats                 map[guardFocus]guardThreat
 	passiveUntil            time.Time
@@ -233,6 +235,7 @@ func (s *play) landCombined(n *npc, now time.Time, damage int32, overHit bool, a
 	rates := s.game.rates.current()
 	s.game.partyGuard.RLock()
 	shares, owner := n.splitRated(finisher, damage-n.hp, rates)
+	hunt := sharedHunt(n, shares)
 	s.game.partyGuard.RUnlock()
 	var death *storage.CommitRaidDeathParams
 	if n.raid != nil && n.raid.boss == n {
@@ -246,10 +249,35 @@ func (s *play) landCombined(n *npc, now time.Time, damage int32, overHit bool, a
 			break
 		}
 	}
+	killerLevel := s.base().level
+	level := killerLevel
+	if owner == 0 {
+		owner = s.actor.id
+	} else {
+		for _, r := range shares {
+			if r.a.id == owner {
+				level = r.level
+				break
+			}
+		}
+	}
+	if n.raid != nil && n.raid.boss == n {
+		owner = n.rights.owner(now)
+	}
+	corpse := n.planSpoil(killerLevel, now, death)
 	n.resolving = true
 	n.mu.Unlock()
+	drops := planDrops(n, owner, now, level, &s.game.gamePack, rates)
+	tutorialDrop := (n.data.ID == 18342 || n.data.ID == 20001) && s.quest.Stage == 2 && s.itemObject(6353) == 0
+	if tutorialDrop {
+		drops = append(drops, planPile(n, s.selected.ObjectID, now, 6353, 1, &s.game.gamePack))
+	}
 	firstKill := (n.data.ID == 18342 || n.data.ID == 20001) && s.quest.Stage == 1
 	settle := func(err error) error {
+		// Fail closed until world recovery if the database cannot resolve a commit.
+		if errors.Is(err, errKillUnknown) {
+			return err
+		}
 		n.mu.Lock()
 		n.resolving = false
 		if err != nil {
@@ -274,7 +302,10 @@ func (s *play) landCombined(n *npc, now time.Time, damage int32, overHit bool, a
 		n.homePath, n.homeLegs = nil, nil
 		n.hp = 0
 		spoiledByKiller := n.spoil != nil && n.spoil.owner == s.actor.id
-		if n.spoil != nil {
+		if corpse != nil {
+			n.corpseToken = corpse.Token
+			n.spoil = &spoilClaim{owner: corpse.Owner, loot: corpse.Loot}
+		} else if n.spoil != nil {
 			n.rollSpoil(s.base().level, rand.Float64, rand.Int32N)
 		}
 		if death != nil {
@@ -284,28 +315,16 @@ func (s *play) landCombined(n *npc, now time.Time, damage int32, overHit bool, a
 		} else if n.respawn > 0 {
 			n.revive = now.Add(n.respawn)
 		}
-		lootOwner := n.rights.owner(now)
 		n.mu.Unlock()
+		s.game.ground.publish(drops)
+		if hunt != nil {
+			hunt()
+		}
 		s.game.catchSpeech(n, 1, "")
 		if fairyTree(n.data.ID) {
 			s.protectTree(n, now, true)
 		}
 		s.game.catchSpeech(n, 2, "")
-		level := s.base().level
-		if owner == 0 {
-			owner = s.actor.id
-		} else {
-			for _, r := range shares {
-				if r.a.id == owner {
-					level = r.level
-					break
-				}
-			}
-		}
-		if n.raid != nil && n.raid.boss == n {
-			owner = lootOwner
-		}
-		s.game.ground.drop(n, owner, now, level, &s.game.gamePack, rates)
 		if overHit {
 			if e := s.send(packet{0x64}.ints(361, 0)); e != nil {
 				return e
@@ -427,14 +446,14 @@ func (s *play) landCombined(n *npc, now time.Time, damage int32, overHit bool, a
 				return err
 			}
 		}
-		return s.tutorialKill(n, now)
+		return s.tutorialKill(n, tutorialDrop)
 	}
 	// Tutorial progress and its XP must stay in the same transaction.
 	if s.career == nil && !hasPet && death == nil && s.writes != nil && !firstKill && len(shares) > 0 {
-		s.writes.kills = append(s.writes.kills, pendingKill{n, shares, settle})
+		s.writes.kills = append(s.writes.kills, pendingKill{n, shares, settle, drops, corpse})
 		return nil
 	}
-	return settle(s.award(shares, firstKill, death))
+	return settle(s.awardKill(shares, firstKill, death, drops, corpse))
 }
 func (n *npc) enemy() *participant {
 	var enemy *participant

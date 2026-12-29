@@ -294,3 +294,34 @@ type Setting struct {
 	Agents   int32 `json:"agents"`
 	Paused   bool  `json:"paused"`
 }
+
+type SoloPickup struct {
+	Token       string                `json:"token"`
+	WorldName   string                `json:"world_name"`
+	OwnerName   string                `json:"owner_name"`
+	CharacterID int32                 `json:"character_id"`
+	ItemID      int32                 `json:"item_id"`
+	Amount      int32                 `json:"amount"`
+	StackID     int32                 `json:"stack_id"`
+	CreatedAt   time.Time             `json:"created_at"`
+	DeliveredAt sql.NullTime          `json:"delivered_at"`
+	Result      pqtype.NullRawMessage `json:"result"`
+}
+
+type SpoilCorpse struct {
+	WorldName string          `json:"world_name"`
+	Token     string          `json:"token"`
+	Payload   json.RawMessage `json:"payload"`
+	ExpiresAt time.Time       `json:"expires_at"`
+	Swept     bool            `json:"swept"`
+	Consumed  bool            `json:"consumed"`
+}
+
+type VisibleLoot struct {
+	WorldName string          `json:"world_name"`
+	Token     string          `json:"token"`
+	ItemID    int32           `json:"item_id"`
+	Amount    int32           `json:"amount"`
+	Payload   json.RawMessage `json:"payload"`
+	ExpiresAt time.Time       `json:"expires_at"`
+}
