@@ -83,7 +83,12 @@ func ListenGame(ctx context.Context, bind string, db *sql.DB, row storage.Interl
 	if ok, err := q.SkillStateAccess(probe); err != nil || !ok {
 		return nil, errors.New("skill storage unavailable, check migration 031 and game role")
 	}
-	if pack.gludio != nil {
+	if pack.careers != nil {
+		if ok, e := q.ProfessionStorageAccess(probe); e != nil || !ok {
+			return nil, errors.New("profession storage unavailable, check migration 056 and game role")
+		}
+	}
+	if pack.gludio != nil || pack.careers != nil {
 		if ok, e := q.PetStorageAccess(probe); e != nil || !ok {
 			return nil, errors.New("pet storage unavailable, check migrations 054 and 055 and game role")
 		}
@@ -551,6 +556,16 @@ func (s *play) process(ctx context.Context, b []byte) error {
 		case 0x64:
 			return s.abortStory(b)
 		case 0xd0:
+			if len(b) >= 3 && le.Uint16(b[1:]) == 0x2f {
+				if len(b) != 24 {
+					return errPacket
+				}
+				if s.controlled(s.commandTime(), false) || s.career != nil && s.career.revival.body != nil {
+					return s.send(packet{37})
+				}
+				center := point{int32(le.Uint32(b[3:])), int32(le.Uint32(b[7:])), int32(le.Uint32(b[11:]))}
+				return s.skillAction(append(packet{0x2f}, b[15:]...), s.commandTime(), &center)
+			}
 			if len(b) >= 3 && (le.Uint16(b[1:]) == 6 || le.Uint16(b[1:]) == 7) {
 				return s.summonEnchant(b)
 			}
@@ -744,6 +759,10 @@ func (s *play) process(ctx context.Context, b []byte) error {
 		if err := s.resumeTraining(ctx); err != nil {
 			return err
 		}
+		if len(s.learned) > 0 {
+			t := s.base()
+			s.health, s.mp = t.hp, int32(t.mp)
+		}
 		if err := s.resumeTutorial(ctx); err != nil {
 			return err
 		}
@@ -825,6 +844,7 @@ func (s *play) returnToSelection(ctx context.Context) error {
 	s.visible = nil
 	s.observed = nil
 	s.target = 0
+	s.energy = chargeState{}
 	s.selected = nil
 	if err := s.send(packet{0x5f}.ints(1)); err != nil {
 		return err

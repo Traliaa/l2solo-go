@@ -9,17 +9,22 @@ import (
 // Frozen at impact under npc.mu. Never read the live NPC from a recipient
 // session after the source has respawned or started a different cast.
 type areaImpact struct {
-	at, until time.Time
-	source    int32
-	from      point
-	data      *npcData
-	spell     *attackSkill
-	weakness  attackModifier
-	landed    bool
+	at, until  time.Time
+	source     int32
+	from       point
+	data       *npcData
+	spell      *attackSkill
+	weakness   attackModifier
+	landed     bool
+	attackDown appliedCurse
 }
 
 func (h areaImpact) attacker() *npc {
-	return &npc{id: h.source, point: h.from, data: h.data, battle: battle{magic: &monsterMagic{spell: h.spell}, weakness: h.weakness, weakUntil: h.until}}
+	a := &npc{id: h.source, point: h.from, data: h.data, battle: battle{magic: &monsterMagic{spell: h.spell}, weakness: h.weakness, weakUntil: h.until}}
+	if h.attackDown.npcCurse != nil {
+		a.curses = map[string]appliedCurse{"ALL_ATTACK_DOWN": h.attackDown}
+	}
+	return a
 }
 
 // Formulas.calcCancelSuccess with CT0's 0..25 cap and neutral resistance.
@@ -112,7 +117,7 @@ func (s *play) resolvePetImpact(h areaImpact, now time.Time) error {
 		amount = int(s.monsterPhysicalImpact(n, h.spell, h.at, st.defence, pos, rand.Int32N))
 	case "MagicalDamage":
 		level, _ := p.xp.stats(s.pet.template)
-		amount, _ = s.raidSpellDamage(h.data, h.spell, level, st.mDef, rand.Int32N(1000) < 10, rand.Int32N)
+		amount, _ = s.raidSpellDamage(h.data, n.curseFactor("MA_DOWN"), h.spell, level, st.mDef, rand.Int32N(1000) < 10, rand.Int32N)
 	}
 	if err := s.damageDuelPet(n, h.at, int32(amount)); err != nil {
 		return err

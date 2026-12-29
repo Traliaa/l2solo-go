@@ -205,6 +205,10 @@ func (s *play) careerSaga(id int, n *npc, e pr.Event) error {
 	p := s.progress(id)
 	t := c.saga
 	t.Class, t.Base, t.Level = int(s.selected.ClassID), int(s.selected.ClassID), int(s.base().level)
+	t.Subclass = s.activeSlot > 0
+	if t.Subclass {
+		t.Base = int(s.baseClass)
+	}
 	t.Stage, t.Bag, t.Kills = p.Stage, p.Bag, p.Vars["kills"]
 	e.Owned = s.careerOwns(n, id, e.Now)
 	if e.Kill >= 21646 && e.Kill <= 21651 && p.Bag[q.Item[3]] < 700 {
@@ -244,8 +248,9 @@ func (s *play) careerSaga(id int, n *npc, e pr.Event) error {
 			case 15:
 				s.spawnCareer(id, q.Mob[1], position(s.selected), r.Enemy)
 			case 17:
-				s.spawnCareer(id, q.Mob[2], pointAt(1), r.Enemy)
-				s.spawnCareer(id, q.NPC[4], pointAt(2), r.Ally)
+				enemy := s.spawnCareer(id, q.Mob[2], pointAt(1), r.Enemy)
+				ally := s.spawnCareer(id, q.NPC[4], pointAt(2), r.Ally)
+				s.startFight(enemy, ally, e.Now.Add(500*time.Millisecond))
 			}
 		}
 	}

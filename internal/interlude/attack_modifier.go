@@ -11,13 +11,23 @@ import (
 // Base ranks only. No enchanted variants or operator duration overrides.
 // This describes the effect, not whether a cast lands or replaces another one.
 type attackModifier struct {
-	group    string
-	priority int32
-	duration time.Duration
-	factor   float64
+	pvpPhysical float64
+	group       string
+	priority    int32
+	duration    time.Duration
+	factor      float64
 }
 
 func modifierStat(id int32) string {
+	if id == 297 {
+		return "pAtkSpd"
+	}
+	if id == 451 {
+		return "runSpd"
+	}
+	if seedSpell(id) {
+		return [3]string{"firePower", "waterPower", "windPower"}[id-1285]
+	}
 	if id == 327 || id >= 1325 && id <= 1327 {
 		return "noble"
 	}

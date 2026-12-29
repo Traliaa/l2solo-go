@@ -13,15 +13,11 @@ export LW_TEST_SOCKET="$tmp"
 dsn="host=$tmp user=postgres dbname=postgres sslmode=disable"
 goose -dir migrations postgres "$dsn" up
 psql -X -v ON_ERROR_STOP=1 "$dsn" <<'SQL'
--- Test database only. Do not expand the production set of readable classes.
-ALTER TABLE interlude_characters DROP CONSTRAINT interlude_characters_class_id_check,
- ADD CONSTRAINT interlude_characters_class_id_check CHECK
- (class_id BETWEEN 0 AND 52 OR class_id BETWEEN 88 AND 116);
 CREATE TABLE trial_test_choice(character_id int PRIMARY KEY REFERENCES interlude_characters ON DELETE CASCADE, master int, action int, target int);
 CREATE TABLE trial_test_vars(character_id int REFERENCES interlude_characters ON DELETE CASCADE,
  quest_id int, vars jsonb NOT NULL, PRIMARY KEY(character_id,quest_id));
 SQL
-psql -X -v ON_ERROR_STOP=1 "$dsn" -f scripts/professions/state.sql
+
 go test -count=1 -race -v ./internal/interlude/profession
 if [[ -n "${TEST_CT0_0127:-}" ]]; then
  go test -count=1 -race -v -run '^Test(Profession(Entry|Population)|Career.*)$' ./internal/interlude

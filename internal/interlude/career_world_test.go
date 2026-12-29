@@ -20,13 +20,11 @@ func TestCareerWorld(t *testing.T) {
 	t.Setenv("TEST_QUEST404_DB", "host="+socket+" user=postgres dbname=postgres sslmode=disable")
 	t.Setenv("CT0_REQUIRE_JSON", "1")
 	t.Setenv("CT0_PROFESSIONS_DIR", os.Getenv("LW_TRIAL_FIXTURES"))
-	t.Setenv("CT0_ADVANCED_DIR", os.Getenv("TEST_ADVANCED_DIR"))
+	t.Setenv("CT0_ADVANCED_DIR", "")
 	t.Setenv("CT0_QUEST212_DIR", os.Getenv("TEST_QUEST212_PAGES"))
 	t.Setenv("CT0_QUEST402_DIR", os.Getenv("TEST_QUEST402_PAGES"))
-	p, err := loadGamePack(os.Getenv("TEST_CT0_0127"), "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	p := professionListenerPack(t)
+	t.Run("training", func(t *testing.T) { checkProfessionTraining(t, p) })
 	t.Run("partyWorld", func(t *testing.T) { checkPartyWorld(t, p) })
 	t.Run("petBattle", func(t *testing.T) { checkPetBattle(t, p) })
 	t.Run("petCare", func(t *testing.T) { checkPetCare(t, p) })
@@ -151,6 +149,9 @@ func TestCareerWorld(t *testing.T) {
 						}
 						must(s.process(ctx, packet{0x21}.text(cmd)))
 					case "onKill", "onAttack":
+						if id == 227 && npcID == 27129 && kind == "onKill" {
+							checkScriptFight(t, s, 27129, 30732)
+						}
 						careerStrike(t, s, npcID, kind == "onKill")
 						if index > 98 && npcID == 27102 && kind == "onAttack" {
 							// Shared pack, separate Games. Respawn the opponent after each partial route.
@@ -229,6 +230,9 @@ func TestCareerWorld(t *testing.T) {
 						}
 					default:
 						t.Fatal(line)
+					}
+					if id == 227 && npcID == 27129 && kind == "onKill" && len(s.career.fights) != 0 {
+						t.Fatal("fight retained after death")
 					}
 					if id == 229 && npcID == 27101 && kind == "onAttack" || id == 232 && action == "30643-02.htm" {
 						k := careerTimer{id, "f_orc_despawn"}
@@ -505,6 +509,7 @@ func careerSagaPath(t *testing.T, s *play, id int, give func(int, int)) {
 	careerStrike(t, s, int32(q.Mob[1]), true)
 	talk(9, "9-1")
 	talk(10, "10-1")
+	checkScriptFight(t, s, int32(q.Mob[2]), int32(q.NPC[4]))
 	for range 15 {
 		careerStrike(t, s, int32(q.Mob[2]), false)
 	}

@@ -7,12 +7,13 @@ import (
 	pr "l2solo/internal/interlude/profession"
 )
 
-func (s *play) spawnCareer(id, template int, pos point, end time.Time) {
+func (s *play) spawnCareer(id, template int, pos point, end time.Time) *npc {
 	w := &s.game.spirits
 	w.mu.Lock()
 	n := s.game.spawnTemporaryLocked(s.game.careers.summons[template], pos, end)
 	w.mu.Unlock()
 	s.career.objects[n] = id
+	return n
 }
 func (s *play) careerOwns(n *npc, id int, now time.Time) bool {
 	if s.career.objects[n] != id {
@@ -32,6 +33,11 @@ func (s *play) removeCareerNPC(n *npc) {
 	w.mu.Lock()
 	delete(w.live, n)
 	w.mu.Unlock()
+	for attacker, f := range s.career.fights {
+		if attacker == n || f.target == n {
+			s.clearFight(attacker)
+		}
+	}
 	delete(s.career.objects, n)
 	delete(s.career.flags, n)
 }
@@ -90,6 +96,9 @@ func (s *play) careerTick(now time.Time) error {
 		if !s.careerOwns(n, id, now) {
 			s.removeCareerNPC(n)
 		}
+	}
+	if err := s.scriptFights(now); err != nil {
+		return err
 	}
 	for key, t := range c.timers {
 		if now.Before(t.due) {
@@ -178,7 +187,15 @@ func (s *play) careerEffects(id int, n *npc, r pr.Transition, now time.Time) {
 					here.x += trialOffset(s.pathRoll)
 					here.y += trialOffset(s.pathRoll)
 				}
-				s.spawnCareer(id, template, here, until)
+				created := s.spawnCareer(id, template, here, until)
+				if id == 227 && template == 27129 {
+					for pilgrim, quest := range c.objects {
+						if quest == id && pilgrim.data.ID == 30732 && s.careerOwns(pilgrim, id, now) {
+							s.startFight(created, pilgrim, now)
+							break
+						}
+					}
+				}
 			}
 		default:
 			if field, ok := strings.CutSuffix(fx.Name, ".deleteMe"); ok {

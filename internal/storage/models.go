@@ -206,6 +206,20 @@ type InterludeProfessionPetItem struct {
 	Slot      int32 `json:"slot"`
 }
 
+type InterludeProfessionPetSkill struct {
+	ControlID int32 `json:"control_id"`
+	SkillID   int32 `json:"skill_id"`
+	SkillRank int32 `json:"skill_rank"`
+	PausedMs  int64 `json:"paused_ms"`
+	UntilMs   int64 `json:"until_ms"`
+}
+
+type InterludeProfessionVar struct {
+	CharacterID int32           `json:"character_id"`
+	QuestID     int32           `json:"quest_id"`
+	Data        json.RawMessage `json:"data"`
+}
+
 type InterludeQuest struct {
 	CharacterID int32 `json:"character_id"`
 	QuestID     int32 `json:"quest_id"`

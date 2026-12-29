@@ -23,6 +23,7 @@ type careerPack struct {
 }
 
 type career struct {
+	fights  map[*npc]scriptFight
 	revival wolfRevival
 	pet     duelPet
 	attack  duelAttack
@@ -46,10 +47,10 @@ type careerDeadline struct {
 }
 
 func (p *gamePack) loadCareers(root, dir string) error {
-	if p.advanced == nil || p.catalog == nil || p.report.JSONFiles == 0 {
-		return fmt.Errorf("profession lab requires advanced JSON pack")
+	if !p.report.PaladinTrials || !p.report.WizardQuest || p.catalog == nil || p.report.JSONFiles == 0 {
+		return fmt.Errorf("professions require JSON, item catalog, Wizard and Paladin trials")
 	}
-	if err := p.loadProfessionTrees(root); err != nil {
+	if err := p.bindProfessionTraining(root); err != nil {
 		return err
 	}
 	c := &careerPack{nil, map[int]*pr.Rules{}, map[int]pr.Saga{}, map[int]string{}, map[string]map[string]string{}, map[int]*npcData{}, dir}
@@ -190,8 +191,20 @@ func (p *gamePack) loadCareers(root, dir string) error {
 	if err := p.appendProfessionSpawns(root, wanted); err != nil {
 		return err
 	}
+	elements, err := readElementalTable(root)
+	if err != nil {
+		return err
+	}
+	for _, d := range c.summons {
+		if err := elements.bind(d); err != nil {
+			return err
+		}
+	}
 	for _, cell := range p.npcs {
 		for _, n := range cell {
+			if err := elements.bind(n.data); err != nil {
+				return err
+			}
 			delete(wanted, n.data.ID)
 		}
 	}
@@ -238,6 +251,8 @@ func (p *gamePack) loadCareers(root, dir string) error {
 	if err := p.loadWolfScroll(root); err != nil {
 		return err
 	}
+	p.report.ProfessionTrials = len(c.rules)
+	p.report.ProfessionSagas = len(c.sagas)
 	p.careers = c
 	return nil
 }

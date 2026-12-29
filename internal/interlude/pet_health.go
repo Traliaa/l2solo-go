@@ -14,7 +14,7 @@ import (
 // The control item survives world object replacement. Never keep a database
 // lock while a guard is selecting targets or applying an area effect.
 func (s *play) resumePet(now time.Time) error {
-	if s.game.gludio == nil || s.game.q == nil {
+	if s.career != nil || s.game.gludio == nil || s.game.q == nil {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)

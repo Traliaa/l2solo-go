@@ -55,10 +55,13 @@ func (w *attackSkill) peerShield() bool {
 		return w.id == 1012
 	}
 	if w.heal > 0 {
-		return w.id == 1011 || w.id == 1015
+		return w.id == 1011 || w.id == 1015 || w.id == 1218 || w.id == 262
 	}
 	if w.modifier == nil {
 		return false
+	}
+	if seedSpell(w.id) {
+		return w.rank == 1 && w.modifier.group == "HOLY_ATTACK"
 	}
 	switch w.id {
 	case 1323:
@@ -171,8 +174,11 @@ func (q *shieldInbox) enqueue(now time.Time, next shieldDelivery) bool {
 		if old.hit != nil {
 			break
 		}
-		if old.group != b.group {
+		if seedSpell(b.id) || old.group != b.group {
 			continue
+		}
+		if b.id == 5105 && old.id == b.id && now.Before(old.until) && old.level >= b.level {
+			return true
 		}
 		if !now.Before(old.until) || old.priority < b.priority || old.priority == b.priority && !old.until.After(b.until) {
 			q.pending[i] = next

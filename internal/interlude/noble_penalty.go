@@ -14,7 +14,9 @@ func (s *play) recoverHP(limit, amount float64) float64 {
 	return max(s.health, min(limit, s.health+amount))
 }
 
-func (s *play) penaltyStatus() packet { return packet{0xf3}.ints(0, 0, 0, 0, 0, 0, s.raidPenalty) }
+func (s *play) penaltyStatus() packet {
+	return packet{0xf3}.ints(s.energy.level, 0, 0, 0, 0, 0, s.raidPenalty)
+}
 func penaltyRow(rank int32) savedSkill {
 	return savedSkill{skillStamp: skillStamp{ID: 5076, Rank: rank}}
 }
@@ -22,13 +24,18 @@ func penaltyRow(rank int32) savedSkill {
 // CT0 Player.calculateDeathPenaltyBuffLevel, raid kills only. Player checks the
 // remaining effects after Playable.doDie. The penalty is independent of XP.
 func (s *play) damageFrom(n *npc, damage float64, now time.Time, roll func(int32) int32) []packet {
+	damage, pet := s.transferPain(damage)
 	if s.health > 0 && damage >= s.health && n.raid != nil && s.raidPenalty < 15 && s.seat == nil && (!now.Before(s.boosts[1325].until) || !now.Before(s.boosts[1323].until)) && len(s.game.nobleSkills) > 0 {
 		f, _ := s.fieldRole()
 		if !s.inSiege(f) && s.base().level > 9 && roll(100) < 20 && !s.gmAllowed() {
 			s.raidPenalty++
 		}
 	}
-	out := s.monsterDamage(damage, now, roll)
+	// PlayerStatus reports the amount after transfer, before the HP cap.
+	if n.data != nil && int32(damage) > 0 {
+		pet = append(pet, packet{0x64}.ints(36, 2, 0).text(n.data.Name).ints(1, int32(damage)))
+	}
+	out := append(pet, s.monsterDamage(damage, now, roll)...)
 	if s.health == 0 && s.raidPenalty > 0 {
 		out = append(out, s.penaltyStatus())
 	}

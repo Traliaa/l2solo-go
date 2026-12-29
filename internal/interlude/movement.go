@@ -163,6 +163,12 @@ func (s *play) speed() int {
 	if s.walking {
 		return max(1, int(math.Round(float64(t.walk)*factor)))
 	}
+	for _, a := range s.stances {
+		if a.spec.run > 0 {
+			actual, _, _ := s.attributes()
+			return max(1, int(math.Round(float64(actual.run)*t.mods.dexAt(t.dex))))
+		}
+	}
 	t.run = s.penaltyRun(scaledRun(t.run, s.boosts))
 	for _, h := range s.boosts {
 		if h.stat == "runSpd" {

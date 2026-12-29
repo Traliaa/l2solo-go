@@ -31,13 +31,13 @@ func (n *npc) weaken(now time.Time, m attackModifier) {
 // their announced damage. Resetting battle on respawn also clears weakness.
 func (n *npc) attackPower(power float64, now time.Time) float64 {
 	if now.Before(n.weakUntil) {
-		return power * n.weakness.factor
+		power *= n.weakness.factor
 	}
-	return power
+	return power * n.curseFactor("PA_DOWN")
 }
 
 func (w *attackSkill) selfBuff() bool {
-	return w.modifier != nil && (w.selfOnly() || w.id == 1323 || w.id == 1010 || w.id == 1040 || w.id == 1068 || w.id == 1243 || w.id == 1304)
+	return w.modifier != nil && (w.selfOnly() || seedSpell(w.id) || w.id == 1323 || w.id == 1010 || w.id == 1040 || w.id == 1068 || w.id == 1243 || w.id == 1304)
 }
 
 func (s *play) canCastModifier(now time.Time, t template, w *attackSkill) bool {
@@ -136,7 +136,7 @@ func (s *play) modifierImpact(now time.Time, h impact, roll int) error {
 
 func (w *attackSkill) buff(now time.Time) herbEffect {
 	m := w.modifier
-	return herbEffect{stealable: w.id != 1164, magicLevel: w.magicLevel, group: m.group, id: w.id, level: w.rank, priority: m.priority, stat: modifierStat(w.id), amount: m.factor, until: now.Add(m.duration)}
+	return herbEffect{pvpPhysical: m.pvpPhysical, stealable: w.id != 1164, magicLevel: w.magicLevel, group: m.group, id: w.id, level: w.rank, priority: m.priority, stat: modifierStat(w.id), amount: m.factor, until: now.Add(m.duration)}
 }
 
 func (s *play) applyModifier(now time.Time, b herbEffect) bool {
@@ -148,10 +148,13 @@ func (s *play) applyModifier(now time.Time, b herbEffect) bool {
 		if key != b.id && (b.group == "" || old.group != b.group) {
 			continue
 		}
-		if now.Before(old.until) && (old.priority > b.priority || old.priority == b.priority && old.until.After(b.until) && b.group == "PD_UP") {
+		if now.Before(old.until) && (b.id == 5105 && old.id == b.id && old.level >= b.level || old.priority > b.priority || old.priority == b.priority && old.until.After(b.until) && b.group == "PD_UP") {
 			return false
 		}
 		delete(s.boosts, key)
+	}
+	if seedSpell(b.id) {
+		s.seeds.add(b.id, b.until)
 	}
 	b.applied = now
 	s.boosts[b.id] = b

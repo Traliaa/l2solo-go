@@ -145,7 +145,50 @@ func (t *template) calculate(hit float64, baseSpeed int32) {
 	weaponFactor, magicFactor := 1.0, 1.0
 	var magicBonus, magicDefBonus float64
 	var attackBonus, armorBonus, evasionBonus float64
+	critical := 1.0
+	var runBonus int32
+	t.pass.blow, t.pass.magicCost = 1, 1
 	for _, s := range t.skills {
+		for _, op := range s.passive {
+			if !op.enabled(t) {
+				continue
+			}
+			v := op.value
+			switch op.stat {
+			case "pAtk":
+				attackBonus += v
+			case "pDef":
+				armorBonus += v
+			case "pAtkRange":
+				t.reach += int32(v)
+			case "rEvas":
+				evasionBonus += v
+			case "accCombat":
+				hit += v
+			case "critDmgAdd":
+				t.critAdd += v
+			case "runSpd":
+				runBonus += int32(v)
+			case "mAtkSpd":
+				casting *= v
+			case "pAtkSpd":
+				physical *= v
+			case "critRate":
+				critical *= v
+			case "blowRate":
+				t.pass.blow *= v
+			case "magicalMpConsumeRate":
+				t.pass.magicCost *= v
+			case "regHp":
+				t.pass.hpRegen += v
+			case "regMp":
+				if op.multiply {
+					t.mpFactor *= v
+				} else {
+					t.pass.mpRegen += v
+				}
+			}
+		}
 		switch s.ID {
 		case 146, 147:
 			magicDefBonus += s.Bonus
@@ -181,11 +224,11 @@ func (t *template) calculate(hit float64, baseSpeed int32) {
 		case 142, 244:
 			armorBonus += s.Bonus
 			if t.lightArmor {
-				evasionBonus = s.Evasion
+				evasionBonus += s.Evasion
 			}
 		case 214:
 			if t.magicArmor {
-				t.mpFactor = s.Bonus
+				t.mpFactor *= s.Bonus
 			}
 		case 118:
 			if !t.magicArmor {
@@ -201,8 +244,41 @@ func (t *template) calculate(hit float64, baseSpeed int32) {
 	t.magic = float64(t.mAtk) * math.Pow(factor(&m.intel, t.intel), 2) * (levelMod * levelMod)
 	// CT0 FuncPDefMod (1), StatFunction.MUL (20), then ADD (30).
 	t.defence = float64(t.pDef) * levelMod
-	critical := 1.0
+	magicDef := float64(t.mDef) * factor(&m.men, t.men) * levelMod
 	t.run = scaledRun(t.run, t.boosts)
+	for _, a := range t.stances {
+		v := a.spec
+		t.traits.applyStance(v)
+		if v.reflect > 0 {
+			t.traits.reflect = v.reflect
+		}
+		t.critAdd += v.critical
+		if v.speed > 0 {
+			physical *= v.speed
+		}
+		if t.pole {
+			hit += v.pole
+		}
+		if v.run > 0 {
+			t.run = int32(float64(t.run) * v.run)
+			t.defence *= v.pDef
+			magicDef *= v.mDef
+			hit -= v.accuracy
+		}
+		if v.magic > 0 {
+			t.magic *= v.magic
+		}
+		if v.cast > 0 {
+			casting *= v.cast
+		}
+		if v.mp > 0 {
+			t.pass.magicCost *= v.mp
+		}
+		if v.reuse > 0 {
+			t.pass.reuse = v.reuse
+		}
+	}
+	t.run += runBonus
 	for _, h := range t.boosts {
 		switch h.stat {
 		case "pDef":
@@ -212,7 +288,9 @@ func (t *template) calculate(hit float64, baseSpeed int32) {
 		case "mAtk":
 			t.magic *= h.amount
 		case "pAtkSpd":
-			physical *= h.amount
+			if h.id != 297 || t.pass.weapon == "DUAL" {
+				physical *= h.amount
+			}
 		case "mAtkSpd":
 			casting *= h.amount
 		case "critRate":
@@ -222,6 +300,7 @@ func (t *template) calculate(hit float64, baseSpeed int32) {
 		}
 	}
 	t.magic = t.magic*magicFactor + magicBonus
+	t.traits.magic = t.magic
 	t.attack = t.attack*weaponFactor + attackBonus + t.soul
 	t.pAtk, t.mAtk = int32(t.attack), int32(t.magic)
 	t.pSpeed = int32(math.Round(float64(t.pSpeed) * dex * physical))
@@ -237,5 +316,5 @@ func (t *template) calculate(hit float64, baseSpeed int32) {
 		t.defence += a.spec.armor
 	}
 	t.pDef = int32(t.defence)
-	t.mDef = int32(float64(t.mDef)*factor(&m.men, t.men)*levelMod + magicDefBonus)
+	t.mDef = int32(magicDef + magicDefBonus)
 }

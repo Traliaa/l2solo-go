@@ -25,7 +25,7 @@ func (s *play) npcMagicHit(n *npc, w *attackSkill, t template, now time.Time, ro
 			out = append(out, packet{0x64}.ints(111, 0))
 		}
 		var msgs []packet
-		damage, msgs = s.raidSpellDamage(d, w, t.level, float64(t.mDef)+float64(shield.defence), crit, roll)
+		damage, msgs = s.raidSpellDamage(d, n.curseFactor("MA_DOWN"), w, t.level, float64(t.mDef)+float64(shield.defence), crit, roll)
 		out = append(out, msgs...)
 	}
 	if damage <= 0 {
@@ -39,14 +39,13 @@ func (s *play) npcMagicHit(n *npc, w *attackSkill, t template, now time.Time, ro
 	if s.interruptMonsterBlow(now, float64(damage), t, roll) {
 		out = append(out, packet{0x49}.ints(s.selected.ObjectID), packet{0x64}.ints(27, 0))
 	}
-	out = append(out, packet{0x64}.ints(36, 2, 0).text(d.Name).ints(1, int32(damage)))
 	return append(out, s.damageFrom(n, float64(damage), now, roll)...)
 }
 
-func (s *play) raidSpellDamage(d *npcData, w *attackSkill, level int32, def float64, crit bool, roll func(int32) int32) (int, []packet) {
+func (s *play) raidSpellDamage(d *npcData, power float64, w *attackSkill, level int32, def float64, crit bool, roll func(int32) int32) (int, []packet) {
 	var out []packet
 	magic := math.Trunc(d.Stats.Attack.Magic) * math.Pow(factor(&s.game.mods.intel, d.Stats.Int)*float64(d.Level+89)/100, 2)
-	raw := 91 * math.Sqrt(magic) / max(1, def) * float64(w.power)
+	raw := 91 * math.Sqrt(magic*power) / max(1, def) * float64(w.power)
 	rate := 100 - math.Round(float64(float32(math.Pow(1.3, float64(level-w.magicLevel)))))
 	if float64(roll(100)) >= rate {
 		msg := int32(159)

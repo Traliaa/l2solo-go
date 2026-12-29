@@ -2583,6 +2583,27 @@ func (q *Queries) PickInterludeAdenaBatch(ctx context.Context, entries json.RawM
 	return items, nil
 }
 
+const professionStorageAccess = `-- name: ProfessionStorageAccess :one
+SELECT (has_table_privilege('interlude_profession_vars','SELECT')
+ AND has_table_privilege('interlude_profession_vars','INSERT')
+ AND has_column_privilege('interlude_profession_vars','data','UPDATE')
+ AND has_table_privilege('interlude_profession_pet_skills','SELECT')
+ AND has_table_privilege('interlude_profession_pet_skills','INSERT')
+ AND has_table_privilege('interlude_profession_pet_skills','DELETE')
+ AND has_column_privilege('interlude_profession_pet_skills','skill_rank','UPDATE')
+ AND has_column_privilege('interlude_profession_pet_skills','paused_ms','UPDATE')
+ AND has_column_privilege('interlude_profession_pet_skills','until_ms','UPDATE')
+ AND has_column_privilege('interlude_profession_pet_items','quantity','UPDATE')
+ AND has_column_privilege('interlude_characters','class_id','UPDATE'))::boolean AS ready
+`
+
+func (q *Queries) ProfessionStorageAccess(ctx context.Context) (bool, error) {
+	row := q.db.QueryRowContext(ctx, professionStorageAccess)
+	var ready bool
+	err := row.Scan(&ready)
+	return ready, err
+}
+
 const promoteFighter = `-- name: PromoteFighter :execrows
 UPDATE interlude_characters SET class_id=$3::integer
 WHERE object_id=$1 AND owner_name=$2 AND class_id=$4::integer

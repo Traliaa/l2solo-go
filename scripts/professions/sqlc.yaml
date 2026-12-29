@@ -1,7 +1,7 @@
 version: "2"
 sql:
   - engine: postgresql
-    schema: [../../migrations/054_pet_state.sql, ../../migrations/055_pet_gear.sql, state.sql]
+    schema: [../../migrations/054_pet_state.sql, ../../migrations/055_pet_gear.sql, ../../migrations/056_professions.sql]
     queries: query.sql
     gen:
       go:

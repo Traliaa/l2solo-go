@@ -30,7 +30,10 @@ func (s *play) startMatchAttack(now time.Time, peer knownPeer, t template, w *at
 	pos := position(s.selected)
 	reach := t.reach
 	if w != nil {
-		if w.power <= 0 || w.modifier != nil || w.curse != nil || w.area > 0 || w.heal > 0 || w.cure > 0 || w.id == 42 || w.id == 254 || now.Before(s.skillReuse[w.id]) || s.mp < w.initial+w.cost {
+		if (energySkill(w.id) || fighterStrike(w.id)) && !s.canUsePhysical(now, w) {
+			return fail()
+		}
+		if w.power <= 0 && w.id != 95 || w.modifier != nil || w.curse != nil && !fighterStrike(w.id) || w.area > 0 && !energySkill(w.id) || w.heal > 0 || w.cure > 0 || w.id == 42 || w.id == 254 || now.Before(s.skillReuse[w.id]) || s.mp < w.initial+w.cost {
 			return fail()
 		}
 		reach = w.reach
@@ -54,6 +57,11 @@ func (s *play) startMatchAttack(now time.Time, peer knownPeer, t template, w *at
 	if w == nil && weapon != nil && weapon.def.bow {
 		if ok, e := s.prepareBow(now, *weapon, t.pSpeed, rand.Int32N); e != nil || !ok {
 			return e
+		}
+	}
+	if w != nil && energySkill(w.id) && w.consumeID != 0 {
+		if err := s.spendEnergyStones(w); err != nil {
+			return s.exchangeResult(err)
 		}
 	}
 	s.selected.Heading = combatHeading(pos, v.point)
@@ -81,6 +89,9 @@ func (s *play) startMatchAttack(now time.Time, peer knownPeer, t template, w *at
 	delay := duration
 	if w != nil {
 		s.startReuse(w.id, w.rank, now, reuse)
+		if energySkill(w.id) || fighterStrike(w.id) {
+			return s.matchStrike(peer, v, t, w, duration, reuse, b.pvpFactor(kind), now)
+		}
 		s.mp -= w.initial + w.cost
 	} else if weapon == nil || !weapon.def.bow {
 		delay /= 2
@@ -124,6 +135,9 @@ func (s *play) startMatchAttack(now time.Time, peer knownPeer, t template, w *at
 
 func (s *play) matchDamage(now time.Time, t template, v *peerView, w *attackSkill, kind pvpKind, shot, mult float64, roll func(int32) int32) (int32, byte) {
 	pos := position(s.selected)
+	if h, ok := s.boosts[297]; ok && now.Before(h.until) && kind != pvpMagic && h.pvpPhysical > 0 {
+		mult *= h.pvpPhysical
+	}
 	if kind == pvpMagic {
 		d := 91 * math.Sqrt(t.magic*shot) * float64(w.power) / float64(max(1, v.mDef))
 		fail := int32(math.Round(math.Pow(1.3, float64(v.level-w.magicLevel))))
@@ -144,13 +158,25 @@ func (s *play) matchDamage(now time.Time, t template, v *peerView, w *attackSkil
 		return 0, 0x80
 	}
 	def := math.Max(1, v.defence)
-	if v.blockRate > 0 && shieldSector(combatDirection(v.point, pos), v.heading, v.blockAngle) {
+	ignore := w != nil && (fighterStrike(w.id) || w.id == 261 || w.id == 284)
+	if !ignore && v.blockRate > 0 && shieldSector(combatDirection(v.point, pos), v.heading, v.blockAngle) {
 		if roll(100) > 90 {
 			return 1, 0x40
 		}
 		if v.blockRate > float64(roll(100)) {
 			def += float64(v.blockDef)
 		}
+	}
+	if w != nil && energySkill(w.id) {
+		const scale = 1 << 30
+		dmg, crit := scaledEnergy(t, w, def, max(w.energySpend, s.energy.current(now)), shot > 1, float64(roll(scale))/scale, mult)
+		if crit {
+			return dmg, 0x20
+		}
+		return dmg, 0
+	}
+	if w != nil && w.id == 280 {
+		mult *= attributeFactor(float64(w.elementPower))
 	}
 	if w != nil && w.id == 16 {
 		if float64(roll(100)) >= blowRate(w, t.mods.dexAt(t.dex), proximity) {
@@ -171,6 +197,10 @@ func (s *play) matchDamage(now time.Time, t template, v *peerView, w *attackSkil
 		attack += float64(w.power)
 	}
 	d := 76 * attack * proximity / def
+	if w != nil && w.id == 81 && w.physicalCritical(t, int(roll(1000))) {
+		d = d*2*s.powerStat(4699, "critDmg", 1) + t.critAdd*77/def
+		flags = 0x20
+	}
 	if w == nil {
 		if t.crit > roll(1000) {
 			flags = 0x20
@@ -179,6 +209,9 @@ func (s *play) matchDamage(now time.Time, t template, v *peerView, w *attackSkil
 		d *= rollFactor(t.spread, roll)
 	}
 	d *= rollFactor(t.spread, roll)
+	if w != nil && fighterStrike(w.id) {
+		d *= rollFactor(t.spread, roll)
+	}
 	if d > 0 {
 		d = max(1, d)
 	}

@@ -15,7 +15,9 @@ import (
 )
 
 type npcData struct {
-	PetSkills []struct {
+	Race           string `xml:"race"`
+	elementDefence [6]int32
+	PetSkills      []struct {
 		Name  string `xml:"name,attr"`
 		ID    int32  `xml:"id,attr"`
 		Level int32  `xml:"level,attr"`
@@ -23,7 +25,8 @@ type npcData struct {
 	CorpseTime int32             `xml:"corpseTime"`
 	Privates   []raidPrivateList `xml:"parameters>minions"`
 	Params     []struct {
-		Name string `xml:"name,attr"`
+		Value string `xml:"value,attr"`
+		Name  string `xml:"name,attr"`
 	} `xml:"parameters>param"`
 	dotSkills  [2][]*attackSkill
 	SkillList  []npcSkillRef `xml:"skillList>skill"`
@@ -47,6 +50,8 @@ type npcData struct {
 	Spoil  []dropEntry `xml:"dropLists>spoil>item"`
 	Groups []dropGroup `xml:"dropLists>drop>group"`
 	AI     struct {
+		IgnoreClan []int32  `xml:"clanList>ignoreNpcId"`
+		HelpRange  int32    `xml:"clanHelpRange,attr"`
 		Clans      []string `xml:"clanList>clan"`
 		Aggressive bool     `xml:"isAggressive,attr"`
 		AggroRange int32    `xml:"aggroRange,attr"`
@@ -93,6 +98,7 @@ type npcData struct {
 	} `xml:"collision>height"`
 }
 type npc struct {
+	fieldOwner  int32
 	guardSkill  *attackSkill
 	castleTower bool
 	destroyed   atomic.Bool
@@ -746,7 +752,7 @@ func (s *play) syncNPCs() error {
 	}
 	k := cellID(position(s.selected))
 	var ghosts []*npc
-	if s.game.wing != nil || s.game.duty != nil || s.game.report.ElvenMystics || s.game.report.OrcPaths {
+	if s.game.careers != nil || s.game.wing != nil || s.game.duty != nil || s.game.report.ElvenMystics || s.game.report.OrcPaths {
 		ghosts = s.game.temporaryNPCs(time.Now())
 	}
 	if s.game.fishing != nil {

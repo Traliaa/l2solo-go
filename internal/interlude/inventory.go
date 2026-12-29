@@ -594,6 +594,7 @@ func (s *play) resetWeaponShots() error {
 func (b bag) attributes(t template) (template, int32, int32) {
 	var hit float64
 	var shieldEvasion int32
+	var full, chest, legs, robe, light, heavy bool
 	baseSpeed := t.pSpeed
 	var load int32
 	weapon := int32(20)
@@ -607,6 +608,8 @@ func (b bag) attributes(t template) (template, int32, int32) {
 			t.mDef += stats["mDef"] - t.jewelry[i.EquippedSlot]
 		case 7:
 			weapon = 40
+			t.pass.weapon = i.def.weaponType
+			t.pass.twoHand = i.def.mask == 16384
 			t.fishingRod = i.def.weaponType == "FISHINGROD" && i.def.nonCombatRod
 			t.pole = i.def.pole
 			t.swordOrBlunt = i.def.weaponType == "SWORD" || i.def.weaponType == "BLUNT"
@@ -624,6 +627,8 @@ func (b bag) attributes(t template) (template, int32, int32) {
 		case 12:
 			t.pDef += stats["pDef"] - t.feet
 		case 10:
+			chest = true
+			full = i.def.mask == 0x8000
 			t.magicArmor = i.def.robe
 			t.lightArmor = i.def.light
 			t.heavyArmor = i.def.heavy
@@ -632,8 +637,17 @@ func (b bag) attributes(t template) (template, int32, int32) {
 				t.pDef -= t.legs
 			}
 		case 11:
+			legs = true
+			robe, light, heavy = i.def.robe, i.def.light, i.def.heavy
 			t.pDef += stats["pDef"] - t.legs
 		}
+	}
+	if !chest {
+		t.magicArmor, t.lightArmor, t.heavyArmor = robe, light, heavy
+	} else if !full || legs {
+		t.magicArmor = t.magicArmor && robe
+		t.lightArmor = t.lightArmor && light
+		t.heavyArmor = t.heavyArmor && heavy
 	}
 	bonus := b.weaponBonus()
 	if bonus != nil {

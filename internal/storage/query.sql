@@ -792,3 +792,16 @@ WHERE character_id=$2 AND skill_id=$3 AND skill_level=sqlc.arg(previous)::intege
 UPDATE interlude_characters SET xp=xp-sqlc.arg(experience)::bigint,sp=sp-sqlc.arg(cost)::integer
 WHERE object_id=$1 AND owner_name=$2 AND class_id=$3 AND xp=sqlc.arg(before_xp)::bigint
 AND sp>=sqlc.arg(required_sp)::integer AND xp-sqlc.arg(experience)>=sqlc.arg(level_floor)::bigint RETURNING xp,sp;
+
+-- name: ProfessionStorageAccess :one
+SELECT (has_table_privilege('interlude_profession_vars','SELECT')
+ AND has_table_privilege('interlude_profession_vars','INSERT')
+ AND has_column_privilege('interlude_profession_vars','data','UPDATE')
+ AND has_table_privilege('interlude_profession_pet_skills','SELECT')
+ AND has_table_privilege('interlude_profession_pet_skills','INSERT')
+ AND has_table_privilege('interlude_profession_pet_skills','DELETE')
+ AND has_column_privilege('interlude_profession_pet_skills','skill_rank','UPDATE')
+ AND has_column_privilege('interlude_profession_pet_skills','paused_ms','UPDATE')
+ AND has_column_privilege('interlude_profession_pet_skills','until_ms','UPDATE')
+ AND has_column_privilege('interlude_profession_pet_items','quantity','UPDATE')
+ AND has_column_privilege('interlude_characters','class_id','UPDATE'))::boolean AS ready;
