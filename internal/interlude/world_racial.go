@@ -2,6 +2,7 @@ package interlude
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -19,7 +20,52 @@ var firstPaths = map[int32]firstPath{
 	53: {418, 56, 30499, blacksmithScript, "02.htm", "56"},
 }
 
+var alternatives = map[int32]firstPath{
+	18: {407, 22, 30066, "Script ElfHumanFighterChange1", "15.htm", "22"},
+	31: {411, 35, 30290, darkScript, "05.html", "1"},
+}
+
+// Keep the choice stable across logins, and follow any accepted quest.
+func (s *play) alternate(class int32) bool {
+	primary, alt := firstPaths[class], alternatives[class]
+	if class == 10 {
+		primary.quest, alt.quest = 404, 405
+	} else if alt.quest == 0 {
+		return false
+	}
+	for _, p := range []firstPath{primary, alt} {
+		items := elvenItems[p.quest]
+		if s.journal[p.quest] > 0 || len(items) > 0 && s.count(items[len(items)-1]) > 0 {
+			return p.quest == alt.quest
+		}
+	}
+	if class == 10 {
+		if s.count(markOfFate) > 0 {
+			return true
+		}
+		if s.count(1292) > 0 {
+			return false
+		}
+	}
+	slot, err := strconv.Atoi(strings.TrimPrefix(s.user, "w1_starter_"))
+	if err != nil || slot < 4 {
+		return false
+	}
+	wave := (slot - 4) / 5
+	if slot > 18 {
+		wave = 3 + (slot-19)/6
+	}
+	return wave%2 == 1
+}
 func starterFor(class int32) int32 {
+	if parent := secondParent(class); parent != 0 {
+		class = parent
+	}
+	for base, p := range alternatives {
+		if class == p.class {
+			return base
+		}
+	}
 	switch class {
 	case 4:
 		return 0
@@ -34,8 +80,11 @@ func starterFor(class int32) int32 {
 	return class
 }
 
-func (s *play) racialStep(class, level int32) courseStep {
+func (s *play) racialStep(class, level int32, alt bool) courseStep {
 	p, ok := firstPaths[class]
+	if alt {
+		p, ok = alternatives[class]
+	}
 	if !ok || level < 19 {
 		return courseStep{}
 	}
@@ -87,6 +136,42 @@ func racialObjective(q, stage int32, count func(int32) int32) courseStep {
 			return huntForCourse(20782)
 		case 5:
 			return dialog(30317, "Script")
+		}
+	case 407:
+		switch stage {
+		case 0:
+			return pathDialog(30328, elfScoutScript, "05")
+		case 1:
+			return pathDialog(30337, elfScoutScript, "02 03")
+		case 2:
+			return huntForCourse(20053)
+		case 3, 7:
+			return dialog(30337, "Script")
+		case 4, 6:
+			return dialog(30426, "Script")
+		case 5:
+			return huntForCourse(27031)
+		case 8:
+			return dialog(30328, "Script")
+		}
+	case 411:
+		switch stage {
+		case 0:
+			return pathDialog(30416, assassinScript, "05")
+		case 1:
+			return pathDialog(30419, assassinScript, "02 04 05")
+		case 2:
+			return pathDialog(30382, assassinScript, "02 03")
+		case 3:
+			return huntForCourse(20369)
+		case 4:
+			return dialog(30382, "Script")
+		case 5:
+			return huntForCourse(27036)
+		case 6:
+			return dialog(30419, "Script")
+		case 7:
+			return dialog(30416, "Script")
 		}
 	case 410:
 		switch stage {

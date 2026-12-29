@@ -483,6 +483,9 @@ func (s *play) runDwarf(x *dwarfStep) error {
 	if !changed {
 		return nil
 	}
+	if x.q == 231 {
+		s.maestroAccepted = x.stage == 101
+	}
 	s.journal[x.q] = dwarfCond(x.q, x.stage)
 	if x.stage < 0 {
 		s.actor.publishAward(gain)

@@ -25,12 +25,12 @@ INSERT INTO public.world_one_trio SELECT right(owner_name,1)::smallint,owner_nam
 -- The only mutable fields are ordinary character progression and the
 -- runtime heartbeat. The game cannot choose or reassign a service identity.
 CREATE VIEW public.world_one_trio_ready AS
- SELECT t.slot,t.username,t.actor,t.name,c.class_id AS profession
+ SELECT t.slot,t.username,t.actor,t.name,c.class_id AS profession,2 AS career_version
  FROM public.world_one_trio t JOIN public.player_accounts a USING(username)
  JOIN public.interlude_characters c ON c.object_id=t.actor AND c.owner_name=t.username AND c.name=t.name
  WHERE a.disabled AND a.password_hash='!disabled-world-one-trio!' AND c.slot=0
- AND ((NOT t.mixed AND (c.class_id=0 OR t.slot=1 AND c.class_id=4)) OR (t.mixed AND t.slot IN (2,3) AND
-      (c.class_id=10 OR t.slot=2 AND c.class_id=11 OR t.slot=3 AND c.class_id=15)))
+ AND ((NOT t.mixed AND (c.class_id=0 OR t.slot=1 AND c.class_id IN (4,5))) OR (t.mixed AND t.slot IN (2,3) AND
+      (c.class_id=10 OR t.slot=2 AND c.class_id IN (11,12) OR t.slot=3 AND c.class_id IN (15,16))))
  AND NOT EXISTS(SELECT FROM public.interlude_characters x WHERE x.owner_name=t.username AND x.object_id<>t.actor)
  AND NOT EXISTS(SELECT FROM public.player_sessions x WHERE x.username=t.username)
  AND NOT EXISTS(SELECT FROM public.player_identities x WHERE x.username=t.username)

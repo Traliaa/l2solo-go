@@ -12,6 +12,8 @@ import (
 // A plan contains only inputs to ordinary player commands. Quest state,
 // rolls, item consumption, skill ranks and transfers stay server-owned.
 type courseStep struct {
+	choice   string
+	trial    int
 	npc      int32
 	commands []string
 	mobs     []int32
@@ -29,8 +31,14 @@ func (s *play) careerStep(m *courseMap) courseStep {
 	}
 	class := s.selected.ClassID
 	expanded := m.racial && strings.HasPrefix(s.user, "w1_starter_")
+	if level >= 35 && (expanded && m.populationSecond || m.trioSecond && strings.HasPrefix(s.user, "world1_trio_")) {
+		if _, ok := secondChoices[class]; ok {
+			return s.secondStep(m, class, level)
+		}
+	}
+	alt := expanded && m.populationSecond && s.alternate(class)
 	if expanded && class != 0 && class != 10 {
-		return s.racialStep(class, level)
+		return s.racialStep(class, level, alt)
 	}
 	switch {
 	case (expanded || m.knight && s.user == "world1_trio_1") && class == 0 && s.knight != nil && s.game.report.KnightQuest:
@@ -49,7 +57,7 @@ func (s *play) careerStep(m *courseMap) courseStep {
 			step.commands = append(step.commands, fmt.Sprintf("%s%d-%02d.htm", knightScript, id, page))
 		}
 		return step
-	case class == 10 && (expanded || s.user == "world1_trio_2") && s.game.report.WizardQuest && s.journal[405] == 0:
+	case class == 10 && (expanded && !alt || s.user == "world1_trio_2") && s.game.report.WizardQuest && s.journal[405] == 0:
 		if s.count(q404.Proof) > 0 {
 			if level >= 20 {
 				return dialog(30037, levianScript, levianScript+" 30037-02.htm", levianScript+" 11")
@@ -68,7 +76,7 @@ func (s *play) careerStep(m *courseMap) courseStep {
 			}
 			return dialog(id, "Script", wizardScript+"30410-02.htm", wizardScript+"30410-03.htm")
 		}
-	case class == 10 && s.user == "world1_trio_3" && s.game.report.ClericQuest && s.journal[404] == 0:
+	case class == 10 && (alt || s.user == "world1_trio_3") && s.game.report.ClericQuest && s.journal[404] == 0:
 		if s.count(markOfFate) > 0 {
 			if level >= 20 {
 				return dialog(30037, levianScript, levianScript+" 30037-05.htm", levianScript+" 15")
@@ -112,6 +120,8 @@ func (s *play) nextLesson() skillLearn {
 		}
 		score := 0
 		switch v.ID {
+		case 172:
+			score = 1
 		case 1011, 1015, 1218:
 			score = 1
 		case 1016:
@@ -169,6 +179,11 @@ func (s *play) visitCourse(n *npc, step courseStep, now time.Time) error {
 		}
 		if err := s.process(s.ctx, packet{0x21}.text(cmd)); err != nil {
 			return err
+		}
+		if cmd == "Script" && step.choice != "" && hasBypass(s.page, step.choice) {
+			if err := s.process(s.ctx, packet{0x21}.text(step.choice)); err != nil {
+				return err
+			}
 		}
 		if s.page == beziqueMenu && cmd == "Script" {
 			if err := s.process(s.ctx, packet{0x21}.text("Script")); err != nil {

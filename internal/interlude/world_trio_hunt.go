@@ -70,6 +70,9 @@ func (t *huntingParty) pulse(now time.Time) error {
 				}
 			}
 		}
+		if err := t.upgradeGear(now); err != nil {
+			return err
+		}
 		if busy, err := t.coursePulse(now); busy || err != nil {
 			return err
 		}

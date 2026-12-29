@@ -3,17 +3,18 @@ package interlude
 import (
 	"fmt"
 	"math"
+	"slices"
 	"time"
 )
 
 // Read-only spawn lists shared by all parties in a world. NPC positions,
 // health and hostility are checked again at the time of each decision.
 type courseMap struct {
-	byID           map[int32][]*npc
-	teachers       map[int32][]*npc
-	gates          []*npc
-	knight, racial bool
-	grounds        map[int32][]*npc
+	byID                                         map[int32][]*npc
+	teachers                                     map[int32][]*npc
+	gates                                        []*npc
+	knight, racial, trioSecond, populationSecond bool
+	grounds                                      map[int32][]*npc
 }
 
 func (m *courseMap) index(g *Game) {
@@ -55,7 +56,10 @@ func (m *courseMap) find(s *play, step courseStep, now time.Time) *npc {
 	distance := math.Inf(1)
 	consider := func(group []*npc) {
 		for _, n := range group {
-			if n.monster() != (len(step.mobs) > 0) || n.raid != nil || n.castleGuard || n.castleTower || n.dwarfOwner != 0 {
+			if step.npc == 30556 && s.game.dwarves != nil && n != s.game.currentToma(now) {
+				continue
+			}
+			if n.monster() != (len(step.mobs) > 0) || n.raid != nil || n.castleGuard || n.castleTower || n.dwarfOwner != 0 && (step.trial == 0 || n.dwarfOwner != s.selected.ObjectID) {
 				continue
 			}
 			d := distance3(from, n.location())
@@ -74,6 +78,16 @@ func (m *courseMap) find(s *play, step courseStep, now time.Time) *npc {
 				}
 			}
 			distance, best = d, n
+		}
+	}
+	if step.trial != 0 {
+		for _, n := range s.visible {
+			if (n.data.ID == step.npc || slices.Contains(step.mobs, n.data.ID)) && (n.dwarfOwner == s.selected.ObjectID || s.career != nil && s.careerOwns(n, step.trial, now)) {
+				consider([]*npc{n})
+			}
+		}
+		if best != nil {
+			return best
 		}
 	}
 	switch {
@@ -287,7 +301,7 @@ func (t *huntingParty) continueCourse(now time.Time) error {
 	s := trip.actor
 	if trip.step.lesson.ID == 0 {
 		step := s.careerStep(t.campus)
-		if n := t.campus.find(s, step, now); n != nil && n != trip.target {
+		if n := t.campus.find(s, step, now); n != nil && (n != trip.target || !slices.Equal(step.commands, trip.step.commands)) {
 			trip.target, trip.step = n, step
 			trip.stalled = time.Time{}
 			trip.until = now.Add(8 * time.Minute)

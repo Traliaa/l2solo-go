@@ -4,9 +4,9 @@ import "slices"
 
 func fieldRole(s *play) int {
 	switch s.selected.ClassID {
-	case 4, 19, 32, 18, 31, 44, 53, 0:
+	case 4, 5, 19, 20, 32, 33, 18, 31, 44, 53, 0:
 		return 0
-	case 15, 29, 42:
+	case 15, 16, 29, 42:
 		return 2
 	case 10:
 		if s.user == "world1_trio_3" {

@@ -199,10 +199,20 @@ func testRacialHunt(t *testing.T, g *Game) {
 			t.Fatal("class", i)
 		}
 	}
+	if os.Getenv("TEST_TRIO_SECOND") == "1" {
+		start := w.members[3].selected.Xp
+		must(w.close())
+		testSecondHunt(t, g, start)
+	}
 }
 
 func TestRacialObjectives(t *testing.T) {
-	for base, p := range firstPaths {
+	for _, paths := range []map[int32]firstPath{firstPaths, alternatives} {
+		checkObjectives(t, paths)
+	}
+}
+func checkObjectives(t *testing.T, paths map[int32]firstPath) {
+	for base, p := range paths {
 		ids := elvenItems[p.quest]
 		var state fighterState
 		count := func(id int32) int32 {

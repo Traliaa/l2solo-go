@@ -107,6 +107,9 @@ func (s *play) resumeStories(ctx context.Context) error {
 		if s.game.dwarves != nil {
 			for _, q := range dwarfQuests {
 				if r.QuestID == q.id {
+					if q.id == 231 {
+						s.maestroAccepted = r.Stage == 101
+					}
 					stage := dwarfCond(q.id, r.Stage)
 					if stage < -1 || stage > map[int32]int32{348: 24, 234: 10, 235: 8, 241: 21, 242: 11, 246: 6, 247: 2, 373: 1, 216: 6, 221: 9, 225: 19, 231: 2, 99: 20, 100: 20, 605: 2, 611: 2, 609: 3, 615: 3, 624: 2, 631: 2}[q.id] {
 						return fmt.Errorf("invalid dwarf stage %d/%d", q.id, stage)
