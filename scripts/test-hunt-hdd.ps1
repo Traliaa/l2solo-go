@@ -6,12 +6,13 @@ param(
     [string]$WalScratch,
     [switch]$RequireP99,
     [switch]$Recovery,
+    [switch]$Supply,
     [ValidateSet('minute', 'long', '30m', '60m')][string]$Duration = '30m',
     [ValidateSet('24', '5000')][string]$Bots = '5000'
 )
 $ErrorActionPreference = 'Stop'
-if ($Recovery -and ($RequireP99 -or $PSBoundParameters.ContainsKey("Duration"))) {
-    throw "Recovery uses a fixed 600-tick follow-up"
+if ($Recovery -and ($Supply -or $RequireP99 -or $PSBoundParameters.ContainsKey("Duration"))) {
+    throw "Recovery uses a dedicated follow-up of up to 3000 ticks"
 }
 $root = (Resolve-Path -LiteralPath $Scratch).Path
 $run = Join-Path $root ("hunt-" + [guid]::NewGuid().ToString("N"))
@@ -43,6 +44,7 @@ $previous = @{}
 $options = @{
     GOMAXPROCS = '2'
     TEST_BOT_P99_GATE = [string][int]$RequireP99.IsPresent
+    TEST_BOT_SUPPLY = [string][int]$Supply.IsPresent
     TEST_BOT_HDD = '1'
     TEST_BOT_CPU = (Join-Path $run 'cpu.pprof')
     TEST_BOT_DURATION = $Duration

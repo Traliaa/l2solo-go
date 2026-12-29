@@ -1,4 +1,4 @@
-//go:build localdev
+//go:build localdev && unix
 
 // Package localha supervises a foreground game process and a private,
 // single-host PostgreSQL cascade. It does not elect remote leaders.

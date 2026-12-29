@@ -219,6 +219,36 @@ func TestBotWorldWrites(t *testing.T) {
 		t.Fatal("snapshot count", len(rows))
 	}
 	t.Log("synchronous kill lost reply, rollback and committed retry verified")
+
+	def := g.defs[1060]
+	def.price, def.stackable = 7, true
+	g.defs[1060] = def
+	w.supply.enabled = true
+	// A stale recipient stack fails after the payer was debited.
+	dd.findItem(1060).ObjectID = -1
+	if w.resupply(ctx) == nil {
+		t.Fatal("invalid potion stack accepted")
+	}
+	must(dd.loadBags(ctx))
+	if dd.count(57) != 14 || dd.count(1060) != 1 || w.supply.bought != 0 {
+		t.Fatal("partial purchase")
+	}
+	dd.pending = []impact{{}}
+	w.supply.cursor = 0
+	before := tank.count(1060)
+	must(w.resupply(ctx))
+	dd.pending = nil
+	if dd.count(57) != 0 || tank.count(57) != 7 || tank.count(1060) != before+2 || w.supply.sponsored != 1 || w.supply.spent != 14 {
+		t.Fatal("party purchase mismatch")
+	}
+	w.supply.cursor = 0
+	p := &w.parties[0]
+	p.focus = &npc{}
+	must(w.resupply(ctx))
+	if w.supply.bought != 2 {
+		t.Fatal("resupplied in combat")
+	}
+	t.Log("stale purchase rolled back, sponsor paid once, active fight skipped")
 }
 
 func TestExpiredLocalAdena(t *testing.T) {

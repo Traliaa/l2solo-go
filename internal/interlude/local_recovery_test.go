@@ -5,6 +5,7 @@ package interlude
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -67,6 +68,9 @@ func TestBotHuntRecovery(t *testing.T) {
 	size := recoverySize()
 	g := huntFixture(t, db, size/3+size%3, false)()
 	placeHuntTeams(t, g, size/3)
+	if _, err := db.ExecContext(t.Context(), "CREATE TABLE local_hunt_checkpoint (id boolean PRIMARY KEY CHECK(id), state bytea NOT NULL)"); err != nil {
+		t.Fatal(err)
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -77,7 +81,7 @@ func TestBotHuntRecovery(t *testing.T) {
 	for _, step := range []struct {
 		phase string
 		code  int
-	}{{"after", 82}, {"before", 81}, {"resume", 0}} {
+	}{{"after", 82}, {"before", 81}, {"checkpoint", 83}, {"resume", 0}} {
 		cmd := exec.CommandContext(ctx, exe, "-test.run=^TestBotHuntRecovery$", "-test.v")
 		cmd.Env = append(os.Environ(), recoveryPhase+"="+step.phase)
 		out, err := cmd.CombinedOutput()
@@ -86,7 +90,7 @@ func TestBotHuntRecovery(t *testing.T) {
 		}
 		t.Logf("phase=%s exit=%d", step.phase, step.code)
 		if step.code == 0 {
-			t.Log(string(out[max(0, len(out)-320):]))
+			t.Log(string(out[max(0, len(out)-1700):]))
 		}
 	}
 }
@@ -114,26 +118,132 @@ func runRecoveredHunt(t *testing.T, phase string) {
 	if len(w.owned) != size || len(w.owners) != len(w.owned) {
 		t.Fatal("missing or duplicate session")
 	}
-	for i, s := range w.owned {
-		want := int32(1)
-		if phase == "after" {
-			want = 0
-		}
-		// Collected piles existed before the pulse. They survive a crash
-		// before COMMIT via the journal, unlike the new kill and potion.
-		money := 7 * want
-		if phase == "resume" {
-			money += 7
-		}
-		if s.selected.Xp != 100*int64(want) || s.selected.Sp != 10*want || s.count(57) != money || s.count(1060) != 20-want || position(s.selected) != g.mobiles[2*recoveryTeam(i, recoveryGroups)].point {
-			t.Fatalf("checkpoint mismatch %s xp=%d sp=%d money=%d potions=%d", s.user, s.selected.Xp, s.selected.Sp, s.count(57), s.count(1060))
+	if phase != "resume" {
+		for i, s := range w.owned {
+			want := int32(1)
+			if phase == "after" {
+				want = 0
+			}
+			// A pre-COMMIT pickup survives in the durable journal, unlike the new kill and potion.
+			money := 7 * want
+			if phase == "checkpoint" {
+				money += 7
+			}
+			if s.selected.Xp != 100*int64(want) || s.selected.Sp != 10*want || s.count(57) != money || s.count(1060) != 20-want || position(s.selected) != g.mobiles[2*recoveryTeam(i, recoveryGroups)].point {
+				t.Fatalf("checkpoint mismatch %s xp=%d sp=%d money=%d potions=%d", s.user, s.selected.Xp, s.selected.Sp, s.count(57), s.count(1060))
+			}
 		}
 	}
 	now := time.Now()
-	if phase == "resume" {
-		for range 600 {
+	if phase == "checkpoint" {
+		for tick := 1; tick <= 300; tick++ {
 			now = now.Add(100 * time.Millisecond)
 			must(w.pulse(now))
+			if tick%150 == 0 {
+				state, err := w.captureHunt(now)
+				must(err)
+				_, err = db.ExecContext(ctx, "INSERT INTO local_hunt_checkpoint(id,state) VALUES(true,$1) ON CONFLICT(id) DO UPDATE SET state=excluded.state", state)
+				must(err)
+			}
+		}
+		os.Exit(83)
+	}
+	if phase == "resume" {
+		var state []byte
+		must(db.QueryRowContext(ctx, "SELECT state FROM local_hunt_checkpoint WHERE id").Scan(&state))
+		var saved huntCheckpoint
+		must(json.Unmarshal(state, &saved))
+		// A stale inventory must not revive already collected drops.
+		saved.Players[0].Coins++
+		stale, err := json.Marshal(saved)
+		must(err)
+		if _, err = w.restoreHunt(stale); err != errCheckpoint {
+			t.Fatal("stale snapshot accepted")
+		}
+		saved.Players[0].Coins--
+		now, err = w.restoreHunt(state)
+		must(err)
+		restored, err := w.captureHunt(now)
+		must(err)
+		if !bytes.Equal(state, restored) {
+			t.Fatal("restored hunt differs from checkpoint")
+		}
+		dead, combat, focused := 0, 0, 0
+		for _, m := range saved.Monsters {
+			if m.HP == 0 {
+				dead++
+			}
+			if len(m.Hate) > 0 {
+				combat++
+			}
+		}
+		for _, p := range saved.Parties {
+			if p.Focus != 0 {
+				focused++
+			}
+		}
+		t.Logf("restored bytes=%d mobs=%d dead=%d engaged=%d focused=%d drops=%d", len(state), len(saved.Monsters), dead, combat, focused, len(saved.Drops))
+
+		fallen := make([]bool, len(saved.Monsters))
+		for i, m := range saved.Monsters {
+			fallen[i] = m.HP == 0
+		}
+		var kills int64
+		targeted := make([]bool, recoveryGroups)
+		for tick := 1; tick <= 3000; tick++ {
+			now = now.Add(100 * time.Millisecond)
+			must(w.pulse(now))
+			for i, m := range g.mobiles {
+				if !fallen[i] && m.hp == 0 {
+					kills++
+				}
+				fallen[i] = m.hp == 0
+			}
+			for i := range w.parties {
+				if w.parties[i].focus != nil {
+					targeted[i] = true
+				}
+			}
+			if tick%600 == 0 {
+				xp, coins := make([]bool, recoveryGroups), make([]bool, recoveryGroups)
+				for i, s := range w.owned {
+					team := recoveryTeam(i, recoveryGroups)
+					prev := saved.Players[i]
+					progress := s.actor.progress.Load()
+					if s.selected.Xp > prev.XP || progress != nil && progress.Xp > prev.XP {
+						xp[team] = true
+					}
+					if s.count(57) > prev.Coins {
+						coins[team] = true
+					}
+				}
+				var targets, earned, looted, both int
+				for i := range w.parties {
+					if targeted[i] {
+						targets++
+					}
+					if xp[i] {
+						earned++
+					}
+					if coins[i] {
+						looted++
+					}
+					if xp[i] && coins[i] {
+						both++
+					}
+				}
+				t.Logf("resume_tick=%d targeted=%d xp=%d loot=%d both=%d", tick, targets, earned, looted, both)
+				if both == recoveryGroups {
+					break
+				}
+			}
+		}
+		oldGround, newGround := int64(0), int64(0)
+		for _, p := range saved.Drops {
+			oldGround += int64(p.Count)
+		}
+		for _, p := range g.ground.items {
+			newGround += int64(p.count)
 		}
 		users := w.owned
 		must(w.close(ctx))
@@ -143,10 +253,10 @@ func runRecoveredHunt(t *testing.T, phase string) {
 			team := recoveryTeam(i, recoveryGroups)
 			rows, e := g.q.InterludeCharacters(ctx, s.user)
 			must(e)
-			if len(rows) != 1 || rows[0].Xp < 100 || rows[0].Sp < 10 {
+			if len(rows) != 1 || rows[0].Xp < saved.Players[i].XP || rows[0].Sp < saved.Players[i].SP {
 				t.Fatal("lost progress", s.user)
 			}
-			gains[team] += rows[0].Xp - 100
+			gains[team] += rows[0].Xp - saved.Players[i].XP
 			items, e := g.q.ListInterludeItems(ctx, s.user)
 			must(e)
 			var adena int64
@@ -155,17 +265,23 @@ func runRecoveredHunt(t *testing.T, phase string) {
 					adena += int64(item.Quantity)
 				}
 			}
-			if adena < 14 || adena != int64(s.count(57)) {
+			if adena < int64(saved.Players[i].Coins) || adena != int64(s.count(57)) {
 				t.Fatal("recovered adena mismatch", s.user)
 			}
-			money[team] += adena - 14
+			money[team] += adena - int64(saved.Players[i].Coins)
 		}
 		resumed := 0
+		var collected int64
 		for i := range recoveryGroups {
+			collected += money[i]
 			if gains[i] > 0 && money[i] > 0 {
 				resumed++
 			}
 		}
+		if collected+newGround+w.expiredAdena-saved.Expired != oldGround+7*kills {
+			t.Fatal("unbalanced resumed loot", collected, oldGround, newGround, kills)
+		}
+		t.Logf("kills=%d collected=%d starting_ground=%d ending_ground=%d", kills, collected, oldGround, newGround)
 		t.Logf("sessions=%d groups=%d new_xp_and_loot=%d", size, recoveryGroups, resumed)
 		if resumed != recoveryGroups {
 			t.Fatalf("only %d of %d groups resumed hunting", resumed, recoveryGroups)

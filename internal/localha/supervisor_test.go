@@ -1,4 +1,4 @@
-//go:build localdev
+//go:build localdev && unix
 
 package localha
 

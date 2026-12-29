@@ -149,6 +149,7 @@ func TestBotContinuous(t *testing.T) {
 	placeHuntTeams(t, g, groups)
 	configureHunt(g, groups)
 	w := localWorld{game: g, parties: make([]botParty, groups)}
+	w.supply.enabled = os.Getenv("TEST_BOT_SUPPLY") == "1"
 	defer func() { must(w.close(ctx)) }()
 	must(w.enter(ctx))
 	for i := range bots % 3 {
@@ -197,6 +198,7 @@ func TestBotContinuous(t *testing.T) {
 		}
 	}()
 	kills, respawns, slow, transfers := 0, 0, 0, 0
+	var priorKills int
 	for tick := 1; tick <= ticks; tick++ {
 		now = now.Add(100 * time.Millisecond)
 		prior := trace.elapsed()
@@ -253,6 +255,22 @@ func TestBotContinuous(t *testing.T) {
 				t.Fatal("invalid state", tick, s.user, s.health, s.count(1060), s.potion.next, s.base().defence, previous[i], at)
 			}
 			previous[i] = at
+		}
+		if tick%600 == 0 {
+			var empty, emptyTank, down int
+			for i, s := range w.owned {
+				if s.count(1060) == 0 {
+					empty++
+					if i < groups*3 && i%3 == 1 {
+						emptyTank++
+					}
+				}
+				if s.health <= 0 {
+					down++
+				}
+			}
+			t.Logf("supply_min=%d wins=%d empty=%d tanks_empty=%d down=%d bought=%d sponsored=%d spent=%d used=%d", tick/600, kills-priorKills, empty, emptyTank, down, w.supply.bought, w.supply.sponsored, w.supply.spent, w.potionUses)
+			priorKills = kills
 		}
 		for i := range w.parties {
 			tank := w.owned[3*i+1]
@@ -321,6 +339,10 @@ func TestBotContinuous(t *testing.T) {
 		coins += int64(money)
 		used += 20 - int64(potions)
 	}
+	used += w.supply.bought
+	if used != w.potionUses || w.supply.spent != 10*w.supply.bought {
+		t.Fatal("supply balance")
+	}
 	if len(g.active)+len(g.chat)+db.Stats().InUse != 0 {
 		t.Fatal("resources retained")
 	}
@@ -332,7 +354,7 @@ func TestBotContinuous(t *testing.T) {
 	if os.Getenv("TEST_BOT_P99_GATE") == "1" && times[ticks*99/100-1] > 100*time.Millisecond {
 		t.Error("P99 exceeded 100 ms")
 	}
-	if respawns < groups || moved < groups*9/10 || used == 0 || coins == 0 || coins+w.expiredAdena+7*int64(left) != 7*int64(kills) {
+	if respawns < groups || moved < groups*9/10 || used == 0 || coins == 0 || coins+w.supply.spent+w.expiredAdena+7*int64(left) != 7*int64(kills) {
 		t.Fatal("incomplete hunt")
 	}
 }
@@ -356,7 +378,7 @@ func configureHunt(g *Game, groups int) {
 		}
 		g.classes[id] = tpl
 	}
-	g.defs = itemDefs{57: {slot: -1, stackable: true}, 1060: {slot: -1, stackable: true, potion: &potionEffect{Power: 16, Ticks: 3, Seconds: 14, Reuse: 9000}}}
+	g.defs = itemDefs{57: {slot: -1, stackable: true}, 1060: {slot: -1, price: 10, stackable: true, potion: &potionEffect{Power: 16, Ticks: 3, Seconds: 14, Reuse: 9000}}}
 	kit := json.RawMessage(`[{"item_id":1060,"quantity":20,"equipped_slot":-1}]`)
 	g.kits = map[int32]json.RawMessage{0: kit, 10: kit}
 	g.npcs = cells{}

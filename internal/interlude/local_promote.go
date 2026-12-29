@@ -1,4 +1,4 @@
-//go:build localdev && botworldtest
+//go:build localdev && botworldtest && unix
 
 package interlude
 

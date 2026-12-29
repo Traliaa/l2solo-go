@@ -35,6 +35,8 @@ type localWorld struct {
 	looters      []*play
 	expiredAdena int64
 	liveDB       bool
+	potionUses   int64
+	supply       huntSupply
 	writeTimeout time.Duration
 	writes       pulseWrites
 	claims       map[*npc]*botParty
@@ -413,6 +415,7 @@ func (w *localWorld) pulseWithContext(ctx context.Context, now time.Time) error 
 			}
 		}
 	}
+	debits := len(w.writes.potions)
 	if err := w.writes.flushMode(ctx, w.game, w.writeTimeout, w.liveDB); err != nil {
 		return err
 	}
@@ -441,7 +444,8 @@ func (w *localWorld) pulseWithContext(ctx context.Context, now time.Time) error 
 			}
 		}
 	}
-	return nil
+	w.potionUses += int64(debits)
+	return w.resupply(ctx)
 }
 
 func (w *localWorld) run(ctx context.Context) (err error) {
