@@ -2,6 +2,7 @@ package interlude
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"math"
 	"math/rand/v2"
@@ -134,6 +135,11 @@ func (s *play) create(ctx context.Context, b []byte) error {
 	a.Slot = int32(len(s.chars))
 	q, stop := context.WithTimeout(ctx, 3*time.Second)
 	defer stop()
+	bar, err := json.Marshal(starterShortcuts(s.game.classes[a.ClassID]))
+	if err != nil {
+		return fail(0)
+	}
+	a.StarterBar = bar
 	n, err := s.game.q.CreateInterludeCharacter(q, a)
 	if err != nil {
 		slog.Warn("CT0 character creation unavailable")

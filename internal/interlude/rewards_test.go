@@ -170,6 +170,7 @@ func TestRewardPostgres(t *testing.T) {
 			t.Error(e)
 		}
 	}()
+	checkStarterBars(t, s)
 	if _, err = s.game.q.CreateInterludeCharacter(s.ctx, storage.CreateInterludeCharacterParams{OwnerName: s.user, Name: "RewardTest", PosX: n.x, PosY: n.y, PosZ: n.z}); err != nil {
 		t.Fatal(err)
 	}

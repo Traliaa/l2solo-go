@@ -217,9 +217,16 @@ WHERE chronicle='interlude' AND id BETWEEN 1 AND 255 ORDER BY id;
 -- name: InterludeCharacters :many
 SELECT * FROM interlude_characters WHERE owner_name=$1 ORDER BY slot;
 
--- name: CreateInterludeCharacter :execrows
-INSERT INTO interlude_characters (owner_name,slot,name,class_id,sex,hair,color,face,pos_x,pos_y,pos_z)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT DO NOTHING;
+-- name: CreateInterludeCharacter :one
+WITH created AS (
+ INSERT INTO interlude_characters (owner_name,slot,name,class_id,sex,hair,color,face,pos_x,pos_y,pos_z)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT DO NOTHING RETURNING object_id
+), shortcuts AS (
+ INSERT INTO interlude_shortcuts(character_id,class_slot,position_id,kind,target_id)
+ SELECT c.object_id,0,s.position_id,s.kind,s.target_id FROM created c
+ CROSS JOIN jsonb_to_recordset(sqlc.arg(starter_bar)::jsonb) s(position_id int,kind int,target_id int)
+)
+SELECT count(*) FROM created;
 
 -- name: SaveInterludePosition :execrows
 UPDATE interlude_characters SET pos_x=$1,pos_y=$2,pos_z=$3,heading=$4

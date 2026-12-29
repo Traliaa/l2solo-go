@@ -77,3 +77,52 @@ func checkShortcuts(t *testing.T, s *play) {
 	send(packet{0x35}.ints(13), empty)
 	init(empty)
 }
+
+func TestStarterBarFiltersSkills(t *testing.T) {
+	got := starterShortcuts(template{skills: []skillDefinition{
+		{ID: 1177, DisplayID: 1177, DisplayLevel: 1, Mode: "P"},
+		{ID: 1216, DisplayID: 1216, DisplayLevel: 1, disabled: true},
+		{ID: 1322, DisplayID: 1322, DisplayLevel: 1},
+		{ID: 1322, DisplayID: 1322, DisplayLevel: 1},
+	}})
+	if len(got) != 5 || got[4].TargetID != 1322 {
+		t.Fatal(got)
+	}
+}
+
+func checkStarterBars(t *testing.T, s *play) {
+	t.Helper()
+	for _, base := range starters {
+		owner := &play{game: s.game, stream: &stream{Conn: &packetSink{}}, user: s.user}
+		req := packet{}.text("FirstBar").ints(0, 0, base.class).zero(36)
+		if err := owner.create(s.ctx, req); err != nil || len(owner.chars) != 1 {
+			t.Fatal(base.class, err)
+		}
+		c := owner.chars[0]
+		fresh := &play{game: s.game, selected: &c, user: s.user}
+		want := packet{0x45}.ints(5, 3, 0, 2, 1)
+		skill := func(slot, id int32) { want = want.ints(2, slot, id, 1).bytes(0).ints(1) }
+		switch base.class {
+		case 10, 25, 38:
+			want[1] += 2
+			skill(1, 1177)
+			skill(2, 1216)
+		case 49:
+			want[1]++
+			skill(1, 1001)
+		}
+		want = want.ints(3, 3, 5, 1, 3, 4, 1, 1)
+		if base.class == 53 {
+			want[1]++
+			skill(8, 1321)
+		}
+		skill(9, 1322)
+		want = want.ints(3, 10, 0, 1)
+		if got, err := fresh.shortcutInit(s.ctx); err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("class %d got %x want %x error %v", base.class, got, want, err)
+		}
+		if _, err := s.game.db.ExecContext(s.ctx, "DELETE FROM interlude_characters WHERE object_id=$1 AND owner_name=$2", c.ObjectID, s.user); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
