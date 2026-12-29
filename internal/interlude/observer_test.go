@@ -9,7 +9,7 @@ import (
 )
 
 func TestWorldObserver(t *testing.T) {
-	a := &participant{owner: "private-account"}
+	a := &participant{id: 17, owner: "private-account"}
 	a.here.Store(&presence{point: point{x: -1, y: 4096}})
 	mob := &npc{data: &npcData{Type: "Monster"}, hp: 30}
 	mob.moved.Store(&point{x: -100, y: 4096})
@@ -18,6 +18,10 @@ func TestWorldObserver(t *testing.T) {
 	g.ground.items = map[int32]*pile{1: {at: time.Now(), duration: time.Minute}, 2: {claimed: true, at: time.Now(), duration: time.Minute}, 3: {at: time.Now().Add(-time.Hour), duration: time.Second}}
 	if !g.rates.apply([]byte(`{"General.expRate":"2"}`)) {
 		t.Fatal("rates")
+	}
+	p := g.Presence()
+	if len(p.IDs) != 1 || p.IDs[0] != 17 || p.At.IsZero() {
+		t.Fatal(p)
 	}
 	s := g.Observe()
 	if s.Online != 1 || s.Ground != 1 || len(s.Cells) != 2 || s.Cells[0].NPCs != 1 || s.Cells[1] != (WorldCell{X: -1, Y: 2, Players: 1, Alive: 1}) || s.Rates != [4]float64{2, 1, 1, 1} {
@@ -38,6 +42,7 @@ func TestWorldObserver(t *testing.T) {
 		}
 	}()
 	for range 200 {
+		_ = g.Presence()
 		_ = g.Observe()
 	}
 	<-done

@@ -14,7 +14,7 @@ import (
 
 func TestWorldSiteBoundary(t *testing.T) {
 	h := (&console{}).handler(testAuth())
-	for path, want := range map[string]int{"/world/": 200, "/world/api/servers": 401, "/world/api/catalog": 401, "/world/api/heroes": 401, "/world/api/snapshot": 401, "/world/api/meta": 401} {
+	for path, want := range map[string]int{"/world/": 200, "/world/api/hf5": 401, "/world/api/servers": 401, "/world/api/catalog": 401, "/world/api/heroes": 401, "/world/api/snapshot": 401, "/world/api/meta": 401} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("GET", "http://example.com"+path, nil))
 		if w.Code != want || want == 200 && !strings.Contains(w.Body.String(), "World Observer") {

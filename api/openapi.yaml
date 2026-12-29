@@ -179,6 +179,22 @@ paths:
                         username: {type: string}
                         revision: {type: integer, format: int64}
                         disabled: {type: boolean}
+                  characters:
+                    type: object
+                    description: Administrator only. Characters by account login.
+                    additionalProperties:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          server_id: {type: integer}
+                          id: {type: integer, format: int64}
+                          name: {type: string}
+                          gm: {type: boolean}
+                  unavailable:
+                    description: Administrator only. World IDs with incomplete roster data.
+                    type: array
+                    items: {type: integer}
                   servers:
                     type: array
                     items:
@@ -189,6 +205,11 @@ paths:
                         address: {type: string, format: ipv4}
                         port: {type: integer}
                         online: {type: boolean}
+                        present:
+                          description: Administrator only. Online character IDs in this world, null if unknown.
+                          type: array
+                          nullable: true
+                          items: {type: integer}
                   events:
                     type: array
                     items:
@@ -246,7 +267,58 @@ paths:
         '409': {description: Stale revision or no change}
         '429': {description: Rate limited}
         '503': {description: Storage unavailable}
+  /api/directory/gm:
+    get:
+      summary: List characters and latest GM decisions for one Interlude world
+      parameters:
+        - {name: server_id, in: query, required: true, schema: {type: integer, minimum: 1, maximum: 255}}
+        - {name: account, in: query, schema: {type: string}}
+        - {name: q, in: query, schema: {type: string}}
+        - {name: gm, in: query, schema: {type: string, enum: ['', '1']}}
+        - {name: after, in: query, schema: {type: integer, minimum: 0}}
+      responses:
+        '200': {description: World server_id with up to 50 characters and next cursor plus ten latest history entries}
+        '400': {description: Missing or invalid world or filter}
+        '401': {description: Session required}
+        '403': {description: Administrator required}
+        '404': {description: Unknown or unsupported world}
+        '429': {description: Rate limited}
+        '503': {description: Storage unavailable}
+    put:
+      summary: Grant or revoke GM for one character in one Interlude world
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [server_id, object_id, owner_name, revision, enabled]
+              properties:
+                server_id: {type: integer, minimum: 1, maximum: 255}
+                object_id: {type: integer, minimum: 1}
+                owner_name: {type: string}
+                revision: {type: integer, minimum: 0, maximum: 2147483646}
+                enabled: {type: boolean}
+      responses:
+        '204': {description: Decision recorded}
+        '400': {description: Invalid payload or unexpected query}
+        '401': {description: Session required}
+        '403': {description: Administrator and trusted origin required}
+        '404': {description: Unknown or unsupported world}
+        '409': {description: Character or revision mismatch or transition unavailable}
+        '429': {description: Rate limited}
+        '503': {description: Storage unavailable}
   /api/directory/servers:
+    get:
+      summary: List worlds with runtime status
+      parameters:
+        - {name: presence, in: query, description: Include present character IDs for administrators, schema: {type: string, enum: ['1']}}
+      responses:
+        '200': {description: Server array as in GET /api/directory}
+        '401': {description: Session required}
+        '429': {description: Rate limited}
+        '503': {description: Storage unavailable}
     post:
       summary: Register an offline server as administrator
       requestBody:
@@ -307,6 +379,22 @@ paths:
         '409': {description: Stale revision}
         '429': {description: Limit reached or circuit open}
         '502': {description: No valid provider response}
+  /world/api/hf5:
+    get:
+      summary: Shared High Five catalog for signed-in viewers
+      description: Without parameters returns counts. Set kind for 30 rows per page or kind and id for one XML definition. No world selection.
+      parameters:
+        - {in: query, name: kind, schema: {type: string, enum: [items, npcs, raids, skills, recipes, classes, sets, pets, transformations, doors, options]}}
+        - {in: query, name: page, schema: {type: integer, minimum: 1, maximum: 32767, default: 1}}
+        - {in: query, name: q, description: Name substring or exact numeric ID up to 256 UTF-8 bytes, schema: {type: string}}
+        - {in: query, name: id, description: Mutually exclusive with q and page, schema: {type: integer, minimum: 0, maximum: 2147483647}}
+      responses:
+        '200': {description: Category totals or matching rows or a single definition}
+        '400': {description: Invalid or repeated parameters}
+        '401': {description: Sign in required}
+        '404': {description: Unknown ID or page beyond results}
+        '429': {description: Rate limit}
+        '503': {description: High Five catalog unavailable}
   /world/api/servers:
     get:
       summary: Interlude worlds visible to signed-in viewers

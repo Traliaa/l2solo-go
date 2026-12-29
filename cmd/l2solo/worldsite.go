@@ -46,7 +46,7 @@ var mediaClient = &http.Client{Timeout: 28 * time.Second, Transport: siteClient.
 func siteProxy(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	switch path {
-	case "/world/api/servers", "/world/api/media", "/world/api/actors", "/world/api/meta", "/world/api/heroes", "/world/api/catalog", "/world/api/snapshot":
+	case "/world/api/hf5", "/world/api/servers", "/world/api/media", "/world/api/actors", "/world/api/meta", "/world/api/heroes", "/world/api/catalog", "/world/api/snapshot":
 	default:
 		w.WriteHeader(404)
 		return
@@ -188,6 +188,7 @@ func selectObserver(r *http.Request, db *sql.DB) (observerTarget, int) {
 
 func siteData(db *sql.DB, baseline map[string]bool, data *worldCatalog) http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /world/api/hf5", hf5Catalog(db))
 	mux.HandleFunc("GET /world/api/media", atlasMedia(data.mediaDir, data.items))
 	mux.HandleFunc("GET /world/api/servers", func(w http.ResponseWriter, r *http.Request) {
 		worlds, err := observerWorlds(r.Context(), db)

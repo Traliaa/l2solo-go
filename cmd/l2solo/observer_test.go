@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"l2solo/internal/interlude"
+	"l2solo/internal/storage"
 )
 
 type observerTransport func(*http.Request) (*http.Response, error)
@@ -146,5 +147,32 @@ func TestObserverSelection(t *testing.T) {
 		if a.Code != want || b.Code != want || valid != (id == 22) {
 			t.Fatal(id, a.Code, b.Code, valid)
 		}
+	}
+}
+
+func TestDirectoryPresence(t *testing.T) {
+	old := worldClient
+	defer func() { worldClient = old }()
+	worldClient = &http.Client{Transport: observerTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path != "/presence" || r.URL.Host == "127.0.0.1:18103" {
+			t.Error(r.URL)
+		}
+		now := time.Now()
+		if r.URL.Host == "127.0.0.1:18102" {
+			now = now.Add(-time.Minute)
+		}
+		w := httptest.NewRecorder()
+		_, _ = fmt.Fprintf(w, `{"server":2,"at":%q,"ids":[123]}`, now.UTC().Format(time.RFC3339Nano))
+		return w.Result(), nil
+	})}
+	servers := []storage.ListServersRow{
+		{ID: 1, Port: 7777, Online: true, Chronicle: "interlude"},
+		{ID: 2, Port: 7778, Online: true, Chronicle: "interlude"},
+		{ID: 2, Port: 7779, Online: true, Chronicle: "interlude"},
+		{ID: 3, Port: 7780, Online: false, Chronicle: "interlude"},
+	}
+	got := withPresence(t.Context(), servers)
+	if got[0].Present != nil || len(got[1].Present) != 1 || got[1].Present[0] != 123 || got[2].Present != nil || got[3].Present != nil {
+		t.Fatal(got)
 	}
 }

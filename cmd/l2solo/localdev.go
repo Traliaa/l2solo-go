@@ -86,7 +86,7 @@ func runLocal(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	a := &console{accounts: accounts, q: storage.New(db), start: time.Now()}
+	a := &console{db: db, accounts: accounts, q: storage.New(db), start: time.Now()}
 	current, err := a.q.Current(ctx)
 	if err != nil {
 		return err

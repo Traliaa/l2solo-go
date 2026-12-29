@@ -4,10 +4,11 @@
  type Player={username:string,disabled:boolean,revision:number}
  type Directory={
    players:Player[], next:string,
-   servers:{id:number,name:string,address:string,port:number,online:boolean,chronicle:string,wanted:boolean,command_revision:number,state:string}[],
+   characters?:Record<string,{server_id:number,id:number,name:string,gm:boolean}[]>,unavailable?:number[],
+   servers:{id:number,name:string,address:string,port:number,present?:number[]|null,online:boolean,chronicle:string,wanted:boolean,command_revision:number,state:string}[],
    events:{action:string,target:string,created_at:string}[]
  }
- let {admin,en,manage}:{admin:boolean,en:boolean,manage:(name:string)=>void}=$props()
+ let {admin,en,manage}:{admin:boolean,en:boolean,manage:(name:string,server:number,id:number)=>void}=$props()
  const t=(ru:string,eng:string)=>en?eng:ru
  let data=$state<Directory>(),busy=$state(false),error=$state(0)
  let cursor=$state(''),creating=$state(''),selected=$state<Player>()
@@ -90,6 +91,15 @@
  }[key]??key)
 
  let stale=$state(false)
+ const worlds=$derived(new Map(data?.servers.map(s=>[s.id,s])))
+ function presence(id:number,character:number){
+  const world=worlds.get(id)
+  if(world?.chronicle==='hf5')return t('HF5 · без прав GM','HF5 · GM unavailable')
+  if(stale||!world||world.state==='unavailable')return t('Нет данных','Unknown')
+  if(!world.online)return world.state==='offline'?t('Сервер выключен','Server offline'):stateLabel(world)
+  if(!world.present)return t('Статус неизвестен','Status unknown')
+  return world.present.includes(character)?t('В игре','In game'):t('Вне игры','Offline')
+ }
  let polling=false
  let generation=0
  async function poll(){
@@ -97,7 +107,7 @@
    polling=true
    const before=generation
    try{
-     const r=await fetch('/api/directory/servers',{signal:controller.signal,cache:'no-store'})
+     const r=await fetch('/api/directory/servers'+(admin?'?presence=1':''),{signal:controller.signal,cache:'no-store'})
      if(!r.ok)throw new Error()
      const rows:Directory['servers']=await r.json()
      if(before===generation && data){data.servers=rows;stale=false}
@@ -213,6 +223,9 @@
    {#if pendingSearch&&!busy}
     <p class="note">{validQuery?t('Нажмите Enter для поиска.','Press Enter to search.'):t('Используйте латинские буквы, цифры и знак подчёркивания.','Use Latin letters, digits and underscores.')}</p>
    {/if}
+   {#if admin&&data.unavailable?.length}
+    <p class="note" role="alert">{t('Не удалось загрузить персонажей','Could not load characters')} · {data.unavailable.map(id=>worlds.get(id)?.name??'#'+id).join(', ')}</p>
+   {/if}
    <div class="grid labels"><span>{t('Логин','Login')}</span><span>{t('Доступ','Access')}</span>{#if admin}<span>{t('Действия','Actions')}</span>{/if}</div>
    {#each data.players as player (player.username)}
     <div class="grid player" class:blocked={player.disabled}>
@@ -220,8 +233,24 @@
      <span class="badge">{player.disabled?t('Заблокирован','Blocked'):t('Активен','Active')}</span>
      {#if admin}
       <div class="actions">
-       <button class="gm" disabled={busy} onclick={()=>manage(player.username)}>{@render icon('shield')}{t('Права GM','GM access')}</button>
-       <button class="access" disabled={busy} onclick={()=>promptAccess(player)}>{player.disabled?t('Разблокировать','Unblock'):t('Блокировать','Block')}</button>
+       <button class="access" disabled={busy} onclick={()=>promptAccess(player)}>{player.disabled?t('Разблокировать везде','Unblock everywhere'):t('Блокировать везде','Block everywhere')}</button>
+      </div>
+      <div class="roster">
+       {#each data.characters?.[player.username]??[] as c}
+        {@const world=worlds.get(c.server_id)}
+        {@const state=presence(c.server_id,c.id)}
+        <div class="avatar">
+         <span class="server">#{c.server_id} · {world?.name??'—'}</span>
+         <strong>{c.name}</strong>
+         {#if c.gm}<span class="rank">GM</span>{/if}
+         <span class:good={state===t('В игре','In game')}>{state}</span>
+         {#if world?.chronicle==='interlude'}
+          <button class="gm" disabled={busy} aria-label={t('Права GM','GM access')+' · '+world.name+' · '+c.name} onclick={()=>manage(player.username,c.server_id,c.id)}>{@render icon('shield')}{t('Права GM','GM access')}</button>
+         {/if}
+        </div>
+       {:else}
+        {#if !data.unavailable?.length}<span>{t('Нет персонажей ни на одном сервере','No characters on any server')}</span>{/if}
+       {/each}
       </div>
      {/if}
     </div>
@@ -410,6 +439,11 @@
  form[role=search] .reset{border:none;background:none;padding:4px}
  input[type=search]::-webkit-search-cancel-button{display:none}
  .grid{display:grid;grid-template-columns:minmax(130px,1fr) minmax(124px,.75fr) minmax(216px,auto);align-items:center;gap:10px;padding:13px 20px;border-top:1px solid var(--line-soft)}
+ .roster{grid-column:1/-1;display:grid;gap:6px;color:var(--muted);font-size:12px}
+ .avatar{display:flex;gap:8px 14px;align-items:center;flex-wrap:wrap;border-radius:8px;padding:7px 10px;background:var(--soft);overflow-wrap:anywhere}
+ .avatar strong{color:var(--text)}
+ .server,.rank{color:var(--brass);font-weight:600}
+ .avatar button{margin-left:auto}
  .grid .actions{justify-content:flex-end;gap:5px}
  .labels,.pages{padding:11px 20px;color:var(--muted);font-size:11px;background:var(--soft)}
  .labels{letter-spacing:.065em;text-transform:uppercase;font-size:10px;font-weight:600}

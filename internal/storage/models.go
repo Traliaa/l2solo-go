@@ -71,6 +71,23 @@ type GameServer struct {
 	ReportedAt      sql.NullTime `json:"reported_at"`
 }
 
+type Hf5CatalogEntry struct {
+	Kind       string          `json:"kind"`
+	Code       int32           `json:"code"`
+	Name       string          `json:"name"`
+	Subtype    string          `json:"subtype"`
+	Source     string          `json:"source"`
+	Properties json.RawMessage `json:"properties"`
+	Definition string          `json:"definition"`
+}
+
+type Hf5CatalogSource struct {
+	Path     string `json:"path"`
+	Revision string `json:"revision"`
+	Sha256   string `json:"sha256"`
+	Content  []byte `json:"content"`
+}
+
 type InterludeAdventure struct {
 	CharacterID int32 `json:"character_id"`
 	ControlID   int32 `json:"control_id"`

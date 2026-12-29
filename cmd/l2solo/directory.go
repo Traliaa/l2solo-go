@@ -39,7 +39,7 @@ func decodeForm(w http.ResponseWriter, r *http.Request, target any) bool {
 	return r.Header.Get("Content-Type") == "application/json" && d.Decode(target) == nil && d.Decode(new(any)) == io.EOF
 }
 
-func (a *console) directory(ctx context.Context, w http.ResponseWriter, r *http.Request, actor string) {
+func (a *console) directory(ctx context.Context, w http.ResponseWriter, r *http.Request, actor string, admin bool) {
 	var err error
 	switch r.URL.Path {
 	case "/api/directory":
@@ -68,7 +68,12 @@ func (a *console) directory(ctx context.Context, w http.ResponseWriter, r *http.
 			w.WriteHeader(503)
 			return
 		}
-		if err := json.NewEncoder(w).Encode(map[string]any{"players": players, "next": next, "servers": servers, "events": events}); err != nil {
+		body := map[string]any{"players": players, "next": next, "servers": servers, "events": events}
+		if admin {
+			body["characters"], body["unavailable"] = a.accountWorlds(ctx, players, servers)
+			body["servers"] = withPresence(ctx, servers)
+		}
+		if err := json.NewEncoder(w).Encode(body); err != nil {
 			return
 		}
 		return
@@ -102,6 +107,10 @@ func (a *console) directory(ctx context.Context, w http.ResponseWriter, r *http.
 			rows, e := a.q.ListServers(ctx)
 			if e != nil {
 				w.WriteHeader(503)
+				return
+			}
+			if admin && r.URL.Query().Get("presence") == "1" {
+				_ = json.NewEncoder(w).Encode(withPresence(ctx, rows))
 				return
 			}
 			_ = json.NewEncoder(w).Encode(rows)

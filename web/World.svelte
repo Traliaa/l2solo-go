@@ -4,6 +4,7 @@
  import NpcSkillUsers from './NpcSkillUsers.svelte'
  import {symbols,npcSymbol} from './skillArt'
  import type {ComponentProps} from 'svelte'
+ import HighFive from './HighFive.svelte'
  import WorldMap from './WorldMap.svelte'
  const sprite=new URL('./world-icons.svg',import.meta.url).href
  let en=$state(localStorage.getItem('world.lang')==='en')
@@ -55,8 +56,10 @@
  const labels:Record<string,string>={weapon_type:'Тип оружия',crystal_count:'Кристаллы',soulshots:'Заряды души',spiritshots:'Заряды духа',material:'Материал',bodypart:'Слот',pAtk:'Физ. атака',mAtk:'Маг. атака',pDef:'Физ. защита',mDef:'Маг. защита',pAtkSpd:'Скорость атаки',critRate:'Крит. удар',accCombat:'Точность',randomDamage:'Разброс урона',pAtkRange:'Дальность',name:'Название',level:'Уровень',levels:'Уровней',id:'ID',type:'Тип',price:'Цена',weight:'Вес',crystal_type:'Грейд',icon:'Значок',race:'Раса',sex:'Пол',drop:'Добыча',spoil:'Спойл',stats:'Параметры',skillName:'Навык',skillId:'ID навыка',skillLevel:'Ранг',getLevel:'Требуемый уровень',levelUpSp:'Стоимость SP',count:'Количество',chance:'Шанс',min:'Мин.',max:'Макс.',classId:'Класс',tolevel:'Нужно опыта',ingredient:'Компоненты',production:'Результат',successRate:'Шанс успеха'}
  const fmt=(n:number)=>n.toLocaleString(en?'en-US':'ru-RU')
 
- let page=$state('overview'),kind=$state('items'),q=$state(''),number=$state(1),selected=$state(0)
+ let page=$state(location.hash==='#hf5'?'hf5':'overview'),kind=$state('items'),q=$state(''),number=$state(1),selected=$state(0)
  let meta=$state<Record<string,number>>(),heroes=$state<Hero[]>([]),result=$state<Result>(),failure=$state(''),signedOut=$state(false),loading=$state(false),retry=$state(0)
+ const highFive=$derived(page==='hf5')
+ $effect(()=>{document.title=highFive?'World Observer · High Five':'World Observer · Interlude'})
  type World={id:number,name:string,online:boolean}
  let worlds=$state<World[]>(),worldID=$state(0),directoryError=$state(false)
  const current=$derived(worlds?.find(w=>w.id===worldID))
@@ -67,7 +70,7 @@
   sessionStorage.setItem('world.server',String(id))
  }
  $effect(()=>{
-  if(signedOut)return
+  if(signedOut||highFive)return
   void retry
   const stop=new AbortController()
   let timer:number
@@ -99,7 +102,7 @@
  let overview=$derived(page==='database'&&kind==='items'&&!section&&!q.trim())
  function route(){
  const [p,k,...parts]=location.hash.slice(1).split('/')
- page=Object.hasOwn(menu,p)?p:'overview'
+ page=(p==='hf5'||Object.hasOwn(menu,p))?p:'overview'
  kind=p==='raids'?'raids':Object.hasOwn(categories,k)?k:'items'
  compare=p==='database'&&k==='items'&&parts[0]==='interlude'
  if(compare)parts.shift()
@@ -121,12 +124,13 @@
  }
  $effect(()=>{
   void retry
+  if(highFive)return
   const stop=new AbortController()
   read('meta',stop.signal).then(v=>{meta=v}).catch(()=>{if(!stop.signal.aborted)failure=t('Не удалось загрузить каталог','Catalog unavailable')})
   return ()=>stop.abort()
  })
  $effect(()=>{
-  if(!meta||signedOut)return
+  if(!meta||signedOut||highFive)return
   void retry
   const stop=new AbortController(),s=stop.signal
   const id=catalog?0:liveID
@@ -189,7 +193,7 @@
   return ()=>stop.abort()
  })
  $effect(()=>{
-  if(!meta||kind!=='skills'||training)return
+  if(highFive||!meta||kind!=='skills'||training)return
   void retry
   const stop=new AbortController()
   trainingError=false
@@ -215,6 +219,7 @@
   else jump(id,v)
  }
  function keys(e:KeyboardEvent){
+  if(highFive)return
   if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();searchOpen=true}
   if(e.key==='Escape'){searchOpen=false;detail=false}
  }
@@ -222,9 +227,11 @@
 <svelte:window onkeydown={keys}/>
 {#snippet symbol(id:string)}<svg aria-hidden="true"><use href={sprite+'#'+id}/></svg>{/snippet}
 <aside class="app-navigation">
- <a class="app-brand" href="#overview">{#if logo}<img src={logo} width="39" height="39" alt=""/>{/if}<div><strong>World Observer</strong><small>LINEAGE II · INTERLUDE</small></div></a>
+ <a class="app-brand" href="#overview">{#if logo&&!highFive}<img src={logo} width="39" height="39" alt=""/>{/if}<div><strong>World Observer</strong><small>LINEAGE II · {highFive?'HIGH FIVE':'INTERLUDE'}</small></div></a>
  <p class="app-nav-label">{t('Исследуйте мир','Explore your world')}</p>
- <nav>{#each Object.entries(menu) as [id,name],i}
+ <nav><a aria-current={highFive?'page':undefined} href="#hf5">{@render symbol('search')}High Five · HF5</a>
+ <span class="edition">Interlude</span>
+ {#each Object.entries(menu) as [id,name],i}
   <a aria-current={page===id?'page':undefined} href={'#'+id}>{@render symbol(glyph[i])}{name}</a>
  {/each}</nav>
  <div class="app-nav-footer">
@@ -236,7 +243,8 @@
  </div>
 </aside>
 <header class="app-header">
- <div class="app-page-heading"><span>World Observer</span><strong>{menu[page]}</strong></div>
+ <div class="app-page-heading"><span>World Observer</span><strong>{highFive?'High Five':menu[page]}</strong></div>
+ {#if highFive}<a class="back-il" href="#database/items">Interlude ↗</a>{:else}
  <button class="app-search-button" aria-label={t('Поиск по миру','Search the world')} onclick={()=>searchOpen=!searchOpen}>{@render symbol('search')}{t('Поиск по миру','Search the world')}<kbd>⌘ K</kbd></button>
  {#if !signedOut&&worlds?.length}
   <label class="world-picker" class:offline={disconnected}>
@@ -255,11 +263,14 @@
   {#each ['map','heroes','items','npcs','skills','raids'] as k}<button onclick={()=>go(k)}>{menu[k]??categories[k]} ↗</button>{/each}
  </div>
  {/if}
+ {/if}
 </header>
 <main>
  {#if signedOut}
   <h1>World Observer</h1><p>{t('Для просмотра мира войдите через Keycloak.','Sign in to explore the world.')}</p>
   <a class="signin" href={api+'/auth/login?next='+(api?'world':'world-local')}>{t('Войти через Keycloak','Sign in with Keycloak')} →</a>
+ {:else if highFive}
+  <HighFive {en} {read} {categories} {label}/>
  {:else}
   {#if failure}<p role="alert">{failure} <button onclick={()=>{failure='';retry++}}>{t('Повторить','Retry')}</button> {#if api}<a href={api+'/world/'+location.hash}>{t('Открыть через домен панели','Open via console')} ↗</a>{/if}</p>{/if}
   {#if !meta}{#if !failure}<p>{t('Подключение к серверу…','Connecting…')}</p>{/if}

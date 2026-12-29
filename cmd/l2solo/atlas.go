@@ -37,7 +37,7 @@ func atlasSource(g *interlude.Game) http.HandlerFunc {
 }
 func (target observerTarget) liveAtlas(w http.ResponseWriter, r *http.Request) {
 	var frame interlude.Atlas
-	if !target.read(r, worldClient, "/actors", 8<<20, &frame) || (target.id != 0 && frame.Server != target.id) || frame.Actors == nil || time.Since(frame.At).Abs() > 6*time.Second {
+	if !target.read(r.Context(), worldClient, "/actors", 8<<20, &frame) || (target.id != 0 && frame.Server != target.id) || frame.Actors == nil || time.Since(frame.At).Abs() > 6*time.Second {
 		w.WriteHeader(503)
 		return
 	}

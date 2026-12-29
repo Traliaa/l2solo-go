@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"io"
@@ -55,6 +56,11 @@ func (target observerTarget) source(g *interlude.Game, db *sql.DB) http.Handler 
 		_ = json.NewEncoder(w).Encode(g.Observe())
 	})
 	if db != nil {
+		mux.HandleFunc("GET /presence", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			_ = json.NewEncoder(w).Encode(g.Presence())
+		})
 		heroLimit := rate.NewLimiter(3, 6)
 		mux.HandleFunc("GET /heroes", func(w http.ResponseWriter, r *http.Request) {
 			q := r.URL.Query().Get("q")
@@ -106,8 +112,8 @@ var worldClient = &http.Client{
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
-func (target observerTarget) read(r *http.Request, client *http.Client, path string, limit int64, out any) bool {
-	req, err := http.NewRequestWithContext(r.Context(), "GET", "http://"+target.addr+path, nil)
+func (target observerTarget) read(ctx context.Context, client *http.Client, path string, limit int64, out any) bool {
+	req, err := http.NewRequestWithContext(ctx, "GET", "http://"+target.addr+path, nil)
 	if err != nil {
 		return false
 	}
@@ -125,7 +131,7 @@ func (target observerTarget) read(r *http.Request, client *http.Client, path str
 
 func (target observerTarget) heroes(r *http.Request, q string) ([]heroRow, bool) {
 	var frame heroFrame
-	if !target.read(r, worldClient, "/heroes?q="+url.QueryEscape(q), 256<<10, &frame) || frame.Server != target.id || frame.Heroes == nil || len(frame.Heroes) > 100 {
+	if !target.read(r.Context(), worldClient, "/heroes?q="+url.QueryEscape(q), 256<<10, &frame) || frame.Server != target.id || frame.Heroes == nil || len(frame.Heroes) > 100 {
 		return nil, false
 	}
 	return frame.Heroes, true
@@ -133,7 +139,7 @@ func (target observerTarget) heroes(r *http.Request, q string) ([]heroRow, bool)
 
 func (target observerTarget) snapshot(w http.ResponseWriter, r *http.Request, client *http.Client) {
 	var data interlude.WorldSnapshot
-	if !target.read(r, client, "/snapshot", 2<<20, &data) || data.Server <= 0 || (target.id != 0 && data.Server != target.id) || data.Cells == nil || time.Since(data.At).Abs() > 10*time.Second {
+	if !target.read(r.Context(), client, "/snapshot", 2<<20, &data) || data.Server <= 0 || (target.id != 0 && data.Server != target.id) || data.Cells == nil || time.Since(data.At).Abs() > 10*time.Second {
 		w.WriteHeader(503)
 		return
 	}

@@ -81,3 +81,22 @@ func (g *Game) Observe() WorldSnapshot {
 	slices.SortFunc(out.Cells, func(a, b WorldCell) int { return cmp.Or(cmp.Compare(a.Y, b.Y), cmp.Compare(a.X, b.X)) })
 	return out
 }
+
+// Presence contains only world-local IDs, never login names or session data.
+type Presence struct {
+	Server int32     `json:"server"`
+	At     time.Time `json:"at"`
+	IDs    []int32   `json:"ids"`
+}
+
+func (g *Game) Presence() Presence {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	p := Presence{Server: g.server.ID, At: time.Now().UTC(), IDs: make([]int32, 0, len(g.chat))}
+	for a := range g.chat {
+		if a.here.Load() != nil {
+			p.IDs = append(p.IDs, a.id)
+		}
+	}
+	return p
+}

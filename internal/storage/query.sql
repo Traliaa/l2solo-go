@@ -70,9 +70,17 @@ WHERE username > sqlc.arg(cursor_name)::text
   AND (sqlc.arg(status_filter)::text = '' OR disabled = (sqlc.arg(status_filter)::text = 'blocked'))
 ORDER BY username LIMIT 51;
 
+-- name: DirectoryCharacters :many
+SELECT c.owner_name,c.object_id::bigint AS id,c.name,
+ COALESCE((SELECT e.enabled FROM interlude_gm_events e
+   WHERE e.character_id=c.object_id AND e.owner_name=c.owner_name
+   ORDER BY e.revision DESC LIMIT 1),false)::boolean AS gm
+FROM interlude_characters c WHERE c.owner_name=ANY(string_to_array(sqlc.arg(owners)::text,','))
+ORDER BY c.owner_name,c.object_id;
+
 -- name: CharacterGM :one
 SELECT EXISTS (
- SELECT 1 FROM interlude_characters c JOIN player_accounts a ON a.username=c.owner_name
+ SELECT 1 FROM interlude_characters c JOIN public.player_accounts a ON a.username=c.owner_name
  WHERE c.object_id=$1 AND c.owner_name=$2 AND NOT a.disabled
  AND (SELECT e.enabled FROM interlude_gm_events e
       WHERE e.character_id=c.object_id AND e.owner_name=c.owner_name
@@ -82,7 +90,7 @@ SELECT EXISTS (
 -- name: GMCharacters :many
 SELECT c.object_id,c.name,c.owner_name,a.disabled,
  COALESCE(g.enabled,false)::boolean AS enabled,COALESCE(g.revision,0)::integer AS revision
-FROM interlude_characters c JOIN player_accounts a ON a.username=c.owner_name
+FROM interlude_characters c JOIN public.player_accounts a ON a.username=c.owner_name
 LEFT JOIN LATERAL (
  SELECT e.enabled,e.revision FROM interlude_gm_events e
  WHERE e.character_id=c.object_id AND e.owner_name=c.owner_name
@@ -97,7 +105,7 @@ ORDER BY c.object_id LIMIT 51;
 -- name: ChangeCharacterGM :execrows
 INSERT INTO interlude_gm_events(character_id,owner_name,character_name,revision,enabled,actor)
 SELECT c.object_id,c.owner_name,c.name,sqlc.arg(expected)::integer+1,sqlc.arg(grant_gm)::boolean,sqlc.arg(actor)::text
-FROM interlude_characters c JOIN player_accounts a ON a.username=c.owner_name
+FROM interlude_characters c JOIN public.player_accounts a ON a.username=c.owner_name
 LEFT JOIN LATERAL (
  SELECT e.enabled,e.revision FROM interlude_gm_events e
  WHERE e.character_id=c.object_id AND e.owner_name=c.owner_name
@@ -800,3 +808,23 @@ AND sp>=sqlc.arg(required_sp)::integer AND xp-sqlc.arg(experience)>=sqlc.arg(lev
 SELECT id,name,port,
  CASE WHEN reported_at IS NULL THEN online ELSE (runtime_state='online' AND reported_at>now()-interval '15 seconds') END::boolean AS online
 FROM game_servers WHERE chronicle='interlude' AND id BETWEEN 1 AND 255 ORDER BY id;
+
+-- name: HF5Counts :many
+SELECT kind, count(*) AS total FROM hf5_catalog.entries GROUP BY kind
+UNION ALL SELECT 'raids'::text, count(*) FROM hf5_catalog.entries
+WHERE kind='npcs' AND subtype IN ('L2RaidBoss','L2GrandBoss');
+
+-- name: HF5Page :many
+SELECT code, name, subtype, count(*) OVER () AS total
+FROM hf5_catalog.entries
+WHERE kind=sqlc.arg(section)::text
+ AND (NOT sqlc.arg(raids)::boolean OR subtype IN ('L2RaidBoss','L2GrandBoss'))
+ AND (sqlc.arg(term)::text='' OR code::text=sqlc.arg(term) OR strpos(lower(name),lower(sqlc.arg(term)))>0)
+ORDER BY (code::text=sqlc.arg(term)) DESC, code
+LIMIT 30 OFFSET sqlc.arg(skip_rows)::int;
+
+-- name: HF5Entry :one
+SELECT code, name, subtype, source, properties, definition
+FROM hf5_catalog.entries
+WHERE kind=sqlc.arg(section)::text AND code=sqlc.arg(id)::int
+ AND (NOT sqlc.arg(raids)::boolean OR subtype IN ('L2RaidBoss','L2GrandBoss'));

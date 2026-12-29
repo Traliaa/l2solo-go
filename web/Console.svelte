@@ -6,11 +6,11 @@
  if(location.hash==='#observer')location.replace(worldURL)
  const sprite=new URL('./world-icons.svg',import.meta.url).href
  let page=$state((['players','gm','settings'].includes(location.hash.slice(1))?location.hash.slice(1):'home'))
- let account=$state('')
+ let account=$state(''),gmServer=$state(0),gmCharacter=$state(0)
  let edited=$state(false)
  function leave(){return !edited||confirm(t('Отменить несохранённые изменения?','Discard unsaved changes?'))}
  function openPage(next:string){if(next!==page&&leave()){edited=false;page=next
- if(next!=='gm')account=''
+ if(next!=='gm'){account='';gmServer=0;gmCharacter=0}
  window.scrollTo(0,0)
  history.replaceState(null,'',location.pathname+(next==='home'?'':'#'+next))}}
 type Config = { agents: number; paused: boolean; revision: number };
@@ -127,7 +127,7 @@ type State = {
 <header class="app-header">
  <div class="app-page-heading"><span>Server Console</span><strong>{data?menu.find(v=>v[0]===page)?.[2]??menu[0][2]:t('Вход','Sign in')}</strong></div>
  {#if data}
-  <span class="app-connection" class:is-disconnected={!!error}><i></i>{error?t('Ошибка','Error'):localDev?t('Локальный стенд','Local server'):t('Сервер Interlude','Interlude server')}</span>
+  <span class="app-connection" class:is-disconnected={!!error}><i></i>{error?t('Ошибка','Error'):localDev?t('Локальный стенд','Local server'):t('Панель подключена','Console connected')}</span>
   {#if !localDev}<button disabled={saving} onclick={logout}>{t('Выйти','Sign out')}</button>{/if}
  {/if}
 </header>
@@ -149,9 +149,9 @@ type State = {
    {#if page==='settings' && data.admin}
     <Settings {en} bind:edited/>
    {:else if page==='players'}
-    <Directory admin={data.admin} {en} manage={name=>{account=name;openPage('gm')}}/>
+    <Directory admin={data.admin} {en} manage={(name,server,id)=>{account=name;gmServer=server;gmCharacter=id;openPage('gm')}}/>
    {:else if page==='gm' && data.admin}
-    <GMAccess {en} initial={account}/>
+    <GMAccess {en} initial={account} initialServer={gmServer} initialCharacter={gmCharacter}/>
    {:else}
    <h1>{t('Состояние сервера','Server status')}</h1>
    <section class="summary">

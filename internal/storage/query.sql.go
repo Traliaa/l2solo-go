@@ -555,7 +555,7 @@ func (q *Queries) ChangeBlock(ctx context.Context, arg ChangeBlockParams) (int64
 const changeCharacterGM = `-- name: ChangeCharacterGM :execrows
 INSERT INTO interlude_gm_events(character_id,owner_name,character_name,revision,enabled,actor)
 SELECT c.object_id,c.owner_name,c.name,$1::integer+1,$2::boolean,$3::text
-FROM interlude_characters c JOIN player_accounts a ON a.username=c.owner_name
+FROM interlude_characters c JOIN public.player_accounts a ON a.username=c.owner_name
 LEFT JOIN LATERAL (
  SELECT e.enabled,e.revision FROM interlude_gm_events e
  WHERE e.character_id=c.object_id AND e.owner_name=c.owner_name
@@ -617,7 +617,7 @@ func (q *Queries) ChangeSummonRank(ctx context.Context, arg ChangeSummonRankPara
 
 const characterGM = `-- name: CharacterGM :one
 SELECT EXISTS (
- SELECT 1 FROM interlude_characters c JOIN player_accounts a ON a.username=c.owner_name
+ SELECT 1 FROM interlude_characters c JOIN public.player_accounts a ON a.username=c.owner_name
  WHERE c.object_id=$1 AND c.owner_name=$2 AND NOT a.disabled
  AND (SELECT e.enabled FROM interlude_gm_events e
       WHERE e.character_id=c.object_id AND e.owner_name=c.owner_name
@@ -1032,6 +1032,50 @@ func (q *Queries) DirectoryAccess(ctx context.Context, arg DirectoryAccessParams
 	return allowed, err
 }
 
+const directoryCharacters = `-- name: DirectoryCharacters :many
+SELECT c.owner_name,c.object_id::bigint AS id,c.name,
+ COALESCE((SELECT e.enabled FROM interlude_gm_events e
+   WHERE e.character_id=c.object_id AND e.owner_name=c.owner_name
+   ORDER BY e.revision DESC LIMIT 1),false)::boolean AS gm
+FROM interlude_characters c WHERE c.owner_name=ANY(string_to_array($1::text,','))
+ORDER BY c.owner_name,c.object_id
+`
+
+type DirectoryCharactersRow struct {
+	OwnerName string `json:"owner_name"`
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
+	Gm        bool   `json:"gm"`
+}
+
+func (q *Queries) DirectoryCharacters(ctx context.Context, owners string) ([]DirectoryCharactersRow, error) {
+	rows, err := q.db.QueryContext(ctx, directoryCharacters, owners)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DirectoryCharactersRow{}
+	for rows.Next() {
+		var i DirectoryCharactersRow
+		if err := rows.Scan(
+			&i.OwnerName,
+			&i.ID,
+			&i.Name,
+			&i.Gm,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const directoryEvents = `-- name: DirectoryEvents :many
 SELECT action,target,created_at FROM directory_events ORDER BY event_id DESC LIMIT 10
 `
@@ -1354,7 +1398,7 @@ func (q *Queries) FoundClan(ctx context.Context, arg FoundClanParams) (int32, er
 const gMCharacters = `-- name: GMCharacters :many
 SELECT c.object_id,c.name,c.owner_name,a.disabled,
  COALESCE(g.enabled,false)::boolean AS enabled,COALESCE(g.revision,0)::integer AS revision
-FROM interlude_characters c JOIN player_accounts a ON a.username=c.owner_name
+FROM interlude_characters c JOIN public.player_accounts a ON a.username=c.owner_name
 LEFT JOIN LATERAL (
  SELECT e.enabled,e.revision FROM interlude_gm_events e
  WHERE e.character_id=c.object_id AND e.owner_name=c.owner_name
@@ -1505,6 +1549,133 @@ func (q *Queries) GludioSummoner(ctx context.Context, arg GludioSummonerParams) 
 	var castle int32
 	err := row.Scan(&castle)
 	return castle, err
+}
+
+const hF5Counts = `-- name: HF5Counts :many
+SELECT kind, count(*) AS total FROM hf5_catalog.entries GROUP BY kind
+UNION ALL SELECT 'raids'::text, count(*) FROM hf5_catalog.entries
+WHERE kind='npcs' AND subtype IN ('L2RaidBoss','L2GrandBoss')
+`
+
+type HF5CountsRow struct {
+	Kind  string `json:"kind"`
+	Total int64  `json:"total"`
+}
+
+func (q *Queries) HF5Counts(ctx context.Context) ([]HF5CountsRow, error) {
+	rows, err := q.db.QueryContext(ctx, hF5Counts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []HF5CountsRow{}
+	for rows.Next() {
+		var i HF5CountsRow
+		if err := rows.Scan(&i.Kind, &i.Total); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const hF5Entry = `-- name: HF5Entry :one
+SELECT code, name, subtype, source, properties, definition
+FROM hf5_catalog.entries
+WHERE kind=$1::text AND code=$2::int
+ AND (NOT $3::boolean OR subtype IN ('L2RaidBoss','L2GrandBoss'))
+`
+
+type HF5EntryParams struct {
+	Section string `json:"section"`
+	ID      int32  `json:"id"`
+	Raids   bool   `json:"raids"`
+}
+
+type HF5EntryRow struct {
+	Code       int32           `json:"code"`
+	Name       string          `json:"name"`
+	Subtype    string          `json:"subtype"`
+	Source     string          `json:"source"`
+	Properties json.RawMessage `json:"properties"`
+	Definition string          `json:"definition"`
+}
+
+func (q *Queries) HF5Entry(ctx context.Context, arg HF5EntryParams) (HF5EntryRow, error) {
+	row := q.db.QueryRowContext(ctx, hF5Entry, arg.Section, arg.ID, arg.Raids)
+	var i HF5EntryRow
+	err := row.Scan(
+		&i.Code,
+		&i.Name,
+		&i.Subtype,
+		&i.Source,
+		&i.Properties,
+		&i.Definition,
+	)
+	return i, err
+}
+
+const hF5Page = `-- name: HF5Page :many
+SELECT code, name, subtype, count(*) OVER () AS total
+FROM hf5_catalog.entries
+WHERE kind=$1::text
+ AND (NOT $2::boolean OR subtype IN ('L2RaidBoss','L2GrandBoss'))
+ AND ($3::text='' OR code::text=$3 OR strpos(lower(name),lower($3))>0)
+ORDER BY (code::text=$3) DESC, code
+LIMIT 30 OFFSET $4::int
+`
+
+type HF5PageParams struct {
+	Section  string `json:"section"`
+	Raids    bool   `json:"raids"`
+	Term     string `json:"term"`
+	SkipRows int32  `json:"skip_rows"`
+}
+
+type HF5PageRow struct {
+	Code    int32  `json:"code"`
+	Name    string `json:"name"`
+	Subtype string `json:"subtype"`
+	Total   int64  `json:"total"`
+}
+
+func (q *Queries) HF5Page(ctx context.Context, arg HF5PageParams) ([]HF5PageRow, error) {
+	rows, err := q.db.QueryContext(ctx, hF5Page,
+		arg.Section,
+		arg.Raids,
+		arg.Term,
+		arg.SkipRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []HF5PageRow{}
+	for rows.Next() {
+		var i HF5PageRow
+		if err := rows.Scan(
+			&i.Code,
+			&i.Name,
+			&i.Subtype,
+			&i.Total,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const hasInterludeServer = `-- name: HasInterludeServer :one

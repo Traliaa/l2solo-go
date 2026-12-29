@@ -29,6 +29,7 @@ type snapshot struct {
 	Revision  int64
 }
 type console struct {
+	db         *sql.DB
 	gateway    botconfig.Gateway
 	releaseDir string
 	accounts   *players.Service
@@ -129,7 +130,7 @@ func (a *console) handler(login *auth) http.Handler {
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/api/directory") {
-			a.directory(ctx, w, r, user.subject)
+			a.directory(ctx, w, r, user.subject, admin)
 			return
 		}
 		if r.Method == "PUT" {
