@@ -37,11 +37,11 @@ func (n *npc) attackPower(power float64, now time.Time) float64 {
 }
 
 func (w *attackSkill) selfBuff() bool {
-	return w.modifier != nil && (w.selfOnly() || seedSpell(w.id) || w.id == 1323 || w.id == 1010 || w.id == 1040 || w.id == 1068 || w.id == 1243 || w.id == 1304)
+	return resurrectionBlessing(w.id) || w.id == 341 || w.id == 1409 || w.modifier != nil && (w.selfOnly() || memberBlessing(w.id) || protection(w.id) || seedSpell(w.id) || w.id == 1323 || w.id == 1010 || w.id == 1040 || w.id == 1068 || w.id == 1243 || w.id == 1304)
 }
 
 func (s *play) canCastModifier(now time.Time, t template, w *attackSkill) bool {
-	return s.actor != nil && s.health > 0 && len(s.pending) == 0 && !now.Before(s.ready) &&
+	return s.actor != nil && s.health > float64(w.hpCost) && (w.id != 341 || t.pSpeed > 0) && len(s.pending) == 0 && !now.Before(s.ready) &&
 		!now.Before(s.skillReuse[w.id]) && t.mSpeed > 0 && s.mp >= w.initial && s.mp-w.initial >= w.cost
 }
 
@@ -55,7 +55,11 @@ func (s *play) castAt(now time.Time, n *npc, t template, w *attackSkill, peer kn
 	if err := s.stopAttack(); err != nil {
 		return err
 	}
-	if w.consumeID != 0 {
+	if w.consumeID != 0 && (resurrectionBlessing(w.id) || w.id == 1409 || memberBlessing(w.id)) {
+		if ok, err := s.consumeBlessing(w); !ok || err != nil {
+			return err
+		}
+	} else if w.consumeID != 0 {
 		if ok, err := s.payNobleCast(w, t); !ok || err != nil {
 			return err
 		}
@@ -69,6 +73,14 @@ func (s *play) castAt(now time.Time, n *npc, t template, w *attackSkill, peer kn
 	}
 	hit, shot := s.magicCharge(int32(float64(w.hit) * 333 / float64(t.mSpeed)))
 	reuse := int32(float32(w.reuse) * 333 / float32(t.mSpeed))
+	if w.id == 341 {
+		hit = max(500, int32(float64(w.hit)*300/float64(t.pSpeed)))
+		reuse = int32(float32(w.reuse) * (333 / float32(t.pSpeed)))
+		shot = 1
+	}
+	if w.id == 1410 {
+		reuse = w.reuse
+	}
 	s.startReuse(w.id, w.rank, now, reuse)
 	s.mp -= w.initial
 	s.ready = now.Add(time.Duration(hit) * time.Millisecond)
@@ -91,6 +103,9 @@ func (s *play) modifierImpact(now time.Time, h impact, roll int) error {
 	c := s.selected
 	cancel := func() error { return s.send(packet{0x49}.ints(c.ObjectID)) }
 	if s.actor == nil || s.health <= 0 || s.mp < w.cost {
+		return cancel()
+	}
+	if w.id == 341 && s.health <= float64(w.hpCost) {
 		return cancel()
 	}
 	if w.id == 1324 {
@@ -117,18 +132,30 @@ func (s *play) modifierImpact(now time.Time, h impact, roll int) error {
 		return cancel()
 	}
 	s.mp -= w.cost
+	if w.id == 341 {
+		s.health -= float64(w.hpCost)
+	}
 	if h.shot > 1 {
 		if err := s.reload(2); err != nil {
 			return err
 		}
 	}
 	out := []packet{packet{0x76}.ints(c.ObjectID, w.id, w.rank, 1, id), s.mana()}
+	if w.id == 341 {
+		out = append(out, s.vitals())
+	}
 	m := w.modifier
 	if n != nil {
 		if float64(roll) < w.weaknessChance(n.data, s.game.mods, t.magic, h.shot) {
 			n.weaken(now, *m)
 		}
+	} else if w.id == 1409 && h.recipient.actor == nil {
+		s.cleanse(now)
+		out = append(out, s.effects(now), s.info())
 	} else if h.recipient.actor == nil && s.applyModifier(now, w.buff(now)) {
+		if w.id == 341 {
+			out = append(out, s.vitals())
+		}
 		out = append(out, s.effects(now), s.info())
 	}
 	return s.send(out...)
@@ -136,27 +163,53 @@ func (s *play) modifierImpact(now time.Time, h impact, roll int) error {
 
 func (w *attackSkill) buff(now time.Time) herbEffect {
 	m := w.modifier
-	return herbEffect{spirit: m.spirit, pvpPhysical: m.pvpPhysical, stealable: w.id != 1164, magicLevel: w.magicLevel, group: m.group, id: w.id, level: w.rank, priority: m.priority, stat: modifierStat(w.id), amount: m.factor, until: now.Add(m.duration)}
+	var period time.Duration
+	switch w.id {
+	case 441:
+		period = 3 * 666 * time.Millisecond
+	case 341:
+		period = 5 * 666 * time.Millisecond
+	}
+	return herbEffect{period: period, spirit: m.spirit, pvpPhysical: m.pvpPhysical, stealable: w.id != 1164, magicLevel: w.magicLevel, group: m.group, id: w.id, level: w.rank, priority: m.priority, stat: modifierStat(w.id), amount: m.factor, until: now.Add(m.duration)}
 }
 
 func (s *play) applyModifier(now time.Time, b herbEffect) bool {
 	if s.boosts == nil {
 		s.boosts = map[int32]herbEffect{}
 	}
+	var replaced int32
 	// Normal effects of equal or higher abnormal level replace the previous one.
 	for key, old := range s.boosts {
 		if key != b.id && (b.group == "" || old.group != b.group) {
 			continue
 		}
-		if now.Before(old.until) && (b.id == 5105 && old.id == b.id && old.level >= b.level || old.priority > b.priority || old.priority == b.priority && old.until.After(b.until) && b.group == "PD_UP") {
+		if now.Before(old.until) && (forceEffect(b.id) && old.id == b.id && old.level >= b.level || old.priority > b.priority || old.priority == b.priority && old.until.After(b.until) && b.group == "PD_UP") {
 			return false
 		}
+		replaced = key
 		delete(s.boosts, key)
 	}
 	if seedSpell(b.id) {
 		s.seeds.add(b.id, b.until)
 	}
+	if b.id == 341 {
+		t, _, _ := s.attributes()
+		s.health = s.recoverHP(t.hp, t.hp/2)
+	}
+	if b.id == 441 || b.id == 341 {
+		b.next = now.Add(b.period)
+	}
+	if resurrectionBlessing(b.id) && b.reviver == "" {
+		b.reviver = s.selected.Name
+	}
 	b.applied = now
 	s.boosts[b.id] = b
+	if b.id == 342 && s.seat != nil {
+		t, _, _ := s.attributes()
+		s.matchCP = min(s.matchCP, int32(t.cp))
+	}
+	if replaced != b.id {
+		s.limitAfterChant(replaced)
+	}
 	return true
 }

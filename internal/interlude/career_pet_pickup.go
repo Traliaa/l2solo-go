@@ -77,5 +77,6 @@ func (s *play) petPickup(now time.Time) error {
 	if err = s.loadPetBag(ctx); err != nil {
 		return err
 	}
-	return s.send(packet{13}.ints(s.pet.id, v.id, v.x, v.y, v.z), s.career.pet.bag.list(), s.currentPetInfo())
+	out := v.appendPickup(nil, s.pet.id)
+	return s.send(append(out, s.career.pet.bag.list(), s.currentPetInfo())...)
 }

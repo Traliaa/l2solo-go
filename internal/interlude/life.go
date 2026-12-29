@@ -10,6 +10,7 @@ import (
 const regenPeriod = 3 * time.Second
 
 type life struct {
+	reviveOffer bool
 	visualLevel int32
 	huntWatch   huntWatch
 	hero        bool
@@ -112,7 +113,9 @@ func (s *play) base() template {
 	if len(s.learned) > 0 {
 		t = s.withTraining(t)
 	}
-	return s.bag().applyWeaponVitals(t)
+	t = s.bag().applyWeaponVitals(t)
+	t.chantCaps(s.boosts)
+	return t
 }
 func (s *play) attributes() (template, int32, int32) {
 	t := s.base()
@@ -145,6 +148,13 @@ func (s *play) attributes() (template, int32, int32) {
 	}
 	t.accuracy += int32(s.powerStat(4700, "accCombat", 0))
 	s.applyRaidPenalty(&t)
+	if s.boosts[342].id == 342 {
+		t.cp = math.Floor(t.cp * .1)
+	}
+	if s.boosts[441].id == 441 {
+		t.defence *= .2
+		t.pDef = int32(t.defence)
+	}
 	if s.swamp {
 		t.run = max(1, t.run/5)
 		t.walk = max(1, t.walk/5)
@@ -231,6 +241,7 @@ func (s *play) expireBoosts(now time.Time) bool {
 	for id, h := range s.boosts {
 		if !now.Before(h.until) {
 			delete(s.boosts, id)
+			s.limitAfterChant(id)
 			changed = true
 		}
 	}
@@ -289,6 +300,34 @@ func (s *play) updateLife(now time.Time) error {
 				changed = changed || hit
 				continue
 			}
+			if incoming.gate != nil {
+				if s.acceptsCall(incoming.gate, now) {
+					if err := s.travelNear(incoming.gate.at, 0); err != nil {
+						return err
+					}
+				}
+				continue
+			}
+			if incoming.mirage != 0 {
+				if s.target == incoming.mirage && !s.invincible(now) {
+					if err := s.applyControl(controlHit{cancel: true}, nil); err != nil {
+						return err
+					}
+				}
+				continue
+			}
+			if incoming.balance != nil {
+				if err := s.applyShare(*incoming.balance); err != nil {
+					return err
+				}
+				changed = true
+				continue
+			}
+			if incoming.restore != 0 {
+				s.restoreChant(incoming.restore, now)
+				changed = true
+				continue
+			}
 			if !now.Before(incoming.until) {
 				continue
 			}
@@ -305,6 +344,7 @@ func (s *play) updateLife(now time.Time) error {
 				continue
 			}
 			if s.applyModifier(now, incoming.herbEffect) {
+				s.chantVitals(incoming.id)
 				if msgs := s.controlPackets(incoming.group); len(msgs) > 0 {
 					if err := s.send(msgs...); err != nil {
 						return err
@@ -346,6 +386,7 @@ func (s *play) updateLife(now time.Time) error {
 	}
 	t.skills = s.learned
 	t = s.bag().applyWeaponVitals(t)
+	t.chantCaps(s.boosts)
 	s.healOverTime(now, t.hp)
 	bonus := s.relaxBonus(now, t.hp)
 	if d := s.cry; d != nil {
@@ -380,7 +421,7 @@ func (s *play) updateLife(now time.Time) error {
 			}
 		}
 		for !now.Before(s.regen) {
-			s.health = s.recoverHP(t.hp, (max(1, g.HPRegen*level*t.mods.conAt(t.con)+bonus)+t.pass.hpRegen)*mult)
+			s.health = s.recoverHP(t.hp, (max(1, g.HPRegen*level*t.mods.conAt(t.con)+bonus)*t.regenHPFactor()+t.pass.hpRegen)*mult)
 			s.setMana(min(t.mp, float64(s.mp)+s.mpPart+(max(1, s.powerStat(4702, "regMp", 1)*g.MPRegen*level*factor(&t.mods.men, t.men))*t.mpFactor+t.pass.mpRegen)*mult+t.setRegen))
 			s.regen = s.regen.Add(regenPeriod)
 		}

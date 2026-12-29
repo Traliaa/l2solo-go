@@ -24,6 +24,9 @@ func penaltyRow(rank int32) savedSkill {
 // CT0 Player.calculateDeathPenaltyBuffLevel, raid kills only. Player checks the
 // remaining effects after Playable.doDie. The penalty is independent of XP.
 func (s *play) damageFrom(n *npc, damage float64, now time.Time, roll func(int32) int32) []packet {
+	if s.invincible(now) {
+		return nil
+	}
 	damage, pet := s.transferPain(damage)
 	if s.health > 0 && damage >= s.health && n.raid != nil && s.raidPenalty < 15 && s.seat == nil && (!now.Before(s.boosts[1325].until) || !now.Before(s.boosts[1323].until)) && len(s.game.nobleSkills) > 0 {
 		f, _ := s.fieldRole()

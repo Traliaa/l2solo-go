@@ -80,7 +80,8 @@ func (s *play) guardMagic(n *npc, now time.Time, roll func(int32) int32) (bool, 
 			return true, append(out, s.npcMagicHit(n, w, t, now, roll)...)
 		}
 	}
-	if n.curses["SILENCE_ALL"].npcCurse != nil || now.Before(c.reuse) || now.Before(n.ready) || n.victim != nil || n.petBlow != 0 || c.pool.mp < float64(w.cost) {
+	cost := n.spellCost(now, w.cost, true)
+	if n.curses["SILENCE_ALL"].npcCurse != nil || now.Before(c.reuse) || now.Before(n.ready) || n.victim != nil || n.petBlow != 0 || c.pool.mp < float64(cost) {
 		return false, nil
 	}
 	var friend *npc
@@ -143,7 +144,7 @@ func (s *play) guardMagic(n *npc, now time.Time, roll func(int32) int32) (bool, 
 		}
 	}
 	n.attackTimeout = now.Add(30 * time.Second)
-	c.pool.spend(now, w.cost)
+	c.pool.spend(now, cost)
 	speed := max(1, int32(333*factor(&s.game.mods.wit, n.data.Stats.Wit)*n.curseFactor("vortexCast")))
 	cast, reuse := max(550, w.hit*333/speed), w.reuse*333/speed
 	c.finish = now.Add(time.Duration(cast) * time.Millisecond)
@@ -204,7 +205,7 @@ func (s *play) flamePetDamage(n *npc, w *attackSkill, roll func(int32) int32, no
 	raw := 91 * math.Sqrt(magic) * float64(w.power) / max(1, def)
 	if float64(roll(100)) >= 100-math.Round(math.Pow(1.3, float64(pet.Level-w.magicLevel))) {
 		raw /= 2
-	} else if roll(1000) < 10 {
+	} else if roll(1000) < int32(10*n.curseFactor("mCritRate")) {
 		raw *= 3
 	}
 	return int32(raw * min(1.25, 1.025+math.Sqrt(math.Pow(float64(w.elementPower), 3)/2)*.0001))

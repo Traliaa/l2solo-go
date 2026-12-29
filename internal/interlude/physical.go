@@ -17,6 +17,17 @@ func (s *play) canUsePhysical(now time.Time, w *attackSkill) bool {
 	if s.health <= float64(w.hpCost) && w.hpCost > 0 || s.mp < w.cost || now.Before(s.skillReuse[w.id]) {
 		return false
 	}
+	if w.id == 342 {
+		return s.health*100 <= 75*s.base().hp
+	}
+	if needsShield(w.id) {
+		for _, item := range s.bag() {
+			if item.EquippedSlot == 8 && item.def.isShield() {
+				return true
+			}
+		}
+		return false
+	}
 	if energySkill(w.id) {
 		level := s.energy.current(now)
 		if level < w.energyMin || w.energyMax > 0 && level >= w.energyMax || s.mount != 0 || w.consumeID != 0 && s.count(w.consumeID) < w.consumeCount {
@@ -110,7 +121,7 @@ func (s *play) physicalImpact(now time.Time, h impact, n *npc) error {
 	}
 	switch w.id {
 	case 16:
-		damage = mortalBlow(w, t.attack, t.mods.dexAt(t.dex), pos, def, randomFactor(t.spread), charged, rand.IntN(100), t.critAdd)
+		damage = t.mortalBlow(w, t.attack, t.mods.dexAt(t.dex), pos, def, randomFactor(t.spread), charged, rand.IntN(100), t.critAdd)
 	case 56:
 		attack := t.attack
 		if charged {

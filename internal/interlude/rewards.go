@@ -27,10 +27,11 @@ type presence struct {
 	level int32
 }
 type participant struct {
-	goods       chan goodsRequest
-	deal        *tradeEnd // Game.mu
-	tradeClosed bool      // Game.mu
-	mapBot      bool      // Immutable after entry, independent of character and account names.
+	offenseUntil atomic.Int64 // Unix nanoseconds. Concurrent hits can only extend combat.
+	goods        chan goodsRequest
+	deal         *tradeEnd // Game.mu
+	tradeClosed  bool      // Game.mu
+	mapBot       bool      // Immutable after entry, independent of character and account names.
 	localSocial
 	indexed    bool // Written and read only by the owning session.
 	cellSlot   int  // guarded by peerIndex.mu
@@ -316,6 +317,13 @@ func planPile(n *npc, owner int32, now time.Time, id, count int32, pack *gamePac
 	v.saved = true
 	return v
 }
+
+// CT0 Item.pickupMe broadcasts GetItem, then World.removeVisibleObject
+// sends DeleteObject for the ground object (not the inventory stack).
+func (v *pile) appendPickup(out []packet, source int32) []packet {
+	return append(out, packet{13}.ints(source, v.id, v.x, v.y, v.z), packet{18}.ints(v.id, 0))
+}
+
 func (s *play) syncLoot(now time.Time) error {
 	// The local world indexes owned drops once after reward settlement.
 	if s.writes != nil {
@@ -359,7 +367,7 @@ func (s *play) syncLoot(now time.Time) error {
 	for id, v := range s.seen {
 		if next[id] == nil {
 			if a := v.picker; a != nil && s.peers[a.id].actor == a && a.here.Load() != nil {
-				out = append(out, packet{13}.ints(a.id, id, v.x, v.y, v.z))
+				out = v.appendPickup(out, a.id)
 			} else {
 				out = append(out, packet{18}.ints(id, 0))
 			}
@@ -452,7 +460,7 @@ func (s *play) collectPile(id int32, now time.Time) error {
 	} else {
 		b[i].InterludeItem = row
 	}
-	out := []packet{packet{13}.ints(c.ObjectID, id, v.x, v.y, v.z)}
+	out := v.appendPickup(nil, c.ObjectID)
 	if v.item == 57 {
 		switch {
 		case i >= 0:

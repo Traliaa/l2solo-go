@@ -97,6 +97,12 @@ func (s *play) takeDamageAt(amount float64, now time.Time) []packet {
 	if s.health <= 0 {
 		return nil
 	}
+	if s.invincible(now) {
+		return nil
+	}
+	if amount > 0 {
+		delete(s.boosts, 441)
+	}
 	if amount > 0 && s.battlefield != nil {
 		s.woundedUntil = now.Add(15 * time.Second)
 	}
@@ -114,7 +120,8 @@ func (s *play) takeDamageAt(amount float64, now time.Time) []packet {
 		s.pending = nil
 		s.cry = nil
 		s.stances = nil
-		if bless, ok := s.boosts[1323]; ok && now.Before(bless.until) {
+		offer, preserve := s.revivalBlessing(now)
+		if bless, ok := s.boosts[1323]; preserve || ok && now.Before(bless.until) {
 			s.preservedOnDeath = true
 			delete(s.boosts, 1323)
 			s.expireBoosts(now)
@@ -133,6 +140,9 @@ func (s *play) takeDamageAt(amount float64, now time.Time) []packet {
 			hq = 1
 		}
 		out = append(out, packet{6}.ints(s.selected.ObjectID, 1, 0, 0, hq, 0, 0))
+		if offer != nil {
+			out = append(out, offer)
+		}
 	}
 	return out
 }

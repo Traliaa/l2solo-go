@@ -296,7 +296,7 @@ func (s *play) partyPickup(r *partyRoster, v *pile, source int32) error {
 		return err
 	}
 	delete(s.seen, v.id)
-	if err = s.send(packet{13}.ints(source, v.id, v.x, v.y, v.z)); err != nil {
+	if err = s.send(v.appendPickup(nil, source)...); err != nil {
 		return err
 	}
 	return s.syncPartyLoot()

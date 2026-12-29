@@ -13,7 +13,7 @@ import (
 func isVortex(id int32) bool { return id >= 1339 && id <= 1343 }
 func elementalSpell(id int32) bool {
 	_, extra := professionOffense[id]
-	return fighterStrike(id) || energySkill(id) || hateAura(id) || fieldMagic(id) || channelMagic(id) || seedSpell(id) || extra || isVortex(id) || id == 1176 || id == 1295 || id == 1296
+	return resurrectionBlessing(id) || id == 341 || id == 1409 || servitorBuff(id) || memberBlessing(id) || careerChant(id) || fighterStrike(id) || energySkill(id) || hateAura(id) || fieldMagic(id) || channelMagic(id) || protection(id) || seedSpell(id) || extra || isVortex(id) || id == 1176 || id == 1295 || id == 1296
 }
 
 type vortexEffect struct {
@@ -122,7 +122,7 @@ func (n *npc) accuracyPenalty() float64 {
 	if c, ok := n.curses["HIT_DOWN"]; ok {
 		penalty = c.value
 	}
-	if _, ok := n.curses["ULTIMATE_DEBUFF"]; ok {
+	if c, ok := n.curses["ULTIMATE_DEBUFF"]; ok && !c.abyss {
 		penalty += 6
 	}
 	for _, c := range n.curses {
@@ -225,6 +225,12 @@ func (s *play) elementImpact(h impact, now time.Time, roll func(int) int) error 
 		return cancel()
 	}
 	t, _, weapon := s.attributes()
+	if servitorBuff(w.id) {
+		return s.servitorImpact(h, now)
+	}
+	if careerChant(w.id) {
+		return s.chantImpact(h, now)
+	}
 	if w.energyMax > 0 {
 		return s.focusImpact(h, now)
 	}
@@ -245,10 +251,19 @@ func (s *play) elementImpact(h impact, now time.Time, roll func(int) int) error 
 			kept = append(kept, n)
 			launch = launch.ints(n.id)
 		}
-		if len(kept) == 0 {
+		count := len(kept)
+		if (w.id == 367 || w.id == 368) && h.recipient.actor != nil {
+			if peer := s.vengeanceTarget(w); peer.actor == h.recipient.actor && peer.view.seat == h.recipient.view.seat {
+				count++
+				launch = launch.ints(peer.actor.id)
+			} else {
+				h.recipient = knownPeer{}
+			}
+		}
+		if count == 0 && w.id != 368 {
 			return cancel()
 		}
-		le.PutUint32(launch[13:], uint32(len(kept)))
+		le.PutUint32(launch[13:], uint32(count))
 		h.targets = kept
 		h.launch = false
 		h.at = h.at.Add(400 * time.Millisecond)
@@ -277,9 +292,15 @@ func (s *play) elementImpact(h impact, now time.Time, roll func(int) int) error 
 			return err
 		}
 	}
-	chargedArea := (physicalArea(w.id) || fighterStrike(w.id) || energySkill(w.id)) && w.power > 0 && s.shots.loaded[1] != 0
+	chargedArea := (physicalArea(w.id) || fighterStrike(w.id) || energySkill(w.id)) && w.dealsPhysicalDamage() && s.shots.loaded[1] != 0
 	for _, n := range h.targets {
 		if s.visible[n.id] != n || n.health(now, 0) <= 0 || n.castleTower || n.castleGuard && !s.guardHostile(n) {
+			continue
+		}
+		if controlStrike(w.id) {
+			if err := s.controlNPC(n, w, now, roll); err != nil {
+				return err
+			}
 			continue
 		}
 		if energySkill(w.id) {
@@ -297,7 +318,7 @@ func (s *play) elementImpact(h impact, now time.Time, roll func(int) int) error 
 				if w.id == 347 {
 					n.cancelWithBonus(w, roll(100), s.spellAttribute(n, w, now))
 				}
-				if w.power > 0 {
+				if w.dealsPhysicalDamage() {
 					if err := s.areaStrike(n, t, w, now, chargedArea, roll); err != nil {
 						return err
 					}
@@ -307,7 +328,7 @@ func (s *play) elementImpact(h impact, now time.Time, roll func(int) int) error 
 			continue
 		}
 		attr := s.spellAttribute(n, w, now)
-		landed := w.curse != nil && float64(roll(100)) < w.elementChance(n.data, t.mods, t.magic, h.shot, attr/n.spellDefence(now))
+		landed := w.curse != nil && float64(roll(100)) < w.elementChance(n.data, t.mods, t.magic, h.shot, attr*n.magicDebuffScale(now)/n.spellDefence(now))
 		if w.id == 1210 || w.id == 1399 {
 			capMP := n.data.maxMonsterMP(t.mods)
 			damage := manaDamage(t, n, w, h.shot, capMP, weapon != 20, now, roll)
@@ -328,9 +349,21 @@ func (s *play) elementImpact(h impact, now time.Time, roll func(int) int) error 
 					n.step = time.Time{}
 				}
 				if areaInstant(w.id) {
-					s.instantArea(n, w, now, roll)
+					if w.id == 1412 {
+						n.spellTurning(w, now, attr, roll)
+					} else {
+						s.instantArea(n, w, now, roll)
+					}
 				}
 				if landed {
+					if w.id == 1338 {
+						capMP := n.data.maxMonsterMP(t.mods)
+						if n.magic == nil {
+							n.magic = &monsterMagic{mp: capMP}
+						}
+						n.magic.capacity = capMP
+						n.tickCurses(now)
+					}
 					n.setCurse(now, w.curse, position(s.selected), s.game.geo)
 				}
 			}
@@ -364,6 +397,22 @@ func (s *play) elementImpact(h impact, now time.Time, roll func(int) int) error 
 			n.mu.Unlock()
 		}
 	}
+	if w.id == 367 && h.recipient.actor != nil {
+		s.medusaPeer(h, t, now, roll)
+	}
+	if w.id == 368 {
+		return s.vengeance(h, now, roll)
+	}
+	if w.id == 369 {
+		if err := s.evadeShot(now, w); err != nil {
+			return err
+		}
+	}
+	if w.focusLimit > 0 {
+		if err := s.send(s.gainCharge(w.focusLimit, now), s.penaltyStatus()); err != nil {
+			return err
+		}
+	}
 	if chargedArea {
 		if err := s.reload(1); err != nil {
 			return err
@@ -383,7 +432,7 @@ func elementDamage(t template, n *npc, w *attackSkill, shot, attr float64, armed
 	if def <= 0 {
 		return 0
 	}
-	rate := 5.
+	rate := t.magicCriticalBase()
 	if armed {
 		rate *= factor(&t.mods.wit, t.wit)
 	}
@@ -413,7 +462,7 @@ func (n *npc) tickVortexMana(now time.Time) {
 	for {
 		var due appliedCurse
 		for _, v := range n.curses {
-			if (v.vortex != nil || v.group == "DOT_MP") && v.period > 0 && !v.next.After(now) && v.next.Before(v.until) && (due.npcCurse == nil || v.next.Before(due.next)) {
+			if v.manaTicks() && v.period > 0 && !v.next.After(now) && v.next.Before(v.until) && (due.npcCurse == nil || v.next.Before(due.next)) {
 				due = v
 			}
 		}

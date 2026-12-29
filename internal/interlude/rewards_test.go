@@ -259,7 +259,7 @@ func TestRewardPostgres(t *testing.T) {
 					t.Fatal("pickup distance", d)
 				}
 			}
-			var received, notified, ack int
+			var received, removed, notified, ack int
 			for frames := sink.buf.Bytes(); len(frames) > 0; {
 				size := int(le.Uint16(frames))
 				msg := frames[2:size]
@@ -268,13 +268,26 @@ func TestRewardPostgres(t *testing.T) {
 				case 0x25:
 					ack++
 				case 13:
+					if len(msg) != 21 || int32(le.Uint32(msg[5:])) != id {
+						t.Fatal("wrong pickup object")
+					}
 					received++
+				case 18:
+					if len(msg) == 9 && int32(le.Uint32(msg[1:])) == id {
+						if received != 1 || le.Uint32(msg[5:]) != 0 {
+							t.Fatal("invalid removal")
+						}
+						removed++
+					}
 				case 0x64:
 					notified++
 					if int32(le.Uint32(msg[len(msg)-4:])) != v.count {
 						t.Fatal("wrong amount")
 					}
 				}
+			}
+			if removed != 1 || s.seen[id] != nil || s.game.ground.items[id] != nil {
+				t.Fatal("pickup left visible object", id, removed)
 			}
 			if received != 1 || notified != 1 {
 				t.Fatal("pickup messages", received, notified)
@@ -319,4 +332,35 @@ func TestRewardPostgres(t *testing.T) {
 	checkShortcuts(t, s)
 	checkLootDB(t, s, now)
 	checkAutoLoot(t, s, n, now.Add(time.Minute))
+}
+
+func TestAdenaRemovalForObserver(t *testing.T) {
+	for _, visible := range []bool{false, true} {
+		viewer, picker := peerPair(t)
+		picker.publishPeer()
+		syncPlayers(t, viewer)
+		peerPackets(t, viewer, 3)
+		v := &pile{id: 100, item: 57, count: 7, picker: picker.actor}
+		viewer.seen = map[int32]*pile{v.id: v}
+		if !visible {
+			viewer.peers = nil
+		}
+		now := time.Now()
+		if err := viewer.syncLoot(now); err != nil {
+			t.Fatal(err)
+		}
+		want := []byte{18}
+		if visible {
+			want = []byte{13, 18}
+		}
+		frames := peerPackets(t, viewer, want...)
+		last := frames[len(frames)-1]
+		if len(last) != 9 || int32(le.Uint32(last[1:])) != v.id || le.Uint32(last[5:]) != 0 {
+			t.Fatal("wrong deletion", last)
+		}
+		if err := viewer.syncLoot(now); err != nil {
+			t.Fatal(err)
+		}
+		peerPackets(t, viewer)
+	}
 }

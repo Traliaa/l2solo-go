@@ -76,6 +76,8 @@ func (d *npcData) rollRated(level int32, random func() float64, multiplier float
 }
 
 type herbEffect struct {
+	reviver               string
+	cleansable            bool
 	spirit                *spiritSpec
 	pvpPhysical           float64
 	stealable             bool
@@ -188,7 +190,7 @@ func (s *play) applyHerb(v *pile, effects []herbEffect, now time.Time) error {
 	t := s.base()
 	var msgs []packet
 	if v.id != 0 {
-		msgs = append(msgs, packet{13}.ints(c.ObjectID, v.id, v.x, v.y, v.z))
+		msgs = v.appendPickup(msgs, c.ObjectID)
 	}
 	for _, h := range effects {
 		switch h.stat {

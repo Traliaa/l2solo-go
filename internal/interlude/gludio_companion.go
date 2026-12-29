@@ -38,6 +38,7 @@ func (s *play) validShot(w *siegeShot, wall int32) bool {
 
 // All commands and incoming hits run on the owner's game connection.
 type siegeCompanion struct {
+	blessing         herbEffect
 	gear             petBag
 	mp               int32
 	defend, reflect  time.Time
@@ -133,6 +134,11 @@ func (s *play) companionTick(now time.Time) error {
 	if s.pet.id == 0 {
 		return nil
 	}
+	if s.expireServitor(now) {
+		if err := s.send(s.petInfo()); err != nil {
+			return err
+		}
+	}
 	if e := s.maintainServitor(now); e != nil {
 		return e
 	}
@@ -207,7 +213,14 @@ func (s *play) companionTick(now time.Time) error {
 		}
 		if n := c.target; n != nil {
 			if c.damage > 0 {
-				n.guardHit(now, c.damage, guardFocus{owner: s.actor, pet: s.pet.id})
+				n.mu.Lock()
+				before := n.hp
+				n.guardHitLocked(now, c.damage, guardFocus{owner: s.actor, pet: s.pet.id})
+				dealt := max(0, min(c.damage, before-n.hp))
+				n.mu.Unlock()
+				if s.servitorEffect(now) == 1348 {
+					c.hp = min(s.servitorMaxHP(now), c.hp+dealt/20)
+				}
 			}
 		} else {
 			f.mu.Lock()
@@ -291,13 +304,20 @@ func (s *play) companionTick(now time.Time) error {
 	c.damage = physicalSkillDamage(power, 0, 1, defence, 1, false)
 	if n := c.target; n != nil {
 		mod, bonus := s.game.bonus.condition(p, n, gameMinutes(s.game.reference, now) < 360)
-		if hitRate(accuracy(d.Stats.Dex, d.Level, d.Stats.Attack.Hit), accuracy(n.data.Stats.Dex, n.data.Level, 0), mod) < rand.IntN(1000) {
+		if hitRate(accuracy(d.Stats.Dex, d.Level, d.Stats.Attack.Hit)+s.servitorAccuracy(now), accuracy(n.data.Stats.Dex, n.data.Level, 0), mod) < rand.IntN(1000) {
 			flags = 128
 			c.damage = 0
 		} else {
-			if rand.IntN(1000) < int(stats.critical) {
+			crit, mult := float64(stats.critical), 2.0
+			if effect := s.servitorEffect(now); effect == 1349 {
+				mult *= 1.2 // Final Servitor already scales critical chance in companionStats.
+			} else if effect == 1348 && bonus == 1.2 {
+				crit *= 1.2
+				mult *= 1.2
+			}
+			if rand.IntN(1000) < int(crit) {
 				flags = 32
-				bonus *= 2
+				bonus *= mult
 			}
 			spread := stats.spread
 			c.damage = physicalSkillDamage(power, 0, bonus, defence, rollFactor(spread, rand.Int32N)*rollFactor(spread, rand.Int32N), false)

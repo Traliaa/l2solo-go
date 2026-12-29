@@ -70,7 +70,7 @@ func (n *npc) guardHit(now time.Time, damage int32, k guardFocus) {
 	n.guardHitLocked(now, damage, k)
 }
 func (n *npc) guardHitLocked(now time.Time, damage int32, k guardFocus) {
-	if n.hp <= 0 || damage <= 0 {
+	if n.stone(now) || n.hp <= 0 || damage <= 0 {
 		return
 	}
 	if n.healthLocked(now, damage) == 0 {
@@ -105,7 +105,9 @@ func (s *play) chooseGuardTarget(n *npc, now time.Time) {
 			}
 		}
 		pos := position(s.selected)
-		add(guardFocus{owner: s.actor}, pos)
+		if !now.Before(s.boosts[366].until) || n.raid != nil {
+			add(guardFocus{owner: s.actor}, pos)
+		}
 		if s.pet.id != 0 && s.companion.hp > 0 && (distance3(from, pos) > 1000 || s.game.geo.canSeeTarget(from, pos)) {
 			add(guardFocus{s.actor, s.pet.id}, s.pet.pos)
 		}
@@ -220,7 +222,7 @@ func (s *play) guardVsPet(n *npc, now time.Time, roll func(int32) int32) []packe
 	n.amount = 0
 	flags := byte(0)
 	mod, bonus := s.game.bonus.condition(from, &npc{point: to}, gameMinutes(s.game.reference, now) < 360)
-	if hitRate(accuracy(a.Dex, n.data.Level, a.Attack.Hit), accuracy(d.Stats.Dex, d.Level, 0), mod) < int(roll(1000)) {
+	if hitRate(accuracy(a.Dex, n.data.Level, a.Attack.Hit), accuracy(d.Stats.Dex, d.Level, 0)+s.servitorEvasion(now), mod) < int(roll(1000)) {
 		flags = 128
 	} else {
 		power := math.Trunc(a.Attack.Power) * factor(&s.game.mods.str, a.Str) * float64(n.data.Level+89) / 100

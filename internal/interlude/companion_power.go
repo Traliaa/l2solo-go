@@ -137,7 +137,7 @@ func (s *play) castCompanion(w *companionPower, now time.Time) error {
 	}
 	speed := s.companionStats(now).speed
 	if w.Magic {
-		speed = int32(math.Round(333 * factor(&s.game.mods.wit, s.pet.template.npc.Stats.Wit)))
+		speed = int32(math.Round(333 * factor(&s.game.mods.wit, s.pet.template.npc.Stats.Wit) * s.servitorCasting(now)))
 	}
 	hit, reuse := w.timing(speed)
 	c.finish = now.Add(time.Duration(hit) * time.Millisecond)
@@ -233,11 +233,12 @@ func (s *play) powerHit(n *npc, w *companionPower, x companionStats, now time.Ti
 		hit := 91 * math.Sqrt(x.magic) * float64(w.Power) / max(1, md)
 		if roll(100) >= 100-int(math.Round(math.Pow(1.3, float64(n.data.Level-w.MagicLevel)))) {
 			hit /= 2
-		} else if roll(1000) < 10 {
+		} else if roll(1000) < s.servitorMagicCritical(now) {
 			hit *= 3
 		}
 		damage = int32(hit)
 	case 4068, 4708, 4709, 4710, 5135, 5136, 5138, 5141:
+		def *= n.physicalDebuffs(now)
 		if w.ID == 4709 && roll(100) >= int(w.BlowChance) {
 			return 0
 		}

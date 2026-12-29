@@ -53,7 +53,13 @@ func (s *play) travel(n *npc, i int) error {
 		return s.send(packet{37})
 	}
 	origin := point{d.X, d.Y, d.Z}
+	return s.travelNear(origin, fee)
+}
+func (s *play) travelNear(origin point, fee int32) error {
 	geo := s.game.geo
+	if geo == nil {
+		return s.send(packet{37})
+	}
 	if _, ok := geo.entrySurface(origin); !ok {
 		return s.send(packet{37})
 	}

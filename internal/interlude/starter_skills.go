@@ -16,7 +16,7 @@ func restorative(id int32) bool {
 }
 func (w *attackSkill) selfOnly() bool {
 	switch w.id {
-	case 58, 77, 91, 1007, 1027:
+	case 58, 77, 91, 438, 1007, 1027:
 		return true
 	}
 	return false
@@ -31,14 +31,14 @@ func blowRate(w *attackSkill, dex, pos float64) float64 {
 	}
 	return w.blow * dex * side
 }
-func mortalBlow(w *attackSkill, attack, dex, pos, def, spread float64, charged bool, roll int, critAdd float64) int32 {
+func (t template) mortalBlow(w *attackSkill, attack, dex, pos, def, spread float64, charged bool, roll int, critAdd float64) int32 {
 	if def <= 0 || float64(roll) >= blowRate(w, dex, pos) {
 		return 0
 	}
 	if charged {
 		attack *= 1.458
 	}
-	return int32(max(1, (77*(float64(w.power)+attack)/def*pos+critAdd*6.1*77/def)*spread))
+	return int32(max(1, (77*(float64(w.power)+attack)/def*pos*t.blowPosition(pos)+critAdd*6.1*77/def)*spread))
 }
 
 func (q *shieldInbox) takeHealing() (float64, int32) {
