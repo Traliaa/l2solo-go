@@ -235,29 +235,37 @@ func TestRewardPostgres(t *testing.T) {
 			sink := s.Conn.(*packetSink)
 			sink.buf.Reset()
 			click := packet{4}.ints(id, 0, 0, 0).bytes(0)
-			for range 2 {
-				if err = s.action(click, now); err != nil || s.picking != id || v.claimed {
-					t.Fatal("approach", err)
+			if i == 0 {
+				s.selected.PosX = v.x
+				if err = s.action(click, now); err != nil || !v.claimed {
+					t.Fatal("direct pickup", err)
+				}
+			} else {
+				for range 2 {
+					if err = s.action(click, now); err != nil || s.picking != id || v.claimed {
+						t.Fatal("approach", err)
+					}
+				}
+				s.movement(packet{0x48}.ints(v.x, v.y, v.z, 0, 0), now)
+				if len(s.move.path) == 0 {
+					t.Fatal("route cancelled by position report")
+				}
+				s.advance(now.Add(4 * time.Second))
+				if err = s.tick(now.Add(4 * time.Second)); err != nil || s.picking != 0 || !v.claimed {
+					t.Fatal("pickup", err)
+				}
+				if d := distance2(position(s.selected), v.point); d < 1 || d > s.pickupRange() {
+					t.Fatal("pickup distance", d)
 				}
 			}
-			s.movement(packet{0x48}.ints(v.x, v.y, v.z, 0, 0), now)
-			if len(s.move.path) == 0 {
-				t.Fatal("route cancelled by position report")
-			}
-			s.advance(now.Add(4 * time.Second))
-			if err = s.tick(now.Add(4 * time.Second)); err != nil || s.picking != 0 || !v.claimed {
-				t.Fatal("pickup", err)
-			}
-			if d := distance2(position(s.selected), v.point); d < 1 || d > s.pickupRange() {
-				t.Fatal("pickup distance", d)
-			}
-			s.game.geo = terrain
-			var received, notified int
+			var received, notified, ack int
 			for frames := sink.buf.Bytes(); len(frames) > 0; {
 				size := int(le.Uint16(frames))
 				msg := frames[2:size]
 				frames = frames[size:]
 				switch msg[0] {
+				case 0x25:
+					ack++
 				case 13:
 					received++
 				case 0x64:
@@ -270,6 +278,19 @@ func TestRewardPostgres(t *testing.T) {
 			if received != 1 || notified != 1 {
 				t.Fatal("pickup messages", received, notified)
 			}
+			if ack < 1 || i != 0 && ack < 2 {
+				t.Fatal("unacknowledged pickup", i, ack)
+			}
+			from := position(s.selected)
+			step := packet{1}.ints(from.x-100, from.y, from.z, from.x, from.y, from.z, 1)
+			if e := s.process(s.ctx, step); e != nil || len(s.move.path) == 0 {
+				t.Fatal("movement after pickup", e)
+			}
+			s.advance(now.Add(8 * time.Second))
+			if position(s.selected) == from {
+				t.Fatal("stationary after pickup")
+			}
+			s.game.geo = terrain
 			if err = s.pick(id, now); err != nil {
 				t.Fatal(err)
 			}

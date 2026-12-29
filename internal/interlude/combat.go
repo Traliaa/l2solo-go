@@ -639,7 +639,8 @@ func (s *play) skillAction(b []byte, now time.Time, center *point) error {
 	}
 	s.advance(now)
 	if s.picking != 0 && len(b) == 18 && b[0] == 4 && b[17] == 0 && int32(le.Uint32(b[1:])) == s.picking {
-		return nil
+		// Release the repeated click without cancelling the active route.
+		return s.send(packet{0x25})
 	}
 	if s.closingOn != nil || s.picking != 0 || s.shieldWalk != nil {
 		s.shieldWalk = nil
@@ -818,7 +819,7 @@ func (s *play) skillAction(b []byte, now time.Time, center *point) error {
 			if !s.withinPickupRange(v.point) {
 				if next := s.approach(v.point, s.pickupRange(), false, now); next != nil {
 					s.picking = id
-					return s.send(next)
+					return s.send(next, packet{0x25})
 				}
 				return fail()
 			}

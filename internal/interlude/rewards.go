@@ -364,6 +364,14 @@ func (s *play) syncLoot(now time.Time) error {
 	return s.send(out...)
 }
 func (s *play) pick(id int32, now time.Time) error {
+	// CT0 WorldObject.onAction releases client input even on success.
+	// GetItem animates the pickup but does not acknowledge the click.
+	if err := s.collectPile(id, now); err != nil {
+		return err
+	}
+	return s.send(packet{0x25})
+}
+func (s *play) collectPile(id int32, now time.Time) error {
 	if err := s.send(s.stopMoving()); err != nil {
 		return err
 	}
@@ -374,7 +382,7 @@ func (s *play) pick(id int32, now time.Time) error {
 	roster := s.actor.roster()
 	if v == nil || v.claimed || v.saving || (v.token != "" && !v.saved) || ((s.dir != nil || s.worldBot) && (s.seen[id] != v || !v.saved && s.game.defs[v.item].herb == nil)) || now.Sub(v.at) >= v.duration || v.owner != 0 && v.owner != c.ObjectID && !roster.contains(v.owner) && v.protected(now) || !s.withinPickupRange(v.point) {
 		g.Unlock()
-		return s.send(packet{0x25})
+		return nil
 	}
 	v.claimed = true
 	g.Unlock()
