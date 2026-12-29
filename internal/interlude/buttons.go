@@ -3,6 +3,7 @@ package interlude
 import (
 	"fmt"
 	"html"
+	"strings"
 	"time"
 )
 
@@ -88,28 +89,39 @@ func (s *play) whisper(text string, target packet) error {
 func (s *play) community(cmd string) error {
 	c := s.selected
 	var body string
-	switch cmd {
-	case "_bbshome":
-		body = fmt.Sprintf("Мир %d &nbsp; | &nbsp; %s<br>Уровень %d &nbsp; | &nbsp; SP %d", s.game.server.ID, html.EscapeString(c.Name), s.base().level, c.Sp)
-		if p := s.actor.roster(); p != nil {
-			body += "<br><br>Группа"
-			for _, m := range p.members {
-				body += "<br1>" + html.EscapeString(m.name)
+	if strings.HasPrefix(cmd, "_bbsmarket") && s.game.server.ID == 1 {
+		var err error
+		body, err = s.marketBoard(cmd)
+		if err != nil {
+			return err
+		}
+	} else {
+		switch cmd {
+		case "_bbshome":
+			body = fmt.Sprintf("Мир %d &nbsp; | &nbsp; %s<br>Уровень %d &nbsp; | &nbsp; SP %d", s.game.server.ID, html.EscapeString(c.Name), s.base().level, c.Sp)
+			if p := s.actor.roster(); p != nil {
+				body += "<br><br>Группа"
+				for _, m := range p.members {
+					body += "<br1>" + html.EscapeString(m.name)
+				}
 			}
+		case "_bbsloc":
+			minutes := gameMinutes(s.game.reference, s.commandTime())
+			body = fmt.Sprintf("Игровое время %02d:%02d<br><br>X %d &nbsp; Y %d &nbsp; Z %d", minutes/60, minutes%60, c.PosX, c.PosY, c.PosZ)
+		case "_bbsclan":
+			clan := s.actor.clan
+			body = "Вы не состоите в клане."
+			if clan.id != 0 {
+				body = fmt.Sprintf("Клан %s<br>Уровень %d", html.EscapeString(clan.name), clan.rank)
+			}
+		case "_bbsgetfav", "_bbsmemo", "_bbsmail", "_bbsfriends", "bbs_add_fav":
+			body = "Этот раздел пока недоступен."
+		default:
+			return s.send(packet{37})
 		}
-	case "_bbsloc":
-		minutes := gameMinutes(s.game.reference, s.commandTime())
-		body = fmt.Sprintf("Игровое время %02d:%02d<br><br>X %d &nbsp; Y %d &nbsp; Z %d", minutes/60, minutes%60, c.PosX, c.PosY, c.PosZ)
-	case "_bbsclan":
-		clan := s.actor.clan
-		body = "Вы не состоите в клане."
-		if clan.id != 0 {
-			body = fmt.Sprintf("Клан %s<br>Уровень %d", html.EscapeString(clan.name), clan.rank)
+		if s.game.server.ID == 1 {
+			body += `<br><a action="bypass _bbsmarket">Лавки рядом</a>`
 		}
-	case "_bbsgetfav", "_bbsmemo", "_bbsmail", "_bbsfriends", "bbs_add_fav":
-		body = "Этот раздел пока недоступен."
-	default:
-		return s.send(packet{37})
 	}
 	page := `<html><body><center><font color="LEVEL">L2Solo</font><br><a action="bypass _bbshome">Персонаж</a> &nbsp; <a action="bypass _bbsloc">Местоположение</a> &nbsp; <a action="bypass _bbsclan">Клан</a><br><br>` + body + `</center></body></html>`
 	fragment := func(id, content string) packet {

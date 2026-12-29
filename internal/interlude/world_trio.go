@@ -156,8 +156,10 @@ func (t *worldTrio) refresh(ctx context.Context) error {
  EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('public.world_one_population_ready') AND attname='first_class' AND NOT attisdropped),
  EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('public.world_one_trio_ready') AND attname='career_version' AND NOT attisdropped),
  EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('public.world_one_population_ready') AND attname='career_version' AND NOT attisdropped),
- EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('public.world_one_population_ready') AND attname='extended_paths' AND NOT attisdropped)
- FROM public.bot_profile WHERE server_id=$1 AND current_schema()=$2 AND NOT pg_is_in_recovery()`, t.g.server.ID, schema, view).Scan(&t.rev, &enabled, &raw, &expanded, &t.campus.knight, &t.campus.racial, &t.campus.trioSecond, &t.campus.populationSecond, &t.campus.extended); err != nil {
+ EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('public.world_one_population_ready') AND attname='extended_paths' AND NOT attisdropped),
+ EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('public.world_one_trio_ready') AND attname='third_paths' AND NOT attisdropped),
+ EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('public.world_one_population_ready') AND attname='third_paths' AND NOT attisdropped)
+ FROM public.bot_profile WHERE server_id=$1 AND current_schema()=$2 AND NOT pg_is_in_recovery()`, t.g.server.ID, schema, view).Scan(&t.rev, &enabled, &raw, &expanded, &t.campus.knight, &t.campus.racial, &t.campus.trioSecond, &t.campus.populationSecond, &t.campus.extended, &t.campus.trioThird, &t.campus.populationThird); err != nil {
 		return err
 	}
 	target, e := strconv.Atoi(raw)
@@ -326,6 +328,9 @@ func (t *worldTrio) hasTemplate(index int, class int32) bool {
 		return false
 	}
 	if t.g.server.ID == 1 && index < 3 {
+		if t.campus.trioThird && class == []int32{90, 94, 97}[index] {
+			return true
+		}
 		if t.campus.trioSecond && class == []int32{5, 12, 16}[index] {
 			return true
 		}

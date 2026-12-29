@@ -400,6 +400,39 @@ func (q *Queries) BootstrapWorld(ctx context.Context, id int32) error {
 	return err
 }
 
+const botMarketRates = `-- name: BotMarketRates :many
+SELECT DISTINCT ON (product) product,rate FROM public.bot_market_prices
+WHERE actor=$1 AND kind='rate' ORDER BY product,event_id DESC
+`
+
+type BotMarketRatesRow struct {
+	Product int32 `json:"product"`
+	Rate    int32 `json:"rate"`
+}
+
+func (q *Queries) BotMarketRates(ctx context.Context, actor int32) ([]BotMarketRatesRow, error) {
+	rows, err := q.db.QueryContext(ctx, botMarketRates, actor)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BotMarketRatesRow{}
+	for rows.Next() {
+		var i BotMarketRatesRow
+		if err := rows.Scan(&i.Product, &i.Rate); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const botSettings = `-- name: BotSettings :one
 SELECT revision, settings, credential, current_database()::text AS database_name,
        split_part(current_setting('server_version'), ' ', 1)::text AS server_version,
@@ -2567,6 +2600,48 @@ func (q *Queries) LockKnightQuestItems(ctx context.Context, characterID int32) (
 	return items, nil
 }
 
+const lockMarketPair = `-- name: LockMarketPair :many
+SELECT object_id FROM interlude_characters
+WHERE (object_id=$1 AND owner_name=$2)
+ OR (object_id=$3 AND owner_name=$4)
+ORDER BY object_id FOR UPDATE
+`
+
+type LockMarketPairParams struct {
+	CustomerID   int32  `json:"customer_id"`
+	CustomerName string `json:"customer_name"`
+	MerchantID   int32  `json:"merchant_id"`
+	MerchantName string `json:"merchant_name"`
+}
+
+func (q *Queries) LockMarketPair(ctx context.Context, arg LockMarketPairParams) ([]int32, error) {
+	rows, err := q.db.QueryContext(ctx, lockMarketPair,
+		arg.CustomerID,
+		arg.CustomerName,
+		arg.MerchantID,
+		arg.MerchantName,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int32{}
+	for rows.Next() {
+		var object_id int32
+		if err := rows.Scan(&object_id); err != nil {
+			return nil, err
+		}
+		items = append(items, object_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockPetGear = `-- name: LockPetGear :one
 SELECT control_id FROM interlude_profession_pets
 WHERE control_id=$1 AND character_id=$2 AND active AND hp>0 FOR UPDATE
@@ -3165,6 +3240,32 @@ func (q *Queries) ReadTutorial(ctx context.Context, arg ReadTutorialParams) (Int
 	var i InterludeTutorial
 	err := row.Scan(&i.CharacterID, &i.Stage, &i.GuideReward)
 	return i, err
+}
+
+const recordBotPrice = `-- name: RecordBotPrice :exec
+INSERT INTO public.bot_market_prices(actor,kind,product,unit_price,quantity,rate)
+VALUES($1,$2,$3,$4,$5,$6)
+`
+
+type RecordBotPriceParams struct {
+	Actor     int32  `json:"actor"`
+	Kind      string `json:"kind"`
+	Product   int32  `json:"product"`
+	UnitPrice int32  `json:"unit_price"`
+	Quantity  int32  `json:"quantity"`
+	Rate      int32  `json:"rate"`
+}
+
+func (q *Queries) RecordBotPrice(ctx context.Context, arg RecordBotPriceParams) error {
+	_, err := q.db.ExecContext(ctx, recordBotPrice,
+		arg.Actor,
+		arg.Kind,
+		arg.Product,
+		arg.UnitPrice,
+		arg.Quantity,
+		arg.Rate,
+	)
+	return err
 }
 
 const redeem = `-- name: Redeem :one

@@ -17,7 +17,7 @@ func (m *courseMap) indexVendor(g *Game, n *npc) {
 			continue
 		}
 		for _, v := range g.buyOffers(n, list) {
-			if g.defs[v.id].grade == "C" || g.defs[v.id].grade == "B" || g.defs[v.id].grade == "A" {
+			if g.defs[v.id].grade == "C" || g.defs[v.id].grade == "B" || g.defs[v.id].grade == "A" || g.defs[v.id].grade == "S" {
 				m.vendors = append(m.vendors, vendorItem{n.data.ID, list, v})
 			}
 		}
@@ -84,7 +84,7 @@ func (s *play) shortage(r craftRecipe, scroll bool) int32 {
 func supplyGrade(level int32) string {
 	switch {
 	case level >= 76:
-		return ""
+		return "S"
 	case level >= 61:
 		return "A"
 	case level >= 52:
@@ -132,7 +132,7 @@ func (s *play) finalRecipe() craftRecipe {
 			return s.game.recipes[314]
 		}
 	}
-	if s.selected.ClassID != 57 || supplyGrade(s.base().level) == "" {
+	if s.selected.ClassID != 57 && s.selected.ClassID != 118 || supplyGrade(s.base().level) == "" {
 		return craftRecipe{}
 	}
 	grade := supplyGrade(s.base().level)

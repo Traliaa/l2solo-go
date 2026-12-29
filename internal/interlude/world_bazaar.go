@@ -3,6 +3,8 @@ package interlude
 import "time"
 
 type botBazaar struct {
+	stock                  *stockBook
+	loaded                 bool
 	visit                  *marketVisit
 	retry, reopen, closeAt time.Time
 	rates                  map[int32]int32
@@ -59,7 +61,7 @@ func (s *play) startBazaar(now time.Time) error {
 	for _, id := range s.botBook {
 		r, ok := s.game.recipes[id]
 		d := s.game.defs[r.Output.ID]
-		if !ok || r.Level > s.craftRank() || r.Cost.MP > s.mp || d.price <= 0 || d.category == 3 || d.grade != "C" && d.grade != "B" && d.grade != "A" {
+		if !ok || r.Level > s.craftRank() || r.Cost.MP > s.mp || d.price <= 0 || d.category == 3 || d.grade != "C" && d.grade != "B" && d.grade != "A" && d.grade != "S" {
 			continue
 		}
 		rows = append(rows, listing{id, s.ask(r)})
@@ -74,7 +76,7 @@ func (s *play) startBazaar(now time.Time) error {
 	for _, a := range rows {
 		menu = menu.ints(a.id, a.price)
 	}
-	for _, cmd := range []packet{packet{0x45}.ints(37, 0).bytes(0), packet{0xb1}.text("Forge C / B / A"), menu} {
+	for _, cmd := range []packet{packet{0x45}.ints(37, 0).bytes(0), packet{0xb1}.text("Forge C / B / A / S"), menu} {
 		if err := s.process(s.ctx, cmd); err != nil {
 			return err
 		}
@@ -82,6 +84,8 @@ func (s *play) startBazaar(now time.Time) error {
 	if s.stall == nil {
 		return s.closeShop()
 	}
+	s.bazaar.stock = s.stockOffers()
+	s.publishPeer()
 	s.bazaar.sold = map[int32]bool{}
 	s.bazaar.closeAt = now.Add(90 * time.Second)
 	return nil
@@ -197,7 +201,9 @@ func (t *huntingParty) marketPulse(now time.Time) (bool, error) {
 				return true, nil
 			}
 			if !now.Before(s.bazaar.closeAt) {
-				s.bazaar.reprice(s.stall.offers)
+				if err := s.saveRates(); err != nil {
+					return false, err
+				}
 			}
 			s.endVisit(now)
 			s.bazaar.reopen = now.Add(2 * time.Minute)

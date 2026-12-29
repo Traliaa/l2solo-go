@@ -107,6 +107,12 @@ func (s *play) resumeStories(ctx context.Context) error {
 		if s.game.dwarves != nil {
 			for _, q := range dwarfQuests {
 				if r.QuestID == q.id {
+					if (q.id == 609 || q.id == 615) && r.Stage == 102 {
+						s.wisdomAlert = q.id
+					}
+					if q.id == 100 {
+						s.sagaAlly = r.Stage == 1701
+					}
 					if q.id == 231 {
 						s.maestroAccepted = r.Stage == 101
 					}

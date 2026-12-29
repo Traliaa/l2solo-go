@@ -13,6 +13,12 @@ import (
 var secondChoices = map[int32]int32{4: 5, 11: 12, 15: 16, 19: 20, 22: 23, 32: 33, 35: 36, 45: 46, 56: 57}
 
 func secondParent(class int32) int32 {
+	if class == 118 {
+		return 56
+	}
+	if class >= 88 && class <= 116 {
+		class = int32(pr.Parent(int(class)))
+	}
 	if parent := int32(pr.Parent(int(class))); secondChoices[parent] != 0 {
 		return parent
 	}

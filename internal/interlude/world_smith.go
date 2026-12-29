@@ -234,8 +234,13 @@ func (s *play) smithObjective(q, k, lv int32) courseStep {
 }
 
 func (s *play) smithCraft() error {
-	if !s.worldBot || !s.ownsCharacter() || s.craftRank() == 0 || (s.selected.ClassID != 57 && (s.selected.ClassID != 56 || s.game.dwarves == nil)) {
+	if !s.worldBot || !s.ownsCharacter() || s.craftRank() == 0 || (s.selected.ClassID != 57 && s.selected.ClassID != 118 && (s.selected.ClassID != 56 || s.game.dwarves == nil)) {
 		return nil
+	}
+	if s.selected.ClassID == 57 || s.selected.ClassID == 118 {
+		if err := s.loadRates(); err != nil {
+			return err
+		}
 	}
 	if s.botBook == nil {
 		if err := s.process(s.ctx, packet{0xac}.ints(0)); err != nil {

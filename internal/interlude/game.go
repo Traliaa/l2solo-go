@@ -427,6 +427,8 @@ type play struct {
 	game            *Game
 	worldBot        bool
 	maestroAccepted bool
+	sagaAlly        bool
+	wisdomAlert     int32
 	botBook         []int32
 	bazaar          botBazaar
 	botQuarry       *npc

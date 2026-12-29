@@ -19,6 +19,7 @@ import (
 )
 
 type itemDef struct {
+	marketName                           string
 	petSpecies                           string
 	pvp                                  *weaponPvP
 	enchant                              *enchantGear
@@ -76,7 +77,7 @@ func (items itemBatch) lookup(root string, id int32) (itemDef, error) {
 		if i.ID != id {
 			continue
 		}
-		d := itemDef{slot: -1, stats: map[string]int32{}}
+		d := itemDef{marketName: i.Name, slot: -1, stats: map[string]int32{}}
 		switch i.Type {
 		case "Armor":
 			d.kind, d.category = 1, 1

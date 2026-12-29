@@ -108,6 +108,7 @@ func (s *play) closeShop() error {
 		return nil
 	}
 	s.stall = nil
+	s.bazaar.stock = nil
 	s.publishPeer()
 	if s.sitting && s.health > 0 {
 		if err := s.rest(time.Now(), nil); err != nil {
@@ -277,6 +278,16 @@ func (s *play) serveOrder() error {
 	if !s.shopIdle() || !s.sitting {
 		return s.closeShop()
 	}
+	if s.bazaar.stock != nil {
+		select {
+		case req := <-s.bazaar.stock.requests:
+			if err := s.fillStock(req); !errors.Is(err, errRefused) {
+				return err
+			}
+			return nil
+		default:
+		}
+	}
 	select {
 	case o := <-s.stall.orders:
 		a, ok := s.stall.find(o.id)
@@ -363,6 +374,11 @@ func (s *play) settleOrder(seller *participant, a listing, r craftRecipe) (int32
 			return -1, err
 		}
 		outcome = 1
+	}
+	if seller.mapBot && s.game.server.ID == 1 && a.price > 0 {
+		if err = q.RecordBotPrice(ctx, storage.RecordBotPriceParams{Actor: seller.id, Kind: "craft", Product: r.ID, UnitPrice: a.price, Quantity: 1, Rate: 100}); err != nil {
+			return -1, err
+		}
 	}
 	if err = tx.Commit(); err != nil {
 		return -1, err

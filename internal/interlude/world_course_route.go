@@ -10,6 +10,7 @@ import (
 // Read-only spawn lists shared by all parties in a world. NPC positions,
 // health and hostility are checked again at the time of each decision.
 type courseMap struct {
+	trioThird, populationThird                   bool
 	spoil                                        map[int32][]int32
 	extended                                     bool
 	drops                                        map[int32][]int32
@@ -104,6 +105,16 @@ func (m *courseMap) find(s *play, step courseStep, now time.Time) *npc {
 		}
 	}
 	if step.trial != 0 {
+		if step.trial >= 70 && step.trial <= 98 && s.career != nil {
+			for n, id := range s.career.objects {
+				if id == step.trial && (n.data.ID == step.npc || slices.Contains(step.mobs, n.data.ID)) && s.careerOwns(n, id, now) {
+					consider([]*npc{n})
+				}
+			}
+			if best != nil {
+				return best
+			}
+		}
 		for _, n := range s.visible {
 			if (n.data.ID == step.npc || slices.Contains(step.mobs, n.data.ID)) && (n.dwarfOwner == s.selected.ObjectID || s.career != nil && s.careerOwns(n, step.trial, now)) {
 				consider([]*npc{n})
@@ -227,6 +238,9 @@ func (t *huntingParty) chooseCourse(now time.Time) *courseTrip {
 			if n == nil {
 				continue
 			}
+			if step.key {
+				step.commands = []string{fmt.Sprintf("npc_%d_Buy 3000400", n.id)}
+			}
 			if step.buy.id != 0 {
 				step.commands = []string{fmt.Sprintf("npc_%d_Buy %d", n.id, step.list)}
 			}
@@ -287,6 +301,12 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 	}
 	n := trip.target
 	if n.monster() {
+		if trip.step.trial >= 70 && trip.step.trial <= 98 && s.career != nil && s.career.saga.Hits == 15 && s.journal[trip.step.trial] == 17 {
+			if s.auto != nil || s.closingOn != nil {
+				return true, s.action(packet{0x37}.short(0), now)
+			}
+			return true, t.continueCourse(now)
+		}
 		if n.health(now, 0) <= 0 {
 			if s.auto != nil || s.closingOn != nil {
 				return true, s.action(packet{0x37}.short(0), now)
@@ -330,7 +350,7 @@ func (t *huntingParty) continueCourse(now time.Time) error {
 	s := trip.actor
 	if trip.step.lesson.ID == 0 {
 		step := s.careerStep(t.campus)
-		if n := t.campus.find(s, step, now); n != nil && (n != trip.target || !slices.Equal(step.commands, trip.step.commands)) {
+		if n := t.campus.find(s, step, now); !step.key && n != nil && (n != trip.target || !slices.Equal(step.commands, trip.step.commands)) {
 			trip.target, trip.step = n, step
 			trip.stalled = time.Time{}
 			trip.until = now.Add(8 * time.Minute)

@@ -12,6 +12,7 @@ import (
 // A plan contains only inputs to ordinary player commands. Quest state,
 // rolls, item consumption, skill ranks and transfers stay server-owned.
 type courseStep struct {
+	key      bool
 	buy      offer
 	list     int32
 	choice   string
@@ -34,6 +35,9 @@ func (s *play) careerStep(m *courseMap) courseStep {
 	class := s.selected.ClassID
 	expanded := m.racial && strings.HasPrefix(s.user, "w1_starter_")
 	if level >= 35 && (expanded && m.populationSecond || m.trioSecond && strings.HasPrefix(s.user, "world1_trio_")) {
+		if level >= 76 && (expanded && m.populationThird || m.trioThird && strings.HasPrefix(s.user, "world1_trio_")) && secondParent(class) != 0 && class < 88 {
+			return s.sagaStep(m)
+		}
 		if _, ok := secondChoices[class]; ok {
 			return s.secondStep(m, class, level)
 		}
@@ -192,6 +196,9 @@ func (s *play) visitCourse(n *npc, step courseStep, now time.Time) error {
 				return err
 			}
 		}
+	}
+	if step.key && s.shop == 3000400 && s.merchant == n.id && !s.selling && s.count(1661) == 0 {
+		return s.process(s.ctx, packet{0x1f}.ints(3000400, 1, 1661, 1))
 	}
 	if step.buy.id != 0 && s.merchant == n.id && !s.selling && s.shop == step.list && s.count(step.buy.id) == 0 {
 		for _, v := range s.offers(n) {

@@ -3,12 +3,12 @@ BEGIN;
 SET LOCAL search_path=pg_catalog,public;
 SET LOCAL lock_timeout='3s';
 CREATE OR REPLACE VIEW public.world_one_population_ready AS
- SELECT slot::integer,username,actor,name,0 AS starter,0 AS first_class,2 AS career_version,true AS extended_paths FROM public.world_one_trio_ready
+ SELECT slot::integer,username,actor,name,0 AS starter,0 AS first_class,2 AS career_version,true AS extended_paths,true AS third_paths FROM public.world_one_trio_ready
  UNION ALL
- SELECT t.slot,t.username,t.actor,t.name,t.starter,c.class_id,2,true
+ SELECT t.slot,t.username,t.actor,t.name,t.starter,c.class_id,2,true,true
  FROM public.world_one_starters t JOIN public.player_accounts a USING(username)
  JOIN public.interlude_characters c ON c.object_id=t.actor AND c.owner_name=t.username AND c.name=t.name
- WHERE a.disabled AND a.password_hash='!disabled-world-one-starter!' AND c.slot=0 AND (c.class_id=t.starter OR (t.starter,c.class_id) IN ((0,4),(0,5),(0,6),(10,11),(10,12),(10,13),(10,14),(10,15),(10,16),(10,17),(18,19),(18,20),(18,21),(18,22),(18,23),(18,24),(31,32),(31,33),(31,34),(31,35),(31,36),(31,37),(44,45),(44,46),(53,56),(53,57)))
+ WHERE a.disabled AND a.password_hash='!disabled-world-one-starter!' AND c.slot=0 AND (c.class_id=t.starter OR (t.starter,c.class_id) IN ((0,4),(0,5),(0,6),(10,11),(10,12),(10,13),(10,14),(10,15),(10,16),(10,17),(18,19),(18,20),(18,21),(18,22),(18,23),(18,24),(31,32),(31,33),(31,34),(31,35),(31,36),(31,37),(44,45),(44,46),(53,56),(53,57),(0,90),(0,91),(10,94),(10,95),(10,96),(10,97),(10,98),(18,99),(18,100),(18,101),(18,102),(31,106),(31,107),(31,108),(31,109),(44,113),(53,118)))
  AND NOT EXISTS(SELECT FROM public.interlude_characters x WHERE x.owner_name=t.username AND x.object_id<>t.actor)
  AND NOT EXISTS(SELECT FROM public.player_sessions x WHERE x.username=t.username)
  AND NOT EXISTS(SELECT FROM public.player_identities x WHERE x.username=t.username)

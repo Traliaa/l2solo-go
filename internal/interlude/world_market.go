@@ -26,7 +26,7 @@ func (t *worldTrio) market(now time.Time) error {
 	}
 	opened := false
 	for _, s := range t.members {
-		if s.selected != nil && s.selected.ClassID == 57 && len(s.botBook) > 0 && (s.marketReady(now) || s.openForBusiness()) {
+		if s.selected != nil && (s.selected.ClassID == 57 || s.selected.ClassID == 118) && len(s.botBook) > 0 && (s.marketReady(now) || s.openForBusiness()) {
 			if !opened && solo[s] && s.stall == nil && s.bazaar.visit == nil && !now.Before(s.bazaar.reopen) && t.campus.town(position(s.selected)) && s.shopSite() {
 				if err := s.startBazaar(now); err != nil {
 					return err
@@ -215,6 +215,9 @@ func (b *play) buyMaterials(s *play, deals []supplyDeal) error {
 		}
 		for _, v := range deals {
 			if err = s.spend(ctx, q, s.findItem(v.item), v.quantity); err != nil {
+				return err
+			}
+			if err = q.RecordBotPrice(ctx, storage.RecordBotPriceParams{Actor: s.actor.id, Kind: "ask", Product: v.item, UnitPrice: v.cost / v.quantity, Quantity: v.quantity, Rate: 100}); err != nil {
 				return err
 			}
 			if err = b.give(ctx, q, v.item, v.quantity); err != nil {

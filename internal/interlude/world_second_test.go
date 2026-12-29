@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -34,16 +35,19 @@ func testSecondHunt(t *testing.T, g *Game, start int64) {
 	g.mobiles = nil
 	g.teachers = map[int32][]int32{}
 	g.defs[8870] = itemDef{slot: -1, stackable: true}
-	exp := &experienceData{Max: 77, ToLevel: make([]int64, 78)}
+	exp := &experienceData{Max: 81, ToLevel: make([]int64, 82)}
 	copy(exp.ToLevel, g.experience.ToLevel)
 	g.experience = exp
 	c := g.classes[11]
 	c.curve = exp
 	c.pAtk = 50
 	c.pSpeed = 450
-	for i := 21; i <= 77; i++ {
+	for i := 21; i <= 81; i++ {
 		c.gains[i] = levelGain{Level: i, HP: 100, MP: 200}
 		exp.ToLevel[i] = start + int64(i-20)*100
+		if i > 76 {
+			exp.ToLevel[i] += 2299404
+		}
 	}
 	g.classes[11] = c
 	c.class = 12
@@ -370,6 +374,8 @@ func testSecondHunt(t *testing.T, g *Game, start int64) {
 	g.gates = map[int32][]destination{30001: {route}, 30002: {{Name: "East", X: home.x, Y: home.y, Z: home.z, Fee: 25, Item: 57}}}
 	g.defs[6202] = itemDef{slot: 6, grade: "C", price: 1000, stats: map[string]int32{"pDef": 50}}
 	sql("INSERT INTO interlude_items(character_id,item_id,quantity) SELECT actor,1868,2 FROM world_one_starters WHERE slot=4")
+	g.defs[1868] = itemDef{slot: -1, stackable: true, price: 14}
+	sql("UPDATE interlude_items SET quantity=3 WHERE item_id=1867 AND character_id=(SELECT actor FROM world_one_starters WHERE slot=8)")
 	g.defs[6206] = itemDef{slot: 6, grade: "A", price: 2000, stats: map[string]int32{"pDef": 130}}
 	a := order
 	a.ID, a.Scroll = 101, 6207
@@ -476,6 +482,39 @@ waitOrder:
 	if buyer.count(1868) != 1 || buyer.count(57) != 560-fare || smith.count(57) != cash+220 {
 		t.Fatal("stale quote charged")
 	}
+	trade := func(id int32, bid bool) string {
+		t.Helper()
+		var cmd string
+		for _, row := range smith.bazaar.stock.rows {
+			if row.bid == bid && row.item == id {
+				cmd = row.cmd
+			}
+		}
+		page, e := buyer.marketBoard("_bbsmarket")
+		must(e)
+		if cmd == "" || !strings.Contains(page, cmd) {
+			t.Fatal("stock list", page, cmd)
+		}
+		go func() { result <- buyer.process(ctx, packet{0x21}.text(cmd)) }()
+		for {
+			select {
+			case e := <-result:
+				must(e)
+				return cmd
+			case <-time.After(5 * time.Millisecond):
+				must(smith.serveOrder())
+			}
+		}
+	}
+	old := trade(1867, false)
+	must(buyer.process(ctx, packet{0x21}.text(old)))
+	if buyer.count(1867) != 1 || buyer.count(57) != 550-fare || smith.count(1867) != 2 {
+		t.Fatal("ask/replay", buyer.count(1867), buyer.count(57))
+	}
+	trade(1868, true)
+	if buyer.count(1868) != 0 || smith.count(1868) != 1 || buyer.count(57) != 560-fare {
+		t.Fatal("stock bid", buyer.count(1868), buyer.count(57))
+	}
 	must(smith.closeShop())
 	for i := 0; i < 600 && buyer.base().level < 76; i++ {
 		now = now.Add(time.Second)
@@ -491,4 +530,83 @@ waitOrder:
 		t.Fatal("public re-entry")
 	}
 	t.Log("two towns, public forge, paid travel, A commission, repricing and level 76 persisted", fare)
+	must(smith.smithCraft())
+	if smith.ask(a) != 110 || smith.ask(order) != 45 {
+		t.Fatal("price history", smith.bazaar.rates)
+	}
+	var kinds int
+	must(g.db.QueryRowContext(ctx, "SELECT count(DISTINCT kind) FROM public.bot_market_prices WHERE actor=$1", smith.actor.id).Scan(&kinds))
+	if kinds != 4 {
+		t.Fatal("market history", kinds)
+	}
+	t.Log("buy, sell, stale offer, four price event types and restored rates")
+	must(w.close())
+	w.campus = courseMap{}
+	g.npcs = cells{}
+	g.mobiles = nil
+	loc := home
+	sql(fmt.Sprintf("UPDATE interlude_characters SET pos_x=%d,pos_y=%d,pos_z=%d WHERE object_id=(SELECT actor FROM world_one_starters WHERE slot=4)", loc.x, loc.y, loc.z))
+	arch := g.classes[12]
+	arch.class = 94
+	g.classes[94] = arch
+	g.defs[6622] = itemDef{slot: -1, stackable: true}
+	g.defs[7990] = itemDef{slot: -1, stackable: true, category: 3}
+	q := pr.Saga{ID: 88, From: 12, To: 94}
+	q.NPC[0] = 31021
+	q.Item[10] = 7990
+	pack.sagas = map[int]pr.Saga{88: q}
+	pack.scripts[88] = "Q00088_Test"
+	pack.pages[pack.scripts[88]] = map[string]string{"0-01.htm": link("Q00088_Test 0-1"), "0-05.htm": link("Q00088_Test accept"), "0-03.htm": "accepted", "0-06.htm": link("Q00088_Test 0-2"), "0-07.htm": "done"}
+	spawn(31021, 0, loc)
+	must(w.refresh(ctx))
+	buyer = w.members[3]
+	for _, p := range w.parties {
+		if p.members[0] == buyer {
+			party = p
+		}
+	}
+	now = time.Now()
+	for i := 0; i < 30 && buyer.journal[88] == 0; i++ {
+		now = now.Add(time.Second)
+		must(party.pulse(now))
+	}
+	if buyer.journal[88] != 1 || buyer.count(7990) != 1 {
+		t.Fatal("accept saga", buyer.journal[88], buyer.page, w.campus.populationThird)
+	}
+	must(w.close())
+	// Resume from a prepared end-of-quest checkpoint. Middle stages are tested separately.
+	sql("UPDATE interlude_quests SET stage=19 WHERE quest_id=88 AND character_id=(SELECT actor FROM world_one_starters WHERE slot=4)")
+	g.defs[6220] = itemDef{slot: 6, grade: "S", price: 1000, stats: map[string]int32{"pDef": 170}}
+	vendor = spawn(30101, 0, loc)
+	vendor.data.Type = "Merchant"
+	vendor.data.pages[0] = "<html><a action=\"bypass -h npc_%objectId%_Buy 89\">Buy</a></html>"
+	g.shops[89] = storeList{NPCs: []int32{30101}, Items: []product{{ID: 6220}}}
+	for i := int32(0); i < 4; i++ {
+		at := loc
+		at.x += 300 + 350*i
+		n := spawn(20701+i, 76+i, at)
+		n.data.Reward.XP = 100
+	}
+	w.campus = courseMap{}
+	must(w.refresh(ctx))
+	buyer = w.members[3]
+	for _, p := range w.parties {
+		if p.members[0] == buyer {
+			party = p
+		}
+	}
+	for i := 0; i < 500 && (buyer.base().level < 80 || equipped(buyer) != 6220); i++ {
+		now = now.Add(time.Second)
+		must(party.pulse(now))
+	}
+	if buyer.selected.ClassID != 94 || buyer.journal[88] != -1 || buyer.count(6622) != 1 || buyer.count(7990) != 0 || buyer.base().level != 80 || equipped(buyer) != 6220 {
+		t.Fatal("third", buyer.selected.ClassID, buyer.journal[88], buyer.base().level, equipped(buyer), buyer.page, buyer.count(57), position(buyer.selected))
+	}
+	must(w.close())
+	must(w.refresh(ctx))
+	buyer = w.members[3]
+	if buyer.selected.ClassID != 94 || buyer.base().level != 80 || buyer.count(6622) != 1 || equipped(buyer) != 6220 {
+		t.Fatal("third re-entry")
+	}
+	t.Log("Saga 88 acceptance, checkpoint 19 to Archmage, S helmet and level 80 persisted")
 }

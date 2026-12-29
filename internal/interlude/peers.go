@@ -19,6 +19,7 @@ type peerLook struct {
 	walking                                          bool
 }
 type peerView struct {
+	stock                         *stockBook
 	maxLoad                       int32
 	partyAttackUp, partyDefenceUp bool
 	forceEnd                      int64
@@ -74,6 +75,7 @@ func (s *play) publishPeer() {
 	v.cancelVulnerability += t.traits.cancel
 	if s.stall != nil && !v.dead {
 		v.shop = s.stall
+		v.stock = s.bazaar.stock
 		v.title = s.title
 		v.shopMP = s.mp
 		v.shopMax = int32(t.mp)

@@ -55,7 +55,7 @@ func TestBotSpecializations(t *testing.T) {
 }
 
 func TestBotMarketLimits(t *testing.T) {
-	for level, grade := range map[int32]string{39: "", 40: "C", 51: "C", 52: "B", 60: "B", 61: "A", 75: "A", 76: ""} {
+	for level, grade := range map[int32]string{39: "", 40: "C", 51: "C", 52: "B", 60: "B", 61: "A", 75: "A", 76: "S", 80: "S"} {
 		if supplyGrade(level) != grade {
 			t.Fatal(level)
 		}

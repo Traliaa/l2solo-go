@@ -939,3 +939,17 @@ INSERT INTO interlude_shortcuts(character_id,class_slot,position_id,kind,target_
 -- name: DeleteShortcut :exec
 DELETE FROM interlude_shortcuts s USING interlude_characters c
  WHERE s.character_id=c.object_id AND s.character_id=$1 AND c.owner_name=$2 AND s.class_slot=$3 AND s.position_id=$4;
+
+-- name: RecordBotPrice :exec
+INSERT INTO public.bot_market_prices(actor,kind,product,unit_price,quantity,rate)
+VALUES($1,$2,$3,$4,$5,$6);
+
+-- name: BotMarketRates :many
+SELECT DISTINCT ON (product) product,rate FROM public.bot_market_prices
+WHERE actor=$1 AND kind='rate' ORDER BY product,event_id DESC;
+
+-- name: LockMarketPair :many
+SELECT object_id FROM interlude_characters
+WHERE (object_id=sqlc.arg(customer_id) AND owner_name=sqlc.arg(customer_name))
+ OR (object_id=sqlc.arg(merchant_id) AND owner_name=sqlc.arg(merchant_name))
+ORDER BY object_id FOR UPDATE;

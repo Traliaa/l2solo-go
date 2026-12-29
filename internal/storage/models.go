@@ -23,6 +23,17 @@ type Avatar struct {
 	Shards    int64  `json:"shards"`
 }
 
+type BotMarketPrice struct {
+	EventID    int64     `json:"event_id"`
+	Actor      int32     `json:"actor"`
+	Kind       string    `json:"kind"`
+	Product    int32     `json:"product"`
+	UnitPrice  int32     `json:"unit_price"`
+	Quantity   int32     `json:"quantity"`
+	Rate       int32     `json:"rate"`
+	RecordedAt time.Time `json:"recorded_at"`
+}
+
 type BotProfile struct {
 	Singleton  bool            `json:"singleton"`
 	Revision   int64           `json:"revision"`
