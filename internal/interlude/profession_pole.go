@@ -85,14 +85,14 @@ func (s *play) areaStrike(n *npc, t template, w *attackSkill, now time.Time, cha
 	}
 	damage := 76 * (attack + float64(w.power)) * pos / def
 	if w.physicalCrit > 0 && w.physicalCritical(t, roll(1000)) {
-		damage = damage*2*max(1, t.traits.criticalDamage)*s.powerStat(4699, "critDmg", 1) + t.critAdd*77/def
+		damage = damage*2*max(1, t.traits.criticalDamage)*t.criticalPosition(pos)*s.powerStat(4699, "critDmg", 1) + t.critAdd*77/def
 	}
 	damage *= rollFactor(t.spread, draw)
 	damage *= rollFactor(t.spread, draw)
 	if damage > 0 && damage < 1 {
 		damage = 1
 	}
-	if w.id == 24 || w.id == 407 && s.bag().hasBow() {
+	if bowStrike(w.id) || w.id == 24 || w.id == 407 && s.bag().hasBow() {
 		damage *= n.bowMultiplier(now)
 	}
 	if w.id == 347 || w.id == 280 || t.traits.fire > 0 {

@@ -2,12 +2,13 @@ package interlude
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"strings"
 	"time"
 )
 
 func fighterSelf(id int32) bool {
-	return fighterSpirit(id) || detectWeakness(id) || id == 78 || id == 297 || id == 451 || id == 461
+	return id == 440 || fighterSpirit(id) || detectWeakness(id) || id == 78 || id == 297 || id == 451 || id == 461
 }
 
 func (d skillDefinition) bindFighterSelf(w *attackSkill, p map[*int32]string) error {
@@ -22,6 +23,13 @@ func (d skillDefinition) bindFighterSelf(w *attackSkill, p map[*int32]string) er
 	delete(p, &w.power)
 	d.DisplayLevel = w.rank
 	e := d.Effects[0]
+	if d.ID == 440 {
+		if w.rank != 1 || d.Ranks != "1" || d.Mode != "A1" || e.Name != "CpHeal" || e.Power != "1000" {
+			return bad
+		}
+		p[&w.cpHeal] = e.Power
+		return nil
+	}
 	if d.ID == 451 || d.ID == 461 {
 		if d.ChargeConsume != "#chargeConsume" {
 			return bad
@@ -86,6 +94,9 @@ func (d skillDefinition) bindFighterSelf(w *attackSkill, p map[*int32]string) er
 }
 
 func (s *play) castFighterSelf(now time.Time, t template, w *attackSkill) error {
+	if daggerFocus(w.id) && !focusWeapon(w.id, t.pass.weapon) || shieldMirror(w.id) && !t.pass.shield {
+		return s.send(packet{37})
+	}
 	if bowSpirit(w.id) && t.pass.weapon != "BOW" || pinchSkill(w.id) && (t.hp <= 0 || s.health*100 > 30*t.hp) || spiritTotem(w.id) && t.pass.weapon != "DUALFIST" {
 		return s.send(packet{37})
 	}
@@ -102,6 +113,12 @@ func (s *play) castFighterSelf(now time.Time, t template, w *attackSkill) error 
 	id := c.ObjectID
 	ms := max(500, int32(float64(w.hit)*300/float64(t.pSpeed)))
 	reuse := int32(float32(w.reuse) * (333 / float32(t.pSpeed)))
+	seat := s.seat
+	chance := t.masteryChance()
+	mastered := reuse > 10 && chance > 0 && float64(rand.IntN(100)) < chance
+	if mastered {
+		reuse = 100
+	}
 	s.mp -= w.initial
 	s.startReuse(w.id, w.rank, now, reuse)
 	s.ready = now.Add(time.Duration(ms) * time.Millisecond)
@@ -119,6 +136,13 @@ func (s *play) castFighterSelf(now time.Time, t template, w *attackSkill) error 
 			if n := s.energy.current(at); w.energySpend > 0 && n >= w.energySpend {
 				s.energy.set(n-w.energySpend, at)
 			}
+			if w.cpHeal > 0 {
+				var restored int32
+				if seat == s.seat {
+					restored = s.restoreMatchCP(w.cpHeal)
+				}
+				return s.send(packet{0x64}.ints(1405, 1, 1, restored), s.mana(), s.info())
+			}
 			if w.id == 461 {
 				for key, h := range s.boosts {
 					if h.priority <= 3 && (h.group == "ROOT_PHYSICALLY" || h.group == "ROOT_MAGICALLY" || w.rank == 2 && h.group == "SPEED_DOWN") {
@@ -126,7 +150,12 @@ func (s *play) castFighterSelf(now time.Time, t template, w *attackSkill) error 
 					}
 				}
 			} else {
-				s.applyModifier(at, w.buff(at))
+				buff := w.buff(at)
+				// Abnormal duration has its own roll, independent of reuse.
+				if chance > 0 && float64(rand.IntN(100)) < chance {
+					buff.until = buff.until.Add(w.modifier.duration)
+				}
+				s.applyModifier(at, buff)
 			}
 			status := s.mana()
 			if w.hpCost > 0 {
@@ -136,5 +165,9 @@ func (s *play) castFighterSelf(now time.Time, t template, w *attackSkill) error 
 		}})
 		return s.send(packet{0x76}.ints(id, w.id, w.rank, 1, id))
 	}}}
-	return s.send(packet{0x48}.ints(id, id, w.id, w.rank, ms, reuse, c.PosX, c.PosY, c.PosZ, 0, c.PosX, c.PosY, c.PosZ))
+	anim := packet{0x48}.ints(id, id, w.id, w.rank, ms, reuse, c.PosX, c.PosY, c.PosZ, 0, c.PosX, c.PosY, c.PosZ)
+	if mastered {
+		return s.send(packet{0x64}.ints(2015, 0), anim)
+	}
+	return s.send(anim)
 }

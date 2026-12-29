@@ -13,7 +13,7 @@ import (
 func isVortex(id int32) bool { return id >= 1339 && id <= 1343 }
 func elementalSpell(id int32) bool {
 	_, extra := professionOffense[id]
-	return fighterStrike(id) || energySkill(id) || hateAura(id) || fieldMagic(id) || channelMagic(id) || seedSpell(id) || extra || isVortex(id) || id == 1176 || id == 1295 || id == 1296
+	return fighterStrike(id) || energySkill(id) || hateAura(id) || fieldMagic(id) || channelMagic(id) || protection(id) || seedSpell(id) || extra || isVortex(id) || id == 1176 || id == 1295 || id == 1296
 }
 
 type vortexEffect struct {
@@ -277,7 +277,7 @@ func (s *play) elementImpact(h impact, now time.Time, roll func(int) int) error 
 			return err
 		}
 	}
-	chargedArea := (physicalArea(w.id) || fighterStrike(w.id) || energySkill(w.id)) && w.power > 0 && s.shots.loaded[1] != 0
+	chargedArea := (physicalArea(w.id) || fighterStrike(w.id) || energySkill(w.id)) && w.dealsPhysicalDamage() && s.shots.loaded[1] != 0
 	for _, n := range h.targets {
 		if s.visible[n.id] != n || n.health(now, 0) <= 0 || n.castleTower || n.castleGuard && !s.guardHostile(n) {
 			continue
@@ -297,7 +297,7 @@ func (s *play) elementImpact(h impact, now time.Time, roll func(int) int) error 
 				if w.id == 347 {
 					n.cancelWithBonus(w, roll(100), s.spellAttribute(n, w, now))
 				}
-				if w.power > 0 {
+				if w.dealsPhysicalDamage() {
 					if err := s.areaStrike(n, t, w, now, chargedArea, roll); err != nil {
 						return err
 					}
@@ -362,6 +362,16 @@ func (s *play) elementImpact(h impact, now time.Time, roll func(int) int) error 
 				n.setCurse(now, w.curse, position(s.selected), s.game.geo)
 			}
 			n.mu.Unlock()
+		}
+	}
+	if w.id == 369 {
+		if err := s.evadeShot(now, w); err != nil {
+			return err
+		}
+	}
+	if w.focusLimit > 0 {
+		if err := s.send(s.gainCharge(w.focusLimit, now), s.penaltyStatus()); err != nil {
+			return err
 		}
 	}
 	if chargedArea {

@@ -19,6 +19,18 @@ func checkStrike(t *testing.T, d skillDefinition) {
 		t.Fatal("unarmed", d.ID)
 	}
 	equipTestWeapon(a, itemDef{weaponType: d.Attack.weapons[0], stats: map[string]int32{"pAtk": 50, "pAtkSpd": 325}})
+	if chargingStrike(d.ID) {
+		a.health = 50
+		castShield(t, a, now)
+		if len(a.pending) > 0 || a.energy.level != 0 {
+			t.Fatal("insufficient HP")
+		}
+		a.health = 600
+		a.energy.set(6, now)
+	}
+	if d.ID == 362 {
+		a.health = 600
+	}
 	if d.ID == 81 {
 		a.health = 399
 		castShield(t, a, now)
@@ -46,8 +58,37 @@ func checkStrike(t *testing.T, d skillDefinition) {
 	if d.ID == 81 && (a.health != 201 || a.controlled(a.ready, false)) {
 		t.Fatal("Punch of Doom", a.health)
 	}
+	if chargingStrike(d.ID) {
+		if a.health != 550 || a.energy.level != 7 || a.mp != 495 || d.Attack.reach != 600 || d.Attack.escape != 1100 || d.Attack.physicalCrit != 10 || d.Attack.power != 0 {
+			t.Fatal("charging strike", d.ID, a.health, a.mp, a.energy)
+		}
+		old := a.energy
+		if !a.canUsePhysical(a.ready.Add(time.Minute), d.Attack) {
+			t.Fatal("full charge blocked attack")
+		}
+		a.gainCharge(d.Attack.focusLimit, a.ready.Add(time.Minute))
+		if old != a.energy {
+			t.Fatal("refreshed full charge")
+		}
+	}
+	if d.ID == 354 && a.visible[29].curseFactor("SPEED_DOWN") != 0.5 {
+		t.Fatal("missing slow")
+	}
+	if d.ID == 369 {
+		evasion := func() int32 { stats, _, _ := a.attributes(); return stats.evasion }
+		before := evasion()
+		if a.boosts[369].until != a.ready.Add(30*time.Second) || !a.expireBoosts(a.ready.Add(30*time.Second)) || evasion() != before-6 {
+			t.Fatal("evade shot", before, evasion())
+		}
+	}
 	if stunStrike(d.ID) && a.visible[29].curses["STUN"].npcCurse == nil {
 		t.Fatal("missing stun", d.ID)
+	}
+	if d.ID == 362 {
+		n := a.visible[29]
+		if a.health != 262 || n.stunDefence(a.ready) != .7 || n.spellDefence(a.ready) != .7 || n.stunDefence(a.ready.Add(9*time.Second)) != 1 || n.spellDefence(a.ready.Add(9*time.Second)) != 1 {
+			t.Fatal("armor crush", a.health)
+		}
 	}
 	if d.ID == 95 {
 		if a.visible[29].hp != 10000 || a.visible[29].curseFactor("SPEED_DOWN") != .7 {
@@ -213,7 +254,7 @@ func checkDuelTraining(t *testing.T, a *play) {
 	now := time.Now().Add(-30 * time.Minute)
 	for _, d := range a.learned {
 		w := d.Attack
-		if w == nil || w.power == 0 && w.id != 95 || !fighterStrike(d.ID) && !energySkill(d.ID) {
+		if w == nil || !w.dealsPhysicalDamage() && w.id != 95 || !fighterStrike(d.ID) && !energySkill(d.ID) {
 			continue
 		}
 		now = now.Add(time.Minute)
@@ -243,7 +284,11 @@ func checkDuelTraining(t *testing.T, a *play) {
 			a.pending = nil
 			must(h.support(h.at))
 		}
-		if len(b.seat.hits) != 1 || a.energy.level != charges-w.energySpend || a.health != 3000-float64(w.hpCost) || a.mp != 2000-w.cost || before-a.count(5589) != w.consumeCount {
+		expected := charges - w.energySpend
+		if w.focusLimit > 0 {
+			expected++
+		}
+		if len(b.seat.hits) != 1 || a.energy.level != expected || a.health != 3000-float64(w.hpCost) || a.mp != 2000-w.cost || before-a.count(5589) != w.consumeCount {
 			t.Fatal("duel price", d.ID, a.energy.level, a.mp, before, a.count(5589))
 		}
 		must(b.matchTickAt(a.ready))
@@ -287,8 +332,22 @@ func TestDuelStun(t *testing.T) {
 
 func checkFighterSelf(t *testing.T, d skillDefinition) {
 	t.Helper()
+	if reactionSkill(d.ID) {
+		checkReaction(t, d)
+		return
+	}
+	if shieldMirror(d.ID) {
+		checkMirror(t, d)
+		return
+	}
 	a := spellFixture(t, d, 1)
 	now := time.Now()
+	if daggerFocus(d.ID) {
+		castShield(t, a, now)
+		if len(a.pending) != 0 || a.mp != 500 || !a.skillReuse[d.ID].IsZero() {
+			t.Fatal("focus without dagger", d.ID)
+		}
+	}
 	if spiritTotem(d.ID) {
 		castShield(t, a, now)
 		if len(a.pending) != 0 || a.mp != 500 {
@@ -322,11 +381,14 @@ func checkFighterSelf(t *testing.T, d skillDefinition) {
 	kind := "DUAL"
 	if fighterSpirit(d.ID) {
 		kind = "DUALFIST"
+		if daggerFocus(d.ID) {
+			kind = "DAGGER"
+		}
 		if bowSpirit(d.ID) {
 			kind = "BOW"
 		}
 	}
-	equipTestWeapon(a, itemDef{weaponType: kind, stats: map[string]int32{"pAtk": 50, "pAtkSpd": 325}})
+	equipTestWeapon(a, itemDef{weaponType: kind, stats: map[string]int32{"pAtk": 50, "pAtkSpd": 325, "critRate": 10}})
 	before, _, _ := a.attributes()
 	castShield(t, a, now)
 	for range 2 {
@@ -349,6 +411,17 @@ func checkFighterSelf(t *testing.T, d skillDefinition) {
 		}
 	}
 	switch d.ID {
+	case 355, 356, 357:
+		if d.Attack.cost != 36 || d.Attack.reuse != 120000 || d.Attack.hit != 2000 || !a.boosts[d.ID].until.Equal(a.ready.Add(120*time.Second)) {
+			t.Fatal("focus cast parameters", d.ID)
+		}
+		if d.ID == 355 {
+			w := &attackSkill{id: 16, blow: 25}
+			cast := after.castDefinition(skillDefinition{Attack: w})
+			if cast.Attack.blow != 40 || w.blow != 25 || before.crit <= after.crit || after.criticalPosition(1.2) != 1.9 {
+				t.Fatal("Focus Death", before.crit, after.crit, cast.Attack.blow)
+			}
+		}
 	case 461:
 		if _, ok := a.boosts[1]; ok || a.boosts[3].priority != 4 || (a.boosts[2].priority > 0) != (d.DisplayLevel == 1) {
 			t.Fatal("dispel", a.boosts)
@@ -394,5 +467,38 @@ func TestFighterDamageBoundary(t *testing.T) {
 	a.boosts = map[int32]herbEffect{297: {until: now.Add(time.Minute), pvpPhysical: 1.10}}
 	if hit(250) != 165 {
 		t.Fatal("duelist multiplier", hit(250))
+	}
+}
+
+func TestThirdStrikeInteractions(t *testing.T) {
+	a, _ := peerPair(t)
+	now := time.Now()
+	v := &peerView{defence: 76, heading: 32768, point: point{x: 50}, blockAngle: 360, blockRate: 40, blockDef: 76}
+	hit := func(w *attackSkill, draw int32) int32 {
+		dmg, _ := a.matchDamage(now, template{attack: 50}, v, w, pvpPhysical, 1, 1, func(k int32) int32 { return min(k-1, draw) })
+		return dmg
+	}
+	// A bow raises the shield rate from 40 to 52. This roll misses both critical thresholds.
+	shot := &attackSkill{id: 369, power: 50}
+	if hit(shot, 51) != 50 || hit(shot, 52) != 100 {
+		t.Fatal("bow block boundary", hit(shot, 51), hit(shot, 52))
+	}
+	rage := &attackSkill{id: 345, focusLimit: 7, physicalCrit: 10}
+	if hit(rage, 51) != 100 || !rage.dealsPhysicalDamage() {
+		t.Fatal("missing weapon damage")
+	}
+	a.energy.set(6, now)
+	a.gainCharge(7, now)
+	capped := a.energy
+	a.gainCharge(7, now.Add(time.Minute))
+	if capped.level != 7 || a.energy != capped || a.energy.current(now.Add(10*time.Minute)) != 0 {
+		t.Fatal("charge cap or expiry")
+	}
+	weaker := herbEffect{id: 4, group: "SPEED_UP_SPECIAL", priority: 1, until: now.Add(time.Minute)}
+	if !a.applyModifier(now, weaker) || !a.applyModifier(now, shot.evadeEffect(now)) || a.boosts[4].id != 0 || a.applyModifier(now, weaker) {
+		t.Fatal("evasion priority")
+	}
+	if !a.expireBoosts(now.Add(30*time.Second)) || !a.applyModifier(now.Add(30*time.Second), weaker) {
+		t.Fatal("evasion expiry")
 	}
 }
