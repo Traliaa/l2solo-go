@@ -748,7 +748,7 @@ WHERE active AND hp=0 AND until_ms<=$1 ORDER BY until_ms;
 -- name: PetStorageAccess :one
 SELECT (has_table_privilege('interlude_profession_pet_items','SELECT')
  AND has_table_privilege('interlude_profession_pet_items','INSERT')
- AND has_table_privilege('interlude_profession_pet_items','UPDATE')
+ AND has_column_privilege('interlude_profession_pet_items','slot','UPDATE')
  AND has_table_privilege('interlude_profession_pet_items','DELETE')
  AND has_table_privilege('interlude_profession_pets','SELECT')
  AND has_table_privilege('interlude_profession_pets','INSERT')

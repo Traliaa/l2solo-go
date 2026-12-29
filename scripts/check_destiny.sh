@@ -13,6 +13,20 @@ export CT0_REQUIRE_JSON=1 CT0_STARTER_ZONES=1
 goose -dir migrations postgres "$TEST_QUEST404_DB" up
 goose -dir migrations postgres "$TEST_QUEST404_DB" down-to 48
 goose -dir migrations postgres "$TEST_QUEST404_DB" up
+# Run the actual startup predicate with the installation role's column grant.
+psql -X -v ON_ERROR_STOP=1 "$TEST_QUEST404_DB" <<'SQL'
+CREATE ROLE slot_probe NOLOGIN;
+GRANT SELECT, INSERT, UPDATE(slot), DELETE ON interlude_profession_pet_items TO slot_probe;
+GRANT SELECT, INSERT, UPDATE ON interlude_profession_pets TO slot_probe;
+GRANT INSERT, DELETE ON interlude_items TO slot_probe;
+SQL
+probe_pet_access() {
+  { echo 'SET ROLE slot_probe;'; sed -n '/^-- name: PetStorageAccess /,/;/p' internal/storage/query.sql; } |
+    psql -XqAt -v ON_ERROR_STOP=1 "$TEST_QUEST404_DB"
+}
+test "$(probe_pet_access)" = t
+psql -X -v ON_ERROR_STOP=1 "$TEST_QUEST404_DB" -c 'REVOKE UPDATE(slot) ON interlude_profession_pet_items FROM slot_probe'
+test "$(probe_pet_access)" = f
 go test -race -v -count=1 -run '^TestDestiny' ./internal/interlude
 psql -X -v ON_ERROR_STOP=1 "$TEST_QUEST404_DB" <<'SQL'
 INSERT INTO player_accounts(username,password_hash,disabled) VALUES ('seal_probe','fixture',true);
