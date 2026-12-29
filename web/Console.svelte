@@ -2,17 +2,17 @@
  import GMAccess from './GMAccess.svelte'
  import Directory from './Directory.svelte'
  import Settings from './Settings.svelte'
- import Observer from './Observer.svelte'
+ const worldURL=location.origin==='https://l2-admin.etk3.xyz'?'https://l2-world.etk3.xyz/':'/world/'
+ if(location.hash==='#observer')location.replace(worldURL)
  const sprite=new URL('./world-icons.svg',import.meta.url).href
- let page=$state(location.hash==='#observer'||sessionStorage.getItem('returnWorld')?'world':(['players','gm','settings'].includes(location.hash.slice(1))?location.hash.slice(1):'home'))
+ let page=$state((['players','gm','settings'].includes(location.hash.slice(1))?location.hash.slice(1):'home'))
  let account=$state('')
- sessionStorage.removeItem('returnWorld')
  let edited=$state(false)
  function leave(){return !edited||confirm(t('Отменить несохранённые изменения?','Discard unsaved changes?'))}
  function openPage(next:string){if(next!==page&&leave()){edited=false;page=next
  if(next!=='gm')account=''
  window.scrollTo(0,0)
- history.replaceState(null,'',location.pathname+(next==='world'?'#observer':next==='home'?'':'#'+next))}}
+ history.replaceState(null,'',location.pathname+(next==='home'?'':'#'+next))}}
 type Config = { agents: number; paused: boolean; revision: number };
 type State = {
   admin: boolean;
@@ -69,7 +69,7 @@ type State = {
      try{
        const r=await fetch('/api/status',{signal:abort.signal})
        if(abort.signal.aborted)return
-       if(r.status===401){if(page==='world')sessionStorage.setItem('returnWorld','1');edited=false;page="home";signedOut=true;data=undefined;draft=undefined;error=0;return}
+       if(r.status===401){edited=false;page="home";signedOut=true;data=undefined;draft=undefined;error=0;return}
        if(!r.ok)error=r.status
        else {
          const result=await r.json()
@@ -108,7 +108,11 @@ type State = {
  <p class="app-nav-label">{t('Управление','Administration')}</p>
  <nav>
   {#each menu as [id,icon,label]}
-   <a href={'#'+(id==='world'?'observer':id)} aria-current={page===id?'page':undefined} onclick={e=>{e.preventDefault();openPage(id)}}>{@render symbol(icon)}{label}</a>
+   {#if id==='world'}
+    <a href={worldURL} target="_blank" rel="noopener">{@render symbol(icon)}{label}<span aria-hidden="true">↗</span></a>
+   {:else}
+    <a href={'#'+id} aria-current={page===id?'page':undefined} onclick={e=>{e.preventDefault();openPage(id)}}>{@render symbol(icon)}{label}</a>
+   {/if}
   {/each}
  </nav>
  {/if}
@@ -144,9 +148,6 @@ type State = {
   {:else if data && c}
    {#if page==='settings' && data.admin}
     <Settings {en} bind:edited/>
-   {:else if page==='world'}
-    <a class="open-world" href={location.origin==='https://l2-admin.etk3.xyz'?'https://l2-world.etk3.xyz/':'/world/'} target="_blank" rel="noopener">{t('Открыть World Observer ↗','Open World Observer ↗')}</a>
-    <Observer {en}/>
    {:else if page==='players'}
     <Directory admin={data.admin} {en} manage={name=>{account=name;openPage('gm')}}/>
    {:else if page==='gm' && data.admin}
@@ -192,5 +193,3 @@ type State = {
   {/if}
  </div>
 </main>
-
-<style>.open-world{display:inline-block;margin-bottom:16px;color:var(--gold)}</style>

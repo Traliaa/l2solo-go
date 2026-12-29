@@ -36,7 +36,8 @@ GRANT SELECT(username, disabled, revision), INSERT(username, password_hash), UPD
 GRANT SELECT, INSERT(id, name, address, port, chronicle) ON game_servers TO soloapp;
 GRANT UPDATE(wanted,command_revision) ON game_servers TO soloapp;
 GRANT UPDATE(wanted,command_revision,runtime_state,reported_at) ON game_servers TO sologin;
-GRANT SELECT(singleton,revision,settings) ON bot_profile TO sologin;
+GRANT SELECT, UPDATE ON bot_profile TO soloapp;
+GRANT SELECT(server_id,singleton,revision,settings) ON bot_profile TO sologin;
 GRANT SELECT, INSERT, UPDATE, DELETE ON interlude_characters, interlude_bags,
  interlude_items, interlude_tutorial, interlude_training, interlude_quests,
  interlude_recipes, interlude_fishing_championship, interlude_fishing_potion,

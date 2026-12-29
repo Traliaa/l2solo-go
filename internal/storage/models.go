@@ -30,6 +30,7 @@ type BotProfile struct {
 	Credential []byte          `json:"credential"`
 	Actor      string          `json:"actor"`
 	ChangedAt  time.Time       `json:"changed_at"`
+	ServerID   int32           `json:"server_id"`
 }
 
 type Change struct {

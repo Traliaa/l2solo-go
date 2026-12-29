@@ -48,7 +48,7 @@ func testBots(t *testing.T, db *sql.DB) {
 	v["AI.partyRouterModel"] = "party-test"
 	v["AI.reasoningEffort"] = "off"
 	c := change{Values: v, Revision: 1, Key: key, Party: true}
-	call := func(want int, method, path, who string) string {
+	call := func(t *testing.T, want int, method, path, who string) string {
 		data, _ := json.Marshal(c)
 		r := httptest.NewRequest(method, "/api/bots"+path, bytes.NewReader(data))
 		r.AddCookie(&http.Cookie{Name: sessionName, Value: who})
@@ -66,29 +66,64 @@ func testBots(t *testing.T, db *sql.DB) {
 		return w.Body.String()
 	}
 	for _, tag := range []string{"lineage2-user:latest", "lineage2-user:fast", "lineage2-npc:latest"} {
-		if !strings.Contains(call(200, "GET", "", "owner"), tag) {
+		if !strings.Contains(call(t, 200, "GET", "", "owner"), tag) {
 			t.Fatal("missing local model", tag)
 		}
 	}
-	call(401, "GET", "", "guest")
-	call(403, "GET", "", "observer")
-	call(403, "PUT", "", "csrf")
+	call(t, 401, "GET", "", "guest")
+	call(t, 403, "GET", "", "observer")
+	call(t, 403, "PUT", "", "csrf")
 	c.NPC = true
-	call(400, "POST", "/test", "owner")
+	call(t, 400, "POST", "/test", "owner")
 	c.NPC = false
-	call(200, "PUT", "", "owner")
-	call(409, "PUT", "", "owner")
-	row, err := q.BotSettings(t.Context())
+	call(t, 200, "PUT", "", "owner")
+	call(t, 409, "PUT", "", "owner")
+	row, err := q.BotSettings(t.Context(), 1)
 	if err != nil || len(row.Credential) == 0 || bytes.Contains(row.Credential, []byte(key)) {
 		t.Fatal("credential storage")
 	}
 	c.Key = ""
 	c.Revision++
-	if !strings.Contains(call(200, "GET", "", "owner"), `"hasKey":true`) {
+	if !strings.Contains(call(t, 200, "GET", "", "owner"), `"hasKey":true`) {
 		t.Fatal("key flag")
 	}
-	call(404, "GET", "/local.ini", "owner")
-	raw := call(200, "GET", "", "owner")
+	t.Run("independent world profiles", func(t *testing.T) {
+		tx, err := db.BeginTx(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		if _, err = tx.ExecContext(t.Context(), `INSERT INTO game_servers(id,name,address,port,chronicle)
+VALUES (1,'First','127.0.0.1',7777,'interlude'),(2,'Second','127.0.0.1',7778,'interlude'),(3,'Future','127.0.0.1',7782,'hf5')`); err != nil {
+			t.Fatal(err)
+		}
+		original, prior := handler, c
+		defer func() { handler, c = original, prior }()
+		handler = (&console{q: q.WithTx(tx)}).handler(login)
+		for _, bad := range []string{"0", "-1", "256", "x", "", "1&server_id=2"} {
+			call(t, 400, "GET", "?server_id="+bad, "owner")
+		}
+		call(t, 404, "GET", "?server_id=3", "owner")
+		call(t, 404, "GET", "?server_id=4", "owner")
+		call(t, 403, "GET", "?server_id=2", "observer")
+		const second = "?server_id=2"
+		if !strings.Contains(call(t, 200, "GET", second, "owner"), `"hasKey":false`) {
+			t.Fatal("copied key")
+		}
+		c = change{ServerID: 2, Revision: 1, Values: bc.Defaults()}
+		c.Values["General.expRate"] = "12"
+		call(t, 400, "PUT", "?server_id=1", "owner")
+		call(t, 400, "PUT", "", "owner")
+		call(t, 400, "POST", "/test?server_id=1", "owner")
+		call(t, 200, "PUT", second, "owner")
+		call(t, 409, "PUT", second, "owner")
+		first := call(t, 200, "GET", "?server_id=1", "owner")
+		if !strings.Contains(first, `"hasKey":true`) || strings.Contains(first, `"General.expRate":"12"`) || !strings.Contains(call(t, 200, "GET", second, "owner"), `"General.expRate":"12"`) {
+			t.Fatal("incorrect world profile")
+		}
+	})
+	call(t, 404, "GET", "/local.ini", "owner")
+	raw := call(t, 200, "GET", "", "owner")
 	var profile struct {
 		Postgres struct {
 			Database, Version string
@@ -102,11 +137,11 @@ func testBots(t *testing.T, db *sql.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ro, readErr := q.WithTx(tx).BotSettings(t.Context())
+	ro, readErr := q.WithTx(tx).BotSettings(t.Context(), 1)
 	if err = tx.Rollback(); err != nil || readErr != nil || ro.CanUpdate {
 		t.Fatal("read-only transaction status", err, readErr)
 	}
-	if !strings.Contains(call(200, "POST", "/test", "owner"), "19") {
+	if !strings.Contains(call(t, 200, "POST", "/test", "owner"), "19") {
 		t.Fatal("test response")
 	}
 	bots := botHandler(q, token)
@@ -136,12 +171,12 @@ func testBots(t *testing.T, db *sql.DB) {
 		}
 	}
 	v["AI.apiUrl"] = bc.Router
-	call(400, "PUT", "", "owner")
+	call(t, 400, "PUT", "", "owner")
 	v["AI.apiUrl"] = bc.Local
 	v["BotPopulation.enabled"] = "false"
-	call(200, "PUT", "", "owner")
+	call(t, 200, "PUT", "", "owner")
 	send(token, 503)
-	if !strings.Contains(call(200, "GET", "", "owner"), `"hasKey":false`) {
+	if !strings.Contains(call(t, 200, "GET", "", "owner"), `"hasKey":false`) {
 		t.Fatal("key not cleared")
 	}
 }

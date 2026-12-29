@@ -62,19 +62,25 @@ func TestRateRefreshPostgres(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	exec("CREATE TEMP TABLE bot_profile (revision bigint, singleton boolean, settings jsonb)")
-	exec(`INSERT INTO pg_temp.bot_profile VALUES (1,true,'{"General.expRate":"2"}')`)
-	var g Game
+	exec("CREATE TEMP TABLE bot_profile (revision bigint, server_id integer, settings jsonb)")
+	exec(`INSERT INTO pg_temp.bot_profile VALUES (1,1,'{}'),(1,2,'{"General.expRate":"2"}')`)
+	var g, first Game
+	g.server.ID = 2
+	first.server.ID = 1
+	first.WatchRates(ctx, db)
 	g.WatchRates(ctx, db)
 	if g.rates.current() != (rewardRates{2, 1, 1, 1}) {
 		t.Fatal("initial")
 	}
-	exec(`UPDATE pg_temp.bot_profile SET revision=2, settings='{"General.spRate":"5","General.adenaRate":"4"}'`)
+	exec(`UPDATE pg_temp.bot_profile SET revision=2, settings='{"General.spRate":"5","General.adenaRate":"4"}' WHERE server_id=2`)
 	deadline := time.Now().Add(8 * time.Second)
 	for g.rates.current() != (rewardRates{1, 5, 4, 1}) {
 		if time.Now().After(deadline) {
 			t.Fatal("refresh timeout")
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+	if first.rates.current() != (rewardRates{1, 1, 1, 1}) {
+		t.Fatal("cross-world update")
 	}
 }

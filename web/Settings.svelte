@@ -3,7 +3,8 @@
  let {en,edited=$bindable(false)}:{en:boolean,edited:boolean}=$props()
  type Values=Record<string,string>
  type Field={tab:string,id:string,type:string,label?:string,group:string,ru?:string,description?:string,options?:string[],featured:boolean,value:string}
- type Profile={postgres:{database:string,version:string,canUpdate:boolean},revision:number,values:Values,hasKey:boolean,vault:boolean,endpoints:string[],fields:Field[]}
+ type Server={id:number,name:string,chronicle:string,port:number}
+ type Profile={server_id:number,postgres:{database:string,version:string,canUpdate:boolean},revision:number,values:Values,hasKey:boolean,vault:boolean,endpoints:string[],fields:Field[]}
  const t=(ru:string,eng:string)=>en?eng:ru
  const names:Values={Quick:'Быстрая настройка',General:'Награды за монстров',Enchant:'Заточка',BotPopulation:'Население ботов',ClanSimulation:'Симуляция кланов',ClanWars:'Войны кланов',Sieges:'Осады замков',SeasonalEvents:'Сезонные события',AI:'ИИ и модели',GameServer:'Игровой сервер',AuthServer:'Сервер входа',WorldObserver:'Обзор мира'}
  const labels:Values={npcModel:"Модель NPC",completionLimitParam:'Параметр лимита токенов',enabled:'Включено',maxLevel:'Максимальный уровень',progressionPreset:'Пресет прогрессии',expRate:'Множитель опыта',spRate:'Множитель SP',adenaRate:'Множитель адены',dropChanceRate:'Шанс выпадения',spoilRate:'Спойл',maxPlayingPopulation:'Максимум активных ботов',starterBotsPerRace:'Стартовых ботов на расу',pvpAggression:'Агрессия в PvP',speechLanguage:'Язык общения',knowledgeErrorsEnabled:'Ошибки в знаниях',apiUrl:'Адрес провайдера',model:'Модель диалогов',partyRouterModel:'Модель группы',temperature:'Температура',reasoningEffort:'Глубина рассуждений',strictSchema:'Строгая схема ответа',maxConcurrentRequests:'Одновременных запросов',requestsPerMinute:'Запросов в минуту',maxTokens:'Лимит токенов',timeoutMs:'Тайм-аут, мс',intervalDays:'Интервал осад, ч',registrationLeadMinutes:'До конца регистрации, ч',durationMinutes:'Длительность осады, мин',hostname:'Адрес',port:'Порт',autoCreate:'Автоматическая регистрация',activationRadius:'Радиус активации'}
@@ -128,7 +129,7 @@
  const active=new Set(['General.expRate','General.spRate','General.adenaRate','General.dropChanceRate','AI.apiUrl','AI.model','AI.partyRouterModel','AI.npcModel','AI.temperature','AI.reasoningEffort','AI.strictSchema','AI.maxConcurrentRequests','AI.timeoutMs','AI.requestsPerMinute','AI.maxTokens'])
  const options:Values={off:'Отключено',low:'Низкая',medium:'Средняя',high:'Высокая'}
  const category=(id:string)=>en?(id==='Quick'?'Quick setup':words(id)):names[id]
- let p=$state<Profile>(),v=$state<Values>({}),tab=$state('AI'),search=$state(''),key=$state(''),clear=$state(false),busy=$state(false),error=$state(''),notice=$state(''),bad=$state('')
+ let p=$state<Profile>(),v=$state<Values>({}),tab=$state('General'),search=$state(''),key=$state(''),clear=$state(false),busy=$state(false),error=$state(''),notice=$state(''),bad=$state('')
  let changed=$derived(p?Object.keys(v).filter(k=>p!.values[k]!==v[k]).length+Number(!!key||clear):0)
  $effect(()=>{edited=changed>0})
  let rows=$derived((p?.fields??[]).filter(f=>active.has(f.id)).filter(f=>search.trim()?[f.id,f.id===endpoint?"API key ключ":"",title(f),category(f.tab),f.ru,f.description,f.group,groups[f.group]].join(' ').toLowerCase().includes(search.trim().toLowerCase()):tab===f.tab))
@@ -138,13 +139,50 @@
  const controller=new AbortController()
  onMount(()=>{void load();return ()=>controller.abort()})
  function reset(){results={};v={...p?.values};key='';clear=false;error='';notice='';bad=''}
- async function load(){
- busy=true
- try{const r=await fetch('/api/bots',{cache:'no-store',signal:controller.signal});if(!r.ok)throw Error();const data:Profile=await r.json()
- if(!data.postgres||data.fields.some(f=>active.has(f.id)&&(!f.ru||!groups[f.group]||!labels[f.id.split('.')[1]])))throw Error()
- p=data;reset()}
- catch{error=t('Не удалось получить актуальные настройки. Обновите страницу и повторите попытку.','Cannot load profile. Check migration 010.')}
- finally{busy=false;checking=''}
+ let servers=$state<Server[]>([])
+ let selected=$state(0)
+ const target=(id:number)=>'?server_id='+id
+ let pending=$state<Server>()
+ function requestLoad(id:number){
+  if(busy)return
+  if(changed){
+   pending=servers.find(s=>s.id===id)
+   return
+  }
+  void load(id)
+ }
+ function switchWorld(el:HTMLSelectElement){
+  const next=Number(el.value)
+  el.value=String(selected)
+  if(next!==selected)requestLoad(next)
+ }
+ async function load(id=selected){
+  if(busy)return
+  busy=true
+  pending=undefined
+  if(id!==selected)search=''
+  selected=id
+  p=undefined
+  reset()
+  try{
+   const opts={cache:'no-store' as const,signal:controller.signal}
+   const list=await fetch('/api/directory/servers',opts)
+   if(!list.ok)throw Error()
+   servers=await list.json()
+   const world=servers.find(s=>s.chronicle==='interlude'&&(!id||s.id===id))
+   selected=world?.id??0
+   if(!world){
+    error=id?t('Сервер недоступен. Выберите другой.','Server unavailable. Select another.'):t('Сначала создайте сервер Interlude.','Create an Interlude server first.')
+    return
+   }
+   const r=await fetch('/api/bots'+target(world.id),opts)
+   if(!r.ok)throw Error()
+   const data:Profile=await r.json()
+   if(data.server_id!==world.id||!data.postgres||data.fields.some(f=>active.has(f.id)&&(!f.ru||!groups[f.group]||!labels[f.id.split('.')[1]])))throw Error()
+   p=data
+   reset()
+  }catch{error=t('Не удалось получить настройки. Повторите загрузку.','Cannot load settings. Please retry.')}
+  finally{busy=false;checking=''}
  }
  function set(k:string,s:string){results={};v[k]=s;error='';notice='';bad='';if(k===endpoint){key='';clear=false}}
  function local(){
@@ -158,12 +196,12 @@
  let checking=$state('')
  let results=$state<Values>({})
  async function apply(test=false,party=false,npc=false){
- if(!p||busy)return
+ if(!p||busy||p.server_id!==selected)return
  busy=true;notice='';error='';bad=''
  const role=npc?modelKeys[2]:party?modelKeys[1]:modelKeys[0]
  if(test){checking=role;delete results[role]}
  try{
- const r=await fetch(test?'/api/bots/test':'/api/bots',{method:test?'POST':'PUT',headers:{'Content-Type':'application/json'},signal:controller.signal,body:JSON.stringify({revision:p.revision,values:v,key,clear,party,npc})})
+ const r=await fetch((test?'/api/bots/test':'/api/bots')+target(p.server_id),{method:test?'POST':'PUT',headers:{'Content-Type':'application/json'},signal:controller.signal,body:JSON.stringify({server_id:p.server_id,revision:p.revision,values:v,key,clear,party,npc})})
  if(r.status===400){bad=(await r.json()).field;tab=p.fields.find(f=>f.id===bad)?.tab??'AI';search='';error=t('Проверьте значение','Check value')+' · '+(p.fields.find(f=>f.id===bad)?title(p.fields.find(f=>f.id===bad)!):bad);return}
  if(!r.ok){error=({409:t('Профиль изменён другим администратором. Перезагрузите его.','Profile changed. Reload it.'),429:t('Лимит запросов. Повторите позже.','Rate limit. Retry later.'),502:t('Модель не подтвердила JSON. Проверьте адрес, ключ, модель и тайм-аут.','No valid JSON response. Check model, endpoint, key and timeout.')} as Record<number,string>)[r.status]??t('Ошибка запроса','Request failed')+' · '+r.status;return}
  const a=await r.json()
@@ -175,8 +213,24 @@
 <svelte:window onbeforeunload={e=>{if(changed){e.preventDefault();e.returnValue=true}}}/>
 <div class="bar">
  <h1>{t('Настройки сервера','Server settings')}</h1>
- <button disabled={busy} onclick={()=>{if(!changed||confirm(t('Сбросить правки?','Discard edits?')))void load()}}>{t('Обновить','Reload')}</button>
- <button class="primary" disabled={!p?.revision||!p.postgres.canUpdate||!changed||busy} onclick={()=>apply()}>{busy?'…':t('Сохранить','Save')}{changed?' · '+changed:''}</button>
+ <div class="server">
+  <label for="settings-server">{t('Игровой сервер','Game server')}</label>
+  <select id="settings-server" disabled={busy||!!pending||!servers.length} value={selected} onchange={e=>switchWorld(e.currentTarget)}>
+   {#if !selected}<option value={0} disabled>{t('Выберите сервер','Select a server')}</option>{/if}
+   {#each servers as s (s.id)}
+    <option value={s.id} disabled={s.chronicle!=='interlude'}>#{s.id} · {s.name} · {s.chronicle==='interlude'?'Interlude':t('HF5 (только хранилище)','HF5 (storage only)')} · {s.port}</option>
+   {/each}
+  </select>
+ </div>
+ <button disabled={busy||!!pending} onclick={()=>requestLoad(selected)}>{t('Обновить','Reload')}</button>
+ <button class="primary" disabled={!p?.revision||!p.postgres.canUpdate||!changed||busy||!!pending} onclick={()=>apply()}>{busy?'…':t('Сохранить','Save')}{changed?' · '+changed:''}</button>
+ {#if pending}
+  <div class="discard">
+   <span role="alert">{pending.id===selected?t('Сбросить правки и обновить настройки?','Discard changes and reload?'):t('Сбросить правки и перейти на','Discard changes and switch to')+' #'+pending.id+' · '+pending.name+'?'}</span>
+   <button onclick={()=>pending=undefined}>{t('Остаться','Stay')}</button>
+   <button onclick={()=>pending&&load(pending.id)}>{t('Сбросить правки','Discard changes')}</button>
+  </div>
+ {/if}
 </div>
 {#if error}<p role="alert">{error}</p>{/if}
 {#if notice}<p role="status">{notice}</p>{/if}
@@ -194,7 +248,7 @@
    <em>{t('Версия настроек','Revision')} · {p.revision}</em>
   </section>
  </aside>
- <fieldset disabled={busy}>
+ <fieldset disabled={busy||!!pending}>
  {#if rows.some(f=>f.id===endpoint)}
  <article class="checks">
  <header><strong>{t('Домашние модели','Home models')}</strong><button onclick={local}>Ollama · 501</button></header>
@@ -249,9 +303,16 @@
 .storage{margin-top:14px;padding:14px 10px;border-top:1px solid var(--edge);font-size:14px;overflow-wrap:anywhere}
 .bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .bar{margin-bottom:20px;position:sticky;top:76px;background:var(--bg);z-index:2;padding:10px 0}
-h1{font-size:28px;margin:0 auto 0 0}
+.discard{width:100%;display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px;background:var(--surface);border:1px solid var(--line);border-radius:8px}
+.discard span{margin-right:auto;overflow-wrap:anywhere;color:var(--amber)}
+.server{display:grid;min-width:0;max-width:100%;gap:5px}
+.server label{display:block;color:var(--muted);font-size:12px;padding:0;border:0}
+.server select{background:var(--surface);padding:9px 12px;max-width:330px;font-weight:600}
+@media(max-width:1150px){.bar h1{width:100%}.bar .server{margin-right:auto}}
+@media(max-width:600px){.bar .server,.server select{width:100%;max-width:100%}}
+h1{font-size:26px;margin:0 auto 0 0}
 .layout{display:grid;grid-template-columns:212px minmax(0,1fr);gap:24px}
-aside{display:flex;flex-direction:column;gap:3px;position:sticky;top:158px;align-self:start;max-height:calc(100vh - 180px);overflow:auto}
+aside{display:flex;flex-direction:column;gap:3px;position:sticky;top:205px;align-self:start;max-height:calc(100vh - 220px);overflow:auto}
 aside button{text-align:left;background:transparent;border:none;font-size:14px;font-weight:450;padding:10px}
 aside input{margin-bottom:12px}
 aside button.active,aside button:hover,h3,.hint{background:color-mix(in srgb,var(--accent) 12%,var(--card))}

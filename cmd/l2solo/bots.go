@@ -8,7 +8,9 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,6 +19,7 @@ import (
 )
 
 type change struct {
+	ServerID int32     `json:"server_id"`
 	Revision int64     `json:"revision"`
 	Values   bc.Values `json:"values"`
 	Key      string    `json:"key"`
@@ -40,10 +43,43 @@ func invalid(w http.ResponseWriter, id string) {
 	w.WriteHeader(400)
 	_ = json.NewEncoder(w).Encode(map[string]string{"field": id})
 }
+
+// A request without parameters is the original single-profile API.
+func profileTarget(ctx context.Context, w http.ResponseWriter, r *http.Request, q *storage.Queries) (storage.BotSettingsRow, int32, bool) {
+	target := int32(1)
+	if r.URL.RawQuery != "" {
+		args, err := url.ParseQuery(r.URL.RawQuery)
+		id, e := strconv.ParseUint(args.Get("server_id"), 10, 8)
+		if err != nil || len(args) != 1 || len(args["server_id"]) != 1 || e != nil || id == 0 {
+			invalid(w, "server_id")
+			return storage.BotSettingsRow{}, 0, false
+		}
+		target = int32(id)
+		supported, err := q.HasInterludeServer(ctx, target)
+		if err != nil {
+			w.WriteHeader(503)
+			return storage.BotSettingsRow{}, 0, false
+		}
+		if !supported {
+			w.WriteHeader(404)
+			return storage.BotSettingsRow{}, 0, false
+		}
+	}
+	row, err := q.BotSettings(ctx, target)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			w.WriteHeader(404)
+		} else {
+			w.WriteHeader(503)
+		}
+		return row, 0, false
+	}
+	return row, target, true
+}
+
 func (a *console) bots(ctx context.Context, w http.ResponseWriter, r *http.Request, subject string) {
-	row, e := a.q.BotSettings(ctx)
-	if e != nil {
-		w.WriteHeader(503)
+	row, id, ok := profileTarget(ctx, w, r, a.q)
+	if !ok {
 		return
 	}
 	v, e := bc.Decode(row.Settings)
@@ -54,7 +90,7 @@ func (a *console) bots(ctx context.Context, w http.ResponseWriter, r *http.Reque
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		_, err := bc.Vault()
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"postgres": map[string]any{"database": row.DatabaseName, "version": row.ServerVersion, "canUpdate": row.CanUpdate},
+			"server_id": id, "postgres": map[string]any{"database": row.DatabaseName, "version": row.ServerVersion, "canUpdate": row.CanUpdate},
 			"revision": row.Revision, "values": v, "fields": bc.Catalog, "hasKey": len(row.Credential) > 0, "vault": err == nil, "endpoints": bc.Endpoints()})
 		return
 	}
@@ -63,6 +99,10 @@ func (a *console) bots(ctx context.Context, w http.ResponseWriter, r *http.Reque
 	d.DisallowUnknownFields()
 	if r.Header.Get("Content-Type") != "application/json" || d.Decode(&c) != nil || d.Decode(new(any)) != io.EOF {
 		invalid(w, "profile")
+		return
+	}
+	if (r.URL.RawQuery != "" || c.ServerID != 0) && c.ServerID != id {
+		invalid(w, "server_id")
 		return
 	}
 	if row.Revision != c.Revision {
@@ -126,7 +166,7 @@ func (a *console) bots(ctx context.Context, w http.ResponseWriter, r *http.Reque
 		return
 	}
 	raw, _ := json.Marshal(c.Values)
-	rev, e := a.q.UpdateBotSettings(ctx, storage.UpdateBotSettingsParams{Settings: raw, Credential: append([]byte{}, row.Credential...), Actor: subject, Revision: c.Revision})
+	rev, e := a.q.UpdateBotSettings(ctx, storage.UpdateBotSettingsParams{ServerID: id, Settings: raw, Credential: append([]byte{}, row.Credential...), Actor: subject, Revision: c.Revision})
 	if errors.Is(e, sql.ErrNoRows) {
 		w.WriteHeader(409)
 		return
@@ -154,9 +194,8 @@ func botHandler(q *storage.Queries, token string) http.Handler {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 		defer cancel()
-		row, e := q.BotSettings(ctx)
-		if e != nil {
-			w.WriteHeader(503)
+		row, _, ok := profileTarget(ctx, w, r, q)
+		if !ok {
 			return
 		}
 		v, e := bc.Decode(row.Settings)

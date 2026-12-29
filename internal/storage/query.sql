@@ -222,11 +222,14 @@ SELECT revision, settings, credential, current_database()::text AS database_name
        split_part(current_setting('server_version'), ' ', 1)::text AS server_version,
        (NOT pg_is_in_recovery() AND current_setting('transaction_read_only') = 'off'
          AND has_table_privilege('bot_profile','UPDATE'))::boolean AS can_update
-FROM bot_profile WHERE singleton;
+FROM bot_profile WHERE server_id=$1;
+
+-- name: HasInterludeServer :one
+SELECT EXISTS (SELECT 1 FROM game_servers WHERE id=$1 AND chronicle='interlude') AS supported;
 
 -- name: UpdateBotSettings :one
 UPDATE bot_profile SET revision=revision+1,settings=$1,credential=$2,actor=$3,changed_at=now()
-WHERE singleton AND revision=$4 RETURNING revision;
+WHERE server_id=$5 AND revision=$4 RETURNING revision;
 
 -- name: InitInterludeBag :exec
 WITH claimed AS (

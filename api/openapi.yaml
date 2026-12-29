@@ -3,6 +3,12 @@ info: {title: Solo Console, version: 0.4.1}
 components:
   securitySchemes:
     session: {type: apiKey, in: cookie, name: solo_session}
+  parameters:
+    ProfileServer:
+      in: query
+      name: server_id
+      description: Interlude world. Omit only for the legacy server 1 profile.
+      schema: {type: integer, minimum: 1, maximum: 255}
   requestBodies:
     BotProfile:
       required: true
@@ -13,6 +19,8 @@ components:
             required: [revision, values]
             additionalProperties: false
             properties:
+              server_id: {type: integer, minimum: 1, maximum: 255, description: Must match server_id when supplied in the query}
+              npc: {type: boolean}
               revision: {type: integer, format: int64}
               values: {type: object, additionalProperties: {type: string}}
               key: {type: string, writeOnly: true}
@@ -257,27 +265,38 @@ paths:
         '429': {description: Rate limited}
         '503': {description: Storage unavailable}
   /api/bots:
+    parameters:
+      - $ref: '#/components/parameters/ProfileServer'
     get:
       summary: Read the administrator profile and catalog without secrets
       responses:
-        '200': {description: Revision, values, fields, hasKey, vault, endpoints and postgres (database, version, canUpdate)}
+        '404': {description: No Interlude server or profile}
+        '503': {description: Profile storage unavailable}
+        '400': {description: Invalid server ID}
+        '200': {description: 'Server ID, revision, values, fields, hasKey, vault, endpoints and postgres (database, version, canUpdate)'}
         '403': {description: Administrator required}
     put:
       summary: Replace the server profile at an expected revision
       requestBody:
         $ref: '#/components/requestBodies/BotProfile'
       responses:
+        '404': {description: No Interlude server or profile}
+        '503': {description: Profile storage unavailable}
         '200': {description: New revision and hasKey}
         '400': {description: Invalid field}
         '403': {description: Administrator and matching Origin required}
         '409': {description: Stale revision}
   /api/bots/test:
+    parameters:
+      - $ref: '#/components/parameters/ProfileServer'
     post:
       summary: Send a fixed JSON probe with the draft settings
       requestBody:
         $ref: '#/components/requestBodies/BotProfile'
       responses:
-        '200': {description: Milliseconds and total tokens}
+        '404': {description: No Interlude server or profile}
+        '503': {description: Profile storage unavailable}
+        '200': {description: 'Milliseconds and total tokens'}
         '400': {description: Invalid field}
         '403': {description: Administrator and matching Origin required}
         '409': {description: Stale revision}

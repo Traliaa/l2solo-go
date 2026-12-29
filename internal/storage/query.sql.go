@@ -403,7 +403,7 @@ SELECT revision, settings, credential, current_database()::text AS database_name
        split_part(current_setting('server_version'), ' ', 1)::text AS server_version,
        (NOT pg_is_in_recovery() AND current_setting('transaction_read_only') = 'off'
          AND has_table_privilege('bot_profile','UPDATE'))::boolean AS can_update
-FROM bot_profile WHERE singleton
+FROM bot_profile WHERE server_id=$1
 `
 
 type BotSettingsRow struct {
@@ -415,8 +415,8 @@ type BotSettingsRow struct {
 	CanUpdate     bool            `json:"can_update"`
 }
 
-func (q *Queries) BotSettings(ctx context.Context) (BotSettingsRow, error) {
-	row := q.db.QueryRowContext(ctx, botSettings)
+func (q *Queries) BotSettings(ctx context.Context, serverID int32) (BotSettingsRow, error) {
+	row := q.db.QueryRowContext(ctx, botSettings, serverID)
 	var i BotSettingsRow
 	err := row.Scan(
 		&i.Revision,
@@ -1505,6 +1505,17 @@ func (q *Queries) GludioSummoner(ctx context.Context, arg GludioSummonerParams) 
 	var castle int32
 	err := row.Scan(&castle)
 	return castle, err
+}
+
+const hasInterludeServer = `-- name: HasInterludeServer :one
+SELECT EXISTS (SELECT 1 FROM game_servers WHERE id=$1 AND chronicle='interlude') AS supported
+`
+
+func (q *Queries) HasInterludeServer(ctx context.Context, id int32) (bool, error) {
+	row := q.db.QueryRowContext(ctx, hasInterludeServer, id)
+	var supported bool
+	err := row.Scan(&supported)
+	return supported, err
 }
 
 const history = `-- name: History :many
@@ -3597,7 +3608,7 @@ func (q *Queries) UnequipPet(ctx context.Context, arg UnequipPetParams) error {
 
 const updateBotSettings = `-- name: UpdateBotSettings :one
 UPDATE bot_profile SET revision=revision+1,settings=$1,credential=$2,actor=$3,changed_at=now()
-WHERE singleton AND revision=$4 RETURNING revision
+WHERE server_id=$5 AND revision=$4 RETURNING revision
 `
 
 type UpdateBotSettingsParams struct {
@@ -3605,6 +3616,7 @@ type UpdateBotSettingsParams struct {
 	Credential []byte          `json:"credential"`
 	Actor      string          `json:"actor"`
 	Revision   int64           `json:"revision"`
+	ServerID   int32           `json:"server_id"`
 }
 
 func (q *Queries) UpdateBotSettings(ctx context.Context, arg UpdateBotSettingsParams) (int64, error) {
@@ -3613,6 +3625,7 @@ func (q *Queries) UpdateBotSettings(ctx context.Context, arg UpdateBotSettingsPa
 		arg.Credential,
 		arg.Actor,
 		arg.Revision,
+		arg.ServerID,
 	)
 	var revision int64
 	err := row.Scan(&revision)

@@ -52,10 +52,10 @@ func (g *Game) WatchRates(ctx context.Context, db *sql.DB) {
 		err := db.QueryRowContext(q, `SELECT revision, jsonb_strip_nulls(jsonb_build_object(
  'General.expRate',settings->'General.expRate','General.spRate',settings->'General.spRate',
  'General.adenaRate',settings->'General.adenaRate','General.dropChanceRate',settings->'General.dropChanceRate'))
- FROM bot_profile WHERE singleton`).Scan(&rev, &data)
+ FROM bot_profile WHERE server_id=$1`, g.server.ID).Scan(&rev, &data)
 		if err != nil || rev != last && !g.rates.apply(data) {
 			if !failed && ctx.Err() == nil {
-				slog.Warn("CT0 reward profile unavailable, keeping current rates")
+				slog.Warn("CT0 reward profile unavailable, keeping current rates", "server", g.server.ID)
 			}
 			failed = true
 			return
@@ -64,7 +64,7 @@ func (g *Game) WatchRates(ctx context.Context, db *sql.DB) {
 			last = rev
 			failed = false
 			v := g.rates.current()
-			slog.Info("CT0 reward rates active", "revision", rev, "xp", v.xp, "sp", v.sp, "adena", v.adena, "drop", v.drop)
+			slog.Info("CT0 reward rates active", "server", g.server.ID, "revision", rev, "xp", v.xp, "sp", v.sp, "adena", v.adena, "drop", v.drop)
 		}
 	}
 	refresh()
