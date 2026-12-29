@@ -621,6 +621,7 @@ func (b bag) attributes(t template) (template, int32, int32) {
 			t.pAtk, t.mAtk, t.pSpeed, t.crit = stats["pAtk"], stats["mAtk"], stats["pAtkSpd"], stats["critRate"]
 		case 8:
 			if i.def.isShield() {
+				t.pass.shield = true
 				shieldEvasion = stats["rEvas"]
 			}
 		case 6:

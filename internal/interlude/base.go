@@ -280,6 +280,7 @@ func (t *template) calculate(hit float64, baseSpeed int32) {
 	}
 	spirit := t.spiritStats()
 	t.traits.lion = spirit.lion
+	t.traits.mirrorPhys, t.traits.mirrorMagic = spirit.mirrorPhys, spirit.mirrorMagic
 	t.traits.cancel = spirit.cancel
 	t.traits.fireRes = int32(float64(t.baseFireRes) * spirit.fireRes)
 	t.traits.fire = spirit.fire

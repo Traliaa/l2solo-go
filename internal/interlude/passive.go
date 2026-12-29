@@ -148,6 +148,7 @@ func (d *skillDefinition) bindPassive(effects []passiveNode) error {
 }
 
 type passiveState struct {
+	shield                                   bool
 	currentHP                                float64
 	weapon                                   string
 	twoHand, lowHP, moving, running, resting bool

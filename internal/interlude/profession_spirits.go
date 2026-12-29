@@ -23,7 +23,11 @@ type combatBuff struct {
 	ranks                  int32
 }
 
+func shieldMirror(id int32) bool { return id == 350 || id == 351 }
+
 var combatBuffs = map[int32]combatBuff{
+	350: {"REFLECT_ABNORMAL", "300", "+reflectSkillPhysic +reflectSkillMagic", 1},
+	351: {"REFLECT_ABNORMAL", "300", "+reflectSkillPhysic +reflectSkillMagic", 1},
 	4:   {"SPEED_UP_SPECIAL", "15", "+runSpd", 2},
 	82:  {"MAJESTY", "300", "-rEvas *pDef", 3},
 	94:  {"PA_UP_SPECIAL", "90", "+accCombat -rEvas *pAtk *pAtk *pAtk *pDef", 2},
@@ -105,6 +109,9 @@ func (d skillDefinition) bindSpirit(w *attackSkill, p map[*int32]string) error {
 	group, seconds := "POSSESSION", "120"
 	spec := new(spiritSpec)
 	if desc, ok := combatBuffs[d.ID]; ok {
+		if shieldMirror(d.ID) && (d.Conditions.Using.Kind != "SHIELD" || len(d.Effects) != 1 || d.Effects[0].Name != "Buff") {
+			return bad
+		}
 		if w.rank > desc.ranks || pinchSkill(d.ID) != (d.Conditions.Player.HP == "30") || bowSpirit(d.ID) != (d.Conditions.Using.Kind == "BOW") {
 			return bad
 		}
@@ -198,7 +205,11 @@ func (x spiritXML) bind(d skillDefinition, w *attackSkill) error {
 			} else if r.hp != 0 {
 				return bad
 			}
-			if op.Using.Kind != "" {
+			if shieldMirror(d.ID) {
+				if op.Using.Kind != "SHIELD" || len(op.And) != 0 || v > 100 || float64(int32(v)) != v {
+					return bad
+				}
+			} else if op.Using.Kind != "" {
 				r.weapons = strings.Split(op.Using.Kind, ",")
 			}
 			for _, cond := range op.And {
@@ -224,6 +235,7 @@ func (x spiritXML) bind(d skillDefinition, w *attackSkill) error {
 }
 
 type spiritStats struct {
+	mirrorPhys, mirrorMagic                                              int32
 	attackAdd                                                            float64
 	rangeAdd                                                             int32
 	attack, defence, magicDef, speed, run, criticalDamage, heal, fireRes float64
@@ -245,6 +257,14 @@ func (t template) spiritStats() spiritStats {
 				continue
 			}
 			switch r.stat {
+			case "reflectSkillPhysic":
+				if t.pass.shield {
+					v.mirrorPhys += int32(r.value)
+				}
+			case "reflectSkillMagic":
+				if t.pass.shield {
+					v.mirrorMagic += int32(r.value)
+				}
 			case "pAtk":
 				if r.add {
 					v.attackAdd += r.value

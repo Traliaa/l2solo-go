@@ -86,6 +86,9 @@ func (d skillDefinition) bindFighterSelf(w *attackSkill, p map[*int32]string) er
 }
 
 func (s *play) castFighterSelf(now time.Time, t template, w *attackSkill) error {
+	if shieldMirror(w.id) && !t.pass.shield {
+		return s.send(packet{37})
+	}
 	if bowSpirit(w.id) && t.pass.weapon != "BOW" || pinchSkill(w.id) && (t.hp <= 0 || s.health*100 > 30*t.hp) || spiritTotem(w.id) && t.pass.weapon != "DUALFIST" {
 		return s.send(packet{37})
 	}

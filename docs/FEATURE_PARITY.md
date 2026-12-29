@@ -1113,3 +1113,7 @@ CT0_PROFESSIONS_DIR подключены 20 испытаний и 29 саг бе
 ### Боевые эффекты и ветки заточки бойцов
 
 Деревья тренеров включают Dash, Majesty, Rage, Rapid Shot, Ultimate Evasion, Thrill Fight, Hawk Eye, Guts, Frenzy, Angelic Icon, Rapid Fire, Dead Eye, Detect Insect Weakness, Eye of Hunter и Eye of Slayer. Требования по HP проверяются при активации. Условные бонусы зависят от текущего оружия и двуручного слота. У Eye приоритет 2 в общей группе Detect Weakness. Заточка по данным 0.1.27 доступна для Rapid Shot (Time, Cost), Ultimate Evasion (Time, Reuse), Thrill Fight (Cost) и Hawk Eye (Time). Для Lionheart, тотемов Tyrant, Zealot и Infernal Form в пакете нет путей заточки.
+
+### Physical Mirror и Magical Mirror
+
+Phoenix Knight и Hell Knight изучают Physical Mirror (350), Eva's Templar и Shillien Templar изучают Magical Mirror (351). В Living Worlds 0.1.27 оба навыка требуют 78-й уровень, 21 340 000 SP и щит для применения. Базовые параметры составляют 36 MP, 2 секунды каста, 300 секунд действия и 600 секунд повторного использования. При снятии щита шанс от Mirror пропадает до повторного надевания. Physical Mirror даёт 30% к отражению физических дебафов и 10% к магическим, Magical Mirror даёт 10% и 30% соответственно. Отражается продолжающийся эффект, мгновенный удар остаётся на цели.

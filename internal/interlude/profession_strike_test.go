@@ -287,6 +287,10 @@ func TestDuelStun(t *testing.T) {
 
 func checkFighterSelf(t *testing.T, d skillDefinition) {
 	t.Helper()
+	if shieldMirror(d.ID) {
+		checkMirror(t, d)
+		return
+	}
 	a := spellFixture(t, d, 1)
 	now := time.Now()
 	if spiritTotem(d.ID) {
