@@ -93,11 +93,19 @@ func (t *huntingParty) pulse(now time.Time) error {
 		if err := t.upgradeGear(now); err != nil {
 			return err
 		}
-		if busy, err := t.coursePulse(now); busy || err != nil {
-			if err != nil {
-				return err
+		apart := t.scattered()
+		if apart {
+			if t.regroupUntil.IsZero() {
+				t.regroupUntil = now.Add(30 * time.Second)
 			}
-			return t.guardCamp(now)
+		} else {
+			t.regroupUntil = time.Time{}
+			if busy, err := t.coursePulse(now); busy || err != nil {
+				if err != nil {
+					return err
+				}
+				return t.guardCamp(now)
+			}
 		}
 		t.chooseField(now)
 		recovering := false
@@ -111,7 +119,7 @@ func (t *huntingParty) pulse(now time.Time) error {
 		bestRank := 0
 		for _, n := range lead.visible {
 			rank := t.priority(n, now)
-			if rank == 0 || recovering && rank == 1 || t.response.avoid(n, now) {
+			if rank == 0 || t.response.avoid(n, now) || rank == 1 && (recovering || apart && now.Before(t.regroupUntil)) {
 				continue
 			}
 			d := distance3(position(lead.selected), n.location())
@@ -121,6 +129,10 @@ func (t *huntingParty) pulse(now time.Time) error {
 		}
 		t.response.last = t.focus
 		t.response.since = now
+		if t.campus != nil && !recovering && t.survey.scan(now, position(lead.selected), t.home, t.focus != nil || len(lead.move.path) > 0 || apart && now.Before(t.regroupUntil)) {
+			t.nextField = now
+			t.chooseField(now)
+		}
 	}
 	home := t.home
 	for i, s := range t.members {
@@ -135,11 +147,17 @@ func (t *huntingParty) pulse(now time.Time) error {
 		}
 		from := position(s.selected)
 		dest := home
+		if s != lead && (now.Before(t.regroupUntil) || distance3(from, position(lead.selected)) > 1200) {
+			dest = position(lead.selected)
+		}
+		if s == lead && now.Before(t.regroupUntil) {
+			continue
+		}
 		dest.x += int32(i-1) * 32
 		if distance2(from, dest) < 90 {
 			continue
 		}
-		if t.campus != nil && distance2(from, dest) > 2400 {
+		if t.campus != nil {
 			if err := t.campus.walk(s, dest, now); err != nil {
 				return err
 			}
@@ -167,7 +185,7 @@ func (t *huntingParty) priority(n *npc, now time.Time) int {
 	n.mu.Lock()
 	enemy := n.enemy()
 	n.mu.Unlock()
-	if enemy == nil && t.fieldLevel > 0 && (n.data.Level > t.fieldLevel+1 || t.fieldFound && n.data.Level+3 < t.fieldLevel) {
+	if enemy == nil && t.fieldLevel > 0 && (n.data.Level > t.fieldLevel+1 || t.fieldFound && n.data.Level+3 < t.fieldLevel || n.data.Level+7 < t.fieldLevel) {
 		return 0
 	}
 	return t.threatRank(enemy)

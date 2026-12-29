@@ -287,6 +287,8 @@ func (t *worldTrio) refresh(ctx context.Context) error {
 }
 
 type huntingParty struct {
+	survey                 fieldSurvey
+	regroupUntil           time.Time
 	response, campResponse huntResponse
 	campMob                *npc
 	scene                  fieldScene

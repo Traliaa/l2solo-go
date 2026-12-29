@@ -211,11 +211,9 @@ func (m *courseMap) walk(s *play, to point, now time.Time) error {
 			return s.visitCourse(gate, dialog(gate.data.ID, cmd, fmt.Sprintf("npc_%d_teleport NORMAL %d", gate.id, index)), now)
 		}
 	}
-	d := distance2(from, to)
-	if d > 2400 {
-		to.x = from.x + int32(2400*float64(to.x-from.x)/d)
-		to.y = from.y + int32(2400*float64(to.y-from.y)/d)
-		to.z = from.z
+	to, ok := s.huntWalk.waypoint(s.game.geo, from, to, now)
+	if !ok {
+		return nil
 	}
 	return s.process(s.ctx, packet{1}.ints(to.x, to.y, to.z, from.x, from.y, from.z, 1))
 }
@@ -285,6 +283,14 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 		}
 		t.nextCourse = now.Add(10 * time.Second)
 		t.trip = t.chooseCourse(now)
+		if t.trip != nil && t.trip.step.lesson.ID != 0 {
+			// After restoring a session, home is still the spawn. The other
+			// hunters guard their actual camp while the trainee is away.
+			if t.fieldLevel == 0 && len(t.members) > 1 {
+				t.home = t.rendezvous(t.trip.actor)
+			}
+			t.trip.until = now.Add(2 * time.Minute)
+		}
 		if t.trip == nil {
 			return false, nil
 		}
@@ -312,11 +318,19 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 		return false, nil
 	}
 	if trip.back {
-		if distance3(from, t.home) < 240 {
+		dest := t.home
+		if trip.step.lesson.ID != 0 {
+			dest = t.rendezvous(s)
+		}
+		if distance3(from, dest) < 240 {
+			if trip.step.lesson.ID != 0 {
+				t.nextCourse = now.Add(time.Minute)
+				t.fieldLevel = 0
+			}
 			t.trip = nil
 			return false, nil
 		}
-		return true, t.campus.walk(s, t.home, now)
+		return true, t.campus.walk(s, dest, now)
 	}
 	n := trip.target
 	if n == nil {
@@ -421,5 +435,8 @@ func (t *huntingParty) continueCourse(now time.Time) error {
 	}
 	trip.stalled = time.Time{}
 	trip.back = true
+	if trip.step.lesson.ID != 0 {
+		trip.until = now.Add(2 * time.Minute)
+	}
 	return nil
 }

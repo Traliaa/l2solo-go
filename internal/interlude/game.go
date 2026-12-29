@@ -426,6 +426,7 @@ type play struct {
 	*stream
 	game            *Game
 	worldBot        bool
+	huntWalk        huntWalk
 	maestroAccepted bool
 	sagaAlly        bool
 	wisdomAlert     int32

@@ -24,7 +24,7 @@ func (t *huntingParty) chooseField(now time.Time) {
 	}
 	level := lead.base().level
 	for _, s := range t.members {
-		if len(s.move.path) != 0 || len(s.move.remaining) != 0 {
+		if (s == lead || !t.scattered()) && (len(s.move.path) != 0 || len(s.move.remaining) != 0) {
 			return
 		}
 		level = min(level, s.base().level)
@@ -37,12 +37,17 @@ func (t *huntingParty) chooseField(now time.Time) {
 	// full evaluation interval without movement, try another area.
 	blocked := t.fieldLevel == level && distance3(t.fieldFrom, from) < 50 && distance3(from, t.home) > 900
 	t.fieldFrom = from
+	known := t.fieldFound
 	t.fieldFound = false
 	t.fieldLevel = level
 	t.nextField = now.Add(30*time.Second + time.Duration(lead.selected.ObjectID%10)*time.Second)
 	var best *npc
 	score := math.Inf(1)
-	for l := max(1, level-3); l <= level+1; l++ {
+	floor := level - 3
+	if level < 20 {
+		floor = level - 7
+	}
+	for l := max(1, floor); l <= level+1; l++ {
 		for _, n := range t.campus.grounds[l] {
 			if t.response.avoid(n, now) {
 				continue
@@ -50,11 +55,22 @@ func (t *huntingParty) chooseField(now time.Time) {
 			at := n.location()
 			d := distance3(from, at)
 			cost := d + math.Abs(float64(l-level))*600
+			if now.Before(t.survey.until) && distance3(at, t.survey.avoid) < 900 {
+				continue
+			}
+			if level < 20 {
+				if d > 20000 && distance3(t.origin, at) > 20000 {
+					continue
+				}
+				if l < level-3 {
+					cost += 4500
+				}
+			}
 			if level >= 70 {
 				// Bound the XP advantage. Only route the winning destination through gates.
 				cost = highFieldCost(cost, n)
 			}
-			if distance3(t.home, at) <= 850 {
+			if distance3(t.home, at) <= 850 && l >= level-3 && (known || d <= 900) {
 				if blocked {
 					continue
 				}
@@ -83,7 +99,7 @@ func (t *huntingParty) chooseField(now time.Time) {
 		}
 	}
 	if best != nil {
-		t.fieldFound = true
+		t.fieldFound = best.data.Level >= level-3
 		t.home = best.location()
 	}
 }

@@ -141,6 +141,10 @@ func TestWorldOneTrio(t *testing.T) {
 			return
 		}
 	}
+	if dur := os.Getenv("TEST_HUNT_DURATION"); dur != "" && os.Getenv("TEST_TRIO_PACK") != "" {
+		testHunt500(t, g, dur)
+		return
+	}
 	player := &play{ctx: ctx, game: g, user: "world1_trio_11", stream: &stream{Conn: &packetSink{}}}
 	must(player.list(ctx))
 	must(player.process(ctx, packet{13}.ints(0)))
@@ -151,6 +155,7 @@ func TestWorldOneTrio(t *testing.T) {
 	exec(`UPDATE bot_profile SET settings='{"BotPopulation.enabled":"true","BotPopulation.maxPlayingPopulation":"1700"}'`)
 	done := make(chan error, 1)
 	go func() { done <- (&worldTrio{g: g}).run(ctx) }()
+	resuming := false
 	wait := func(n int) {
 		t.Helper()
 		until := time.Now().Add(8 * time.Second)
@@ -164,7 +169,11 @@ func TestWorldOneTrio(t *testing.T) {
 			must(db.QueryRowContext(ctx, `SELECT coalesce((SELECT active FROM local_bot_runtime r JOIN bot_profile p ON r.world=p.server_id AND p.revision=r.revision WHERE r.world=1),-1)`).Scan(&active))
 			if active == n {
 				must(player.syncPeers())
-				if len(player.peers) != n {
+				if resuming {
+					// The trio resumes at saved positions. After a long hunt the
+					// original observer may be several cells away from all three.
+					checkResumedHunters(t, g, player, n)
+				} else if len(player.peers) != n {
 					t.Fatal("wrong visibility", len(player.peers))
 				}
 				for _, peer := range player.peers {
@@ -172,7 +181,7 @@ func TestWorldOneTrio(t *testing.T) {
 						t.Fatal("unexpected party")
 					}
 				}
-				t.Log("visible", n)
+				t.Log("visible", len(player.peers))
 				return
 			}
 		}
@@ -294,6 +303,7 @@ func TestWorldOneTrio(t *testing.T) {
 	if player.actor.roster() != nil {
 		t.Fatal("stale roster")
 	}
+	resuming = os.Getenv("TEST_TRIO_PACK") != ""
 	exec(enabled)
 	wait(3)
 	cancel()
