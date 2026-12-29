@@ -170,7 +170,7 @@ func testTrioClient(t *testing.T, base *Game) {
 }
 
 func TestTrioThreatRank(t *testing.T) {
-	var team worldTrio
+	var team huntingParty
 	group := &partyRoster{}
 	for i := range 3 {
 		a := &participant{id: int32(i + 1)}
@@ -187,6 +187,11 @@ func TestTrioThreatRank(t *testing.T) {
 	if team.threatRank(outsider) != 0 || team.threatRank(nil) != 1 || team.threatRank(team.members[2].actor) != 2 || team.threatRank(guest) != 3 {
 		t.Fatal("wrong guest protection priority")
 	}
+	team.members[0].actor.party.Store(nil)
+	if team.threatRank(team.members[0].actor) != 2 || team.threatRank(outsider) != 0 {
+		t.Fatal("solo targeting")
+	}
+	team.members[0].actor.party.Store(group)
 	guest.party.Store(nil)
 	if team.threatRank(guest) != 0 {
 		t.Fatal("former guest still protected")

@@ -1,14 +1,13 @@
 package interlude
 
 import (
-	"errors"
 	"strings"
 	"time"
 )
 
 // Run the ordinary session tick, including visibility, signed-off rewards,
 // party distribution and persisted drops. No synthetic combat or inventory.
-func (t *worldTrio) pulse(now time.Time) error {
+func (t *huntingParty) pulse(now time.Time) error {
 	for _, s := range t.members {
 		s.advance(now)
 		if len(s.move.path) == 0 && len(s.move.remaining) > 0 {
@@ -28,13 +27,12 @@ func (t *worldTrio) pulse(now time.Time) error {
 		}
 	}
 	lead := t.members[0]
-	group := lead.actor.roster()
-	if group == nil || len(group.members) < 3 || len(group.members) > 4 {
-		return errors.New("trio party lost")
+	if !t.assemble(now) {
+		return nil
 	}
 	for _, s := range t.members {
-		if s.actor.roster() != group || s.actor.match.Load() != nil {
-			return errors.New("trio party changed")
+		if s.actor.match.Load() != nil {
+			return nil
 		}
 	}
 	if !t.allowed(t.focus, now) {
@@ -72,7 +70,7 @@ func (t *worldTrio) pulse(now time.Time) error {
 			}
 		}
 	}
-	home := point{-71354, 258267, -3104}
+	home := t.home
 	for i, s := range t.members {
 		if s.auto != nil || s.closingOn != nil || len(s.pending) > 0 || len(s.move.path) > 0 || now.Before(s.ready) {
 			continue
@@ -96,16 +94,16 @@ func (t *worldTrio) pulse(now time.Time) error {
 	return nil
 }
 
-func (t *worldTrio) allowed(n *npc, now time.Time) bool { return t.priority(n, now) > 0 }
+func (t *huntingParty) allowed(n *npc, now time.Time) bool { return t.priority(n, now) > 0 }
 
 // When choosing a new fight, protect the guest first, then the trio.
 // Never pull a monster fighting another party.
-func (t *worldTrio) priority(n *npc, now time.Time) int {
+func (t *huntingParty) priority(n *npc, now time.Time) int {
 	if n == nil || n.data == nil || n.data.Type != "Monster" || n.raid != nil || n.castleGuard || n.castleTower || n.dwarfOwner != 0 {
 		return 0
 	}
 	lead := t.members[0]
-	if lead.visible[n.id] != n || n.data.Level > lead.base().level+2 || distance2(n.location(), point{-71354, 258267, -3104}) > 900 || n.health(now, 0) <= 0 {
+	if lead.visible[n.id] != n || n.data.Level > lead.base().level+2 || distance2(n.location(), t.home) > 900 || n.health(now, 0) <= 0 {
 		return 0
 	}
 	n.mu.Lock()
@@ -114,10 +112,13 @@ func (t *worldTrio) priority(n *npc, now time.Time) int {
 	return t.threatRank(enemy)
 }
 
-func (t *worldTrio) threatRank(enemy *participant) int {
+func (t *huntingParty) threatRank(enemy *participant) int {
 	lead := t.members[0]
 	if enemy == nil {
 		return 1
+	}
+	if enemy == lead.actor {
+		return 2
 	}
 	r := lead.actor.roster()
 	if r == nil || enemy.roster() != r {
@@ -133,7 +134,7 @@ func (t *worldTrio) threatRank(enemy *participant) int {
 
 // A player asks in normal chat and still has to accept the server invitation.
 func (s *play) trioChat(msg packet) {
-	if s.user != "world1_trio_1" || len(msg) < 9 || msg[0] != 0x4a || s.health <= 0 {
+	if !s.worldBot || len(msg) < 9 || msg[0] != 0x4a || s.health <= 0 {
 		return
 	}
 	name, rest := readText(msg[9:], 32)
@@ -148,21 +149,21 @@ func (s *play) trioChat(msg packet) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	r := s.actor.roster()
-	if r == nil || len(r.members) == 0 || r.members[0] != s.actor {
+	if r != nil && (len(r.members) == 0 || r.members[0] != s.actor) {
 		return
 	}
 	if status {
 		now := time.Now()
-		if now.Before(s.trioReplyAfter) {
+		if r == nil || now.Before(s.trioReplyAfter) {
 			return
 		}
 		for _, a := range r.members {
 			if a.id == id && a.name == name && a != s.actor {
-				reply := "Ищем цель у Седрика."
+				reply := "Ищем цель."
 				if s.auto != nil || s.closingOn != nil || len(s.pending) > 0 {
-					reply = "В бою у Седрика."
+					reply = "В бою."
 				} else if s.health < .4*s.base().hp {
-					reply = "Восстанавливаю здоровье у Седрика."
+					reply = "Восстанавливаю здоровье."
 				}
 				if g.partySend(a, packet{0x4a}.ints(s.actor.id, 3).text(s.selected.Name).text(reply)) {
 					s.trioReplyAfter = now.Add(3 * time.Second)
@@ -172,7 +173,7 @@ func (s *play) trioChat(msg packet) {
 		}
 		return
 	}
-	if len(r.members) != 3 {
+	if r != nil && len(r.members) >= 4 {
 		return
 	}
 	for a := range g.chat {
