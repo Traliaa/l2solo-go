@@ -7,4 +7,4 @@ import (
 	"net"
 )
 
-func (*Game) localGroups(net.Listener) (func(context.Context) error, error) { return nil, nil }
+func (*Game) localGroups(net.Addr) (func(context.Context) error, error) { return nil, nil }

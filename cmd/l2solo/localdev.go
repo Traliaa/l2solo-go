@@ -99,16 +99,19 @@ func runLocal(cmd *cobra.Command, _ []string) error {
 	defer func() { _ = ln.Close() }()
 	game := os.Getenv("CT0_DATAPACK") != ""
 	if game {
-		rows, e := a.q.ListServers(ctx)
+		rows, e := a.q.InterludeServers(ctx)
 		if e != nil {
 			return e
 		}
 		if len(rows) == 0 {
-			if e = addServer(ctx, a.q, 1, "Local", "127.0.0.1:7777", "local-developer"); e != nil {
+			if e = addServer(ctx, a.q, 1, "Local", "127.0.0.1:7777", "local-developer", "interlude"); e != nil {
 				return e
 			}
-		} else if len(rows) != 1 || rows[0].ID != 1 || rows[0].Address != "127.0.0.1" || rows[0].Port != 7777 {
-			return errors.New("expected only server 1 at 127.0.0.1:7777 in solo_dev")
+		} else {
+			row, err := selectedWorld(rows, os.Getenv("GAME_SERVER_ID"))
+			if err != nil || row.Address != "127.0.0.1" || row.Port != 7777 {
+				return errors.New("expected selected server at 127.0.0.1:7777 in solo_dev")
+			}
 		}
 		for k, v := range map[string]string{"LOGIN_LISTEN": "127.0.0.1:2106", "GAME_LISTEN": "127.0.0.1:7777", "LOGIN_STATUS_LISTEN": "", "GEODATA_DIR": ""} {
 			if err = os.Setenv(k, v); err != nil {
@@ -122,7 +125,7 @@ func runLocal(cmd *cobra.Command, _ []string) error {
 	workers := 1
 	if game {
 		workers++
-		go func() { done <- runInterlude(ctx, db) }()
+		go func() { done <- runInterlude(ctx, db, cfg) }()
 	}
 	slog.Info("Local development only, all local users are admins", "panel", "http://"+localAddr, "game", game)
 	var result error

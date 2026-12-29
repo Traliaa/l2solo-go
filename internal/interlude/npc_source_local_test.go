@@ -102,7 +102,7 @@ func TestLocalNPCListeners(t *testing.T) {
 	if err != nil || index[35060].Stats.Walk.Speed != 36.48 {
 		t.Fatal("bad NPC snapshot", err)
 	}
-	if _, e := ListenGame(t.Context(), "192.0.2.1:7777", db, nil, "", root); e == nil || e.Error() != "local NPC JSON requires a loopback game address" {
+	if _, e := ListenGame(t.Context(), "192.0.2.1:7777", db, storage.InterludeServersRow{}, "", root); e == nil || e.Error() != "local NPC JSON requires a loopback game address" {
 		t.Fatal("non-loopback guard", e)
 	}
 	for _, snapshot := range []string{"", path} {
@@ -115,8 +115,8 @@ func TestLocalNPCListeners(t *testing.T) {
 		if e = ln.Close(); e != nil {
 			t.Fatal(e)
 		}
-		rows := []storage.InterludeServersRow{{ID: 1, Port: int32(addr.Port)}}
-		game, e := ListenGame(t.Context(), addr.String(), db, rows, "", root)
+		row := storage.InterludeServersRow{ID: 7, Port: int32(addr.Port)}
+		game, e := ListenGame(t.Context(), addr.String(), db, row, "", root)
 		if e != nil {
 			t.Fatal(e)
 		}

@@ -27,12 +27,17 @@ WHERE username=$1 AND NOT disabled
 RETURNING password_hash, revision;
 
 -- name: ListServers :many
-SELECT id, name, host(address)::text AS address, port, online FROM game_servers ORDER BY id;
+SELECT id, name, host(address)::text AS address, port,
+ CASE WHEN reported_at IS NULL THEN online ELSE (runtime_state='online' AND reported_at>now()-interval '15 seconds') END::boolean AS online,
+ chronicle,wanted,command_revision,
+ CASE WHEN reported_at IS NULL THEN 'offline'
+      WHEN reported_at<=now()-interval '15 seconds' THEN 'unavailable'
+      ELSE runtime_state END::text AS state FROM game_servers ORDER BY id;
 
 -- name: AddServer :exec
 WITH added AS (
- INSERT INTO game_servers(id, name, address, port)
- VALUES ($1,$2,sqlc.arg(ip)::text::inet,$3) RETURNING name
+ INSERT INTO game_servers(id, name, address, port, chronicle)
+ VALUES ($1,$2,sqlc.arg(ip)::text::inet,$3,sqlc.arg(chronicle)) RETURNING name
 )
 INSERT INTO directory_events(actor, action, target)
 SELECT sqlc.arg(actor)::text, 'server', name FROM added;
@@ -157,7 +162,7 @@ SELECT EXISTS (SELECT 1 FROM player_accounts
 
 -- name: InterludeServers :many
 SELECT id,host(address)::text AS address,port FROM game_servers
-WHERE id BETWEEN 1 AND 255 ORDER BY id;
+WHERE chronicle='interlude' AND id BETWEEN 1 AND 255 ORDER BY id;
 
 -- name: InterludeCharacters :many
 SELECT * FROM interlude_characters WHERE owner_name=$1 ORDER BY slot;
@@ -446,3 +451,26 @@ ORDER BY c.object_id
 ON CONFLICT(character_id,item_id) WHERE item_id=57
 DO UPDATE SET quantity=interlude_items.quantity+excluded.quantity
 RETURNING *;
+
+-- name: RequestWorld :execrows
+WITH changed AS (
+ UPDATE game_servers SET wanted=sqlc.arg(running),command_revision=command_revision+1
+ WHERE id=sqlc.arg(server_id) AND chronicle='interlude' AND id BETWEEN 1 AND 255
+ AND command_revision=sqlc.arg(expected)
+ RETURNING name,wanted
+)
+INSERT INTO directory_events(actor,action,target)
+SELECT sqlc.arg(actor)::text,CASE WHEN wanted THEN 'start' ELSE 'stop' END,name FROM changed;
+
+-- name: BootstrapWorld :exec
+UPDATE game_servers SET wanted=true,command_revision=1
+WHERE id=$1 AND chronicle='interlude' AND command_revision=0;
+
+-- name: WorldCommands :many
+SELECT id,host(address)::text AS address,port,wanted,command_revision
+FROM game_servers WHERE chronicle='interlude' AND id BETWEEN 1 AND 255 ORDER BY id;
+
+-- name: ReportWorld :exec
+UPDATE game_servers SET runtime_state=sqlc.arg(state),reported_at=clock_timestamp()
+WHERE id=sqlc.arg(server_id) AND command_revision=sqlc.arg(expected)
+ AND (runtime_state<>sqlc.arg(state) OR reported_at IS NULL OR reported_at<now()-interval '5 seconds');

@@ -120,4 +120,26 @@ func testDirectory(t *testing.T, db *sql.DB) {
 	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM directory_events WHERE actor='owner'").Scan(&n); err != nil || n != 4 {
 		t.Fatal(n, err)
 	}
+
+	const hf = `{"id":12,"name":"Fifth","endpoint":"192.0.2.12:9090","chronicle":"hf5"}`
+	call("observer", "/servers", hf, 403)
+	call("owner", "/servers", strings.Replace(hf, "hf5", "invalid", 1), 400)
+	call("owner", "/servers", strings.Replace(hf, "12,", "256,", 1), 400)
+	call("owner", "/servers", hf, 204)
+	call("owner", "/servers", hf, 409)
+	if !strings.Contains(call("observer", "", "", 200), `"chronicle":"hf5"`) {
+		t.Fatal("missing HF5 server")
+	}
+
+	const start = `{"id":11,"running":true,"revision":0}`
+	call("observer", "/control", start, 403)
+	call("foreign", "/control", start, 403)
+	call("owner", "/control", `{"id":11,"revision":0}`, 400)
+	call("owner", "/control", `{"id":12,"running":true,"revision":0}`, 409)
+	call("owner", "/control", start, 204)
+	call("owner", "/control", start, 409)
+	call("owner", "/control", `{"id":11,"running":false,"revision":1}`, 204)
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM directory_events WHERE actor='owner' AND action IN ('start','stop')").Scan(&n); err != nil || n != 2 {
+		t.Fatal(n, err)
+	}
 }

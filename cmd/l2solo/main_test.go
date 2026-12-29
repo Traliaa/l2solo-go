@@ -128,6 +128,22 @@ func TestPostgres(t *testing.T) {
 	}
 	cancel()
 	<-done
+	t.Run("world control", func(t *testing.T) { testWorldControl(t, db, dsn) })
+	t.Run("world isolation", func(t *testing.T) { testWorldIsolation(t, db, dsn) })
+	if t.Failed() {
+		return
+	}
+	if err := goose.Down(db, "migrations"); err != nil {
+		t.Fatal(err)
+	}
+	if err := goose.Down(db, "migrations"); err == nil {
+		t.Fatal("unsafe downgrade allowed")
+	}
+	// Only the disposable fixtures created by this suite.
+	if _, err := db.ExecContext(t.Context(), `DELETE FROM game_servers WHERE id IN (3,9,11,12);
+ DROP SCHEMA world_3,world_9,world_11,world_12 CASCADE`); err != nil {
+		t.Fatal(err)
+	}
 	if err := goose.DownTo(db, "migrations", 1); err != nil {
 		t.Fatal(err)
 	}

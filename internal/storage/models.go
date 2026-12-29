@@ -58,11 +58,16 @@ type DirectoryEvent struct {
 }
 
 type GameServer struct {
-	ID      int32       `json:"id"`
-	Name    string      `json:"name"`
-	Address pqtype.Inet `json:"address"`
-	Port    int32       `json:"port"`
-	Online  bool        `json:"online"`
+	ID              int32        `json:"id"`
+	Name            string       `json:"name"`
+	Address         pqtype.Inet  `json:"address"`
+	Port            int32        `json:"port"`
+	Online          bool         `json:"online"`
+	Chronicle       string       `json:"chronicle"`
+	Wanted          bool         `json:"wanted"`
+	CommandRevision int64        `json:"command_revision"`
+	RuntimeState    string       `json:"runtime_state"`
+	ReportedAt      sql.NullTime `json:"reported_at"`
 }
 
 type InterludeBag struct {

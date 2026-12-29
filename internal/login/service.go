@@ -188,3 +188,20 @@ func (d *Directory) Servers(ctx context.Context) ([]storage.InterludeServersRow,
 	}
 	return d.q.InterludeServers(ctx)
 }
+
+// Identity is sent only over the private login-to-world pipe.
+func (d *Directory) Identity() storage.DirectoryAccessParams { return d.identity }
+
+// ResumeDirectory rechecks the account revision before issuing a play ticket.
+// The game also checks it again on redemption and throughout the session.
+func ResumeDirectory(ctx context.Context, db *sql.DB, identity storage.DirectoryAccessParams) (*Directory, error) {
+	q := storage.New(db)
+	allowed, err := q.DirectoryAccess(ctx, identity)
+	if err != nil {
+		return nil, err
+	}
+	if !allowed {
+		return nil, ErrDenied
+	}
+	return &Directory{q: q, identity: identity}, nil
+}

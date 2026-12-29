@@ -153,6 +153,8 @@ func (a *console) handler(login *auth) http.Handler {
 	mux.HandleFunc("POST /api/directory/players", private)
 	mux.HandleFunc("PUT /api/directory/block", private)
 	mux.HandleFunc("POST /api/directory/servers", private)
+	mux.HandleFunc("POST /api/directory/control", private)
+	mux.HandleFunc("GET /api/directory/servers", private)
 	mux.HandleFunc("GET /api/downloads/{archive}", private)
 	mux.HandleFunc("GET /metrics", private)
 	mux.HandleFunc("GET /api/status", private)

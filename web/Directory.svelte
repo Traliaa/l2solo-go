@@ -4,7 +4,7 @@
  type Player={username:string,disabled:boolean,revision:number}
  type Directory={
    players:Player[], next:string,
-   servers:{id:number,name:string,address:string,port:number,online:boolean}[],
+   servers:{id:number,name:string,address:string,port:number,online:boolean,chronicle:string,wanted:boolean,command_revision:number,state:string}[],
    events:{action:string,target:string,created_at:string}[]
  }
  let {admin,en}:{admin:boolean,en:boolean}=$props()
@@ -43,13 +43,41 @@
  const controller=new AbortController()
  const eventLabel=(key:string)=>({
    create:t('Создан аккаунт','Account created'), block:t('Заблокирован','Blocked'),
-   unblock:t('Разблокирован','Unblocked'),server:t('Добавлен сервер','Server added')
+   unblock:t('Разблокирован','Unblocked'),server:t('Добавлен сервер','Server added'),
+   start:t('Запрошен запуск','Start requested'),stop:t('Запрошена остановка','Stop requested')
  }[key]??key)
 
+ let stale=$state(false)
+ let polling=false
+ let generation=0
+ async function poll(){
+   if(!data||busy||polling)return
+   polling=true
+   const before=generation
+   try{
+     const r=await fetch('/api/directory/servers',{signal:controller.signal,cache:'no-store'})
+     if(!r.ok)throw new Error()
+     const rows:Directory['servers']=await r.json()
+     if(before===generation && data){data.servers=rows;stale=false}
+   }catch{if(before===generation)stale=true}
+   finally{polling=false}
+ }
+ function stateLabel(s:Directory['servers'][number]){
+   if(s.chronicle==='hf5')return t('Нет игрового модуля','Engine unavailable')
+   if(stale||s.state==='unavailable')return t('Нет связи','No heartbeat')
+   if(!s.wanted && s.state!=='offline')return t('Остановка…','Stopping…')
+   if(s.wanted && s.state==='offline')return t('Ожидает запуска','Start queued')
+   return ({online:'ONLINE',offline:'OFFLINE',starting:t('Запуск…','Starting…'),stopping:t('Остановка…','Stopping…'),failed:t('Сбой · ожидает перезапуска','Failed · restart pending')}[s.state]??'—')
+ }
+ function control(s:Directory['servers'][number],running:boolean){
+   if(!running && !confirm(t('Остановить сервер и отключить игроков?','Stop server and disconnect players?')+' #'+s.id+' · '+s.name))return
+   void run(cursor,'control',{id:s.id,running,revision:s.command_revision})
+ }
  async function load(after:string,filter=applied){
    const r=await fetch('/api/directory?after='+encodeURIComponent(after)+'&'+new URLSearchParams(filter),{signal:controller.signal})
    if(!r.ok){error=r.status;return}
    data=await r.json()
+   stale=false
    cursor=after
    applied=filter
    selected=undefined
@@ -57,6 +85,7 @@
  async function run(after:string,path?:string,body?:object,filter=applied,player=''){
    if(busy)return
    created=''
+   generation++
    busy=true
    error=0
    try{
@@ -67,7 +96,7 @@
        })
        if(!r.ok){
          error=r.status
-         if(r.status===409&&path==='block'){selected=undefined;await load(after)}
+         if(r.status===409&&(path==='block'||path==='control')){selected=undefined;await load(after)}
          return
        }
        if(path==='players'){
@@ -95,7 +124,7 @@
      } catch { if(controller.signal.aborted)return }
    }
  }
- onMount(()=>{void run('');if(admin)void checkDownloads();return ()=>controller.abort()})
+ onMount(()=>{void run('');if(admin)void checkDownloads();const timer=setInterval(poll,3000);return ()=>{clearInterval(timer);controller.abort()}})
 </script>
 <div class="toolbar">
  <h1>{t('Игровые аккаунты','Player accounts')}</h1>
@@ -207,18 +236,34 @@
     <form onsubmit={e=>{
       e.preventDefault()
       const f=new FormData(e.currentTarget)
-      void run('','servers',{id:Number(f.get('id')),name:f.get('name'),endpoint:f.get('endpoint')})
+      void run('','servers',{id:Number(f.get('id')),name:f.get('name'),endpoint:f.get('endpoint'),chronicle:f.get('chronicle')})
     }}>
-     <label>ID<input name="id" type="number" min="1" max="2147483647" required/></label>
+     <label>{t('Хроники','Chronicle')}
+      <select name="chronicle" required>
+       <option value="interlude">Interlude</option>
+       <option value="hf5">High Five 5 · {t('только хранилище','storage only')}</option>
+      </select>
+     </label>
+     <label>ID<input name="id" type="number" min="1" max="255" required/></label>
      <label>{t('Название','Name')}<input name="name" maxlength="64" required/></label>
      <label>{t('IPv4 и порт','IPv4 and port')}<input name="endpoint" placeholder="192.0.2.1:9000" required/></label>
      <footer><button class="primary" disabled={busy}>{t('Добавить','Add')}</button><button type="button" disabled={busy} onclick={()=>creating=''}>{t('Отмена','Cancel')}</button></footer>
     </form>
    {/if}
-   {#each data.servers as s}
-    <div class="row"><div><strong>#{s.id} · {s.name}</strong><br/><small>{s.address}:{s.port}</small></div><small>{s.online?'ONLINE':'OFFLINE'}</small></div>
+   {#each data.servers as s (s.id)}
+    <div class="row"><div><strong>#{s.id} · {s.name}</strong> · {s.chronicle==='hf5'?'High Five 5':'Interlude'}<br/><small>{s.address}:{s.port}</small></div><div class="world-actions">
+     <small>{stateLabel(s)}</small>
+     {#if admin && s.chronicle==='interlude' && s.id<=255}
+      {#if !s.wanted || s.state==='failed'}
+       <button class="primary" disabled={busy||stale||s.state==='stopping'} onclick={()=>control(s,true)}>{s.wanted?t('Запустить сейчас','Start now'):t('Запустить','Start')}</button>
+      {/if}
+      {#if s.wanted}
+       <button disabled={busy||stale} onclick={()=>control(s,false)}>{t('Остановить','Stop')}</button>
+      {/if}
+     {/if}
+    </div></div>
    {:else}<p>{t('Каталог пуст','No servers yet')}</p>{/each}
-   <p>{t('Запись задаёт адрес для клиента. Запуск службы и проброс портов настраиваются отдельно.','The entry sets the client address. Service startup and port forwarding are managed separately.')}</p>
+   <p>{t('Аккаунты общие, персонажи и инвентарь у каждого сервера свои. Хроники после создания изменить нельзя. После сбоя сервер запустится автоматически. «Остановить» отменяет перезапуск.','Accounts are shared. Characters and inventory belong to one server. The chronicle cannot be changed. Servers restart automatically after a crash. Stop cancels the restart.')}</p>
   </article>
  </div>
  <article>

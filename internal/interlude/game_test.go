@@ -16,7 +16,7 @@ func TestOneUsePlayTicket(t *testing.T) {
 	d := new(login.Directory)
 	loginKey := []byte{1, 2, 3, 4, 5, 6, 7, 8}
 	issue := func() []byte {
-		b := g.issue("alice", d, loginKey)
+		b := g.Issue("alice", d, loginKey)
 		if len(b) != 9 || b[0] != 7 {
 			t.Fatal(b)
 		}
@@ -43,7 +43,7 @@ func TestOneUsePlayTicket(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if successes.Load() != 1 || g.issue("alice", d, loginKey)[0] != 6 {
+	if successes.Load() != 1 || g.Issue("alice", d, loginKey)[0] != 6 {
 		t.Fatal("double admission")
 	}
 }
@@ -82,7 +82,7 @@ func TestCT0Templates(t *testing.T) {
 func TestOnlineRequiresExactEndpoint(t *testing.T) {
 	r := storage.InterludeServersRow{ID: 1, Address: "192.0.2.1", Port: 7777}
 	g := &Game{server: r}
-	b, err := encodeList([]storage.InterludeServersRow{r}, g)
+	b, err := encodeList([]storage.InterludeServersRow{r}, map[int32]*route{r.ID: {row: r}})
 	if err != nil || !bytes.Equal(b[16:19], []byte{100, 0, 1}) {
 		t.Fatal(b, err)
 	}
@@ -119,5 +119,42 @@ func TestCreationRules(t *testing.T) {
 		if reason == characterOK && (c.Name != tc.name || c.Sex != 1 || c.ClassID != 53) {
 			t.Fatal(c)
 		}
+	}
+}
+
+func TestWorldSelection(t *testing.T) {
+	rows := []storage.InterludeServersRow{
+		{ID: 1, Address: "127.0.0.1", Port: 7777},
+		{ID: 2, Address: "127.0.0.1", Port: 7778},
+		{ID: 255, Address: "127.0.0.1", Port: 7779},
+	}
+	var w Worlds
+	games := map[int32]*Game{}
+	for _, r := range rows[1:] {
+		games[r.ID] = &Game{server: r, pending: map[string]pass{}, active: map[string]bool{}}
+		if _, err := w.Attach(r, games[r.ID].Issue); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b, err := w.List(rows)
+	if err != nil || len(b) != 69 || b[2] != 2 || b[18] != 0 || b[39] != 1 || b[60] != 1 {
+		t.Fatal(b, err)
+	}
+	d := new(login.Directory)
+	key := []byte{1, 2, 3, 4, 5, 6, 7, 8}
+	if w.Ticket(rows, 1, "alice", d, key) != nil {
+		t.Fatal("offline world")
+	}
+	play := w.Ticket(rows, 255, "alice", d, key)
+	if len(play) != 9 {
+		t.Fatal(play)
+	}
+	ticket := packet{}.bytes(play[5:]...).bytes(play[1:5]...).bytes(key...)
+	if games[2].take("alice", ticket) != nil || games[255].take("alice", ticket) != d || games[255].take("alice", ticket) != nil {
+		t.Fatal("ticket accepted outside selected world or replayed")
+	}
+	rows[1].Port++
+	if w.Ticket(rows, 2, "alice", d, key) != nil {
+		t.Fatal("stale endpoint")
 	}
 }

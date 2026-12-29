@@ -33,7 +33,14 @@ GRANT SELECT, INSERT ON changes TO soloapp;
 GRANT SELECT, INSERT ON player_accounts, game_servers TO sologin;
 GRANT UPDATE(attempts,window_start) ON player_accounts TO sologin;
 GRANT SELECT(username, disabled, revision), INSERT(username, password_hash), UPDATE(disabled, revision) ON player_accounts TO soloapp;
-GRANT SELECT, INSERT(id, name, address, port) ON game_servers TO soloapp;
+GRANT SELECT, INSERT(id, name, address, port, chronicle) ON game_servers TO soloapp;
+GRANT UPDATE(wanted,command_revision) ON game_servers TO soloapp;
+GRANT UPDATE(wanted,command_revision,runtime_state,reported_at) ON game_servers TO sologin;
+GRANT SELECT(singleton,revision,settings) ON bot_profile TO sologin;
+GRANT SELECT, INSERT, UPDATE, DELETE ON interlude_characters, interlude_bags,
+ interlude_items, interlude_tutorial, interlude_training, interlude_quests,
+ interlude_recipes, interlude_fishing_championship, interlude_fishing_potion,
+ interlude_skill_state, interlude_raid_timers TO sologin;
 GRANT SELECT ON directory_events TO soloapp;
 GRANT INSERT ON directory_events TO soloapp, sologin;
 GRANT SELECT, UPDATE(hp,revision,available_at) ON creatures TO sologin;

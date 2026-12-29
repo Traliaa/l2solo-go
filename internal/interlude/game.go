@@ -46,7 +46,7 @@ type Game struct {
 	active    map[string]bool
 }
 
-func ListenGame(ctx context.Context, bind string, db *sql.DB, rows []storage.InterludeServersRow, geoDir, root string) (*Game, error) {
+func ListenGame(ctx context.Context, bind string, db *sql.DB, row storage.InterludeServersRow, geoDir, root string) (*Game, error) {
 	q := storage.New(db)
 	pack, err := loadGamePack(root, geoDir)
 	if err != nil {
@@ -87,20 +87,18 @@ func ListenGame(ctx context.Context, bind string, db *sql.DB, rows []storage.Int
 	if err != nil {
 		return nil, err
 	}
-	for _, row := range rows {
-		if row.ID == 1 && int(row.Port) == ln.Addr().(*net.TCPAddr).Port {
-			g := &Game{db: db, gamePack: pack, reference: midnight(time.Now()), ln: ln, q: q, server: row, pending: make(map[string]pass), active: make(map[string]bool)}
-			if pack.fishing != nil && pack.fishing.angling != nil && pack.fishing.angling.contest {
-				if err := g.startContest(ctx); err != nil {
-					_ = ln.Close()
-					return nil, errors.New("fishing championship unavailable, check migration 029")
-				}
+	if row.ID > 0 && row.ID <= 255 && int(row.Port) == ln.Addr().(*net.TCPAddr).Port {
+		g := &Game{db: db, gamePack: pack, reference: midnight(time.Now()), ln: ln, q: q, server: row, pending: make(map[string]pass), active: make(map[string]bool)}
+		if pack.fishing != nil && pack.fishing.angling != nil && pack.fishing.angling.contest {
+			if err := g.startContest(ctx); err != nil {
+				_ = ln.Close()
+				return nil, errors.New("fishing championship unavailable, check migration 029")
 			}
-			return g, nil
 		}
+		return g, nil
 	}
 	_ = ln.Close()
-	return nil, errors.New("server 1 missing or port mismatch")
+	return nil, errors.New("expected one game server with matching port")
 }
 
 func (g *Game) Close() {
@@ -123,7 +121,7 @@ func (g *Game) available(rows []storage.InterludeServersRow, id byte) bool {
 	return false
 }
 
-func (g *Game) issue(user string, d *login.Directory, loginKey []byte) []byte {
+func (g *Game) Issue(user string, d *login.Directory, loginKey []byte) []byte {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	now := time.Now()
@@ -384,7 +382,7 @@ func (s *play) check(ctx context.Context) error {
 	q, stop := context.WithTimeout(ctx, 3*time.Second)
 	defer stop()
 	rows, err := s.dir.Servers(q)
-	if err != nil || !s.game.available(rows, 1) {
+	if err != nil || !s.game.available(rows, byte(s.game.server.ID)) {
 		return login.ErrDenied
 	}
 	s.checked = time.Now()

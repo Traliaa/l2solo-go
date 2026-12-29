@@ -155,3 +155,4 @@ fieldset {
 nav { display:flex; gap:8px; margin:18px 0 32px }
 nav button[aria-pressed=true] {border-color:var(--accent);box-shadow:inset 0 -3px var(--accent)}
 nav { flex-wrap:wrap }
+.world-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:.5rem}

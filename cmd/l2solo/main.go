@@ -26,11 +26,32 @@ import (
 var localCommand *cobra.Command
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "supervisor-standby" {
+		if err := runStandby(); err != nil {
+			slog.Error("standby failed", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "login-worker" {
+		if err := runWorker("0"); err != nil {
+			slog.Error("login worker failed", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 3 && os.Args[1] == "world-worker" {
+		if err := runWorker(os.Args[2]); err != nil {
+			slog.Error("world worker failed", "server", os.Args[2], "error", err)
+			os.Exit(1)
+		}
+		return
+	}
 	root := &cobra.Command{Use: "l2solo", SilenceUsage: true, SilenceErrors: true}
 	if localCommand != nil {
 		root.AddCommand(localCommand)
 	}
-	root.AddCommand(&cobra.Command{Use: "login-server", Short: "Serve Interlude login and directory", Args: cobra.NoArgs, RunE: execute})
+	root.AddCommand(&cobra.Command{Use: "supervisor", Aliases: []string{"login-server"}, Short: "Supervise the login and game processes", Args: cobra.NoArgs, RunE: execute})
 	root.AddCommand(loginCommands(), &cobra.Command{Use: "game", Short: "Run the local sandbox world", Args: cobra.NoArgs, RunE: execute})
 	root.AddCommand(&cobra.Command{Use: "benchmark", Args: cobra.NoArgs, Run: benchmark})
 	for _, name := range []string{"admin", "all", "migrate", "bot-gateway", "observer"} {
@@ -81,8 +102,8 @@ func execute(cmd *cobra.Command, args []string) error {
 	if cmd.Name() == "observer" {
 		return runWorldSite(ctx, db)
 	}
-	if cmd.Name() == "login-server" {
-		return runInterlude(ctx, db)
+	if cmd.Name() == "supervisor" {
+		return runInterlude(ctx, db, cfg)
 	}
 	if cmd.Name() == "bot-gateway" {
 		return runBots(ctx, db)

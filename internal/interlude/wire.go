@@ -188,7 +188,17 @@ func serverList(rows []storage.InterludeServersRow) ([]byte, error) {
 	return encodeList(rows, nil)
 }
 
-func encodeList(rows []storage.InterludeServersRow, g *Game) ([]byte, error) {
+func encodeList(rows []storage.InterludeServersRow, routes map[int32]*route) ([]byte, error) {
+	live := make(map[int32]bool)
+	for _, row := range rows {
+		if g := routes[row.ID]; g != nil && g.row == row {
+			live[row.ID] = true
+		}
+	}
+	return EncodeDirectory(rows, live)
+}
+
+func EncodeDirectory(rows []storage.InterludeServersRow, live map[int32]bool) ([]byte, error) {
 	if len(rows) > 255 {
 		return nil, errPacket
 	}
@@ -196,6 +206,7 @@ func encodeList(rows []storage.InterludeServersRow, g *Game) ([]byte, error) {
 	if len(rows) > 0 {
 		b[2] = byte(rows[0].ID)
 	}
+	preferred := false
 	for _, row := range rows {
 		ip, err := netip.ParseAddr(row.Address)
 		if err != nil || !ip.Is4() || row.ID < 1 || row.ID > 255 || row.Port < 1 || row.Port > 65535 {
@@ -206,10 +217,13 @@ func encodeList(rows []storage.InterludeServersRow, g *Game) ([]byte, error) {
 		b = le.AppendUint32(b, uint32(row.Port))
 
 		status := make([]byte, 12)
-		if g != nil && g.matches(row) {
+		if live[row.ID] {
 			le.PutUint16(status[4:], 100)
 			status[6] = 1
-			b[2] = byte(row.ID)
+			if !preferred {
+				b[2] = byte(row.ID)
+				preferred = true
+			}
 		}
 		b = append(b, status...)
 	}

@@ -13,26 +13,95 @@ import (
 
 	"golang.org/x/time/rate"
 	"l2solo/internal/login"
+	"l2solo/internal/storage"
 )
+
+type LoginRouter interface {
+	List([]storage.InterludeServersRow) ([]byte, error)
+	Ticket([]storage.InterludeServersRow, byte, string, *login.Directory, []byte) []byte
+}
 
 type listener struct {
 	key      *serverKey
 	initial  blockCipher
 	accounts *login.Service
-	game     *Game
+	worlds   LoginRouter
 }
 
-// Serve owns ln and drains all active connections at shutdown.
-func Serve(parent context.Context, ln net.Listener, accounts *login.Service) error {
-	return Run(parent, ln, accounts, nil)
+// Worlds routes a login only to the live endpoint matching the database row.
+// Each Game owns its own tickets. Removing it also invalidates pending tickets.
+type Worlds struct {
+	mu   sync.RWMutex
+	live map[int32]*route
 }
 
-// Run serves both endpoints in one process so play tickets never leave memory.
-func Run(parent context.Context, ln net.Listener, accounts *login.Service, game *Game) error {
-	defer func() { _ = ln.Close() }()
-	if game != nil {
-		defer func() { _ = game.ln.Close() }()
+type route struct {
+	row   storage.InterludeServersRow
+	issue func(string, *login.Directory, []byte) []byte
+}
+
+// Attach publishes only a ready world. A stale detach cannot remove a new instance.
+func (w *Worlds) Attach(row storage.InterludeServersRow, issue func(string, *login.Directory, []byte) []byte) (func(), error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.live == nil {
+		w.live = make(map[int32]*route)
 	}
+	if w.live[row.ID] != nil || issue == nil {
+		return nil, errors.New("invalid or duplicate world")
+	}
+	r := &route{row, issue}
+	w.live[row.ID] = r
+	return func() {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if w.live[row.ID] == r {
+			delete(w.live, row.ID)
+		}
+	}, nil
+}
+
+func (w *Worlds) Online() []int32 {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	ids := make([]int32, 0, len(w.live))
+	for id := range w.live {
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+func (w *Worlds) List(rows []storage.InterludeServersRow) ([]byte, error) {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return encodeList(rows, w.live)
+}
+
+func (w *Worlds) Ticket(rows []storage.InterludeServersRow, id byte, user string, d *login.Directory, key []byte) []byte {
+	w.mu.RLock()
+	r := w.live[int32(id)]
+	w.mu.RUnlock()
+	// IPC for one world must never hold the directory lock.
+	if r != nil {
+		for _, row := range rows {
+			if row == r.row {
+				return r.issue(user, d, key)
+			}
+		}
+	}
+	return nil
+}
+
+func Serve(ctx context.Context, ln net.Listener, accounts *login.Service) error {
+	return new(Worlds).Login(ctx, ln, accounts)
+}
+
+func (w *Worlds) Login(ctx context.Context, ln net.Listener, accounts *login.Service) error {
+	return ServeLogin(ctx, ln, accounts, w)
+}
+
+func ServeLogin(ctx context.Context, ln net.Listener, accounts *login.Service, w LoginRouter) error {
+	defer func() { _ = ln.Close() }()
 	key, err := generateKey()
 	if err != nil {
 		return err
@@ -41,27 +110,52 @@ func Run(parent context.Context, ln net.Listener, accounts *login.Service, game 
 	if err != nil {
 		return err
 	}
-	srv := listener{key, initial, accounts, game}
-	if game == nil {
-		return accept(parent, ln, "login", srv.handle)
-	}
-	ctx, cancel := context.WithCancel(parent)
-	defer cancel()
-	groups, err := game.localGroups(ln)
+	srv := listener{key, initial, accounts, w}
+	return accept(ctx, ln, "login", srv.handle)
+}
+
+// Host returns only after connections have drained and character saves finished.
+func (g *Game) Host(parent context.Context, loginAddr net.Addr, ready func()) error {
+	groups, err := g.localGroups(loginAddr)
 	if err != nil {
 		return err
 	}
-	done := make(chan error, 3)
-	if groups != nil {
-		go func() { done <- groups(ctx) }()
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
-	go func() { done <- accept(ctx, game.ln, "game", game.handle) }()
-	go func() { done <- accept(ctx, ln, "login", srv.handle) }()
+	ready()
+	if groups == nil {
+		return accept(ctx, g.ln, "game", g.handle)
+	}
+	done := make(chan error, 2)
+	go func() { done <- groups(ctx) }()
+	go func() { done <- accept(ctx, g.ln, "game", g.handle) }()
 	first := <-done
 	cancel()
-	if groups != nil {
-		return errors.Join(first, <-done, <-done)
+	return errors.Join(first, <-done)
+}
+
+// Run preserves the single-world entry point for local simulations.
+func Run(parent context.Context, ln net.Listener, accounts *login.Service, game *Game) error {
+	if game == nil {
+		return Serve(parent, ln, accounts)
 	}
+	defer func() { _ = game.ln.Close() }()
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	var worlds Worlds
+	done := make(chan error, 2)
+	detach, err := worlds.Attach(game.server, game.Issue)
+	if err != nil {
+		return err
+	}
+	defer detach()
+	go func() { done <- game.Host(ctx, ln.Addr(), func() {}) }()
+	go func() { done <- worlds.Login(ctx, ln, accounts) }()
+	first := <-done
+	cancel()
 	return errors.Join(first, <-done)
 }
 
@@ -184,10 +278,6 @@ func (s *listener) handle(ctx context.Context, c net.Conn, trace *connectionTrac
 		if len(p) < 9 || subtle.ConstantTimeCompare(ok[1:9], p[1:9]) != 1 {
 			return fail(0x15, "invalid_request")
 		}
-		if p[0] == 2 && s.game == nil {
-			trace.result = "server_unavailable"
-			return send(c, cipher, []byte{6, 0x10}, false)
-		}
 		if p[0] != 5 && p[0] != 2 {
 			return fail(0x15, "invalid_request")
 		}
@@ -202,15 +292,19 @@ func (s *listener) handle(ctx context.Context, c net.Conn, trace *connectionTrac
 			return fail(1, "unavailable")
 		}
 		if p[0] == 2 {
-			if len(p) < 10 || !s.game.available(rows, p[9]) {
+			var play []byte
+			if len(p) >= 10 {
+				play = s.worlds.Ticket(rows, p[9], strings.ToLower(user), directory, ok[1:9])
+			}
+			if play == nil {
 				trace.result = "server_unavailable"
 				return send(c, cipher, []byte{6, 0x10}, false)
 			}
 			trace.stage = "play_ticket"
-			play := s.game.issue(strings.ToLower(user), directory, ok[1:9])
+
 			return send(c, cipher, play, false)
 		}
-		list, err := encodeList(rows, s.game)
+		list, err := s.worlds.List(rows)
 		if err != nil {
 			return fail(1, "unavailable")
 		}

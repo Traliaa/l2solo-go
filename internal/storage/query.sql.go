@@ -48,19 +48,20 @@ func (q *Queries) AddInterludeStack(ctx context.Context, arg AddInterludeStackPa
 
 const addServer = `-- name: AddServer :exec
 WITH added AS (
- INSERT INTO game_servers(id, name, address, port)
- VALUES ($1,$2,$5::text::inet,$3) RETURNING name
+ INSERT INTO game_servers(id, name, address, port, chronicle)
+ VALUES ($1,$2,$5::text::inet,$3,$6) RETURNING name
 )
 INSERT INTO directory_events(actor, action, target)
 SELECT $4::text, 'server', name FROM added
 `
 
 type AddServerParams struct {
-	ID    int32  `json:"id"`
-	Name  string `json:"name"`
-	Port  int32  `json:"port"`
-	Actor string `json:"actor"`
-	Ip    string `json:"ip"`
+	ID        int32  `json:"id"`
+	Name      string `json:"name"`
+	Port      int32  `json:"port"`
+	Actor     string `json:"actor"`
+	Ip        string `json:"ip"`
+	Chronicle string `json:"chronicle"`
 }
 
 func (q *Queries) AddServer(ctx context.Context, arg AddServerParams) error {
@@ -70,6 +71,7 @@ func (q *Queries) AddServer(ctx context.Context, arg AddServerParams) error {
 		arg.Port,
 		arg.Actor,
 		arg.Ip,
+		arg.Chronicle,
 	)
 	return err
 }
@@ -263,6 +265,16 @@ func (q *Queries) BeginCharacterQuest(ctx context.Context, arg BeginCharacterQue
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const bootstrapWorld = `-- name: BootstrapWorld :exec
+UPDATE game_servers SET wanted=true,command_revision=1
+WHERE id=$1 AND chronicle='interlude' AND command_revision=0
+`
+
+func (q *Queries) BootstrapWorld(ctx context.Context, id int32) error {
+	_, err := q.db.ExecContext(ctx, bootstrapWorld, id)
+	return err
 }
 
 const botSettings = `-- name: BotSettings :one
@@ -831,7 +843,7 @@ func (q *Queries) InterludeCharacters(ctx context.Context, ownerName string) ([]
 
 const interludeServers = `-- name: InterludeServers :many
 SELECT id,host(address)::text AS address,port FROM game_servers
-WHERE id BETWEEN 1 AND 255 ORDER BY id
+WHERE chronicle='interlude' AND id BETWEEN 1 AND 255 ORDER BY id
 `
 
 type InterludeServersRow struct {
@@ -968,15 +980,24 @@ func (q *Queries) ListInterludeItems(ctx context.Context, ownerName string) ([]I
 }
 
 const listServers = `-- name: ListServers :many
-SELECT id, name, host(address)::text AS address, port, online FROM game_servers ORDER BY id
+SELECT id, name, host(address)::text AS address, port,
+ CASE WHEN reported_at IS NULL THEN online ELSE (runtime_state='online' AND reported_at>now()-interval '15 seconds') END::boolean AS online,
+ chronicle,wanted,command_revision,
+ CASE WHEN reported_at IS NULL THEN 'offline'
+      WHEN reported_at<=now()-interval '15 seconds' THEN 'unavailable'
+      ELSE runtime_state END::text AS state FROM game_servers ORDER BY id
 `
 
 type ListServersRow struct {
-	ID      int32  `json:"id"`
-	Name    string `json:"name"`
-	Address string `json:"address"`
-	Port    int32  `json:"port"`
-	Online  bool   `json:"online"`
+	ID              int32  `json:"id"`
+	Name            string `json:"name"`
+	Address         string `json:"address"`
+	Port            int32  `json:"port"`
+	Online          bool   `json:"online"`
+	Chronicle       string `json:"chronicle"`
+	Wanted          bool   `json:"wanted"`
+	CommandRevision int64  `json:"command_revision"`
+	State           string `json:"state"`
 }
 
 func (q *Queries) ListServers(ctx context.Context) ([]ListServersRow, error) {
@@ -994,6 +1015,10 @@ func (q *Queries) ListServers(ctx context.Context) ([]ListServersRow, error) {
 			&i.Address,
 			&i.Port,
 			&i.Online,
+			&i.Chronicle,
+			&i.Wanted,
+			&i.CommandRevision,
+			&i.State,
 		); err != nil {
 			return nil, err
 		}
@@ -1545,6 +1570,54 @@ func (q *Queries) RenewWorld(ctx context.Context, digest []byte) (RenewWorldRow,
 	var i RenewWorldRow
 	err := row.Scan(&i.Username, &i.CurrentName)
 	return i, err
+}
+
+const reportWorld = `-- name: ReportWorld :exec
+UPDATE game_servers SET runtime_state=$1,reported_at=clock_timestamp()
+WHERE id=$2 AND command_revision=$3
+ AND (runtime_state<>$1 OR reported_at IS NULL OR reported_at<now()-interval '5 seconds')
+`
+
+type ReportWorldParams struct {
+	State    string `json:"state"`
+	ServerID int32  `json:"server_id"`
+	Expected int64  `json:"expected"`
+}
+
+func (q *Queries) ReportWorld(ctx context.Context, arg ReportWorldParams) error {
+	_, err := q.db.ExecContext(ctx, reportWorld, arg.State, arg.ServerID, arg.Expected)
+	return err
+}
+
+const requestWorld = `-- name: RequestWorld :execrows
+WITH changed AS (
+ UPDATE game_servers SET wanted=$2,command_revision=command_revision+1
+ WHERE id=$3 AND chronicle='interlude' AND id BETWEEN 1 AND 255
+ AND command_revision=$4
+ RETURNING name,wanted
+)
+INSERT INTO directory_events(actor,action,target)
+SELECT $1::text,CASE WHEN wanted THEN 'start' ELSE 'stop' END,name FROM changed
+`
+
+type RequestWorldParams struct {
+	Actor    string `json:"actor"`
+	Running  bool   `json:"running"`
+	ServerID int32  `json:"server_id"`
+	Expected int64  `json:"expected"`
+}
+
+func (q *Queries) RequestWorld(ctx context.Context, arg RequestWorldParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, requestWorld,
+		arg.Actor,
+		arg.Running,
+		arg.ServerID,
+		arg.Expected,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const reserveAttempt = `-- name: ReserveAttempt :one
@@ -2158,4 +2231,46 @@ func (q *Queries) WearInterludeItem(ctx context.Context, arg WearInterludeItemPa
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const worldCommands = `-- name: WorldCommands :many
+SELECT id,host(address)::text AS address,port,wanted,command_revision
+FROM game_servers WHERE chronicle='interlude' AND id BETWEEN 1 AND 255 ORDER BY id
+`
+
+type WorldCommandsRow struct {
+	ID              int32  `json:"id"`
+	Address         string `json:"address"`
+	Port            int32  `json:"port"`
+	Wanted          bool   `json:"wanted"`
+	CommandRevision int64  `json:"command_revision"`
+}
+
+func (q *Queries) WorldCommands(ctx context.Context) ([]WorldCommandsRow, error) {
+	rows, err := q.db.QueryContext(ctx, worldCommands)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WorldCommandsRow{}
+	for rows.Next() {
+		var i WorldCommandsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Address,
+			&i.Port,
+			&i.Wanted,
+			&i.CommandRevision,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

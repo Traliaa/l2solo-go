@@ -81,16 +81,41 @@ func (a *console) directory(ctx context.Context, w http.ResponseWriter, r *http.
 		password := []byte(body.Password)
 		defer clear(password)
 		err = a.accounts.RegisterBy(ctx, body.Username, password, actor)
-	case "/api/directory/servers":
+	case "/api/directory/control":
 		var body struct {
-			ID             int32
-			Name, Endpoint string
+			ID       int32
+			Running  *bool
+			Revision *int64
+		}
+		if !decodeForm(w, r, &body) || body.ID < 1 || body.ID > 255 || body.Running == nil || body.Revision == nil || *body.Revision < 0 {
+			w.WriteHeader(400)
+			return
+		}
+		var n int64
+		n, err = a.q.RequestWorld(ctx, storage.RequestWorldParams{ServerID: body.ID, Running: *body.Running, Expected: *body.Revision, Actor: actor})
+		if err == nil && n == 0 {
+			w.WriteHeader(409)
+			return
+		}
+	case "/api/directory/servers":
+		if r.Method == "GET" {
+			rows, e := a.q.ListServers(ctx)
+			if e != nil {
+				w.WriteHeader(503)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(rows)
+			return
+		}
+		var body struct {
+			ID                        int32
+			Name, Endpoint, Chronicle string
 		}
 		if !decodeForm(w, r, &body) {
 			w.WriteHeader(400)
 			return
 		}
-		err = addServer(ctx, a.q, body.ID, body.Name, body.Endpoint, actor)
+		err = addServer(ctx, a.q, body.ID, body.Name, body.Endpoint, actor, body.Chronicle)
 	case "/api/directory/block":
 		var body struct {
 			Username string

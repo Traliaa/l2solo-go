@@ -36,7 +36,7 @@ type localWorld struct {
 	exits        map[*botParty]*exitPlan
 }
 
-func (g *Game) localGroups(login net.Listener) (func(context.Context) error, error) {
+func (g *Game) localGroups(login net.Addr) (func(context.Context) error, error) {
 	value := os.Getenv("L2SOLO_LOCAL_BOT_GROUPS")
 	if value == "" || value == "0" {
 		return nil, nil
@@ -45,8 +45,8 @@ func (g *Game) localGroups(login net.Listener) (func(context.Context) error, err
 	if err != nil || count < 1 || count > 4 || g.db == nil || g.geo == nil {
 		return nil, errors.New("invalid local group configuration")
 	}
-	for _, ln := range []net.Listener{login, g.ln} {
-		addr, ok := ln.Addr().(*net.TCPAddr)
+	for _, endpoint := range []net.Addr{login, g.ln.Addr()} {
+		addr, ok := endpoint.(*net.TCPAddr)
 		if !ok || !addr.IP.IsLoopback() {
 			return nil, errors.New("local groups require loopback listeners")
 		}
@@ -72,7 +72,7 @@ func (w *localWorld) enter(ctx context.Context) error {
 func (w *localWorld) enterMember(ctx context.Context, p *botParty, user, role string) error {
 	g := w.game
 	var allowed bool
-	err := g.db.QueryRowContext(ctx, `SELECT disabled AND password_hash='fixture' AND inet_server_addr() = '127.0.0.1'::inet AND inet_server_port() <> 5432 FROM player_accounts WHERE username=$1`, user).Scan(&allowed)
+	err := g.db.QueryRowContext(ctx, `SELECT disabled AND password_hash='fixture' AND inet_server_addr() = '127.0.0.1'::inet AND inet_server_port() <> 5432 FROM public.player_accounts WHERE username=$1`, user).Scan(&allowed)
 	if err != nil {
 		return err
 	}
