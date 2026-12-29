@@ -87,7 +87,7 @@ func (a *console) handler(login *auth) http.Handler {
 		}
 		if r.URL.Path == "/observer/api/snapshot" {
 			w.Header().Set("Content-Type", "application/json")
-			serveWorldSnapshot(w, r, worldClient)
+			legacyTarget.snapshot(w, r, worldClient)
 			return
 		}
 		admin := user.admin

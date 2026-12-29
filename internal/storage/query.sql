@@ -795,3 +795,8 @@ WHERE character_id=$2 AND skill_id=$3 AND skill_level=sqlc.arg(previous)::intege
 UPDATE interlude_characters SET xp=xp-sqlc.arg(experience)::bigint,sp=sp-sqlc.arg(cost)::integer
 WHERE object_id=$1 AND owner_name=$2 AND class_id=$3 AND xp=sqlc.arg(before_xp)::bigint
 AND sp>=sqlc.arg(required_sp)::integer AND xp-sqlc.arg(experience)>=sqlc.arg(level_floor)::bigint RETURNING xp,sp;
+
+-- name: ObserverServers :many
+SELECT id,name,port,
+ CASE WHEN reported_at IS NULL THEN online ELSE (runtime_state='online' AND reported_at>now()-interval '15 seconds') END::boolean AS online
+FROM game_servers WHERE chronicle='interlude' AND id BETWEEN 1 AND 255 ORDER BY id;

@@ -18,12 +18,13 @@ type MapActor struct {
 	Revive   int64  `json:"revive,omitempty"`
 }
 type Atlas struct {
+	Server int32      `json:"server"`
 	At     time.Time  `json:"at"`
 	Actors []MapActor `json:"actors"`
 }
 
 func (g *Game) Atlas() Atlas {
-	out := Atlas{At: time.Now().UTC(), Actors: make([]MapActor, 0, g.report.NPCs)}
+	out := Atlas{Server: g.server.ID, At: time.Now().UTC(), Actors: make([]MapActor, 0, g.report.NPCs)}
 	g.mu.Lock()
 	for a := range g.chat {
 		if pos := a.here.Load(); pos != nil {

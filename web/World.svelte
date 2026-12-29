@@ -57,6 +57,37 @@
 
  let page=$state('overview'),kind=$state('items'),q=$state(''),number=$state(1),selected=$state(0)
  let meta=$state<Record<string,number>>(),heroes=$state<Hero[]>([]),result=$state<Result>(),failure=$state(''),signedOut=$state(false),loading=$state(false),retry=$state(0)
+ type World={id:number,name:string,online:boolean}
+ let worlds=$state<World[]>(),worldID=$state(0),directoryError=$state(false)
+ const current=$derived(worlds?.find(w=>w.id===worldID))
+ const liveID=$derived(!directoryError&&current?.online?current.id:0)
+ const disconnected=$derived(!liveID||!!failure||(page==='map'&&mapOffline))
+ function choose(id:number){
+  worldID=id
+  sessionStorage.setItem('world.server',String(id))
+ }
+ $effect(()=>{
+  if(signedOut)return
+  void retry
+  const stop=new AbortController()
+  let timer:number
+  async function refresh(){
+   try{
+    const list:World[]=await read('servers',stop.signal)
+    if(stop.signal.aborted)return
+    worlds=list
+    directoryError=false
+    if(!worldID&&list.length){
+     const saved=Number(sessionStorage.getItem('world.server'))
+     choose((list.find(w=>w.id===saved)??list.find(w=>w.online)??list[0]).id)
+    }
+   }catch{if(!stop.signal.aborted)directoryError=true}
+   finally{if(!stop.signal.aborted)timer=window.setTimeout(refresh,10000)}
+  }
+  void refresh()
+  return ()=>{stop.abort();clearTimeout(timer)}
+ })
+
  let entry=$derived(result?.items[selected])
  let compareRolls=$state(false)
  let hasGroups=$derived(!!entry?.loot?.drop?.some(r=>r.javaChance!==undefined)||!!extra?.sources?.some(r=>r.javaChance!==undefined))
@@ -83,6 +114,7 @@
  onMount(()=>{route();window.addEventListener('hashchange',route);return ()=>window.removeEventListener('hashchange',route)})
  async function read(path:string,signal:AbortSignal){
  const r=await fetch(api+'/world/api/'+path,{credentials:'include',signal:AbortSignal.any([signal,AbortSignal.timeout(path.startsWith('media?')?35000:8500)]),cache:'no-store'})
+ if(signal.aborted)throw Error()
  if(r.status===401){signedOut=true;throw Error()}
  if(!r.ok)throw Error()
  return r.json()
@@ -97,13 +129,16 @@
   if(!meta||signedOut)return
   void retry
   const stop=new AbortController(),s=stop.signal
+  const id=catalog?0:liveID
+  stats=undefined;mapOffline=false;failure='';heroes=[]
+  if(!catalog&&!id){loading=false;return}
   const mode=page, search=encodeURIComponent(q.trim()),url=catalog?'catalog?kind='+kind+'&page='+number+'&q='+search+(compare?'&compare=c4':'')
-   +(kind==='skills'&&skillRole?'&category='+skillRole:overview?'&category=groups':section&&section!=='all'?'&category='+section+(grade?'&grade='+grade:''):''):'heroes?q='+search
-  failure='';loading=true;selected=0;detail=false;result=undefined;heroes=[]
+   +(kind==='skills'&&skillRole?'&category='+skillRole:overview?'&category=groups':section&&section!=='all'?'&category='+section+(grade?'&grade='+grade:''):''):'heroes?server_id='+id+'&q='+search
+  loading=true;selected=0;detail=false;result=undefined
   let timer:number
   async function load(){
    try{
-    if(mode==='overview'){const data=await read('snapshot',s);if(!s.aborted)stats=data}
+    if(mode==='overview'){const data=await read('snapshot?server_id='+id,s);if(!s.aborted)stats=data}
     else if(mode!=='map'){
      const v=await read(url,s)
      if(!s.aborted){if(mode==='heroes'||mode==='ranking')heroes=v;else {result=v;detail=!!q&&v.items[0]?.code===q}}
@@ -202,8 +237,18 @@
 </aside>
 <header class="app-header">
  <div class="app-page-heading"><span>World Observer</span><strong>{menu[page]}</strong></div>
- <button class="app-search-button" onclick={()=>searchOpen=!searchOpen}>{@render symbol('search')}{t('Поиск по миру','Search the world')}<kbd>⌘ K</kbd></button>
- {#if meta&&!signedOut}<span class="app-connection" class:is-disconnected={!!failure||(page==='map'&&mapOffline)}><i></i>{failure||(page==='map'&&mapOffline)?t('Ошибка','Error'):t('Мир Interlude','Live world')}</span>{/if}
+ <button class="app-search-button" aria-label={t('Поиск по миру','Search the world')} onclick={()=>searchOpen=!searchOpen}>{@render symbol('search')}{t('Поиск по миру','Search the world')}<kbd>⌘ K</kbd></button>
+ {#if !signedOut&&worlds?.length}
+  <label class="world-picker" class:offline={disconnected}>
+   <i></i>
+   <select aria-label={t('Игровой сервер','Game server')} value={worldID} onchange={e=>choose(Number(e.currentTarget.value))}>
+    {#if !current}<option disabled value={worldID}>#{worldID} · {t('Недоступен','Unavailable')}</option>{/if}
+    {#each worlds as world (world.id)}
+     <option value={world.id}>#{world.id} · {world.name} · {world.online?t('Онлайн','Online'):t('Офлайн','Offline')}</option>
+    {/each}
+   </select>
+  </label>
+ {/if}
  {#if searchOpen}
  <div class="popup">
   <input placeholder={t('Имя или ID','Name or ID')} bind:value={globalSearch} onkeydown={e=>{if(e.key==='Enter')go('items')}}/>
@@ -218,9 +263,15 @@
  {:else}
   {#if failure}<p role="alert">{failure} <button onclick={()=>{failure='';retry++}}>{t('Повторить','Retry')}</button> {#if api}<a href={api+'/world/'+location.hash}>{t('Открыть через домен панели','Open via console')} ↗</a>{/if}</p>{/if}
   {#if !meta}{#if !failure}<p>{t('Подключение к серверу…','Connecting…')}</p>{/if}
-  {:else if page==='map'}<WorldMap bind:failed={mapOffline} {en} {read} {media} {towns} {jump} query={search}/>
+  {:else if !catalog&&!liveID}
+   {#if directoryError}<p role="alert">{t('Список серверов недоступен','Server list unavailable')} <button onclick={()=>retry++}>{t('Повторить','Retry')}</button></p>
+   {:else if !worlds}<p>{t('Загрузка серверов…','Loading servers…')}</p>
+   {:else if !worlds.length}<p>{t('Нет серверов Interlude','No Interlude servers')}</p>
+   {:else}<h1>{current?.name??('#'+worldID)}</h1><p role="status">{t('Сервер недоступен. Данные обновятся после запуска.','Server unavailable. Data will refresh when it starts.')}</p>{/if}
+  {:else if page==='map'}
+   {#key liveID}<WorldMap server={liveID} bind:failed={mapOffline} {en} {read} {media} {towns} {jump} query={search}/>{/key}
   {:else if page==='overview'}
-   <small>{t('Ваш мир','Your world')}</small>
+   <small>Interlude · {current?.name}</small>
    <h1>{t('Жизнь Адена','Aden, alive.')}</h1>
    <p>{t('Игроки, города и события вашего мира.','Discover the people, places and stories in your world.')}</p>
    {#if stats}

@@ -16,7 +16,7 @@ type observerTransport func(*http.Request) (*http.Response, error)
 func (f observerTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestObserverHTTP(t *testing.T) {
-	source := worldSource(&interlude.Game{})
+	source := legacyTarget.source(&interlude.Game{}, nil)
 	for host, want := range map[string]int{worldAddr: 200, "untrusted.example": 403} {
 		w := httptest.NewRecorder()
 		source.ServeHTTP(w, httptest.NewRequest("GET", "http://"+host+"/snapshot", nil))
@@ -65,7 +65,7 @@ func TestObserverHTTP(t *testing.T) {
 }
 
 func TestAtlasHTTP(t *testing.T) {
-	source := worldSource(&interlude.Game{})
+	source := legacyTarget.source(&interlude.Game{}, nil)
 	for _, tc := range []struct {
 		host, origin string
 		want         int
@@ -95,9 +95,56 @@ func TestAtlasHTTP(t *testing.T) {
 		w := httptest.NewRecorder()
 		r := httptest.NewRequest("GET", "/world/api/actors", nil)
 		r.Header.Set("Cookie", "secret")
-		liveAtlas(w, r)
+		legacyTarget.liveAtlas(w, r)
 		if w.Code != tc.want || strings.Contains(w.Body.String(), "secret") || tc.want == 200 && !strings.Contains(w.Body.String(), "Character") {
 			t.Fatal(w.Code)
+		}
+	}
+}
+
+func TestObserverSelection(t *testing.T) {
+	h := siteData(nil, nil, &worldCatalog{})
+	for _, path := range []string{"heroes", "snapshot", "actors"} {
+		for _, raw := range []string{"", "0", "256", "-1", "1&server_id=2", "1;2", "%ZZ"} {
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest("GET", "/world/api/"+path+"?server_id="+raw, nil))
+			if w.Code != 400 {
+				t.Fatalf("%s %q: %d", path, raw, w.Code)
+			}
+		}
+	}
+	for _, port := range []int32{7776, 7782, 73313} {
+		if _, ok := workerTarget(1, port); ok {
+			t.Fatal(port)
+		}
+	}
+	target, ok := workerTarget(22, 7778)
+	if !ok || target.addr != "127.0.0.1:18101" {
+		t.Fatal(target)
+	}
+	old := worldClient
+	defer func() { worldClient = old }()
+	for _, id := range []int{1, 22} {
+		worldClient = &http.Client{Transport: observerTransport(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Host != target.addr || r.Header.Get("Cookie") != "" {
+				t.Fatal(r.URL)
+			}
+			w := httptest.NewRecorder()
+			_, _ = fmt.Fprintf(w, `{"server":%d,"at":%q,"cells":[],"actors":[],"heroes":[]}`, id, time.Now().UTC().Format(time.RFC3339Nano))
+			return w.Result(), nil
+		})}
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header.Set("Cookie", "secret")
+		a, b := httptest.NewRecorder(), httptest.NewRecorder()
+		target.snapshot(a, r, worldClient)
+		target.liveAtlas(b, r)
+		_, valid := target.heroes(r, "a&b")
+		want := 503
+		if id == 22 {
+			want = 200
+		}
+		if a.Code != want || b.Code != want || valid != (id == 22) {
+			t.Fatal(id, a.Code, b.Code, valid)
 		}
 	}
 }

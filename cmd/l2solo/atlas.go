@@ -23,10 +23,6 @@ func atlasSource(g *interlude.Game) http.HandlerFunc {
 	var body []byte
 	var expires time.Time
 	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Host != worldAddr || r.Header.Get("Origin") != "" || r.Header.Get("Sec-Fetch-Site") != "" {
-			w.WriteHeader(403)
-			return
-		}
 		mu.Lock()
 		if time.Now().After(expires) {
 			body, _ = json.Marshal(g.Atlas())
@@ -39,22 +35,9 @@ func atlasSource(g *interlude.Game) http.HandlerFunc {
 		_, _ = w.Write(data)
 	}
 }
-func liveAtlas(w http.ResponseWriter, r *http.Request) {
-	req, err := http.NewRequestWithContext(r.Context(), "GET", "http://"+worldAddr+"/actors", nil)
-	if err != nil {
-		w.WriteHeader(503)
-		return
-	}
-	res, err := worldClient.Do(req)
-	if err != nil {
-		w.WriteHeader(503)
-		return
-	}
-	defer func() { _ = res.Body.Close() }()
-	const limit = 8 << 20
+func (target observerTarget) liveAtlas(w http.ResponseWriter, r *http.Request) {
 	var frame interlude.Atlas
-	raw, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
-	if err != nil || len(raw) > limit || res.StatusCode != 200 || json.Unmarshal(raw, &frame) != nil || frame.Actors == nil || time.Since(frame.At).Abs() > 6*time.Second {
+	if !target.read(r, worldClient, "/actors", 8<<20, &frame) || (target.id != 0 && frame.Server != target.id) || frame.Actors == nil || time.Since(frame.At).Abs() > 6*time.Second {
 		w.WriteHeader(503)
 		return
 	}

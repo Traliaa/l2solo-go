@@ -1,4 +1,5 @@
 """Crash the supervisor three times in an isolated process group and disposable PostgreSQL."""
+import json
 import os
 from pathlib import Path
 import re
@@ -65,6 +66,14 @@ def verify(root, env):
                 expected = f"Solo · Interlude\nLogin Server · TCP {login}\nGame Server · ONLINE · character preview\n"
                 if response.read().decode() != expected:
                     raise RuntimeError("incompatible status with two worlds")
+            def observe(server, game_port):
+                for route in ("snapshot", "actors", "heroes"):
+                    with urlopen(f"http://127.0.0.1:{18100 + game_port - 7777}/{route}", timeout=4) as response:
+                        if json.load(response)["server"] != server:
+                            raise RuntimeError(f"wrong world on {route}")
+
+            observe(1, first)
+            observe(2, second)
             original = set(pids(r"worker attached server=\d+"))
             if len(original) != 3:
                 raise RuntimeError("expected login and two worlds")
@@ -106,10 +115,12 @@ def verify(root, env):
             handshake()
             if pids("supervisor active")[-1] != spare or set(pids(r"worker attached server=\d+")) != original:
                 raise RuntimeError("unexpected replacement after queued stop")
+            observe(2, second)
             print("stop queued during failover applied")
             query("UPDATE game_servers SET wanted=true,command_revision=command_revision+1 WHERE id=1")
             wait(lambda: states() == "online,online")
             handshake()
+            observe(1, first)
             send(pids("supervisor active")[-1], signal.SIGTERM)
             wait(lambda: not list(root.glob("l2-*/*.sock")))
             print("manual stop/start and clean shutdown passed")

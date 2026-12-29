@@ -120,6 +120,13 @@ func (c *worldCatalog) page(kind, q, category, grade string, offset int, exclude
 const heroesSQL = `SELECT name,xp,sp,skills,equipped,class_id::text FROM world_observer.heroes
  WHERE strpos(lower(name),lower($1))>0 ORDER BY xp DESC,name LIMIT 100`
 
+// openWorld fixes search_path to exactly one schema, without a public fallback.
+const workerHeroesSQL = `SELECT name,xp,sp,
+ (SELECT count(*) FROM interlude_training WHERE character_id=c.object_id),
+ (SELECT count(*) FROM interlude_items WHERE character_id=c.object_id AND equipped_slot>=0),
+ class_id::text FROM interlude_characters c
+ WHERE strpos(lower(name),lower($1))>0 ORDER BY xp DESC,name LIMIT 100`
+
 type heroRow struct {
 	Name       string `json:"name"`
 	XP         int64  `json:"xp"`
@@ -130,13 +137,13 @@ type heroRow struct {
 	Level      int    `json:"level"`
 }
 
-func (c *worldCatalog) heroes(ctx context.Context, db *sql.DB, q string) (json.RawMessage, error) {
+func queryHeroes(ctx context.Context, db *sql.DB, stmt, q string) ([]heroRow, error) {
 	if db == nil {
 		return nil, errors.New("world state unavailable")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	rows, err := db.QueryContext(ctx, heroesSQL, q)
+	rows, err := db.QueryContext(ctx, stmt, q)
 	if err != nil {
 		return nil, err
 	}
@@ -144,10 +151,22 @@ func (c *worldCatalog) heroes(ctx context.Context, db *sql.DB, q string) (json.R
 	heroes := []heroRow{}
 	for rows.Next() {
 		var h heroRow
-		var class string
-		if err := rows.Scan(&h.Name, &h.XP, &h.SP, &h.Skills, &h.Equipped, &class); err != nil {
+
+		if err := rows.Scan(&h.Name, &h.XP, &h.SP, &h.Skills, &h.Equipped, &h.Profession); err != nil {
 			return nil, err
 		}
+		heroes = append(heroes, h)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return heroes, nil
+}
+
+func (c *worldCatalog) formatHeroes(heroes []heroRow) (json.RawMessage, error) {
+	for i := range heroes {
+		h := &heroes[i]
+		class := h.Profession
 		h.Profession = c.classes[class]
 		if h.Profession == "" {
 			h.Profession = class
@@ -156,10 +175,6 @@ func (c *worldCatalog) heroes(ctx context.Context, db *sql.DB, q string) (json.R
 		for h.Level+1 < len(c.xp) && c.xp[h.Level+1] <= h.XP {
 			h.Level++
 		}
-		heroes = append(heroes, h)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
 	}
 	return json.Marshal(heroes)
 }

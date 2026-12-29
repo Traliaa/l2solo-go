@@ -48,9 +48,17 @@ button { cursor: pointer; }
 .app-page-heading strong { font-size: 19px; font-weight: 650; letter-spacing: -.025em; }
 .app-search-button { display: flex; align-items: center; gap: 10px; min-width: 240px; margin-left: auto; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); background: var(--surface); font-size: 12px; }
 .app-search-button kbd { margin-left: auto; color: var(--faint); font: inherit; font-size: 10px; }
-.app-connection { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 11px; white-space: nowrap; }
-.app-connection i { width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
-.app-connection.is-disconnected i { background: var(--amber); }
+.world-picker { display:flex; align-items:center; gap:8px; padding:0 10px; height:41px; border:1px solid var(--line); background:var(--surface); border-radius:8px; min-width:0 }
+.world-picker i { flex:none; width:7px; height:7px; border-radius:50%; background:var(--green) }
+.world-picker.offline i { background:var(--amber) }
+.world-picker select { min-width:0; max-width:210px; height:100%; background:var(--surface); color:inherit; border:0; font:inherit; font-size:13px; cursor:pointer }
+@media(max-width:740px){
+ .app-search-button{font-size:0;gap:0;padding:9px}
+ .app-page-heading{min-width:0;flex-shrink:0;max-width:35vw}
+ .app-page-heading strong{font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ .world-picker{padding:0 6px;gap:4px}
+ .world-picker select{font-size:12px}
+}
 *{box-sizing:border-box}
 body{margin:0;font-size:13px}
 main{padding:25px 28px 50px;min-width:0}
@@ -117,7 +125,7 @@ summary{cursor:pointer;color:var(--muted)}
  .app-nav-label,.app-nav-footer label,.app-nav-footer span,.metric{display:none}
  .app-nav-footer{display:flex;padding:0;align-items:center}
  .app-header{position:sticky;left:0;padding:12px 14px;gap:10px;height:62px}
- .app-search-button{min-width:0}.app-search-button kbd,.app-connection{display:none}
+ .app-search-button{min-width:0}.app-search-button kbd{display:none}
  main{padding:16px}.summary{grid-template-columns:1fr 1fr}.overview,.columns{grid-template-columns:1fr;gap:16px}
 }
 @media(max-width:560px){

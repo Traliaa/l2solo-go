@@ -99,8 +99,12 @@ func runWorker(id string) error {
 		return nil
 	}
 	game.WatchRates(ctx, accounts)
+	if target, ok := workerTarget(config.Row.ID, config.Row.Port); ok {
+		stop := startWorldSource(game, db, target)
+		defer stop()
+	}
 	if config.Observer {
-		stop := startWorldSource(game)
+		stop := startWorldSource(game, nil, legacyTarget)
 		defer stop()
 	}
 	return game.Host(ctx, addr, func() { control.ready(config.Bind, game, accounts) })

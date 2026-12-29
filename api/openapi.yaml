@@ -4,6 +4,11 @@ components:
   securitySchemes:
     session: {type: apiKey, in: cookie, name: solo_session}
   parameters:
+    ObserverServer:
+      in: query
+      name: server_id
+      description: Interlude world from /world/api/servers. Omission preserves legacy routing.
+      schema: {type: integer, minimum: 1, maximum: 255}
     ProfileServer:
       in: query
       name: server_id
@@ -302,9 +307,31 @@ paths:
         '409': {description: Stale revision}
         '429': {description: Limit reached or circuit open}
         '502': {description: No valid provider response}
+  /world/api/servers:
+    get:
+      summary: Interlude worlds visible to signed-in viewers
+      responses:
+        '200':
+          description: Worlds ordered by ID, including stopped worlds
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [id, name, online]
+                  properties:
+                    id: {type: integer, minimum: 1, maximum: 255}
+                    name: {type: string}
+                    online: {type: boolean}
+        '401': {description: Sign in required}
+        '429': {description: Rate limit}
+        '503': {description: Directory unavailable}
   /world/api/actors:
     get:
       summary: Current in-world character names, NPCs and monsters for signed-in viewers
+      parameters:
+        - {$ref: '#/components/parameters/ObserverServer'}
       responses:
         '200':
           description: Snapshot with stable object IDs for the running game process
@@ -314,6 +341,7 @@ paths:
                 type: object
                 required: [at, actors]
                 properties:
+                  server: {type: integer}
                   at: {type: string, format: date-time}
                   actors:
                     type: array
@@ -333,6 +361,8 @@ paths:
                         hp: {type: integer}
                         maxHP: {type: integer}
                         revive: {type: integer, format: int64, description: Unix milliseconds}
+        '400': {description: Invalid query}
+        '404': {description: Unknown Interlude world}
         '401': {description: Sign in required}
         '429': {description: Rate limit}
         '503': {description: Stale or unavailable frame}
@@ -360,9 +390,12 @@ paths:
   /world/api/snapshot:
     get:
       summary: Current sector counts from the game
+      parameters:
+        - {$ref: '#/components/parameters/ObserverServer'}
       responses:
         '200': {description: JSON result}
         '400': {description: Invalid query}
+        '404': {description: Unknown Interlude world}
         '401': {description: Sign in required}
         '429': {description: Rate limit}
         '503': {description: Observer unavailable}
@@ -370,10 +403,12 @@ paths:
     get:
       summary: Up to 100 characters ordered by XP
       parameters:
+        - {$ref: '#/components/parameters/ObserverServer'}
         - {in: query, name: q, schema: {type: string}}
       responses:
         '200': {description: JSON result}
         '400': {description: Invalid query}
+        '404': {description: Unknown Interlude world}
         '401': {description: Sign in required}
         '429': {description: Rate limit}
         '503': {description: Observer unavailable}

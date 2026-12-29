@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"l2solo"
+	"l2solo/internal/storage"
 )
 
 const panelOrigin = "https://l2-admin.etk3.xyz"
@@ -44,7 +46,7 @@ var mediaClient = &http.Client{Timeout: 28 * time.Second, Transport: siteClient.
 func siteProxy(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	switch path {
-	case "/world/api/media", "/world/api/actors", "/world/api/meta", "/world/api/heroes", "/world/api/catalog", "/world/api/snapshot":
+	case "/world/api/servers", "/world/api/media", "/world/api/actors", "/world/api/meta", "/world/api/heroes", "/world/api/catalog", "/world/api/snapshot":
 	default:
 		w.WriteHeader(404)
 		return
@@ -53,7 +55,12 @@ func siteProxy(w http.ResponseWriter, r *http.Request) {
 	if path == "/world/api/media" {
 		client = mediaClient
 	}
-	req, err := http.NewRequestWithContext(r.Context(), "GET", "http://observer"+path+"?"+r.URL.Query().Encode(), nil)
+	values, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		w.WriteHeader(400)
+		return
+	}
+	req, err := http.NewRequestWithContext(r.Context(), "GET", "http://observer"+path+"?"+values.Encode(), nil)
 	if err != nil {
 		w.WriteHeader(400)
 		return
@@ -124,13 +131,72 @@ func validCatalogFilter(kind, category, grade string) bool {
 	return false
 }
 
+type observerWorld struct {
+	ID     int32  `json:"id"`
+	Name   string `json:"name"`
+	Online bool   `json:"online"`
+	target observerTarget
+}
+
+func observerWorlds(ctx context.Context, db *sql.DB) ([]observerWorld, error) {
+	if db == nil {
+		return nil, errors.New("directory unavailable")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+	rows, err := storage.New(db).ObserverServers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	worlds := []observerWorld{}
+	for _, row := range rows {
+		target, ok := workerTarget(row.ID, row.Port)
+		if ok {
+			worlds = append(worlds, observerWorld{row.ID, row.Name, row.Online, target})
+		}
+	}
+	return worlds, nil
+}
+
+func selectObserver(r *http.Request, db *sql.DB) (observerTarget, int) {
+	values, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return observerTarget{}, 400
+	}
+	ids, ok := values["server_id"]
+	if !ok {
+		return legacyTarget, 200
+	}
+	id, err := strconv.ParseUint(ids[0], 10, 8)
+	if len(ids) != 1 || err != nil || id == 0 {
+		return observerTarget{}, 400
+	}
+	worlds, err := observerWorlds(r.Context(), db)
+	if err != nil {
+		return observerTarget{}, 503
+	}
+	for _, world := range worlds {
+		if int(world.ID) == int(id) {
+			if !world.Online {
+				return observerTarget{}, 503
+			}
+			return world.target, 200
+		}
+	}
+	return observerTarget{}, 404
+}
+
 func siteData(db *sql.DB, baseline map[string]bool, data *worldCatalog) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /world/api/actors", liveAtlas)
 	mux.HandleFunc("GET /world/api/media", atlasMedia(data.mediaDir, data.items))
-	mux.HandleFunc("GET /world/api/snapshot", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /world/api/servers", func(w http.ResponseWriter, r *http.Request) {
+		worlds, err := observerWorlds(r.Context(), db)
+		if err != nil {
+			w.WriteHeader(503)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
-		serveWorldSnapshot(w, r, worldClient)
+		_ = json.NewEncoder(w).Encode(worlds)
 	})
 	mux.HandleFunc("GET /world/api/{name}", func(w http.ResponseWriter, r *http.Request) {
 		q := strings.TrimSpace(r.URL.Query().Get("q"))
@@ -143,8 +209,37 @@ func siteData(db *sql.DB, baseline map[string]bool, data *worldCatalog) http.Han
 		switch r.PathValue("name") {
 		case "meta":
 			body, err = json.Marshal(data.meta)
-		case "heroes":
-			body, err = data.heroes(r.Context(), db, q)
+		case "heroes", "snapshot", "actors":
+			target, status := selectObserver(r, db)
+			if status != 200 {
+				w.WriteHeader(status)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			switch r.PathValue("name") {
+			case "actors":
+				target.liveAtlas(w, r)
+				return
+			case "snapshot":
+				target.snapshot(w, r, worldClient)
+				return
+			}
+			var rows []heroRow
+			if target.id == 0 {
+				rows, err = queryHeroes(r.Context(), db, heroesSQL, q)
+				if err != nil {
+					w.WriteHeader(503)
+					return
+				}
+			} else {
+				var ok bool
+				rows, ok = target.heroes(r, q)
+				if !ok {
+					w.WriteHeader(503)
+					return
+				}
+			}
+			body, err = data.formatHeroes(rows)
 		case "catalog":
 			kind := r.URL.Query().Get("kind")
 			page, e := strconv.ParseUint(r.URL.Query().Get("page"), 10, 16)

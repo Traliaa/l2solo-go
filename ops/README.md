@@ -48,7 +48,7 @@ l2login, l2panel-web и l2solo, проверяет процессы, оба read
 
 ### World Observer
 
-Observer загружает справочники до открытия сокета. Задайте одинаковые CT0_DATAPACK, CT0_REQUIRE_JSON=1 и CT0_ITEMS_JSON для l2login и l2world по [плану перехода](../docs/SHARED_JSON_PREFLIGHT.md). При обновлении сначала подготовьте пакет и окружение. На чистой базе после игровых миграций владелец выполняет `psql -X -v ON_ERROR_STOP=1 -f scripts/observer_state.sql`. Роли l2solo_web нужен SELECT на представление героев. Без DATABASE_URL каталог работает, запрос heroes возвращает 503. Процесс observer устанавливает режим read only и получает подключение из /etc/solo-update/observer.env (root, 0600). Используйте DATABASE_URL роли панели с теми же TLS-параметрами и target_session_attrs=primary. Режим read-write конфликтует с default_transaction_read_only. При смене пароля обновляйте оба файла.
+Observer загружает справочники до открытия сокета. Задайте одинаковые CT0_DATAPACK, CT0_REQUIRE_JSON=1 и CT0_ITEMS_JSON для l2login и l2world по [плану перехода](../docs/SHARED_JSON_PREFLIGHT.md). При обновлении сначала подготовьте пакет и окружение. При первом включении выбора мира и на чистой базе после игровых миграций владелец выполняет `psql -X -v ON_ERROR_STOP=1 -f scripts/observer_state.sql`. Роли l2solo_web нужен SELECT на представление героев и поля каталога серверов из этого скрипта. Без DATABASE_URL работает общий каталог, выбор мира недоступен. Процесс observer устанавливает режим read only и получает подключение из /etc/solo-update/observer.env (root, 0600). Используйте DATABASE_URL роли панели с теми же TLS-параметрами и target_session_attrs=primary. Режим read-write конфликтует с default_transaction_read_only. При смене пароля обновляйте оба файла.
 
 После обновления бинарника установите ops/l2world.service в /etc/systemd/system, выполните `systemctl daemon-reload` и `systemctl enable --now l2world`. При перезапуске панели systemd перезапускает также observer. Для проверки используйте `runuser -u soloapp -- curl -fsS --unix-socket /run/l2world/observer.sock http://observer/world/api/meta`. Для отката остановите и отключите l2world перед возвратом предыдущего релиза панели. Схему сохраните.
 
@@ -84,3 +84,9 @@ TEST_CT0_0127="$CT0_DATAPACK" go test -race -count=1 -run TestJSONItemParity ./i
 ```
 
 Переменная CT0_ITEMS_JSON задаёт явный путь для обеих служб. Для Observer без этой переменной используется items.json в CT0_DATAPACK. Укажите полный путь обеим службам. Ошибка чтения или проверки SHA-256 прерывает запуск. Проверяйте JSONItems в журнале l2login и Observer JSON catalog ready в l2world. Для TestWorldSiteCatalog задайте TEST_OBSERVER_JSON, TEST_C4_INDEX и при необходимости TEST_ITEMS_JSON. Игровые данные в Git не добавлять.
+
+### Выбор мира в World Observer
+
+После проверки прав обновите игровые процессы Interlude, затем l2world и l2panel-web. При подхвате старых процессов супервизором новые обработчики в них не появятся. Запланируйте перезапуск каждого мира с учётом отключения игроков. Проверьте ответы servers, snapshot, actors, heroes через /world/api/ с сессией наблюдателя и server_id каждого запущенного мира. Для отката верните прежние бинарники, схема остаётся 056.
+
+Для 7777–7781 нужны свободные локальные TCP 18100–18104 соответственно. Проброс и внешний доступ запрещены. Если порт занят, игра продолжит работать, а в журнале появится world observer unavailable. Проверьте владельца порта перед перезапуском.

@@ -2417,6 +2417,47 @@ func (q *Queries) NewSubclass(ctx context.Context, arg NewSubclassParams) error 
 	return err
 }
 
+const observerServers = `-- name: ObserverServers :many
+SELECT id,name,port,
+ CASE WHEN reported_at IS NULL THEN online ELSE (runtime_state='online' AND reported_at>now()-interval '15 seconds') END::boolean AS online
+FROM game_servers WHERE chronicle='interlude' AND id BETWEEN 1 AND 255 ORDER BY id
+`
+
+type ObserverServersRow struct {
+	ID     int32  `json:"id"`
+	Name   string `json:"name"`
+	Port   int32  `json:"port"`
+	Online bool   `json:"online"`
+}
+
+func (q *Queries) ObserverServers(ctx context.Context) ([]ObserverServersRow, error) {
+	rows, err := q.db.QueryContext(ctx, observerServers)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ObserverServersRow{}
+	for rows.Next() {
+		var i ObserverServersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Port,
+			&i.Online,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const payClanSP = `-- name: PayClanSP :one
 UPDATE interlude_characters SET sp=sp-$2::integer WHERE object_id=$1 AND sp>=$2::integer RETURNING sp
 `

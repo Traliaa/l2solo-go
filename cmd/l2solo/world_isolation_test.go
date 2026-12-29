@@ -3,6 +3,7 @@ package main
 import (
 	"database/sql"
 	"errors"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -29,6 +30,15 @@ func testWorldIsolation(t *testing.T, db *sql.DB, dsn string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	worlds, err := observerWorlds(ctx, db)
+	if err != nil || len(worlds) != 3 {
+		t.Fatal(worlds, err)
+	}
+	for _, id := range []string{"12", "254"} {
+		if _, status := selectObserver(httptest.NewRequest("GET", "/?server_id="+id, nil), db); status != 404 {
+			t.Fatal(id, status)
+		}
+	}
 	for _, id := range []int32{3, 11} {
 		world := openWorld(cfg, id)
 		defer func() { _ = world.Close() }()
@@ -50,6 +60,10 @@ func testWorldIsolation(t *testing.T, db *sql.DB, dsn string) {
 			}
 		} else if items, err := q.ListInterludeItems(ctx, "alice"); err != nil || len(items) != 0 {
 			t.Fatal(items, err)
+		}
+		heroes, err := queryHeroes(ctx, world, workerHeroesSQL, "samename")
+		if err != nil || len(heroes) != 1 || heroes[0].Name != "SameName" || (heroes[0].Equipped == 1) != (id == 3) {
+			t.Fatal(id, heroes, err)
 		}
 	}
 	if _, err := db.ExecContext(ctx, `INSERT INTO world_12.characters(owner_name,slot,name) VALUES ('alice',0,'SameName')`); err != nil {

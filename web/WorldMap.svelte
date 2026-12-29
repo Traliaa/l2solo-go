@@ -3,7 +3,7 @@
  type Point={x:number,y:number}
  type Actor=Point&{id:number,name:string,level:number,kind:string,template?:number,role?:string,z:number,hp?:number,maxHP?:number,revive?:number}
  type Group=Point&{items:Actor[]}
- let {en,read,media,towns,jump,query='',failed=$bindable(false)}:{failed:boolean,en:boolean,read:(path:string,s:AbortSignal)=>Promise<any>,media:(name:string)=>string,towns:(Point&{name:string})[],jump:(k:string,c:string)=>void,query?:string}=$props()
+ let {server,en,read,media,towns,jump,query='',failed=$bindable(false)}:{server:number,failed:boolean,en:boolean,read:(path:string,s:AbortSignal)=>Promise<any>,media:(name:string)=>string,towns:(Point&{name:string})[],jump:(k:string,c:string)=>void,query?:string}=$props()
  const t=(ru:string,eng:string)=>en?eng:ru
  const names:Record<string,string>={'Aden Castle Town':'Аден','Giran Castle Town':'Гиран','Gludio Castle Town':'Глудио','Gludin Castle Town':'Глудин','Dion Castle Town':'Дион','Heine Town':'Хейн','Hunters Village':'Деревня охотников','Oren Castle Town':'Орен','Goddard Town':'Годдард','Rune Town':'Руна','Elven Town':'Деревня эльфов','Darkelven Town':'Деревня тёмных эльфов','Dwarven Town':'Деревня гномов','Orc Town':'Деревня орков','Town of Schuttgart':'Шутгарт','Talking Island Town':'Говорящий остров'}
  const town=(name:string)=>en?name:names[name]??name
@@ -90,12 +90,12 @@
   let timer:number
   async function poll(){
    try{
-    const v=await read('actors',ctrl.signal)
+    const v=await read('actors?server_id='+server,ctrl.signal)
     if(ctrl.signal.aborted)return
     actors=v.actors.sort((a:Actor,b:Actor)=>Number(b.kind==='player')-Number(a.kind==='player')||a.name.localeCompare(b.name)||a.id-b.id)
     stamp=new Date(v.at).toLocaleTimeString();failed=false
     if(!actors.some(a=>a.id===chosen)){chosen=-1;follow=false}
-   }catch{failed=true}
+   }catch{if(!ctrl.signal.aborted){actors=[];chosen=-1;cluster=[];follow=false;stamp='';failed=true}}
    finally{if(!ctrl.signal.aborted)timer=window.setTimeout(poll,failed?4000:1500)}
   }
   void poll()
@@ -141,7 +141,7 @@
     <button class="pin" class:multi={g.items.length>1} class:chosen={g.items.some(a=>a.id===chosen)} style:left={g.x+'px'} style:top={g.y+'px'} style:background={colors[first.kind]} title={first.name+' · '+g.items.length} aria-label={g.items.length>1?t('Группа ','Group ')+g.items.length:first.name+' #'+first.id} onclick={()=>select(g)}>{g.items.length>1?g.items.length:''}</button>
    {/each}
    <div class="zoom"><button aria-label={t('Приблизить','Zoom in')} onclick={()=>magnify(1.7)}>+</button><button aria-label={t('Отдалить','Zoom out')} onclick={()=>magnify(1/1.7)}>−</button></div>
-   <span class="stamp">{failed?t('Нет связи · последний снимок','Offline · last frame'):t('Снимок','Snapshot')} {stamp}</span>
+   <span class="stamp">{failed?t('Нет связи с сервером','Server unavailable'):t('Снимок','Snapshot')} {stamp}</span>
   </div>
  </div>
  <div class="right">

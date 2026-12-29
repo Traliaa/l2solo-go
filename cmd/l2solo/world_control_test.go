@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"io"
 	"net"
+	"net/http/httptest"
 	"os"
 	"testing"
 	"time"
@@ -135,6 +136,20 @@ func testWorldControl(t *testing.T, db *sql.DB, dsn string) {
 	_ = second.Close()
 	set(9, b, true)
 	wait(9, "online")
+	site := siteData(db, nil, &worldCatalog{})
+	checkObserver := func(id string, status int) {
+		t.Helper()
+		for _, route := range []string{"snapshot", "actors", "heroes"} {
+			w := httptest.NewRecorder()
+			site.ServeHTTP(w, httptest.NewRequest("GET", "/world/api/"+route+"?server_id="+id, nil))
+			if w.Code != status {
+				t.Fatalf("world %s %s: got %d want %d", id, route, w.Code, status)
+			}
+		}
+	}
+	checkObserver("3", 200)
+	checkObserver("9", 200)
+	checkObserver("11", 503)
 	if len(m.online()) != 2 {
 		t.Fatal("expected 2 worlds")
 	}
@@ -241,6 +256,8 @@ func testWorldControl(t *testing.T, db *sql.DB, dsn string) {
 	defer func() { _ = active.Close() }()
 	set(3, a, false)
 	wait(3, "offline")
+	checkObserver("3", 503)
+	checkObserver("9", 200)
 	_ = active.SetReadDeadline(time.Now().Add(time.Second))
 	if _, e := active.Read(make([]byte, 1)); e == nil || os.IsTimeout(e) {
 		t.Fatal("connected player not disconnected", e)

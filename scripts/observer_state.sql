@@ -9,4 +9,5 @@ CREATE OR REPLACE VIEW world_observer.heroes AS
  FROM public.interlude_characters c;
 GRANT SELECT ON world_observer.heroes TO l2solo_web;
 GRANT USAGE ON SCHEMA world_observer TO l2solo_web;
+GRANT SELECT(id,name,port,chronicle,reported_at,runtime_state,online) ON public.game_servers TO l2solo_web;
 COMMIT;
