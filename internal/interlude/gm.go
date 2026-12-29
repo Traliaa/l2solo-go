@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"l2solo/internal/storage"
@@ -26,9 +27,12 @@ func (s *play) gmAllowed() bool {
 }
 
 func (s *play) gmCommand(cmd string) error {
+	if name, ok := strings.CutPrefix(cmd, "//"); ok && !strings.HasPrefix(name, "test_") {
+		cmd = "admin_" + strings.ToLower(strings.TrimSpace(name))
+	}
 	var action string
 	switch cmd {
-	case "//admin", "admin_admin":
+	case "admin_admin":
 		action = "menu"
 	case "admin_status":
 		action = "status"
@@ -41,7 +45,7 @@ func (s *play) gmCommand(cmd string) error {
 	case "admin_position":
 		action = "position"
 	default:
-		action = "unknown"
+		action = gmTool(cmd)
 	}
 	allowed := s.gmAllowed() && action != "unknown"
 	var id int32
@@ -58,7 +62,13 @@ func (s *play) gmCommand(cmd string) error {
 	if s.game.gmPractice && action == cmd {
 		return s.practiceCommand(cmd)
 	}
-	body := "Choose a read-only view."
+	body := "Действия применяются к вашему персонажу."
+	switch action {
+	case "teleport", "buffs":
+		body = gmLinks(action)
+	case "heal", "buff", "travel":
+		return s.runGMTool(action, cmd)
+	}
 	switch action {
 	case "status":
 		s.game.mu.Lock()
@@ -69,6 +79,6 @@ func (s *play) gmCommand(cmd string) error {
 		c := s.selected
 		body = fmt.Sprintf("Character ID: %d<br>Class ID: %d<br>X: %d Y: %d Z: %d", id, c.ClassID, c.PosX, c.PosY, c.PosZ)
 	}
-	html := `<html><body><center><font color="LEVEL">GM console</font></center><br>` + body + `<br><br><a action="bypass -h admin_status">World status</a><br><a action="bypass -h admin_position">My position</a><br><a action="bypass -h admin_admin">Menu</a></body></html>`
+	html := `<html><body><center><font color="LEVEL">GM console</font></center><br>` + body + `<br><br><a action="bypass -h admin_teleport">Телепорт</a><br><a action="bypass -h admin_buffs">Бафы</a><br><a action="bypass -h admin_heal">Восстановить HP и MP</a><br><a action="bypass -h admin_status">Состояние мира</a><br><a action="bypass -h admin_position">Мои координаты</a><br><a action="bypass -h admin_admin">Главная</a></body></html>`
 	return s.send(packet{15}.ints(0).text(html).ints(0), packet{37})
 }

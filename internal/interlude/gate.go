@@ -68,6 +68,9 @@ func (s *play) travel(n *npc, i int) error {
 	}
 	at = geo.getValidLocation(origin, at, policy)
 	at.z += 5
+	return s.travelTo(at, fee)
+}
+func (s *play) travelTo(at point, fee int32) error {
 	c := s.selected
 	err := s.exchange(func(ctx context.Context, q *storage.Queries) error {
 		if fee > 0 {
@@ -92,6 +95,6 @@ func (s *play) travel(n *npc, i int) error {
 	s.target, s.picking, s.approaching = 0, 0, 0
 	s.closingOn, s.closingSpell = nil, nil
 	s.page = ""
-	s.actor.here.Store(&presence{at, level})
+	s.actor.here.Store(&presence{at, s.base().level})
 	return s.send(packet{0x28}.ints(c.ObjectID, at.x, at.y, at.z, 0, 0), s.bag().list(0), s.info())
 }

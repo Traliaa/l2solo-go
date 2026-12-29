@@ -10,6 +10,7 @@ import (
 const regenPeriod = 3 * time.Second
 
 type life struct {
+	visualLevel int32
 	huntWatch   huntWatch
 	hero        bool
 	arenaStatus string
@@ -178,7 +179,7 @@ func (s *play) info() packet {
 }
 func (s *play) enter() {
 	t := s.base()
-	s.life = life{actor: &participant{mapBot: s.worldBot || s.localMapBot, id: s.selected.ObjectID, owner: s.user, name: s.selected.Name, profession: s.selected.ClassID}, entered: time.Now(), health: t.hp}
+	s.life = life{visualLevel: t.level, actor: &participant{mapBot: s.worldBot || s.localMapBot, id: s.selected.ObjectID, owner: s.user, name: s.selected.Name, profession: s.selected.ClassID}, entered: time.Now(), health: t.hp}
 	if !s.worldBot && !s.localMapBot {
 		s.actor.goods = make(chan goodsRequest)
 	}
@@ -383,6 +384,18 @@ func (s *play) updateLife(now time.Time) error {
 			s.setMana(min(t.mp, float64(s.mp)+s.mpPart+(max(1, s.powerStat(4702, "regMp", 1)*g.MPRegen*level*factor(&t.mods.men, t.men))*t.mpFactor+t.pass.mpRegen)*mult+t.setRegen))
 			s.regen = s.regen.Add(regenPeriod)
 		}
+	}
+	// Quest awards can update selected.Xp before this tick. Compare with
+	// the level at entry or the last completed update, not just oldLevel.
+	previous := s.visualLevel
+	s.visualLevel = t.level
+	if previous > 0 && t.level > previous && !s.actor.mapBot {
+		msg := packet{0x2d}.ints(s.selected.ObjectID, 15)
+		if err := s.send(s.info(), s.base().skillList(), msg); err != nil {
+			return err
+		}
+		s.queueVisual(msg, nil, nil)
+		return nil
 	}
 	if oldLevel != t.level {
 		return s.send(s.info(), s.base().skillList())

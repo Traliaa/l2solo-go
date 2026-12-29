@@ -9,11 +9,12 @@ import (
 	"l2solo/internal/combatview"
 )
 
-// Only observer animations may be shed. The owner always gets the original
-// Attack synchronously. HP, death, targeting and chat never use this queue.
+// Only observer animations may be shed. The owner gets the original
+// combat and progression packets synchronously. HP, death, targeting and chat never use this queue.
 const animationLimit = 4096
 
 type animation struct {
+	recipient  *participant
 	other      *npc
 	player     *participant
 	mob        *npc
@@ -122,6 +123,15 @@ func (s *play) queueAttack(n, other *npc, a, b point, msg packet) {
 	if n == nil || s.actor == nil || len(msg) == 0 || msg[0] != 5 {
 		return
 	}
+	s.queueVisualAt(n, other, nil, a, b, msg)
+}
+
+func (s *play) queueVisual(msg packet, n *npc, recipient *participant) {
+	at := position(s.selected)
+	s.queueVisualAt(n, nil, recipient, at, at, msg)
+}
+
+func (s *play) queueVisualAt(n, other *npc, recipient *participant, a, b point, msg packet) {
 	v := s.actor.view.Load()
 	if other == nil && (v == nil || v.dead) {
 		return
@@ -130,10 +140,11 @@ func (s *play) queueAttack(n, other *npc, a, b point, msg packet) {
 	// Use only occupied peer sectors, once per sector. The receiver still
 	// verifies both endpoints and the session generation at delivery.
 	var audience map[combatview.Sector]struct{}
-	if s.worldBot || s.writes != nil && s.writes.solo != nil {
+	// Ranged skills can cross more than one 64-unit sector.
+	if (msg[0] != 5 && len(s.peers) > 0) || s.worldBot || s.writes != nil && s.writes.solo != nil {
 		audience = make(map[combatview.Sector]struct{})
 		peers := s.peers
-		if !s.worldBot {
+		if !s.worldBot && msg[0] == 5 {
 			peers = s.nearbyPeers()
 		}
 		for _, peer := range peers {
@@ -148,7 +159,7 @@ func (s *play) queueAttack(n, other *npc, a, b point, msg packet) {
 	if len(h.groups) == 0 {
 		return
 	}
-	e := &animation{player: s.actor, mob: n, other: other, at: time.Now(), msg: msg}
+	e := &animation{recipient: recipient, player: s.actor, mob: n, other: other, at: time.Now(), msg: msg}
 	if other == nil {
 		e.generation = v.generation
 	}
@@ -206,12 +217,27 @@ func (s *play) flushAnimations() error {
 	cutoff := time.Now().Add(-time.Second)
 	buf := scratch.frame[:0]
 	for _, e := range events {
-		if e.player == s.actor || e.at.Before(cutoff) || s.visible[e.mob.id] != e.mob {
+		if e.player == s.actor || e.at.Before(cutoff) {
 			continue
 		}
 		// A death packet may already have reached this observer in tick.
-		if hp, known := s.hp[e.mob.id]; known && hp == 0 {
-			continue
+		if e.mob != nil {
+			if s.visible[e.mob.id] != e.mob {
+				continue
+			}
+			if hp, known := s.hp[e.mob.id]; known && hp == 0 {
+				continue
+			}
+		}
+		if r := e.recipient; r != nil {
+			if r == s.actor {
+				// Successful buffs already deliver MagicSkillLaunched to the recipient.
+				if e.msg[0] == 0x76 {
+					continue
+				}
+			} else if target := s.peers[r.id]; target.actor != r || target.view == nil || target.view.dead {
+				continue
+			}
 		}
 		if e.other != nil {
 			if s.visible[e.other.id] != e.other {

@@ -692,6 +692,12 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
 				return s.send(packet{0xa3})
 			}
 			return s.send(packet{37})
+		case 0x5b: // CT0 SendBypassBuildCmd carries the command without //.
+			cmd, tail := readText(b[1:], 64)
+			if cmd == "" || len(tail) != 0 || s.flood == nil || !s.flood.Allow() {
+				return s.send(packet{37})
+			}
+			return s.gmCommand("//" + strings.ToLower(strings.TrimSpace(cmd)))
 		case 0x38:
 			return s.say(b[1:])
 		case 0x21:

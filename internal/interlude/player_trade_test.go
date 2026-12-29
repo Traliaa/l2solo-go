@@ -170,7 +170,7 @@ func TestMarketPostgres(t *testing.T) {
 		t.Fatal("missing ground item")
 	}
 	for id, v := range g.ground.items {
-		if v.count != 3 || v.point != position(a.selected) || !v.saved {
+		if v.count != 3 || v.point != position(a.selected) || !v.saved || v.duration != 10*time.Minute {
 			t.Fatal("invalid drop")
 		}
 		must(a.collectPile(id, time.Now()))

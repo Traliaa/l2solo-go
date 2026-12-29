@@ -308,12 +308,9 @@ func planPile(n *npc, owner int32, now time.Time, id, count int32, pack *gamePac
 		p = pack.geo.getValidLocation(origin, p, geoPolicy{pathfinding: true})
 	}
 	defs := pack.defs
-	v := &pile{raidDrop: n.raid != nil && n.raid.boss == n, point: p, owner: owner, source: n.id, item: id, count: count, at: now, duration: 600 * time.Second}
+	v := &pile{raidDrop: n.raid != nil && n.raid.boss == n, point: p, owner: owner, source: n.id, item: id, count: count, at: now, duration: 5 * time.Minute}
 	if defs[v.item].stackable {
 		v.stack = 1
-	}
-	if defs[v.item].herb != nil {
-		v.duration = 60 * time.Second
 	}
 	v.token = newDropToken()
 	v.saved = true

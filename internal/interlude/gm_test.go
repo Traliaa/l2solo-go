@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/time/rate"
 	"l2solo/internal/storage"
@@ -58,7 +59,7 @@ func TestGMWorld(t *testing.T) {
 		if len(data) < 9 || data[2] != 15 {
 			t.Fatal("no menu", cmd)
 		}
-		page, _ := readText(data[7:], 1024)
+		page, _ := readText(data[7:], 4096)
 		if !strings.Contains(page, want) {
 			t.Fatal(cmd, page)
 		}
@@ -84,6 +85,17 @@ func TestGMWorld(t *testing.T) {
 			t.Fatal("change failed")
 		}
 	}
+	native := func(command string, op byte) {
+		t.Helper()
+		sink.buf.Reset()
+		must(s.process(ctx, packet{0x5b}.text(command)))
+		if data := sink.buf.Bytes(); len(data) < 3 || data[2] != op {
+			t.Fatalf("native %q: %x", command, data[:min(len(data), 10)])
+		}
+	}
+	native("admin", 0x4a)
+	native("buff", 37)
+	native("teleport giran", 37)
 	board(false)
 	check(".admin", "")
 	check("//admin", "")
@@ -103,6 +115,75 @@ func TestGMWorld(t *testing.T) {
 	}
 	check(" //ADMIN  ", "GM console")
 	check("//admin", "GM console")
+	native(" AdMiN ", 15)
+	native("teleport", 15)
+	native("buffs", 15)
+	native("teleport 0 0 0", 37)
+	native("buff 999999", 37)
+	sink.buf.Reset()
+	must(s.process(ctx, packet{0x5b}.text("heal").bytes(1)))
+	if data := sink.buf.Bytes(); len(data) != 3 || data[2] != 37 {
+		t.Fatal("accepted trailing bytes")
+	}
+	s.health = 1
+	s.setMana(0)
+	native("heal", 14)
+	if s.health != s.base().hp || s.mp != int32(s.base().mp) {
+		t.Fatal("heal")
+	}
+	native("buff speed", 0x48)
+	if len(s.boosts) != 1 || s.boosts[2285].id != 2285 {
+		t.Fatal("individual effect")
+	}
+	native("buff", 0x48)
+	for id := int32(2280); id <= 2285; id++ {
+		if h := s.boosts[id]; h.duration != 5*time.Minute || !h.until.After(time.Now()) {
+			t.Fatal("buff", id)
+		}
+	}
+	native("buff", 0x48)
+	if len(s.boosts) != 6 {
+		t.Fatal("stacked buffs")
+	}
+	before, gold := position(s.selected), s.count(57)
+	s.game.geo = nil
+	native("teleport giran", 0x4a)
+	if position(s.selected) != before {
+		t.Fatal("moved without geodata")
+	}
+	s.game.geo = p.geo
+	check("admin_teleport", "admin_teleport giran")
+	check("admin_buffs", "admin_buff speed")
+	for _, town := range gmTowns {
+		if town.key == "giran" {
+			continue
+		}
+		native("teleport "+town.key, 0x28)
+		at := position(s.selected)
+		floor, walkable := p.geo.entrySurface(at)
+		if !walkable || at.z != floor.z+5 {
+			t.Fatal("unsafe arrival", town.key, at)
+		}
+		found := false
+		for _, pt := range p.restart.towns[town.region] {
+			if pt.x == at.x && pt.y == at.y {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatal(town.key, at)
+		}
+	}
+	s.sitting = true
+	native("teleport giran", 0x4a)
+	s.sitting = false
+	native("teleport giran", 0x28)
+	at := position(s.selected)
+	chars, err := s.game.q.InterludeCharacters(ctx, c.owner)
+	must(err)
+	if at == before || len(chars) != 1 || position(&chars[0]) != at || s.count(57) != gold || distance3(at, point{82480, 149087, -3350}) > 150 {
+		t.Fatal("Giran teleport", at)
+	}
 	check("admin_admin", "GM console")
 	check("admin_status", "World sessions:")
 	check("admin_position", fmt.Sprint(c.id))
@@ -114,6 +195,13 @@ func TestGMWorld(t *testing.T) {
 	check("admin_status", "")
 	setDisabled(false)
 	change(false, 1)
+	s.health = 1
+	native("heal", 37)
+	native("teleport giran", 37)
+	native("buff", 37)
+	if s.health != 1 || position(s.selected) != at {
+		t.Fatal("revoked action")
+	}
 	board(false)
 	check(".admin", "")
 	check("admin_admin", "")

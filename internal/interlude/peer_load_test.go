@@ -84,7 +84,15 @@ func joinLoadPeer(t *testing.T, g *Game, id int32, wg *sync.WaitGroup) loadPeer 
 				return
 			}
 			switch p[0] {
-			case 3, 0x48, 0xa6, 0x76, 0x7f, 37, 0x49:
+			case 3, 0x48, 0x6d, 0xa6, 0x76, 0x7f, 37, 0x49:
+				// The other nine pairs are also visible. Keep all events involving
+				// this client, including the cast start at the receiving end.
+				if p[0] == 0x48 && len(p) == 53 && int32(le.Uint32(p[1:])) != id && int32(le.Uint32(p[5:])) != id {
+					continue
+				}
+				if p[0] == 0x76 && len(p) == 21 && int32(le.Uint32(p[1:])) != id && int32(le.Uint32(p[17:])) != id {
+					continue
+				}
 				select {
 				case c.events <- peerEvent{p, time.Now()}:
 				default:
@@ -155,6 +163,10 @@ func TestPeerShieldLoad(t *testing.T) {
 		// Start the next wave only after every announced cooldown.
 		for _, c := range clients[:pairs] {
 			cast := c.expect(t, 0x48)
+			ms := int32(le.Uint32(cast.packet[17:]))
+			if gauge := c.expect(t, 0x6d); ms <= 0 || !bytes.Equal(gauge.packet, packet{0x6d}.ints(0, ms, ms)) {
+				t.Fatal("wrong cast duration", ms)
+			}
 			reuse := time.Duration(le.Uint32(cast.packet[21:])) * time.Millisecond
 			if reuse != 5*time.Second {
 				t.Fatalf("unexpected reuse %s", reuse)
@@ -165,6 +177,9 @@ func TestPeerShieldLoad(t *testing.T) {
 		}
 		for i, c := range clients[:pairs] {
 			dst := target(i)
+			if got := dst.expect(t, 0x48).packet; !bytes.HasPrefix(got, packet{0x48}.ints(c.id, dst.id, c.skill)) {
+				t.Fatalf("recipient got %x", got)
+			}
 			want := packet{0x76}.ints(c.id, c.skill, 1, 1, dst.id)
 			for _, peer := range []loadPeer{c, dst} {
 				if got := peer.expect(t, 0x76).packet; !bytes.Equal(got, want) {

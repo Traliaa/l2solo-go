@@ -107,4 +107,52 @@ func checkAutoLoot(t *testing.T, s *play, n *npc, now time.Time) {
 	if left != 1 {
 		t.Fatal("overflow not durable")
 	}
+	restored := &Game{db: g.db, q: g.q}
+	must(restored.restoreVisible(s.ctx))
+	found := false
+	for _, drop := range restored.ground.items {
+		if drop.token == overflow.token {
+			found = true
+			if !drop.at.Equal(now) || drop.duration != 5*time.Minute {
+				t.Fatal("lifetime reset on restart")
+			}
+		}
+	}
+	if !found {
+		t.Fatal("missing overflow after restart")
+	}
+	must(s.syncLoot(now.Add(5 * time.Minute)))
+	if s.seen[overflow.id] != nil || g.ground.items[overflow.id] != nil {
+		t.Fatal("expired overflow")
+	}
+}
+
+func TestMonsterDropExpiry(t *testing.T) {
+	now := time.Now()
+	s, _, n := animationFixture(t)
+	s.game.defs = itemDefs{57: {stackable: true}, 8613: {herb: []herbEffect{{id: 2280}}}}
+	for _, item := range []int32{57, 11, 8613} {
+		v := planPile(n, s.actor.id, now, item, 1, &s.game.gamePack)
+		v.point = position(s.selected)
+		s.game.ground.publish([]*pile{v})
+		deadline := now.Add(5 * time.Minute)
+		if err := s.syncLoot(deadline.Add(-time.Nanosecond)); err != nil {
+			t.Fatal(err)
+		}
+		if s.seen[v.id] != v {
+			t.Fatal("expired too early", item)
+		}
+		s.Conn.(*packetSink).buf.Reset()
+		if err := s.syncLoot(deadline); err != nil {
+			t.Fatal(err)
+		}
+		if s.seen[v.id] != nil || s.game.ground.items[v.id] != nil {
+			t.Fatal("expired pile still present", item)
+		}
+		peerPackets(t, s, 18)
+		if err := s.syncLoot(deadline.Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		peerPackets(t, s)
+	}
 }
