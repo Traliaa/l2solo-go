@@ -43,10 +43,28 @@ type openFile struct {
 	reserved2, flagsEx             uint32
 }
 
+func clientNames() []string {
+	if edition == "HighFive" {
+		return []string{"L2.exe", "L2.bin"}
+	}
+	return []string{"L2.exe"}
+}
+func clientHint() string { return "system\\" + strings.Join(clientNames(), " или system\\") }
+
+func hasClient(dir string) bool {
+	for _, name := range clientNames() {
+		if info, err := os.Lstat(filepath.Join(dir, name)); err == nil && info.Mode().IsRegular() {
+			return true
+		}
+	}
+	return false
+}
+
 func selectClient() (string, error) {
 	file := make([]uint16, 32768)
-	filter := utf16.Encode([]rune("Lineage II (L2.exe)\x00L2.exe\x00\x00"))
-	title, _ := syscall.UTF16PtrFromString("L2Solo · " + edition + " — выберите system\\L2.exe")
+	pattern := strings.Join(clientNames(), ";")
+	filter := utf16.Encode([]rune("Lineage II (" + pattern + ")\x00" + pattern + "\x00\x00"))
+	title, _ := syscall.UTF16PtrFromString("L2Solo · " + edition + " — выберите " + clientHint())
 	dlg := openFile{file: &file[0], maxFile: uint32(len(file)), filter: &filter[0], title: title, flags: 0x1000 | 0x800 | 0x8 | 0x80000 | 0x4}
 	dlg.size = uint32(unsafe.Sizeof(dlg))
 	dll := syscall.NewLazyDLL("comdlg32.dll")
@@ -63,25 +81,29 @@ func selectClient() (string, error) {
 	}
 	path := syscall.UTF16ToString(file)
 	dir := filepath.Dir(path)
-	if !strings.EqualFold(filepath.Base(path), "L2.exe") || !strings.EqualFold(filepath.Base(dir), "system") {
-		return "", fmt.Errorf("выберите system\\L2.exe")
+	if strings.EqualFold(filepath.Base(dir), "system") {
+		for _, name := range clientNames() {
+			if strings.EqualFold(filepath.Base(path), name) {
+				return filepath.Dir(dir), nil
+			}
+		}
 	}
-	return filepath.Dir(dir), nil
+	return "", fmt.Errorf("выберите %s", clientHint())
 }
 
 func clientRoot(base string) (string, error) {
 	dest := filepath.Join(base, "L2Solo-"+edition)
 	for _, dir := range []string{base, dest} {
-		if _, err := os.Lstat(filepath.Join(dir, "system", "L2.exe")); err == nil {
+		if hasClient(filepath.Join(dir, "system")) {
 			return dir, nil
 		}
 	}
 	if strings.EqualFold(filepath.Base(base), "system") {
-		if _, err := os.Lstat(filepath.Join(base, "L2.exe")); err == nil {
+		if hasClient(base) {
 			return filepath.Dir(base), nil
 		}
 	}
-	switch message("У вас уже установлен клиент "+edition+"?\n\nДа — выбрать system\\L2.exe.\nНет — скачать клиент в новую папку:\n"+dest+"\nОтмена — выйти.", 0x23) {
+	switch message("У вас уже установлен клиент "+edition+"?\n\nДа — выбрать "+clientHint()+".\nНет — скачать клиент в новую папку:\n"+dest+"\nОтмена — выйти.", 0x23) {
 	case 6:
 		return selectClient()
 	case 7:
