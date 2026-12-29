@@ -130,7 +130,7 @@ func (t *huntingParty) guardCamp(now time.Time) error {
 				continue
 			}
 			priority := p.priority(candidate, now)
-			if priority == 0 {
+			if priority == 0 || priority == 1 && t.claims[candidate] != nil && t.claims[candidate] != t {
 				continue
 			}
 			d := distance3(position(idle[0].selected), candidate.location())

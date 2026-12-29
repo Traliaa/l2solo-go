@@ -80,6 +80,10 @@ func testRacialHunt(t *testing.T, g *Game) {
 			g.defs[id] = itemDef{category: 3, stackable: true, noSale: true, slot: -1}
 		}
 	}
+	if os.Getenv("TEST_HUNT_TEN") == "1" {
+		testTenHunts(t, g, home, spawn)
+		return
+	}
 	for _, id := range []int32{30327, 30317, 30329, 30422, 30570, 30501, 30527, 30298} {
 		spawn(id, home)
 	}

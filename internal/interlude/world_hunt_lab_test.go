@@ -83,9 +83,10 @@ func testHunt500(t *testing.T, g *Game, duration string) {
 		}
 		must(w.olympiad(ctx, now))
 		must(w.market(now))
+		w.beginHunts()
 		for _, p := range w.parties {
 			trip := p.trip
-			must(p.pulse(now))
+			must(w.hunt(p, now))
 			if trip != nil && trip.step.lesson.ID != 0 && trip.back && p.trip == nil && distance3(position(trip.actor.selected), p.rendezvous(trip.actor)) < 240 {
 				returned[trip.actor] = true
 			}

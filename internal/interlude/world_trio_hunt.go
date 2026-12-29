@@ -135,6 +135,9 @@ func (t *huntingParty) pulse(now time.Time) error {
 		bestRank := 0
 		for _, n := range lead.visible {
 			rank := t.priority(n, now)
+			if rank == 1 && t.claims[n] != nil && t.claims[n] != t {
+				continue
+			}
 			if rank == 0 || t.response.avoid(n, now) || rank == 1 && (recovering || apart && now.Before(t.regroupUntil)) {
 				continue
 			}
