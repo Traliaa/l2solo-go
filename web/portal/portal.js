@@ -1,12 +1,7 @@
 'use strict'
 const el = id => document.getElementById(id)
 const account = el('account'), form = el('signup')
-const standalone = location.pathname === '/observer'
-let profile = {}, selected = standalone ? Number(new URLSearchParams(location.search).get('server')) : 0, worlds = []
-if (standalone) {
-  document.body.classList.add('standalone')
-  document.title='L2Solo · World Observer'
-}
+let profile = {}, selected = 0, worlds = []
 async function load(path) {
   const res = await fetch('/api/' + path, {signal: AbortSignal.timeout(7000)})
   if (!res.ok) throw Error()
@@ -127,7 +122,6 @@ async function refresh() {
       if (world.snapshot) tab.append(document.createElement('i'))
       tab.append('#'+world.id+' · '+world.name)
       tab.onclick=()=>{selected=world.id
-        if(standalone) history.replaceState(null,'','/observer?server='+selected)
         renderWorld()}
       tabs.append(tab)
     }

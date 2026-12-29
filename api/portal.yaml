@@ -2,6 +2,15 @@ openapi: 3.0.3
 info: {title: L2Solo Player Portal, version: 1.0.0}
 servers: [{url: 'https://l2.etk3.xyz'}]
 paths:
+  /observer:
+    get:
+      summary: Open World Observer
+      responses:
+        '302':
+          description: Redirect to the dedicated World Observer
+          headers:
+            Location:
+              schema: {type: string, enum: ['https://l2-world.etk3.xyz/']}
   /api/worlds:
     get:
       summary: Public aggregate Interlude snapshots

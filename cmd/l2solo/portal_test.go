@@ -127,3 +127,16 @@ func TestPortalUpdateRoutes(t *testing.T) {
 		}
 	}
 }
+
+func TestPortalObserverRedirect(t *testing.T) {
+	h := testSite().handler()
+	for _, path := range []string{"/observer", "/observer/", "/observer?server=2&next=https://example.com"} {
+		for _, method := range []string{http.MethodGet, http.MethodHead} {
+			res := httptest.NewRecorder()
+			h.ServeHTTP(res, httptest.NewRequest(method, "https://l2.etk3.xyz"+path, nil))
+			if res.Code != http.StatusFound || res.Header().Get("Location") != "https://l2-world.etk3.xyz/" {
+				t.Fatalf("%s %s: %d %v", method, path, res.Code, res.Header())
+			}
+		}
+	}
+}

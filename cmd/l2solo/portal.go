@@ -166,11 +166,11 @@ func (p *publicPortal) handler() http.Handler {
 	for _, path := range []string{"/{$}", "/portal.css", "/portal.js", "/aden.svg"} {
 		mux.Handle("GET "+path, files)
 	}
-	mux.HandleFunc("GET /observer", func(w http.ResponseWriter, r *http.Request) {
-		page := r.Clone(r.Context())
-		page.URL.Path = "/"
-		files.ServeHTTP(w, page)
-	})
+	for _, route := range []string{"GET /observer", "GET /observer/{$}"} {
+		mux.HandleFunc(route, func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, worldOrigin+"/", http.StatusFound)
+		})
+	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })
 	mux.HandleFunc("GET /api/worlds", func(w http.ResponseWriter, r *http.Request) {
 		list := p.worlds.Load()
