@@ -7,14 +7,14 @@ import (
 	"math"
 )
 
-type offer struct{ object, id, count, price int32 }
+type offer struct{ object, id, count, price, enchant int32 }
 
 func (s *play) offers(n *npc) []offer {
 	var out []offer
 	if s.selling {
 		for _, v := range s.bag() {
-			if v.ItemID != 57 && v.EquippedSlot < 0 && !v.def.noSale && v.def.category != 3 && v.def.price >= 2 {
-				out = append(out, offer{v.ObjectID, v.ItemID, v.Quantity, v.def.price / 2})
+			if v.ObjectID != s.petControl && v.ItemID != 57 && v.EquippedSlot < 0 && !v.def.noSale && v.def.category != 3 && v.def.price >= 2 {
+				out = append(out, offer{v.ObjectID, v.ItemID, v.Quantity, v.def.price / 2, v.EnchantLevel})
 			}
 		}
 		return out
@@ -35,7 +35,7 @@ func (s *play) offers(n *npc) []offer {
 		if unit > math.MaxInt32 {
 			continue
 		}
-		out = append(out, offer{0, v.ID, 0, int32(unit)})
+		out = append(out, offer{0, v.ID, 0, int32(unit), 0})
 	}
 	return out
 }
@@ -51,7 +51,7 @@ func (s *play) shopMenu(n *npc, id int32, selling bool) error {
 	}
 	for _, v := range rows {
 		d := s.game.defs[v.id]
-		msg = msg.short(d.kind).ints(v.object, v.id, v.count).short(d.category).short(0).ints(d.mask).zero(6).ints(v.price)
+		msg = msg.short(d.kind).ints(v.object, v.id, v.count).short(d.category).short(0).ints(d.mask).short(uint16(v.enchant)).zero(4).ints(v.price)
 	}
 	return s.send(msg, packet{37})
 }
@@ -116,7 +116,7 @@ func (s *play) trade(b []byte) error {
 		order = append(order, v)
 	}
 	maxSlots := 80
-	if s.selected.ClassID == 53 || s.selected.ClassID == 54 || s.selected.ClassID == 56 {
+	if dwarfCraftLimit(s.selected.ClassID) > 0 {
 		maxSlots = 100
 	}
 	if !s.selling && (slots > maxSlots || total > int64(s.count(57))) {

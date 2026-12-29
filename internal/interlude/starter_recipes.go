@@ -50,11 +50,20 @@ func (p *gamePack) loadRecipes(root string) error {
 	p.recipes = map[int32]craftRecipe{}
 	p.scrolls = map[int32]int32{}
 	for _, r := range doc.Rows {
-		if r.Kind != "dwarven" || r.Level != 1 {
+		if r.Kind != "dwarven" {
 			continue
 		}
-		if r.ID <= 0 || p.recipes[r.ID].ID != 0 || p.scrolls[r.Scroll] != 0 || r.Chance != 100 || len(r.Materials) == 0 || r.Cost.Name != "MP" || r.Cost.MP <= 0 {
+		if r.ID <= 0 || p.recipes[r.ID].ID != 0 || r.Level < 1 || r.Level > 9 || r.Chance < 1 || r.Chance > 100 || len(r.Materials) == 0 || r.Cost.Name != "MP" || r.Cost.MP <= 0 {
 			return fmt.Errorf("unsupported dwarf recipe %d", r.ID)
+		}
+		// Living Worlds 0.1.27 repeats Pata at IDs 138 and 436. One
+		// physical scroll must register only one copy of this recipe.
+		if prev := p.scrolls[r.Scroll]; prev != 0 {
+			a := p.recipes[prev]
+			if a.Level != r.Level || a.Cost != r.Cost || a.Chance != r.Chance || a.Output != r.Output || !slices.Equal(a.Materials, r.Materials) {
+				return fmt.Errorf("conflicting dwarf scroll %d", r.Scroll)
+			}
+			continue
 		}
 		for _, item := range append(slices.Clone(r.Materials), r.Output, craftItem{r.Scroll, 1}, craftItem{7609, 1}) {
 			if item.ID <= 0 || item.Count <= 0 {
@@ -72,27 +81,77 @@ func (p *gamePack) loadRecipes(root string) error {
 		p.scrolls[r.Scroll] = r.ID
 	}
 	if len(p.recipes) == 0 {
-		return errors.New("no starting dwarf recipes")
+		return errors.New("no dwarf recipes")
+	}
+	return p.resolveCraftRanks()
+}
+
+// Each promoted tree inherits the base passive. Only expose ranks present
+// in the loaded character template, with their original SP and level costs.
+func (p *gamePack) resolveCraftRanks() error {
+	for _, id := range []int32{56, 57, 118} {
+		t, ok := p.classes[id]
+		if !ok {
+			continue
+		}
+		var def skillDefinition
+		for i, v := range t.training {
+			if v.ID != 172 {
+				continue
+			}
+			if v.Level == 1 {
+				def = v.Def
+				continue
+			}
+			if def.ID != 172 || v.Level > 9 || !v.NPC || v.Auto || v.Cost <= 0 {
+				return fmt.Errorf("invalid create item rank %d", v.Level)
+			}
+			if v.Def.ID == 0 {
+				def.DisplayLevel = v.Level
+				t.training[i].Def = def
+				p.report.FighterTrainable++
+			}
+		}
 	}
 	return nil
 }
 
+func dwarfCraftLimit(class int32) int32 {
+	switch class {
+	case 53, 54, 55, 117:
+		return 1
+	case 56:
+		return 4
+	case 57, 118:
+		return 9
+	}
+	return 0
+}
+
+func (s *play) craftRank() int32 {
+	if s.selected != nil {
+		for _, d := range s.learned {
+			if d.ID == 172 {
+				return min(d.DisplayLevel, dwarfCraftLimit(s.selected.ClassID))
+			}
+		}
+	}
+	return 0
+}
+
 func (s *play) craftLimit() int {
 	limit := 50
-	canCraft := false
+	if s.craftRank() < 1 {
+		return 0
+	}
 	for _, d := range s.learned {
 		switch d.ID {
-		case 172:
-			canCraft = d.DisplayLevel >= 1
 		case 1368:
 			extra, err := d.scalar("#power")
 			if err == nil {
 				limit += int(extra)
 			}
 		}
-	}
-	if !canCraft || (s.selected.ClassID != 53 && s.selected.ClassID != 54 && s.selected.ClassID != 56) {
-		return 0
 	}
 	return limit
 }
@@ -114,10 +173,10 @@ func (s *play) recipeAction(op byte, id int32, scroll *held) error {
 	}
 	limit := s.craftLimit()
 	r, ok := s.game.recipes[id]
-	if s.health <= 0 || limit == 0 || len(s.game.recipes) == 0 || op == 0xac && id != 0 || op != 0xac && !ok {
+	if !s.ownsCharacter() || limit == 0 || r.Level > s.craftRank() || len(s.game.recipes) == 0 || op == 0xac && id != 0 || op != 0xac && !ok {
 		return s.send(packet{37})
 	}
-	if op == 0xaf && (s.mp < r.Cost.MP || s.auto != nil || len(s.pending) > 0 || time.Now().Before(s.ready)) {
+	if op == 0xaf && (s.fishingSession != nil || s.mp < r.Cost.MP || s.auto != nil || len(s.pending) > 0 || time.Now().Before(s.ready)) {
 		return s.send(packet{37})
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
@@ -129,9 +188,21 @@ func (s *play) recipeAction(op byte, id int32, scroll *held) error {
 	defer func() { _ = tx.Rollback() }()
 	char := s.selected.ObjectID
 	var locked int32
-	err = tx.QueryRowContext(ctx, "SELECT object_id FROM interlude_characters WHERE object_id=$1 AND owner_name=$2 AND class_id IN (53,54,56) FOR UPDATE", char, s.user).Scan(&locked)
+	err = tx.QueryRowContext(ctx, "SELECT object_id FROM interlude_characters WHERE object_id=$1 AND owner_name=$2 AND class_id=$3 FOR UPDATE", char, s.user, s.selected.ClassID).Scan(&locked)
+	if errors.Is(err, sql.ErrNoRows) {
+		return s.send(packet{37})
+	}
 	if err != nil {
-		return s.exchangeResult(err)
+		return err
+	}
+	if op != 0xac && op != 0xad {
+		var trained bool
+		if err = tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM interlude_training WHERE character_id=$1 AND skill_id=172 AND skill_level >= $2)", char, r.Level).Scan(&trained); err != nil {
+			return err
+		}
+		if !trained {
+			return s.send(packet{37})
+		}
 	}
 	rows, err := tx.QueryContext(ctx, "SELECT recipe_id FROM interlude_recipes WHERE character_id=$1 ORDER BY recipe_id", char)
 	if err != nil {
@@ -149,6 +220,7 @@ func (s *play) recipeAction(op byte, id int32, scroll *held) error {
 	if err = rows.Err(); err != nil {
 		return err
 	}
+	success := int32(1)
 	learned := slices.Contains(ids, id)
 	q := storage.New(tx)
 	switch op {
@@ -171,12 +243,14 @@ func (s *play) recipeAction(op byte, id int32, scroll *held) error {
 			return s.send(packet{37})
 		}
 		if op == 0xaf {
-			for _, m := range r.Materials {
-				if err = s.spend(ctx, q, s.findItem(m.ID), m.Count); err != nil {
-					return s.exchangeResult(err)
-				}
+			if err = s.payRecipe(ctx, q, r); err != nil {
+				return s.exchangeResult(err)
 			}
-			err = s.give(ctx, q, r.Output.ID, r.Output.Count)
+			if r.Chance == 100 || s.pathRoll(100) < int(r.Chance) {
+				err = s.give(ctx, q, r.Output.ID, r.Output.Count)
+			} else {
+				success = 0
+			}
 		}
 	case 0xac:
 	default:
@@ -204,11 +278,54 @@ func (s *play) recipeAction(op byte, id int32, scroll *held) error {
 	}
 	maxMP := int32(s.base().mp)
 	if op == 0xae || op == 0xaf {
-		return s.send(packet{0xd7}.ints(id, 0, s.mp, maxMP, 1))
+		return s.send(packet{0xd7}.ints(id, 0, s.mp, maxMP, success))
 	}
 	msg := packet{0xd6}.ints(0, maxMP, int32(len(ids)))
 	for i, v := range ids {
 		msg = msg.ints(v, int32(i+1))
 	}
 	return s.send(msg)
+}
+
+// Consume each object at most once. SpendStack and RemoveStack check the
+// original quantity, so stale inventory rolls back the entire attempt.
+func (s *play) payRecipe(ctx context.Context, q *storage.Queries, r craftRecipe) error {
+	need := map[int32]int64{}
+	for _, m := range r.Materials {
+		need[m.ID] += int64(m.Count)
+	}
+	slots := len(s.bag())
+	var weight int64
+	for _, v := range s.bag() {
+		left := int64(v.Quantity)
+		if v.EquippedSlot < 0 && need[v.ItemID] > 0 {
+			take := min(left, need[v.ItemID])
+			if err := s.spend(ctx, q, &v, int32(take)); err != nil {
+				return err
+			}
+			need[v.ItemID] -= take
+			left -= take
+			if left == 0 {
+				slots--
+			}
+		}
+		weight += left * int64(v.def.weight)
+	}
+	for _, n := range need {
+		if n != 0 {
+			return errRefused
+		}
+	}
+	d := s.game.defs[r.Output.ID]
+	if !d.stackable || s.receivingStack(r.Output.ID) == nil {
+		slots++
+	}
+	limit := 80
+	if dwarfCraftLimit(s.selected.ClassID) > 0 {
+		limit = 100
+	}
+	if slots > limit || weight+int64(d.weight)*int64(r.Output.Count) > int64(s.base().maxLoad) {
+		return errRefused
+	}
+	return nil
 }

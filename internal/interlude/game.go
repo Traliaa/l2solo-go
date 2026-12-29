@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -25,12 +26,21 @@ type pass struct {
 }
 
 type Game struct {
+	stopPetDecay  func()
+	siege         castleClock
+	gmPractice    bool
+	olympiadLimit int32
+	matchmaking
+	partyGuard        sync.RWMutex // publishes all membership changes before a kill is split
+	wolves            wolfWorld
+	duels             duelRegistry
 	indexEffects      sync.Once
 	effectIndex       map[[2]int32]herbEffect
 	stopContest       func()
 	animations        animationHub
 	spirits           dutySpirits
 	catches           map[*npc]*catchTimer
+	visibility        peerIndex
 	distanceBowDamage bool // Player.ini 0.1.27 defaults to false.
 	rates             liveRates
 	chat              map[*participant]chan packet
@@ -52,9 +62,12 @@ func ListenGame(ctx context.Context, bind string, db *sql.DB, row storage.Interl
 	if err != nil {
 		return nil, err
 	}
-	if pack.report.JSONNPCs != 0 {
+	if pack.report.JSONNPCs != 0 || pack.advanced != nil {
 		host, _, err := net.SplitHostPort(bind)
 		if err != nil || !net.ParseIP(host).IsLoopback() {
+			if pack.advanced != nil {
+				return nil, errors.New("advanced trials require a loopback game address")
+			}
 			return nil, errors.New("local NPC JSON requires a loopback game address")
 		}
 	}
@@ -70,6 +83,16 @@ func ListenGame(ctx context.Context, bind string, db *sql.DB, row storage.Interl
 	if ok, err := q.SkillStateAccess(probe); err != nil || !ok {
 		return nil, errors.New("skill storage unavailable, check migration 031 and game role")
 	}
+	if pack.gludio != nil {
+		if ok, e := q.PetStorageAccess(probe); e != nil || !ok {
+			return nil, errors.New("pet storage unavailable, check migrations 054 and 055 and game role")
+		}
+	}
+	if pack.dwarves != nil && pack.dwarves.destiny {
+		if ok, err := q.ClassStorageAccess(probe); err != nil || !ok {
+			return nil, errors.New("subclass storage unavailable, check migration 049 and game role")
+		}
+	}
 	if err := pack.restoreRaids(probe, q, time.Now()); err != nil {
 		return nil, err
 	}
@@ -83,17 +106,30 @@ func ListenGame(ctx context.Context, bind string, db *sql.DB, row storage.Interl
 			return nil, errors.New("fishing potion storage unavailable, check migration 030 and game role")
 		}
 	}
+	limit, err := olympiadLimit()
+	if err != nil {
+		return nil, err
+	}
 	ln, err := net.Listen("tcp4", bind)
 	if err != nil {
 		return nil, err
 	}
 	if row.ID > 0 && row.ID <= 255 && int(row.Port) == ln.Addr().(*net.TCPAddr).Port {
-		g := &Game{db: db, gamePack: pack, reference: midnight(time.Now()), ln: ln, q: q, server: row, pending: make(map[string]pass), active: make(map[string]bool)}
+		g := &Game{gmPractice: os.Getenv("CT0_GM_MATCH_TEST") == "1" && ln.Addr().(*net.TCPAddr).IP.IsLoopback(), olympiadLimit: limit, db: db, gamePack: pack, reference: midnight(time.Now()), ln: ln, q: q, server: row, pending: make(map[string]pass), active: make(map[string]bool)}
 		if pack.fishing != nil && pack.fishing.angling != nil && pack.fishing.angling.contest {
 			if err := g.startContest(ctx); err != nil {
 				_ = ln.Close()
 				return nil, errors.New("fishing championship unavailable, check migration 029")
 			}
+		}
+		if pack.careers != nil {
+			if err := g.loadFallenPets(ctx); err != nil {
+				g.Close()
+				return nil, err
+			}
+			g.startWolfDecay(ctx)
+		} else if pack.gludio != nil {
+			g.startPetDecay(ctx)
 		}
 		return g, nil
 	}
@@ -102,8 +138,14 @@ func ListenGame(ctx context.Context, bind string, db *sql.DB, row storage.Interl
 }
 
 func (g *Game) Close() {
+	if g.wolves.stop != nil {
+		g.wolves.stop()
+	}
 	if g.ln != nil {
 		_ = g.ln.Close()
+	}
+	if g.stopPetDecay != nil {
+		g.stopPetDecay()
 	}
 	if g.stopContest != nil {
 		g.stopContest()
@@ -345,6 +387,9 @@ type pendingPotion struct {
 	at   time.Time
 }
 type play struct {
+	baseClasses map[int32]int32
+	enchantDraw func() float64
+	career      *career
 	spectator   spectator
 	writes      *pulseWrites
 	knight      *route402
@@ -401,7 +446,17 @@ func (s *play) list(ctx context.Context) error {
 	if err := s.loadBags(q); err != nil {
 		return err
 	}
-	return s.send(s.game.classes.selection(chars, s.id, s.bags))
+	if s.game.dwarves != nil && s.game.dwarves.destiny {
+		rows, e := s.game.q.AccountBaseClasses(q, s.user)
+		if e != nil {
+			return e
+		}
+		s.baseClasses = make(map[int32]int32, len(rows))
+		for _, r := range rows {
+			s.baseClasses[r.CharacterID] = r.ClassID
+		}
+	}
+	return s.send(s.game.classes.selectionWithBase(chars, s.id, s.bags, s.baseClasses))
 }
 
 // Local actions share a single timestamp even when database work makes
@@ -415,6 +470,12 @@ func (s *play) commandTime() time.Time {
 
 func (s *play) process(ctx context.Context, b []byte) error {
 	if s.inside {
+		if err := s.syncMatch(); err != nil {
+			return err
+		}
+		if err := s.syncPartyLoot(); err != nil {
+			return err
+		}
 		if b[0] == 0x6d && s.actor != nil {
 			if s.fishingSession != nil && s.health <= 0 {
 				if err := s.endFish(false, nil, time.Now()); err != nil {
@@ -426,9 +487,42 @@ func (s *play) process(ctx context.Context, b []byte) error {
 		if s.actor != nil && s.health <= 0 && b[0] != 0x46 && b[0] != 0x0f {
 			return s.send(packet{37})
 		}
+		if b[0] == 0x45 && len(b) == 10 && le.Uint32(b[1:]) == 37 || b[0] >= 0xb1 && b[0] <= 0xb3 {
+			return s.manage(b)
+		}
+		if s.stall != nil {
+			switch b[0] {
+			case 0x45:
+				if len(b) == 10 && le.Uint32(b[1:]) == 0 {
+					return s.closeShop()
+				}
+				return s.send(packet{37})
+			case 0x46, 0x0f, 0x38, 0x30, 0x48, 0x3f, 0x9d:
+			default:
+				return s.send(packet{37})
+			}
+		}
+		if b[0] >= 0xb5 && b[0] <= 0xb7 {
+			return s.order(b)
+		}
+		if s.career != nil {
+			if b[0] == 0xc5 {
+				return s.answerWolfRevival(b, s.commandTime())
+			}
+			if s.career.revival.body != nil {
+				switch b[0] {
+				case 1, 0x37:
+					if err := s.cancelWolfRevival(); err != nil {
+						return err
+					}
+				case 4, 10, 0x2f, 0x14, 0x11, 0x45:
+					return s.send(packet{37})
+				}
+			}
+		}
 		if s.controlled(s.commandTime(), false) {
 			switch b[0] {
-			case 4, 10, 0x37, 0x2f, 0x14, 0x11, 1, 0x45:
+			case 4, 10, 0x37, 0x2f, 0x58, 0x14, 0x11, 1, 0x45:
 				return s.send(packet{37})
 			}
 		}
@@ -436,16 +530,50 @@ func (s *play) process(ctx context.Context, b []byte) error {
 			return s.send(packet{37})
 		}
 		switch b[0] {
+		case 0x3c:
+			if len(b) != 1 {
+				return errPacket
+			}
+			return s.sendRoster()
+		case 0x24:
+			return s.socialRequest(b)
+		case 0x25, 0x26, 0xa4, 0xa5:
+			return s.clanRequest(b)
+		case 0x29, 0x2a, 0x2b, 0x2c:
+			if !s.game.partyRequest(s.actor, b, s.commandTime()) {
+				return s.send(packet{37})
+			}
+			return nil
+		case 0x6f, 0x70, 0x71, 0xaa:
+			return s.matchRequest(b)
 		case 0x63:
 			return s.send(s.journal.list())
 		case 0x64:
 			return s.abortStory(b)
 		case 0xd0:
+			if len(b) >= 3 && (le.Uint16(b[1:]) == 6 || le.Uint16(b[1:]) == 7) {
+				return s.summonEnchant(b)
+			}
+			if len(b) >= 3 {
+				switch le.Uint16(b[1:]) {
+				case 1, 2, 3, 13, 14, 15, 20, 21, 22, 23, 38:
+					return s.matchRequest(b)
+				}
+			}
+			if len(b) >= 3 && le.Uint16(b[1:]) == 4 {
+				if !s.game.partyRequest(s.actor, b, s.commandTime()) {
+					return s.send(packet{37})
+				}
+				return nil
+			}
 			if len(b) == 3 && le.Uint16(b[1:]) == 0x1f {
 				return s.fishingBoard(nil, false, time.Now())
 			}
 			return s.toggleShot(b)
 		case 0xa7:
+			if len(b) == 13 && le.Uint32(b[1:]) == 1004 && s.game.repent != nil {
+				return s.pushkinChoose(b)
+			}
 			return s.sellFish(b)
 		case 0x1e, 0x1f:
 			return s.trade(b)
@@ -470,37 +598,95 @@ func (s *play) process(ctx context.Context, b []byte) error {
 			if err := s.saveSkillState(ctx, time.Now()); err != nil {
 				return err
 			}
-			s.leave()
-			s.auto = nil
-			s.ready = time.Time{}
-			s.bowReady, s.autoNext = time.Time{}, time.Time{}
-			s.reuse = time.Time{}
-			s.pending = nil
-			s.hp = nil
-			if err := s.savePosition(ctx); err != nil {
-				return err
-			}
-			s.walking = false
-			s.inside = false
-			s.visible = nil
-			s.observed = nil
-			s.target = 0
-			s.selected = nil
-			if err := s.send(packet{0x5f}.ints(1)); err != nil {
-				return err
-			}
-			return s.list(ctx)
+			return s.returnToSelection(ctx)
 		case 0x0f:
 			return s.send(s.bag().list(1))
 		case 0xac, 0xad, 0xae, 0xaf:
 			return s.recipeRequest(b)
+		case 0x58:
+			return s.requestEnchant(b)
 		case 0x11, 0x14:
 			return s.changeGear(ctx, b)
 		case 0x3f:
 			return s.send(s.base().skillList())
+		case 0x8a, 0x8b, 0x8c, 0x8f:
+			return s.petInventoryRequest(b)
 		case 0x1c, 0x45:
-			if b[0] == 0x45 && len(b) == 10 && le.Uint32(b[1:]) == 19 && s.pet.id != 0 {
+			if b[0] == 0x45 && len(b) == 10 && s.career != nil && s.pet.id != 0 {
+				a := &s.career.attack
+				action := le.Uint32(b[1:])
+				if action >= 1003 && action <= 1006 {
+					return s.orderPetSkill(action, s.commandTime())
+				}
+				if action == 16 || action == 17 || action == 19 {
+					pet := &s.career.pet
+					if pet.fed <= 0 {
+						return s.send(packet{0x64}.ints(1864, 0))
+					}
+					if action == 16 {
+						level, _ := pet.xp.stats(s.pet.template)
+						if level-s.base().level > 20 {
+							return s.send(packet{0x64}.ints(1918, 0), packet{37})
+						}
+					}
+					if action == 19 && !s.petDead() {
+						if time.Now().Before(a.ready) {
+							return s.send(packet{0x64}.ints(579, 0))
+						}
+						_, stats := pet.xp.stats(s.pet.template)
+						if float32(pet.fed)/float32(stats["max_meal"])*100 < 40 {
+							return s.send(packet{0x64}.ints(594, 0))
+						}
+					}
+				}
+				switch action {
+				case 16:
+					n := s.visible[s.target]
+					if !s.duelAllowed(n, s.pet.id) || !a.hit.IsZero() || s.career.pet.cast != nil || s.commandTime().Before(s.career.pet.effects[4515]) {
+						return s.send(packet{37})
+					}
+					if a.target != n {
+						a.step = time.Time{}
+						a.fraction = 0
+					}
+					a.target, a.pet, a.pickup = n, s.pet.id, nil
+					return s.duelTick(time.Now())
+				case 17, 19:
+					s.career.pet.cast = nil
+					a.target, a.pickup = nil, nil
+					a.hit = time.Time{}
+					if le.Uint32(b[1:]) == 17 {
+						return s.send(packet{37})
+					}
+				}
+			}
+			if b[0] == 0x45 && len(b) == 10 && le.Uint32(b[1:]) == 19 && s.pet.id != 0 && s.career != nil {
 				return s.dismissPet()
+			}
+			if b[0] == 0x45 && len(b) == 10 && le.Uint32(b[1:]) == 38 {
+				return s.ride()
+			}
+			if b[0] == 0x45 && len(b) == 10 && s.pet.id != 0 {
+				if s.questPet() {
+					switch le.Uint32(b[1:]) {
+					case 16:
+						return s.dragonAttack(time.Now())
+					case 17:
+						s.dragonTarget = nil
+						return s.send(packet{37})
+					case 19:
+						return s.dismissPet()
+					}
+				}
+				if m := s.game.gludio; m != nil && s.pet.template != nil {
+					if w := m.Powers[s.pet.template.npc.ID][le.Uint32(b[1:])]; w != nil {
+						return s.castCompanion(w, s.commandTime())
+					}
+				}
+				switch cmd := le.Uint32(b[1:]); cmd {
+				case 15, 16, 17, 19, 21, 22, 23, 32, 41, 52, 53, 54, 1000, 1039, 1040:
+					return s.commandCompanion(cmd, s.commandTime())
+				}
 			}
 			if b[0] == 0x45 && len(b) == 10 && le.Uint32(b[1:]) == 0 {
 				return s.rest(time.Now(), nil)
@@ -543,10 +729,13 @@ func (s *play) process(ctx context.Context, b []byte) error {
 		}
 		s.inside = true
 		s.enter()
+		if err := s.resumeClan(); err != nil {
+			return err
+		}
 		if err := s.resumeStories(ctx); err != nil {
 			return err
 		}
-		if err := s.resumeDuty(ctx); err != nil {
+		if err := s.resumeCareer(ctx); err != nil {
 			return err
 		}
 		if err := s.resumeKnight(ctx); err != nil {
@@ -561,9 +750,24 @@ func (s *play) process(ctx context.Context, b []byte) error {
 		if err := s.restoreSkillState(ctx, time.Now()); err != nil {
 			return err
 		}
+		wolf, err := s.resumeWolf(ctx, time.Now())
+		if err != nil {
+			return err
+		}
 		slog.Info("Interlude EnterWorld", "object_id", s.selected.ObjectID)
 		out := []packet{s.info(), s.bag().list(0), packet{0x45}.ints(0), s.base().skillList(), s.journal.list(), location(*s.selected)}
+		if s.actor.clan.id != 0 {
+			roster, e := s.rosterPacket()
+			if e != nil {
+				return e
+			}
+			out = append(out, roster)
+		}
+		if s.raidPenalty > 0 {
+			out = append(out, s.penaltyStatus())
+		}
 		now := time.Now()
+		out = append(out, wolf...)
 		out = append(out, s.coolTimes(now))
 		if !s.potion.next.IsZero() {
 			out = append(out, s.potion.regenPacket())
@@ -571,7 +775,10 @@ func (s *play) process(ctx context.Context, b []byte) error {
 		if len(s.boosts) > 0 {
 			out = append(out, s.effects(now))
 		}
-		return s.send(out...)
+		if err := s.send(out...); err != nil {
+			return err
+		}
+		return s.resumePet(now)
 	}
 	switch b[0] {
 	case 14:
@@ -595,9 +802,32 @@ func (s *play) process(ctx context.Context, b []byte) error {
 			}
 			s.selected.PosZ = z.z
 		}
-		return s.send(s.game.classes.selected(*s.selected, s.id, gameMinutes(s.game.reference, time.Now())))
+		return s.send(s.game.classes.selectedWithBase(*s.selected, s.id, gameMinutes(s.game.reference, time.Now()), s.baseClasses[s.selected.ObjectID]))
 	case 3:
 		return errPacket
 	}
 	return nil
+}
+
+func (s *play) returnToSelection(ctx context.Context) error {
+	s.leave()
+	s.auto = nil
+	s.ready = time.Time{}
+	s.bowReady, s.autoNext = time.Time{}, time.Time{}
+	s.reuse = time.Time{}
+	s.pending = nil
+	s.hp = nil
+	if err := s.savePosition(ctx); err != nil {
+		return err
+	}
+	s.walking = false
+	s.inside = false
+	s.visible = nil
+	s.observed = nil
+	s.target = 0
+	s.selected = nil
+	if err := s.send(packet{0x5f}.ints(1)); err != nil {
+		return err
+	}
+	return s.list(ctx)
 }

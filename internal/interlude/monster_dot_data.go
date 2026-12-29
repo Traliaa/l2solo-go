@@ -49,6 +49,20 @@ var monsterDotSpecs = map[int32]monsterDotSpec{
 	4200: {"ONE", "ATTACK_TIME_UP", "", "MEN", false},
 	4201: {"ONE", "SLEEP", "", "MEN", false},
 	4203: {"ONE", "SPEED_DOWN", "", "MEN", false},
+	4171: {"AURA", "", "PhysicalDamage", "", false},
+	4172: {"AURA", "STUN", "PhysicalDamage", "CON", false},
+	4177: {"AURA", "", "DispelAll", "", false},
+	4178: {"AREA", "", "MagicalDamage", "", false},
+	4314: {"AREA", "", "MagicalDamage", "", false},
+	4478: {"AREA", "", "MagicalDamage", "", false},
+	4734: {"AURA", "", "PhysicalDamage", "", false},
+	4735: {"AURA", "", "PhysicalDamage", "", false},
+	4736: {"AURA", "", "PhysicalDamage", "", false},
+	4737: {"AURA", "", "PhysicalDamage", "", false},
+	4738: {"AURA", "", "PhysicalDamage", "", false},
+	4994: {"AREA", "", "PhysicalDamage", "", false},
+	5117: {"AURA", "STUN", "PhysicalDamage", "CON", false},
+	5118: {"AURA", "", "DispelByCategory", "", false},
 	4182: {"AURA", "POISON", "", "CON", false},
 	4188: {"ONE", "BLEEDING", "", "CON", false},
 	4190: {"ONE", "DOT_MP", "", "MEN", false},
@@ -63,6 +77,13 @@ var monsterDotSpecs = map[int32]monsterDotSpec{
 	4606: {"ONE", "POISON", "PhysicalDamage", "MEN", false},
 }
 
+func monsterRanks(id int32) int32 {
+	switch id {
+	case 4478, 4994, 5117, 5118:
+		return 1
+	}
+	return 12
+}
 func (w *attackSkill) physicalDot() bool {
 	spec, ok := monsterDotSpecs[w.id]
 	return ok && !spec.magic
@@ -70,7 +91,11 @@ func (w *attackSkill) physicalDot() bool {
 
 func (p *gamePack) readMonsterDots(root string) error {
 	index := make(map[[2]int32]*attackSkill)
-	for _, lo := range []int{4000, 4100, 4200, 4500, 4600, 4700} {
+	expected := 0
+	for id := range monsterDotSpecs {
+		expected += int(monsterRanks(id))
+	}
+	for _, lo := range []int{4000, 4100, 4200, 4300, 4400, 4500, 4600, 4700, 4900, 5100} {
 		var batch struct {
 			Skills []skillDefinition `xml:"skill"`
 		}
@@ -87,11 +112,18 @@ func (p *gamePack) readMonsterDots(root string) error {
 			if spec.group == "" {
 				mode, debuff = "A1", ""
 			}
-			if d.Ranks != "12" || d.Mode != mode || d.TargetKind != spec.target || d.Group != spec.group || d.Debuff != debuff || d.Property != spec.property ||
-				spec.magic && d.MagicKind != "1" || !spec.magic && d.MagicKind != "" && d.MagicKind != "0" {
+			limit := monsterRanks(d.ID)
+			magic := ""
+			if spec.magic {
+				magic = "1"
+			} else if d.ID == 5117 || d.ID == 5118 {
+				magic = "2"
+			}
+			if d.Ranks != strconv.Itoa(int(limit)) || d.Mode != mode || d.TargetKind != spec.target || d.Group != spec.group || d.Debuff != debuff || d.Property != spec.property ||
+				d.MagicKind != magic && (magic != "" || d.MagicKind != "0") {
 				return fmt.Errorf("invalid CT0 monster skill %d", d.ID)
 			}
-			for rank := int32(1); rank <= 12; rank++ {
+			for rank := int32(1); rank <= limit; rank++ {
 				d.DisplayLevel = rank
 				w, err := d.monsterDot(spec)
 				if err != nil {
@@ -105,7 +137,7 @@ func (p *gamePack) readMonsterDots(root string) error {
 			}
 		}
 	}
-	if len(index) != 12*len(monsterDotSpecs) {
+	if len(index) != expected {
 		return fmt.Errorf("incomplete CT0 monster damage over time skills")
 	}
 	p.dots = index
@@ -144,7 +176,7 @@ func (d skillDefinition) monsterDot(spec monsterDotSpec) (*attackSkill, error) {
 		params[&priority] = d.Priority
 		params[&w.activation] = d.Activation
 	}
-	if d.ID >= 4182 && d.ID <= 4190 {
+	if spec.target == "AURA" || d.ID >= 4182 && d.ID <= 4190 {
 		w.reach = -1
 		params[&w.escape] = d.AreaRange
 	} else {
@@ -161,7 +193,22 @@ func (d skillDefinition) monsterDot(spec monsterDotSpec) (*attackSkill, error) {
 		params[&w.reuse] = d.RawDelay
 		params[&w.levelBonus] = d.LevelBonus
 	}
-	if spec.instant != "" {
+	if spec.instant == "DispelByCategory" {
+		e := d.Effects[0]
+		if e.Slot != "buff" || e.Rate != "25" || e.Max != "5" {
+			return nil, fmt.Errorf("unexpected dispel parameters")
+		}
+	}
+	if d.ID == 5118 && d.RawCost == "" {
+		delete(params, &w.cost)
+	}
+	if d.ID == 5117 || d.ID == 5118 || d.ID == 4994 {
+		params[&w.reuse] = d.RawDelay
+	}
+	if d.ID == 5117 {
+		params[&w.levelBonus] = d.LevelBonus
+	}
+	if spec.instant != "" && spec.instant != "DispelByCategory" && spec.instant != "DispelAll" && (d.ID != 4172 || d.RawPower != "0") {
 		params[&w.power] = d.RawPower
 	}
 	if d.RawInitial != "" {

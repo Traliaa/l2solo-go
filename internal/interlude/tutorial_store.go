@@ -79,7 +79,7 @@ func (s *play) transition(stage, take int32, gifts ...gift) error {
 	var gain storage.AwardInterludeRow
 	master := stage == 4 && s.quest.Stage == 3
 	if master {
-		gain, err = q.AwardInterlude(ctx, storage.AwardInterludeParams{ObjectID: c.ObjectID, OwnerName: s.user, GainSp: 50})
+		gain, err = q.GrantExperience(s.questContext(ctx), storage.AwardInterludeParams{ObjectID: c.ObjectID, OwnerName: s.user, GainSp: 50})
 		if err != nil {
 			return err
 		}

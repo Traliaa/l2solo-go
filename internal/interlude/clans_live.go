@@ -1,0 +1,214 @@
+package interlude
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"l2solo/internal/storage"
+	"regexp"
+	"strings"
+	"time"
+)
+
+type clanRecord struct {
+	id, rank int32
+	leader   bool
+	name     string
+}
+
+var clanName = regexp.MustCompile("^[A-Za-z0-9]{2,16}$")
+
+func (s *play) resumeClan() error {
+	if len(s.game.nobleSkills) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
+	defer cancel()
+	c, err := s.game.q.LiveClan(ctx, s.actor.id)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	s.game.mu.Lock()
+	s.actor.clan = clanRecord{c.Leader, c.Rank, c.Leader == s.actor.id, c.Name}
+	s.game.mu.Unlock()
+	return nil
+}
+func (s *play) clanMenu(html string) string {
+	c := s.actor.clan
+	link := "<br>Clan " + c.name
+	if c.id == 0 {
+		link = `<br><edit var="cl" width=120><a action="bypass -h ClanCreate $cl">Create clan</a>`
+	} else if c.leader && c.rank < 4 {
+		link = fmt.Sprintf(`<br>%s lv.%d <a action="bypass -h ClanRaise %d">Raise level</a>`, c.name, c.rank, c.rank)
+	}
+	return strings.Replace(html, "</body>", link+"</body>", 1)
+}
+func (s *play) clanMaster(cmd string) error {
+	n := s.pageSource
+	if !s.ownsCharacter() || n == nil || s.visible[s.target] != n || subclassTeacher(n) == 0 || distance3(position(s.selected), n.location()) > 250 || s.base().level < 10 || s.managing || len(s.game.nobleSkills) == 0 {
+		return s.send(packet{37})
+	}
+	id, c := s.actor.id, s.actor.clan
+	var sp int32
+	create := strings.HasPrefix(cmd, "ClanCreate ")
+	name := strings.TrimPrefix(cmd, "ClanCreate ")
+	if create {
+		if c.id != 0 || !clanName.MatchString(name) || !strings.Contains(s.page, "ClanCreate $cl") {
+			return s.send(packet{37})
+		}
+	} else if !c.leader || c.rank >= 4 || cmd != fmt.Sprintf("ClanRaise %d", c.rank) || !hasBypass(s.page, cmd) {
+		return s.send(packet{37})
+	}
+	s.page = ""
+	err := s.exchange(func(ctx context.Context, q *storage.Queries) error {
+		if create {
+			if _, e := q.FoundClan(ctx, storage.FoundClanParams{Leader: id, Name: name}); e != nil {
+				return e
+			}
+			_, e := q.Enlist(ctx, storage.EnlistParams{Member: id, Clan: id, Capacity: 10})
+			return e
+		}
+		cost := [...]struct{ sp, item, count int32 }{{20000, 57, 650000}, {100000, 57, 2500000}, {350000, 1419, 1}, {1000000, 3874, 1}}[c.rank]
+		if _, e := q.RaiseClan(ctx, storage.RaiseClanParams{Leader: id, Rank: c.rank}); e != nil {
+			return e
+		}
+		var e error
+		sp, e = q.PayClanSP(ctx, storage.PayClanSPParams{ObjectID: id, Cost: cost.sp})
+		if e != nil {
+			return e
+		}
+		if s.count(cost.item) < cost.count {
+			return errRefused
+		}
+		return s.spend(ctx, q, s.findItem(cost.item), cost.count)
+	})
+	if err != nil {
+		return s.exchangeResult(err)
+	}
+	if !create {
+		s.selected.Sp = sp
+		if prior := s.actor.progress.Load(); prior != nil && prior.Sp > sp {
+			s.actor.progress.CompareAndSwap(prior, nil)
+		}
+	}
+	if err = s.resumeClan(); err != nil {
+		return err
+	}
+	s.publishPeer()
+	return s.send(s.info(), s.base().skillList(), s.bag().list(0), packet{0x4a}.ints(0, 0).text("Clan").text(fmt.Sprintf("%s level %d", s.actor.clan.name, s.actor.clan.rank)))
+}
+func (s *play) clanRequest(b []byte) error {
+	fail := func() error { return s.send(packet{37}) }
+	if len(s.game.nobleSkills) == 0 || !s.ownsCharacter() {
+		return fail()
+	}
+	a, g := s.actor, s.game
+	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
+	defer cancel()
+	var err error
+	switch b[0] {
+	case 0x25:
+		if len(b) != 5 || le.Uint32(b[1:]) > 1 || a.clan.id != 0 {
+			return fail()
+		}
+		g.mu.Lock()
+		i := a.clanInvite
+		valid := i.clan && g.chat[i.from] != nil && i.from.clan.leader && s.commandTime().Before(i.until)
+		if valid {
+			a.clanInvite = clanInvitation{}
+		}
+		g.mu.Unlock()
+		if !valid || le.Uint32(b[1:]) == 0 {
+			return fail()
+		}
+		err = s.exchange(func(ctx context.Context, q *storage.Queries) error {
+			c, e := q.LockClan(ctx, i.from.id)
+			if e != nil {
+				return e
+			}
+			_, e = q.Enlist(ctx, storage.EnlistParams{Member: a.id, Clan: c.Leader, Capacity: [...]int32{10, 15, 20, 30, 40}[min(4, c.Rank)]})
+			return e
+		})
+	case 0x26:
+		if len(b) != 1 || a.clan.leader {
+			return fail()
+		}
+		_, err = g.q.LeaveClan(ctx, a.id)
+	case 0xa5:
+		if len(b) != 13 || le.Uint32(b[1:]) != 1 || !a.clan.leader || g.gludio == nil || le.Uint32(b[9:]) > 1 {
+			return fail()
+		}
+		owner := sql.NullInt32{Int32: a.id, Valid: true}
+		clan := int32(le.Uint32(b[5:]))
+		if le.Uint32(b[9:]) == 1 {
+			_, err = g.q.ApproveDefender(ctx, storage.ApproveDefenderParams{Lord: owner, Clan: clan})
+		} else {
+			_, err = g.q.RejectDefender(ctx, storage.RejectDefenderParams{Lord: owner, Clan: clan})
+		}
+	case 0xa4:
+		if len(b) != 13 || !a.clan.leader || le.Uint32(b[5:]) > 1 || le.Uint32(b[9:]) > 1 {
+			return fail()
+		}
+		castle := int32(le.Uint32(b[1:]))
+		if castle != 1 || g.gludio == nil {
+			return fail()
+		}
+		if le.Uint32(b[9:]) == 1 && le.Uint32(b[5:]) == 0 {
+			_, err = g.q.ApplyDefender(ctx, a.id)
+		} else if le.Uint32(b[9:]) == 1 {
+			_, err = g.q.RegisterCastle(ctx, storage.RegisterCastleParams{Castle: castle, Leader: a.id})
+		} else {
+			_, err = g.q.WithdrawCastle(ctx, storage.WithdrawCastleParams{Castle: castle, Clan: a.id})
+		}
+	}
+	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, errRefused) {
+		return fail()
+	}
+	if err != nil {
+		return err
+	}
+	if err = s.resumeClan(); err != nil {
+		return err
+	}
+	s.publishPeer()
+	return s.send(s.info())
+}
+
+func (s *play) rosterPacket() (packet, error) {
+	g := s.game
+	ctx, cancel := context.WithTimeout(s.ctx, 2*time.Second)
+	defer cancel()
+	rows, e := g.q.ClanRoster(ctx, s.actor.clan.id)
+	if e != nil {
+		return nil, e
+	}
+	if len(rows) == 0 {
+		return packet{0x82}, nil
+	}
+	c := rows[0]
+	p := packet{0x53}.ints(0, c.Leader, 0).text(c.ClanName).text(c.Name).ints(0, c.Rank, 0, 0, 0, 0, 0, 0, 0).text("").ints(0, 0, int32(len(rows)))
+	online := map[int32]int32{}
+	g.mu.Lock()
+	for a := range g.chat {
+		if a.clan.id == c.Leader {
+			online[a.id] = a.id
+		}
+	}
+	g.mu.Unlock()
+	for _, m := range rows {
+		t := g.classes[m.ClassID].atXP(m.Xp)
+		p = p.text(m.Name).ints(t.level, m.ClassID, m.Sex, t.race, online[m.ObjectID], 0)
+	}
+	return p, nil
+}
+func (s *play) sendRoster() error {
+	if s.actor.clan.id == 0 {
+		return s.send(packet{0x82})
+	}
+	p, e := s.rosterPacket()
+	if e != nil {
+		return e
+	}
+	return s.send(p)
+}

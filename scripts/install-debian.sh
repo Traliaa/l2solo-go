@@ -42,6 +42,19 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON interlude_characters, interlude_bags,
  interlude_recipes, interlude_fishing_championship, interlude_fishing_potion,
  interlude_skill_state, interlude_raid_timers TO sologin;
 GRANT SELECT ON directory_events TO soloapp;
+GRANT SELECT, INSERT, UPDATE(xp) ON interlude_dragons TO sologin;
+GRANT SELECT, INSERT, UPDATE(control_id), DELETE ON interlude_adventure TO sologin;
+GRANT SELECT, INSERT, UPDATE(xp,sp) ON interlude_sin_eaters TO sologin;
+GRANT SELECT(character_id,owner_name,enabled,revision) ON interlude_gm_events TO sologin;
+GRANT SELECT(object_id,owner_name,name) ON interlude_characters TO soloapp;
+GRANT SELECT, INSERT(character_id,owner_name,character_name,revision,enabled,actor) ON interlude_gm_events TO soloapp;
+GRANT SELECT, INSERT, UPDATE ON interlude_classes, interlude_profession_pets TO sologin;
+GRANT SELECT, INSERT, UPDATE(rank) ON interlude_clans TO sologin;
+GRANT SELECT, INSERT, DELETE ON interlude_members TO sologin;
+GRANT SELECT, UPDATE(lord,phase,fortifications,mercenaries,start_at) ON interlude_castles TO sologin;
+GRANT SELECT, INSERT, UPDATE(defending,waiting), DELETE ON interlude_attackers TO sologin;
+GRANT SELECT ON interlude_cabal TO sologin;
+GRANT SELECT, INSERT, UPDATE(slot), DELETE ON interlude_profession_pet_items TO sologin;
 GRANT INSERT ON directory_events TO soloapp, sologin;
 GRANT SELECT, UPDATE(hp,revision,available_at) ON creatures TO sologin;
 GRANT SELECT, INSERT, UPDATE(x,y,hp,xp,shards) ON avatars TO sologin;

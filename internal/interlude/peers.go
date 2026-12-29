@@ -4,6 +4,13 @@ package interlude
 // Only the owning session writes player state. The public snapshot contains
 // neither account data nor references to mutable inventory or session fields.
 type peerLook struct {
+	clanID, relation, mount                          int32
+	noble                                            byte
+	originalClass                                    int32
+	glow                                             byte
+	shop                                             *workshop
+	title                                            string
+	match                                            byte
 	name                                             string
 	race, sex, class, hair, color, face              int32
 	gear                                             [12]int32
@@ -12,6 +19,21 @@ type peerLook struct {
 	walking                                          bool
 }
 type peerView struct {
+	partyMP, partyMax     int32
+	bowGuard              bool
+	cancelVulnerability   int32
+	blockRate             float64
+	blockAngle, blockDef  int32
+	seat                  *matchSeat
+	defence               float64
+	evasion, currentCP    int32
+	shopMP, shopMax       int32
+	companion             *participant
+	mp, maxMP             int32
+	petControl            int32
+	wolf                  *wolfBody
+	petDead               bool
+	petGear               [2]int32
 	pet                   petView
 	generation            uint64
 	level, con, men, mDef int32
@@ -29,14 +51,38 @@ type knownPeer struct {
 func (s *play) publishPeer() {
 	c := s.selected
 	t, _, _ := s.attributes()
-	v := peerView{pet: s.pet, level: t.level, con: t.con, men: t.men, mDef: t.mDef, point: position(c), heading: c.Heading, hp: int32(s.health), maxHP: int32(t.hp), dead: s.health <= 0,
-		peerLook: peerLook{name: c.Name, race: t.race, sex: c.Sex, class: c.ClassID, hair: c.Hair, color: c.Color, face: c.Face,
+	v := peerView{mp: s.mp, maxMP: int32(t.mp), petDead: s.pet.dead || s.petDead(), partyMP: s.mp, partyMax: int32(t.mp), bowGuard: siegeGuard(s.boosts), seat: s.seat, defence: t.defence, evasion: t.evasion, currentCP: s.currentNobleCP(t), pet: s.pet, level: t.level, con: t.con, men: t.men, mDef: t.mDef, point: position(c), heading: c.Heading, hp: int32(s.health), maxHP: int32(t.hp), dead: s.health <= 0,
+		peerLook: peerLook{match: s.actor.roomFlag(), clanID: t.clanID, relation: t.relation, mount: t.mount, noble: t.noble, originalClass: t.originalClass, name: c.Name, race: t.race, sex: c.Sex, class: c.ClassID, hair: c.Hair, color: c.Color, face: c.Face,
 			run: t.run, walk: t.walk, swimRun: t.swimRun, swimWalk: t.swimWalk, pSpeed: t.pSpeed, mSpeed: t.mSpeed, cp: int32(t.cp),
 			speed: t.mods.dexAt(t.dex), attackSpeed: t.atkSpeedRatio, radius: t.radius[c.Sex], height: t.height[c.Sex], walking: s.walking}}
+	if s.boosts[327].id != 0 {
+		v.cancelVulnerability = -100
+	} else if v.bowGuard {
+		v.cancelVulnerability = -80
+	}
+	if s.stall != nil && !v.dead {
+		v.shop = s.stall
+		v.title = s.title
+		v.shopMP = s.mp
+		v.shopMax = int32(t.mp)
+	}
+	v.petGear = s.companion.gear.gear()
+	if s.career != nil {
+		s.publishPetTarget(&v)
+		v.petGear = s.career.pet.bag.gear()
+		v.wolf = s.career.pet.body
+		v.petControl = s.petControl
+	}
 	var slots [17]int32
 	for _, item := range s.bag() {
 		if item.EquippedSlot >= 0 && item.EquippedSlot < int32(len(slots)) {
 			slots[item.EquippedSlot] = item.ItemID
+			if item.EquippedSlot == 8 && item.def.isShield() {
+				v.blockRate, v.blockDef, v.blockAngle = t.blockStats(&item.def)
+			}
+			if item.EquippedSlot == 7 {
+				v.glow = byte(item.EnchantLevel)
+			}
 		}
 	}
 	for i, slot := range [...]int{0, 6, 7, 8, 9, 10, 11, 12, 13, 7, 15, 16} {
@@ -59,15 +105,20 @@ func (s *play) publishPeer() {
 			return
 		}
 	}
-	s.actor.publishView(&v)
+	s.game.visibility.publish(s.actor, &v)
 }
 
 func (v *peerView) info(id int32) packet {
-	p := packet{3}.ints(v.x, v.y, v.z, 0, id).text(v.name).ints(v.race, v.sex, v.class)
+	base := v.class
+	if v.originalClass != 0 {
+		base = v.originalClass
+	}
+	p := packet{3}.ints(v.x, v.y, v.z, 0, id).text(v.name).ints(v.race, v.sex, base)
 	// Public display IDs and augmentation slots only.
 	p = p.ints(v.gear[:]...).zero(12*4).ints(0, 0, v.mSpeed, v.pSpeed, 0, 0)
-	p = p.ints(v.run, v.walk, v.swimRun, v.swimWalk, 0, 0, 0, 0).doubles(v.speed, v.attackSpeed, v.radius, v.height)
-	p = p.ints(v.hair, v.color, v.face).text("").zero(5 * 4)
+	fr, fw := flySpeeds(v.mount, v.run, v.walk)
+	p = p.ints(v.run, v.walk, v.swimRun, v.swimWalk, 0, 0, fr, fw).doubles(v.speed, v.attackSpeed, v.radius, v.height)
+	p = p.ints(v.hair, v.color, v.face).text("").ints(v.clanID, 0, 0, 0, v.relation)
 	run, dead := byte(1), byte(0)
 	if v.walking {
 		run = 0
@@ -75,13 +126,28 @@ func (v *peerView) info(id int32) packet {
 	if v.dead {
 		dead = 1
 	}
-	p = p.bytes(1, run, 0, dead, 0, 0, 0).zero(2 + 1 + 4 + 1 + 2)
-	p = p.ints(v.class, v.cp, 0).zero(2 + 4 + 3 + 12)
+	stand, store := byte(1), byte(0)
+	if v.shop != nil {
+		stand, store = 0, 5
+	}
+	p = p.bytes(stand, run, 0, dead, 0, mountKind(v.mount), store).zero(2).bytes(v.match).zero(4 + 1 + 2)
+	p = p.ints(v.class, v.cp, v.currentCP).bytes(v.glow).zero(1+4).bytes(v.noble, 0, 0).zero(12)
 	return p.ints(0xffffff, v.heading, 0, 0, 0xffff77, 0)
 }
 
-func (v *peerView) location(id int32) packet { return packet{0x61}.ints(id, v.x, v.y, v.z, v.heading) }
-func (v *peerView) status(id int32) packet   { return packet{14}.ints(id, 2, 10, v.maxHP, 9, v.hp) }
+// All these CT0 packets contain an opcode followed by 32-bit fields.
+// A packet owns its storage until send finishes.
+func peerPacket(op byte, fields ...int32) packet {
+	p := make(packet, 1+4*len(fields))
+	p[0] = op
+	for i, n := range fields {
+		le.PutUint32(p[1+4*i:], uint32(n))
+	}
+	return p
+}
+
+func (v *peerView) location(id int32) packet { return peerPacket(0x61, id, v.x, v.y, v.z, v.heading) }
+func (v *peerView) status(id int32) packet   { return peerPacket(14, id, 2, 10, v.maxHP, 9, v.hp) }
 func (v *peerView) selectable(from point) bool {
 	return v != nil && !v.dead && nearCell(cellID(from), cellID(v.point)) && absDelta(from.z, v.z) <= 3000
 }
@@ -93,6 +159,9 @@ func (s *play) selectPeer(peer knownPeer) error {
 		return s.send(packet{37})
 	}
 	if s.target == id {
+		if v.shop != nil {
+			return s.shopList(id, v)
+		}
 		return s.send(v.location(id))
 	}
 	if err := s.stopAttack(); err != nil {
@@ -100,29 +169,6 @@ func (s *play) selectPeer(peer knownPeer) error {
 	}
 	s.target = id
 	return s.send(v.location(id), packet{0xa6}.ints(id).short(0).ints(0), v.status(id))
-}
-
-// Take snapshots under the registry lock. Packet writes stay on the receiver's
-// own goroutine and never hold the registry lock.
-func (s *play) nearbyPeers() map[int32]knownPeer {
-	var next map[int32]knownPeer
-	k := cellID(position(s.selected))
-	s.game.mu.Lock()
-	defer s.game.mu.Unlock()
-	for actor := range s.game.chat {
-		if actor.id == s.selected.ObjectID {
-			continue
-		}
-		v := actor.view.Load()
-		if v == nil || !nearCell(k, cellID(v.point)) {
-			continue
-		}
-		if next == nil {
-			next = make(map[int32]knownPeer)
-		}
-		next[actor.id] = knownPeer{actor, v}
-	}
-	return next
 }
 
 func (s *play) syncPeers() error {
@@ -140,13 +186,13 @@ func (s *play) syncPeers() error {
 		gone := peer.actor != prev.actor || peer.view.generation != prev.view.generation
 		if s.target == id && (gone || s.health <= 0 || !peer.view.selectable(position(c))) {
 			s.target = 0
-			out = append(out, packet{0x2a}.ints(c.ObjectID, c.PosX, c.PosY, c.PosZ, 0))
+			out = append(out, peerPacket(0x2a, c.ObjectID, c.PosX, c.PosY, c.PosZ, 0))
 		}
 		if prev.view.pet.id != 0 && (gone || peer.view.pet.id != prev.view.pet.id) {
 			out = append(out, packet{0x12}.ints(prev.view.pet.id, 0))
 		}
 		if gone {
-			out = append(out, packet{0x12}.ints(id, 0))
+			out = append(out, peerPacket(0x12, id, 0))
 		}
 	}
 	var targeting []packet
@@ -156,17 +202,26 @@ func (s *play) syncPeers() error {
 		fresh := prev.actor != peer.actor || old.generation != v.generation
 		if fresh || old.peerLook != v.peerLook || old.dead != v.dead {
 			out = append(out, v.info(id))
+			if v.shop != nil {
+				out = append(out, packet{0xdb}.ints(id).text(v.title))
+			}
 		}
 		if v.pet.id != 0 {
-			if fresh || old.pet.id != v.pet.id {
+			if fresh || old.pet.id != v.pet.id || old.petGear != v.petGear {
 				pet := &npc{id: v.pet.id, point: v.pet.pos, data: v.pet.template.npc}
-				out = append(out, pet.info(s.game.mods))
+				out = append(out, pet.infoGear(s.game.mods, v.petGear))
 			} else if old.pet.pos != v.pet.pos {
 				out = append(out, v.pet.moveFrom(old.pet.pos))
 			}
+			if !fresh && old.pet.id == v.pet.id && old.petDead && !v.petDead {
+				out = append(out, packet{7}.ints(v.pet.id))
+			}
+			if v.petDead && (fresh || old.pet.id != v.pet.id || !old.petDead) {
+				out = append(out, packet{6}.ints(v.pet.id).zero(24))
+			}
 		}
 		if v.moving && (fresh || !old.moving || old.dest != v.dest) {
-			out = append(out, packet{1}.ints(id, v.dest.x, v.dest.y, v.dest.z, v.x, v.y, v.z))
+			out = append(out, peerPacket(1, id, v.dest.x, v.dest.y, v.dest.z, v.x, v.y, v.z))
 		} else if !fresh && !v.moving && (old.moving || old.point != v.point || old.heading != v.heading) {
 			out = append(out, v.location(id))
 		}
@@ -175,13 +230,14 @@ func (s *play) syncPeers() error {
 		}
 		if fresh || old.target != v.target {
 			if v.target != 0 && (v.target == c.ObjectID || next[v.target].actor != nil) {
-				targeting = append(targeting, packet{0x29}.ints(id, v.target, v.x, v.y, v.z, 0))
+				targeting = append(targeting, peerPacket(0x29, id, v.target, v.x, v.y, v.z, 0))
 			} else if !fresh && old.target != 0 {
-				targeting = append(targeting, packet{0x2a}.ints(id, v.x, v.y, v.z, 0))
+				targeting = append(targeting, peerPacket(0x2a, id, v.x, v.y, v.z, 0))
 			}
 		}
 	}
-	s.peers = next
+	clear(s.peers)
+	s.sparePeers, s.peers = s.peers, next
 	s.publishPeer()
 	return s.send(append(out, targeting...)...)
 }

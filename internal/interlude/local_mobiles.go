@@ -127,6 +127,7 @@ func (x *localSight) aggro(n *npc, s *play, engaged bool) {
 			if p == nil || !nearCell(cellID(at), cellID(p.point)) || distance3(n.point, at) > limit {
 				delete(n.hate, a)
 				delete(n.damage, a)
+				delete(n.dragonHits, a)
 			}
 		}
 		return

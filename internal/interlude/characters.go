@@ -152,6 +152,9 @@ func (s *play) create(ctx context.Context, b []byte) error {
 type character = storage.InterludeCharacter
 
 func (r roster) selection(chars []character, id int32, bags map[int32]bag) packet {
+	return r.selectionWithBase(chars, id, bags, nil)
+}
+func (r roster) selectionWithBase(chars []character, id int32, bags map[int32]bag, bases map[int32]int32) packet {
 	p := packet{0x13}.ints(int32(len(chars)))
 	for i, c := range chars {
 		t := r[c.ClassID].atXP(c.Xp)
@@ -159,16 +162,26 @@ func (r roster) selection(chars []character, id int32, bags map[int32]bag) packe
 		if i == len(chars)-1 {
 			active = 1
 		}
-		p = p.text(c.Name).ints(c.ObjectID).text(c.OwnerName).ints(id, 0, 0, c.Sex, t.race, c.ClassID, 1, 0, 0, 0)
+		base := c.ClassID
+		if v, ok := bases[c.ObjectID]; ok {
+			base = v
+		}
+		p = p.text(c.Name).ints(c.ObjectID).text(c.OwnerName).ints(id, 0, 0, c.Sex, r[base].race, base, 1, 0, 0, 0)
 		p = p.doubles(t.hp, t.mp).ints(c.Sp, int32(c.Xp), int32(c.Xp>>32), t.level, 0).zero(9 * 4)
 		p = bags[c.ObjectID].doll(p)
-		p = p.ints(c.Hair, c.Color, c.Face).doubles(t.hp, t.mp).ints(0, c.ClassID, active).bytes(0).ints(0)
+		p = p.ints(c.Hair, c.Color, c.Face).doubles(t.hp, t.mp).ints(0, c.ClassID, active).bytes(bags[c.ObjectID].weaponGlow()).ints(0)
 	}
 	return p
 }
 
 func (r roster) selected(c character, id, minutes int32) packet {
+	return r.selectedWithBase(c, id, minutes, 0)
+}
+func (r roster) selectedWithBase(c character, id, minutes, base int32) packet {
 	t := r[c.ClassID].atXP(c.Xp)
+	if base != 0 {
+		t.race = r[base].race
+	}
 	p := packet{0x15}.text(c.Name).ints(c.ObjectID).text("").ints(id, 0, 0, c.Sex, t.race, c.ClassID, 1, c.PosX, c.PosY, c.PosZ)
 	p = p.doubles(t.hp, t.mp).ints(c.Sp, int32(c.Xp), int32(c.Xp>>32), t.level, 0, 0, t.intel, t.str, t.con, t.men, t.dex, t.wit)
 	return p.zero(32*4).ints(minutes, 0, c.ClassID).zero(12 * 4)
@@ -176,17 +189,22 @@ func (r roster) selected(c character, id, minutes int32) packet {
 
 func (r roster) userInfo(c character, b bag) packet {
 	t, load, weapon := b.attributes(r[c.ClassID].atXP(c.Xp))
-	return t.playerInfo(c, b, int32(t.hp), int32(t.mp), load, weapon)
+	return t.playerInfo(c, b, int32(t.hp), int32(t.mp), load, weapon, 0, 0, 0)
 }
-func (t template) playerInfo(c character, b bag, hp, mp, load, weapon int32) packet {
+func (t template) playerInfo(c character, b bag, hp, mp, load, weapon int32, store, craft, match byte) packet {
 	p := packet{4}.ints(c.PosX, c.PosY, c.PosZ, 0, c.ObjectID).text(c.Name)
-	p = p.ints(t.race, c.Sex, c.ClassID, t.level, int32(c.Xp), int32(c.Xp>>32), t.str, t.dex, t.con, t.intel, t.wit, t.men, int32(t.hp), hp, int32(t.mp), mp, c.Sp, load, t.maxLoad, weapon)
+	base := c.ClassID
+	if t.originalClass != 0 {
+		base = t.originalClass
+	}
+	p = p.ints(t.race, c.Sex, base, t.level, int32(c.Xp), int32(c.Xp>>32), t.str, t.dex, t.con, t.intel, t.wit, t.men, int32(t.hp), hp, int32(t.mp), mp, c.Sp, load, t.maxLoad, weapon)
 	// 17 object IDs, 17 display IDs, then 17 augmentation slots.
 	p = b.doll(p).zero(17*4).ints(t.pAtk, t.pSpeed, t.pDef, t.evasion, t.accuracy, t.crit, t.mAtk, t.mSpeed, t.pSpeed, t.mDef, 0, 0)
-	p = p.ints(t.run, t.walk, t.swimRun, t.swimWalk, 0, 0, 0, 0).doubles(t.mods.dexAt(t.dex), t.atkSpeedRatio, t.radius[c.Sex], t.height[c.Sex])
-	p = p.ints(c.Hair, c.Color, c.Face, 0).text("").zero(5*4 + 3)
-	p = p.ints(0, 0).zero(2+1+4+1).ints(0, 0, 0).bytes(80, 0)
-	p = p.ints(c.ClassID, 0, int32(t.cp), 0).zero(2+4+3).ints(0, 0, 0, 0xffffff)
+	fr, fw := flySpeeds(t.mount, t.run, t.walk)
+	p = p.ints(t.run, t.walk, t.swimRun, t.swimWalk, 0, 0, fr, fw).doubles(t.mods.dexAt(t.dex), t.atkSpeedRatio, t.radius[c.Sex], t.height[c.Sex])
+	p = p.ints(c.Hair, c.Color, c.Face, 0).text("").ints(t.clanID, 0, 0, 0, t.relation).bytes(mountKind(t.mount), store, craft)
+	p = p.ints(c.PkKills, 0).zero(2).bytes(match).zero(4+1).ints(0, 0, mountDisplay(t.mount)).bytes(80, 0)
+	p = p.ints(c.ClassID, 0, int32(t.cp), t.currentCP).bytes(b.weaponGlow()).zero(1+4).bytes(t.noble, 0, 0).ints(0, 0, 0, 0xffffff)
 	return p.bytes(1).ints(0, 0, 0xffff77, 0)
 }
 

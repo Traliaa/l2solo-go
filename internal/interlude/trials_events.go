@@ -84,6 +84,9 @@ func (s *play) runTrial(e trialEvent) (trialResult, error) {
 		var prev int32
 		var started bool
 		for _, row := range rows {
+			if e.quest == 226 && row.QuestID == 229 {
+				started = true
+			}
 			if row.QuestID == e.quest {
 				prev, started = row.Stage, true
 			}
@@ -133,7 +136,7 @@ func (s *play) runTrial(e trialEvent) (trialResult, error) {
 			return err
 		}
 		if r.stage < 0 {
-			gain, err = db.AwardInterlude(ctx, storage.AwardInterludeParams{OwnerName: s.user, ObjectID: id, GainXp: r.xp, GainSp: r.sp})
+			gain, err = db.GrantExperience(s.questContext(ctx), storage.AwardInterludeParams{OwnerName: s.user, ObjectID: id, GainXp: r.xp, GainSp: r.sp})
 		}
 		return err
 	})

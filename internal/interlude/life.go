@@ -10,10 +10,34 @@ import (
 const regenPeriod = 3 * time.Second
 
 type life struct {
+	sparePeers            map[int32]knownPeer
+	companion             siegeCompanion
+	nextPosting           int32
+	postings              map[int32]hiredGuard
+	woundedUntil          time.Time
+	swamp                 bool
+	trapNext              time.Time
+	wallHealth            map[int32]int32
+	mount                 int32
+	battlefield           *NobleField
+	baseClass, activeSlot int32
+	choice                destinyChoice
+	unicornAt             time.Time
+	cpPotionReady         time.Time
+	preservedOnDeath      bool
+	raidPenalty           int32
+	recoveryReady         time.Time
+	seat                  *matchSeat
+	matchCP               int32
+	enchantObject         int32
+	bugbears              time.Time
+	workshopState
 	fishingSession      *angling
 	fishCharged         bool
 	pet                 petView
 	petControl          int32
+	dragonTarget        *npc
+	dragonReady         time.Time
 	sitting             bool
 	relax               *skillDefinition
 	relaxTick, zoneNext time.Time
@@ -63,10 +87,21 @@ func (t template) atXP(xp int64) template {
 }
 func (s *play) base() template {
 	t := s.game.classes[s.selected.ClassID].atXP(s.selected.Xp)
-	if len(s.learned) == 0 {
-		return t
+	if s.activeSlot > 0 {
+		t.race = s.game.classes[s.baseClass].race
+		t.originalClass = s.baseClass
 	}
-	return s.withTraining(t)
+	if s.journal[247] == -1 {
+		t.noble = 1
+		t.skills = append(t.skills[:len(t.skills):len(t.skills)], s.game.nobleSkills...)
+	}
+	if s.game.relic != nil && s.actor != nil && s.actor.clan.leader && s.actor.clan.rank >= 4 {
+		t.skills = append(t.skills[:len(t.skills):len(t.skills)], skillDefinition{ID: 246, DisplayID: 246, DisplayLevel: 1})
+	}
+	if len(s.learned) > 0 {
+		t = s.withTraining(t)
+	}
+	return s.bag().applyWeaponVitals(t)
 }
 func (s *play) attributes() (template, int32, int32) {
 	t := s.base()
@@ -76,11 +111,53 @@ func (s *play) attributes() (template, int32, int32) {
 	if s.cry != nil {
 		t.soul = s.cry.Bonus
 	}
-	return s.bag().attributes(t)
+	t, load, weapon := s.bag().attributes(t)
+	_, r := s.fieldRole()
+	if s.boosts[327].id != 0 && r.Flying {
+		t.pDef += 7000
+		t.defence += 7000
+		t.mDef += 6000
+	}
+	if siegeGuard(s.boosts) {
+		if s.boosts[1326].id != 0 {
+			t.pDef += 3000
+			t.defence += 3000
+		} else {
+			t.mDef += 4500
+		}
+		t.cp = math.Floor(t.cp * .8)
+	}
+	t.accuracy += int32(s.powerStat(4700, "accCombat", 0))
+	s.applyRaidPenalty(&t)
+	if s.swamp {
+		t.run = max(1, t.run/5)
+		t.walk = max(1, t.walk/5)
+	}
+	if s.actor != nil {
+		t.mount = s.mount
+		t.clanID = s.actor.clan.id
+		if s.actor.clan.leader {
+			t.relation = 0x40
+		}
+		if s.battlefield != nil && s.battlefield.castle.Attackers[t.clanID] {
+			t.relation |= 0x180
+		} else if s.battlefield != nil && s.battlefield.castle.Defenders[t.clanID] {
+			t.relation |= 0x80
+		}
+	}
+	return t, load, weapon
 }
 func (s *play) info() packet {
 	t, load, weapon := s.attributes()
-	return t.playerInfo(*s.selected, s.bag(), int32(math.Round(s.health)), s.mp, load, weapon)
+	var store, craft byte
+	if s.stall != nil {
+		store = 5
+	}
+	if s.craftRank() > 0 {
+		craft = 1
+	}
+	t.currentCP = s.currentNobleCP(t)
+	return t.playerInfo(*s.selected, s.bag(), int32(math.Round(s.health)), s.mp, load, weapon, store, craft, s.actor.roomFlag())
 }
 func (s *play) enter() {
 	t := s.base()
@@ -90,12 +167,29 @@ func (s *play) enter() {
 	s.mp = int32(t.mp)
 }
 func (s *play) leave() {
+	if s.career != nil {
+		s.pausePetEffects()
+		s.parkWolf()
+		s.detachDuelPet()
+		s.game.duels.mu.Lock()
+		s.clearCareer(0)
+		s.game.duels.mu.Unlock()
+		s.career = nil
+	}
 	s.fishingSession = nil
 	s.stopAnimations()
 	if s.actor != nil {
-		s.actor.publishView(nil)
+		if s.mount == 12621 {
+			s.landMount()
+		}
+		s.game.visibility.publish(s.actor, nil)
 		s.actor.here.Store(nil)
 		s.game.mu.Lock()
+		s.game.endMatchLocked(s.actor, s.actor.match.Load())
+		s.actor.request = practiceRequest{}
+		s.game.partyGuard.Lock()
+		s.game.dropPartyMember(s.actor, true)
+		s.game.partyGuard.Unlock()
 		delete(s.game.chat, s.actor)
 		s.game.mu.Unlock()
 		s.social = social{}
@@ -122,6 +216,11 @@ func (s *play) expireBoosts(now time.Time) bool {
 }
 
 func (s *play) updateLife(now time.Time) error {
+	if s.actor != nil && s.actor.pkChanged.Swap(false) {
+		if err := s.refreshPK(); err != nil {
+			return err
+		}
+	}
 	if s.health <= 0 {
 		return nil
 	}
@@ -145,7 +244,7 @@ func (s *play) updateLife(now time.Time) error {
 		}
 		if amount > 0 {
 			t, _, _ := s.attributes()
-			s.health = min(t.hp, s.health+amount)
+			s.health = s.recoverHP(t.hp, amount)
 			if err := s.send(s.vitals()); err != nil {
 				return err
 			}
@@ -157,6 +256,17 @@ func (s *play) updateLife(now time.Time) error {
 			}
 		}
 		for _, incoming := range deliveries {
+			if incoming.hit != nil {
+				hit, err := s.resolvePlayerImpact(*incoming.hit, now)
+				if err != nil {
+					return err
+				}
+				if s.health <= 0 {
+					return nil
+				}
+				changed = changed || hit
+				continue
+			}
 			if !now.Before(incoming.until) {
 				continue
 			}
@@ -164,6 +274,13 @@ func (s *play) updateLife(now time.Time) error {
 				if err := s.send(packet{0x76}.ints(incoming.from, incoming.id, incoming.level, 1, s.selected.ObjectID)); err != nil {
 					return err
 				}
+			}
+			if incoming.group == "SUMMON_CURE" && s.game.gludio != nil {
+				if w := s.game.gludio.powerIndex[[2]int32{incoming.id, incoming.level}]; w != nil {
+					s.companionCure(w)
+					changed = true
+				}
+				continue
 			}
 			if s.applyModifier(now, incoming.herbEffect) {
 				if msgs := s.controlPackets(incoming.group); len(msgs) > 0 {
@@ -198,6 +315,7 @@ func (s *play) updateLife(now time.Time) error {
 	if old := s.actor.here.Load(); old == nil || *old != pos {
 		s.actor.here.Store(&pos)
 	}
+	t = s.bag().applyWeaponVitals(t)
 	oldHP := int32(math.Round(s.health))
 	s.healOverTime(now, t.hp)
 	bonus := s.relaxBonus(now, t.hp)
@@ -233,13 +351,13 @@ func (s *play) updateLife(now time.Time) error {
 			}
 		}
 		for !now.Before(s.regen) {
-			s.health = min(t.hp, s.health+max(1, g.HPRegen*level*t.mods.conAt(t.con)+bonus)*mult)
-			s.setMana(min(t.mp, float64(s.mp)+s.mpPart+max(1, g.MPRegen*level*factor(&t.mods.men, t.men))*mult*t.mpFactor))
+			s.health = s.recoverHP(t.hp, max(1, g.HPRegen*level*t.mods.conAt(t.con)+bonus)*mult)
+			s.setMana(min(t.mp, float64(s.mp)+s.mpPart+max(1, s.powerStat(4702, "regMp", 1)*g.MPRegen*level*factor(&t.mods.men, t.men))*mult*t.mpFactor+t.setRegen))
 			s.regen = s.regen.Add(regenPeriod)
 		}
 	}
 	if oldLevel != t.level {
-		return s.send(s.info(), t.skillList())
+		return s.send(s.info(), s.base().skillList())
 	}
 	if changed {
 		return s.send(s.info())

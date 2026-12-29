@@ -1,0 +1,181 @@
+// CT0 VillageMaster and Player.ini. Only offer classes supported by this world.
+package interlude
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"l2solo/internal/storage"
+)
+
+func subclassTeacher(n *npc) int32 {
+	if n != nil {
+		switch n.data.Type {
+		case "VillageMasterFighter":
+			return 5
+		case "VillageMasterDwarf":
+			return 55
+		}
+	}
+	return 0
+}
+func classFamily(c int32) int32 {
+	switch c {
+	case 117:
+		return 55
+	case 118:
+		return 57
+	}
+	return c
+}
+func canAddClass(c int32, xp, minXP int64, rows []storage.InterludeClass, target int32) bool {
+	if xp < minXP || len(rows) >= 4 || classFamily(c) == target || target != 5 && target != 55 {
+		return false
+	}
+	switch classFamily(c) {
+	case 5, 55, 57:
+	default:
+		return false
+	}
+	for _, r := range rows {
+		if !r.Active && (r.Xp < minXP || classFamily(r.ClassID) == target) {
+			return false
+		}
+	}
+	return true
+}
+func (s *play) classMenu(h string, n *npc) string {
+	if s.journal[247] != -1 && (s.journal[234] != -1 || s.journal[235] != -1) {
+		return h
+	}
+	teacher := subclassTeacher(n)
+	if _, ok := s.game.classes[teacher]; !ok {
+		return h
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, time.Second)
+	defer cancel()
+	slots, e := s.game.q.ClassSlots(ctx, s.actor.id)
+	if e != nil {
+		return h
+	}
+	var links string
+	label := map[int32]string{5: "Paladin", 55: "Bounty Hunter", 57: "Warsmith", 117: "Fortune Seeker", 118: "Maestro"}
+	if canAddClass(s.selected.ClassID, s.selected.Xp, s.game.experience.ToLevel[75], slots, teacher) {
+		links += fmt.Sprintf(`<br><a action="bypass ClassSlot add %d">Add subclass - %s (Lv. 40)</a>`, teacher, label[teacher])
+	}
+	for _, slot := range slots {
+		if !slot.Active {
+			links += fmt.Sprintf(`<br><a action="bypass ClassSlot switch %d">Switch to %s</a>`, slot.Slot, label[slot.ClassID])
+		}
+	}
+	if links == "" {
+		return h
+	}
+	if h == "" {
+		h = "<html><body></body></html>"
+	}
+	return strings.Replace(h, "</body>", links+"<br>Class changes return to character selection.</body>", 1)
+}
+func (s *play) chooseClass(cmd string) error {
+	refuse := func() error { return s.send(packet{37}) }
+	n := s.serviceNPC()
+	if !s.ownsCharacter() || s.game.dwarves == nil || !s.game.dwarves.destiny || subclassTeacher(n) == 0 || n != s.pageSource || !hasBypass(s.page, cmd) || s.pet.id != 0 || s.mount != 0 || s.stall != nil || s.managing || s.actor.match.Load() != nil || s.fishingSession != nil || s.sitting || len(s.move.path) != 0 {
+		return refuse()
+	}
+	var mode string
+	var target int32
+	if _, e := fmt.Sscanf(cmd, "ClassSlot %s %d", &mode, &target); e != nil || mode != "add" && mode != "switch" {
+		return refuse()
+	}
+	id := s.actor.id
+	e := s.exchange(func(ctx context.Context, q *storage.Queries) error {
+		c, e := q.LockQuestActor(ctx, storage.LockQuestActorParams{OwnerName: s.user, ObjectID: id})
+		if e != nil {
+			return e
+		}
+		if c.ClassID != s.selected.ClassID {
+			return errRefused
+		}
+		quests, e := q.CharacterQuests(ctx, storage.CharacterQuestsParams{OwnerName: s.user, ObjectID: id})
+		if e != nil {
+			return e
+		}
+		done := map[int32]bool{}
+		for _, r := range quests {
+			done[r.QuestID] = r.Stage == -1
+		}
+		if !done[247] && (!done[234] || !done[235]) {
+			return errRefused
+		}
+		rows, e := q.ClassSlots(ctx, id)
+		if e != nil {
+			return e
+		}
+		if len(rows) > 0 && (int(s.activeSlot) >= len(rows) || !rows[s.activeSlot].Active || rows[s.activeSlot].Slot != s.activeSlot) {
+			return errRefused
+		}
+		dest := target
+		if mode == "add" {
+			if target != subclassTeacher(n) || !canAddClass(c.ClassID, c.Xp, s.game.experience.ToLevel[75], rows, target) {
+				return errRefused
+			}
+			if _, ok := s.game.classes[target]; !ok {
+				return errRefused
+			}
+			dest = max(1, int32(len(rows)))
+			ranks := map[int32]int32{}
+			for _, v := range s.game.classes[target].training {
+				if v.Required <= 40 && v.Def.ID != 0 && v.Level > ranks[v.ID] {
+					ranks[v.ID] = v.Level
+				}
+			}
+			ids := make([]int32, 0, len(ranks))
+			for id := range ranks {
+				ids = append(ids, id)
+			}
+			slices.Sort(ids)
+			skills := make([]map[string]int32, 0, len(ids))
+			for _, id := range ids {
+				skills = append(skills, map[string]int32{"id": id, "rank": ranks[id]})
+			}
+			raw, err := json.Marshal(skills)
+			if err != nil {
+				return err
+			}
+			if e = q.NewSubclass(ctx, storage.NewSubclassParams{CharacterID: id, Slot: dest, Training: raw, ClassID: target, Xp: s.game.experience.ToLevel[40]}); e != nil {
+				return e
+			}
+		} else if dest < 0 || int(dest) >= len(rows) || dest == s.activeSlot {
+			return errRefused
+		}
+		count, e := q.SaveActiveClass(ctx, storage.SaveActiveClassParams{ObjectID: id, Slot: s.activeSlot})
+		if e != nil {
+			return e
+		}
+		if count != 1 {
+			return errRefused
+		}
+		if e = q.ClearClassTraining(ctx, id); e != nil {
+			return e
+		}
+		if e = q.RestoreClassTraining(ctx, storage.RestoreClassTrainingParams{CharacterID: id, Slot: dest}); e != nil {
+			return e
+		}
+		count, e = q.ActivateClass(ctx, storage.ActivateClassParams{CharacterID: id, Slot: dest})
+		if e != nil {
+			return e
+		}
+		if count != 1 {
+			return errRefused
+		}
+		return s.saveNobleTimers(ctx, q)
+	})
+	if e != nil {
+		return s.exchangeResult(e)
+	}
+	return s.returnToSelection(s.ctx)
+}

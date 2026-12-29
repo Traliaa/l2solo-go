@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -31,7 +32,7 @@ func testDirectory(t *testing.T, db *sql.DB) {
 		method := "POST"
 		if body == "" {
 			method = "GET"
-		} else if path == "/block" {
+		} else if path == "/block" || path == "/gm" {
 			method = "PUT"
 		}
 		r := httptest.NewRequest(method, "/api/directory"+path, strings.NewReader(body))
@@ -146,4 +147,43 @@ func testDirectory(t *testing.T, db *sql.DB) {
 	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM directory_events WHERE actor='owner' AND action IN ('start','stop')").Scan(&n); err != nil || n != 2 {
 		t.Fatal(n, err)
 	}
+	// Exercise GM routes with a separate HTTP rate budget from world management.
+	h = a.handler(auth)
+	var id int32
+	if e := db.QueryRowContext(ctx, "INSERT INTO interlude_characters(owner_name,slot,name,class_id,sex,hair,color,face) VALUES ('tester',0,'TestGm',0,0,0,0,0) RETURNING object_id").Scan(&id); e != nil {
+		t.Fatal(e)
+	}
+	defer func() {
+		_, _ = db.ExecContext(ctx, "DELETE FROM interlude_gm_events WHERE character_id=$1", id)
+		_, _ = db.ExecContext(ctx, "DELETE FROM interlude_characters WHERE object_id=$1", id)
+	}()
+	grant := fmt.Sprintf(`{"owner_name":"tester","object_id":%d,"revision":0,"enabled":true}`, id)
+	call("unknown", "/gm", "", 401)
+	call("observer", "/gm", "", 403)
+	call("observer", "/gm", grant, 403)
+	call("foreign", "/gm", grant, 403)
+	call("owner", "/gm", "{}", 400)
+	call("owner", "/gm", strings.Replace(grant, `"revision":0`, `"revision":2147483647`, 1), 400)
+	call("owner", "/gm", strings.Replace(grant, "tester", "other", 1), 409)
+	call("owner", "/gm", grant, 204)
+	if strings.Contains(call("owner", "/gm?account=test", "", 200), `"name":"TestGm"`) {
+		t.Fatal("partial account match")
+	}
+	call("owner", "/gm?after=-1", "", 400)
+	call("owner", "/gm?gm=2", "", 400)
+	call("owner", "/gm", grant, 409)
+	for _, key := range []string{"testgm", "tester", fmt.Sprint(id)} {
+		response := call("owner", "/gm?gm=1&q="+key, "", 200)
+		if !strings.Contains(response, `"name":"TestGm"`) || !strings.Contains(response, `"actor":"owner"`) {
+			t.Fatal(response)
+		}
+	}
+	call("owner", "/block", `{"username":"tester","revision":3,"disabled":true}`, 204)
+	revoke := fmt.Sprintf(`{"owner_name":"tester","object_id":%d,"revision":1,"enabled":false}`, id)
+	call("owner", "/gm", revoke, 204)
+	call("owner", "/gm", strings.Replace(grant, `"revision":0`, `"revision":2`, 1), 409)
+	if e := db.QueryRowContext(ctx, "SELECT count(*) FROM interlude_gm_events WHERE character_id=$1", id).Scan(&n); e != nil || n != 2 {
+		t.Fatal(e, n)
+	}
+
 }

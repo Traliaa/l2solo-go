@@ -49,11 +49,11 @@
 {#if failed}
  <p role="alert">{t('Нет связи с игровым миром. Повторяем запрос каждые 5 секунд.','World unavailable. Retrying every 5 seconds.')}</p>
 {:else if data}
- <section>
-  <article>{t('Игроков в мире','In world')}<b>{data.online}</b></article>
-  <article>NPC<b>{totals[1]}</b></article>
-  <article>{t('Живые монстры','Live monsters')}<b>{totals[2]}</b></article>
-  <article>{t('Добыча на земле','Ground drops')}<b>{data.ground}</b></article>
+ <section class="summary">
+  <article>{t('Игроков в мире','In world')}<strong>{data.online}</strong></article>
+  <article>NPC<strong>{totals[1]}</strong></article>
+  <article>{t('Живые монстры','Live monsters')}<strong>{totals[2]}</strong></article>
+  <article>{t('Добыча на земле','Ground drops')}<strong>{data.ground}</strong></article>
  </section>
  <div class="line filters">
   <button aria-pressed={layer==='all'} onclick={()=>layer='all'}>{t('Все','All')}</button>

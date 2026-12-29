@@ -15,8 +15,14 @@ import (
 )
 
 type npcData struct {
-	Privates []raidPrivateList `xml:"parameters>minions"`
-	Params   []struct {
+	PetSkills []struct {
+		Name  string `xml:"name,attr"`
+		ID    int32  `xml:"id,attr"`
+		Level int32  `xml:"level,attr"`
+	} `xml:"parameters>skill"`
+	CorpseTime int32             `xml:"corpseTime"`
+	Privates   []raidPrivateList `xml:"parameters>minions"`
+	Params     []struct {
 		Name string `xml:"name,attr"`
 	} `xml:"parameters>param"`
 	dotSkills  [2][]*attackSkill
@@ -41,8 +47,9 @@ type npcData struct {
 	Spoil  []dropEntry `xml:"dropLists>spoil>item"`
 	Groups []dropGroup `xml:"dropLists>drop>group"`
 	AI     struct {
-		Aggressive bool  `xml:"isAggressive,attr"`
-		AggroRange int32 `xml:"aggroRange,attr"`
+		Clans      []string `xml:"clanList>clan"`
+		Aggressive bool     `xml:"isAggressive,attr"`
+		AggroRange int32    `xml:"aggroRange,attr"`
 	} `xml:"ai"`
 	Stats struct {
 		Int int32 `xml:"int,attr"`
@@ -58,6 +65,7 @@ type npcData struct {
 			Regen   float64 `xml:"hpRegen,attr"`
 		} `xml:"vitals"`
 		Attack struct {
+			Kind     string  `xml:"type,attr"`
 			Magic    float64 `xml:"magical,attr"`
 			Speed    int32   `xml:"attackSpeed,attr"`
 			Power    float64 `xml:"physical,attr"`
@@ -85,8 +93,18 @@ type npcData struct {
 	} `xml:"collision>height"`
 }
 type npc struct {
-	raid  *raidParty
-	moved atomic.Pointer[point]
+	guardSkill  *attackSkill
+	castleTower bool
+	destroyed   atomic.Bool
+	control     *npc
+	mobileHire  bool
+	castleGuard bool
+	flagClan    int32
+	soulBit     int32
+	dwarfOwner  int32
+	raid        *raidParty
+	moved       atomic.Pointer[point]
+	orimHit     bool // guarded by dutySpirits.mu
 	battle
 	point
 	data               *npcData
@@ -228,6 +246,33 @@ func (p *gamePack) loadNPCs(root string) error {
 
 // Load additional monsters only for an explicitly enabled quest.
 func (p *gamePack) loadWorldNPCs(root string, include func(int32) bool) error {
+	return p.loadSpawnSet(root, include, nil)
+}
+
+// appendProfessionSpawns uses an explicit allowlist in a separate pass so
+// starter object IDs and already loaded populations are not duplicated.
+func (p *gamePack) appendProfessionSpawns(root string, wanted map[int32]bool) error {
+	missing := map[int32]bool{}
+	for id, enabled := range wanted {
+		if enabled {
+			missing[id] = true
+		}
+	}
+	for _, cell := range p.npcs {
+		for _, n := range cell {
+			delete(missing, n.data.ID)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	if p.npcs == nil || p.mods == nil || p.geo == nil {
+		return errors.New("profession spawns require loaded world")
+	}
+	return p.loadSpawnSet(root, nil, missing)
+}
+
+func (p *gamePack) loadSpawnSet(root string, include func(int32) bool, missing map[int32]bool) error {
 	read, count, err := localNPCSource()
 	if err != nil {
 		return err
@@ -292,6 +337,13 @@ func (p *gamePack) loadWorldNPCs(root string, include func(int32) bool) error {
 			files = append(files, filepath.Join(dir, "spawns", file+".xml"))
 		}
 	}
+	// Execution Grounds and Plains of the Lizardmen are already loaded for Duty.
+	firstAdvanced := len(files)
+	if p.advanced != nil {
+		for _, file := range []string{"Dion/PlainsOfDion", "Giran/BrekasStronghold", "Giran/GorgonFlowerGarden", "Giran/HardinsAcademy", "Giran/DragonValleyMonsters", "Others/21_22", "Others/19_23", "Others/23_20", "Oren/SeaOfSpores", "Oren/IvoryTower", "Gludio/Wasteland"} {
+			files = append(files, filepath.Join(dir, "spawns", file+".xml"))
+		}
+	}
 	firstCleric := len(files)
 	if p.clericPages != nil {
 		files = append(files, filepath.Join(dir, "spawns", "Others", "18_21.xml"))
@@ -338,6 +390,26 @@ func (p *gamePack) loadWorldNPCs(root string, include func(int32) bool) error {
 			files = append(files, filepath.Join(dir, "spawns", file+".xml"))
 		}
 	}
+	firstTrees := len(files)
+	if p.report.BigAdventure {
+		files = append(files, filepath.Join(dir, "spawns", "Others", "23_20.xml"))
+	}
+	firstRepent := len(files)
+	if p.repent != nil {
+		for _, name := range []string{"Others/19_23", "Others/19_24", "Others/19_20", "Gludin/TurekOrcs", "Gludio/Wasteland", "Oren/SeaOfSpores", "Innadril/FieldOfWhispers"} {
+			files = append(files, filepath.Join(dir, "spawns", name+".xml"))
+		}
+	}
+	firstHunts := len(files)
+	if p.hunts[431] != nil {
+		files = append(files, filepath.Join(dir, "spawns/Innadril/FieldOfSilence.xml"))
+	}
+	if p.hunts[432] != nil {
+		files = append(files, filepath.Join(dir, "spawns/Others/20_22.xml"), filepath.Join(dir, "spawns/Others/20_23.xml"))
+	}
+	if p.hunts[601] != nil || p.hunts[602] != nil {
+		files = append(files, filepath.Join(dir, "spawns/Goddard/WallOfArgos.xml"))
+	}
 	firstStarter := len(files)
 	if os.Getenv("CT0_STARTER_ZONES") == "1" {
 		for _, file := range []string{"TalkingIsland/TalkingIslandMonsters", "ElvenTerritory/ElvenStarting", "DarkElfTerritory/DarkElfStarting", "OrcTerritory/OrcStarting", "DwarvenTerritory/DwarvenStarting", "DwarvenTerritory/MithrilMines", "Dion/ExecutionGrounds"} {
@@ -347,6 +419,19 @@ func (p *gamePack) loadWorldNPCs(root string, include func(int32) bool) error {
 			files = append(files, filepath.Join(dir, "spawns", "Others", tile+".xml"))
 		}
 	}
+	firstDwarf := len(files)
+	if _, e := os.Stat(filepath.Join(dir, "scripts/village_master/DwarfWarehouseChange2")); e == nil {
+		for _, file := range strings.Fields("Goddard/HotSprings Goddard/KetraOrcOutpost Goddard/VarkaSlenosOutpost Dion/CrumaMarshlands Dion/ExecutionGrounds Dion/PlainsOfDion Giran/BrekasStronghold Giran/DeathPass Gludio/Wasteland Oren/SeaOfSpores Others/19_24 Others/20_21 Others/20_14 Others/20_22 Others/20_23 Others/21_16 Others/22_15 Others/22_23 Others/23_18 Others/24_15 Others/25_15 Others/25_16 Rune/ValleyOfSaints") {
+			files = append(files, filepath.Join(dir, "spawns", file+".xml"))
+		}
+	}
+	destiny := hasDestiny(root)
+	if destiny {
+		for _, file := range strings.Fields("Aden/GiantsCave Castles/Aden Others/21_22 Aden/TowerOfInsolence Aden/BlazingSwamp Aden/SilentValley Giran/DragonValley Giran/DragonValleyMonsters Giran/AntharasLair Rune/SwampOfScreams Others/22_18") {
+			files = append(files, filepath.Join(dir, "spawns", file+".xml"))
+		}
+	}
+	var preDwarf map[int32]bool
 	water, err := loadSpawnWater(dir)
 	if err != nil {
 		return err
@@ -363,16 +448,38 @@ func (p *gamePack) loadWorldNPCs(root string, include func(int32) bool) error {
 	data := map[int32]*npcData{}
 	var resist bowResistanceTable
 	weapons := map[int32]bool{}
-	p.npcs = cells{}
+	if missing == nil {
+		p.npcs = cells{}
+	} else {
+		files, err = definitionGlob(filepath.Join(dir, "spawns", "*", "*.xml"))
+		if err != nil {
+			return err
+		}
+	}
 	for index, file := range files {
-		starterZone := index >= firstStarter
-		wingZone := index >= firstWing && !starterZone
+		dwarfZone := index >= firstDwarf
+		if index == firstDwarf {
+			preDwarf = map[int32]bool{}
+			for _, cell := range p.npcs {
+				for _, n := range cell {
+					preDwarf[n.data.ID] = true
+				}
+			}
+		}
+		starterZone := index >= firstStarter && !dwarfZone
+		repentZone := index >= firstRepent && index < firstHunts
+		huntZone := missing == nil && index >= firstHunts && index < firstStarter
+		wingZone := index >= firstWing && index < firstRepent
 		mageZone := index >= firstMage && index < firstWing
 		pathZone := index >= firstPath && index < firstMage
 		clericZone := index >= firstCleric && index < firstPath
 		trialZone := index >= firstTrials && index < firstCleric
 		dutyZone := index >= firstDuty && index < firstTrials
 		extra := index >= first404 && index < firstDuty || clericZone || pathZone
+		if missing != nil {
+			dwarfZone, repentZone = false, false
+			starterZone, wingZone, mageZone, pathZone, clericZone, trialZone, dutyZone, extra = false, false, false, false, false, false, false, false
+		}
 		parent := filepath.Base(filepath.Dir(file))
 		if parent == "SevenSigns" || parent == "Others" && strings.HasSuffix(file, "NPCs.xml") {
 			continue
@@ -387,7 +494,24 @@ func (p *gamePack) loadWorldNPCs(root string, include func(int32) bool) error {
 		}
 		for _, group := range doc.Groups {
 			for _, row := range group.NPCs {
-				if wingZone && (!wingSpawn(row.ID) || p.duty != nil && dutyHunt(row.ID) || p.trials != nil && trialField(row.ID)) {
+				if missing != nil && !missing[row.ID] {
+					continue
+				}
+				if dwarfZone && (!dwarfField(row.ID) && (!destiny || !destinyField(row.ID)) || preDwarf[row.ID]) {
+					continue
+				}
+				if huntZone && p.huntFor(row.ID) == nil {
+					continue
+				}
+				if repentZone {
+					if !repentHunt(row.ID) && row.ID != 20790 && row.ID != 20793 && row.ID != 30612 && row.ID != blackJudge {
+						continue
+					}
+				} else if index == firstTrees && wingZone {
+					if !fairyTree(row.ID) {
+						continue
+					}
+				} else if wingZone && (!wingSpawn(row.ID) || p.duty != nil && dutyHunt(row.ID) || p.trials != nil && trialField(row.ID)) {
 					continue
 				}
 				if mageZone && (!mageHunt(row.ID) || p.trials != nil && trialField(row.ID)) {
@@ -403,7 +527,7 @@ func (p *gamePack) loadWorldNPCs(root string, include func(int32) bool) error {
 				if starterZone && (p.wing != nil && wingSpawn(row.ID) || row.ID < 20000 || row.ID >= 27000 || quest404Spawn(row.ID) || p.report.ElvenMystics && mageHunt(row.ID) || p.fighterSpawn(row.ID) || p.clericPages != nil && clericMob(row.ID) || include != nil && include(row.ID) || p.trials != nil && trialField(row.ID) || p.duty != nil && dutyHunt(row.ID)) {
 					continue
 				}
-				if trialZone && !trialField(row.ID) {
+				if trialZone && (index < firstAdvanced && !trialField(row.ID) || index >= firstAdvanced && advancedMob(row.ID) == 0 && row.ID != 30612 && row.ID != 30631 && row.ID != 30632) {
 					continue
 				}
 				trialNPC := p.trials != nil && (row.ID == 30674 || row.ID == 30665)
@@ -440,8 +564,16 @@ func (p *gamePack) loadWorldNPCs(root string, include func(int32) bool) error {
 				if dutyZone && (d.Type != "Monster" || row.Delay <= 0 || len(group.Zone.Nodes) == 0) {
 					return fmt.Errorf("invalid duty spawn %d", row.ID)
 				}
-				if wingZone {
-					if row.Delay <= 0 || wingHunt(d.ID) != (d.Type == "Monster") {
+				if huntZone {
+					if d.Type != "Monster" || row.Delay <= 0 {
+						return fmt.Errorf("invalid hunt spawn %d", d.ID)
+					}
+				} else if repentZone {
+					if row.Delay <= 0 || (repentHunt(d.ID) || d.ID == 20790 || d.ID == 20793) != (d.Type == "Monster") {
+						return fmt.Errorf("invalid penance spawn %d", row.ID)
+					}
+				} else if wingZone {
+					if row.Delay <= 0 || (wingHunt(d.ID) || fairyTree(d.ID)) != (d.Type == "Monster") {
 						return fmt.Errorf("invalid little wing spawn %d", d.ID)
 					}
 				} else if mageZone {
@@ -450,6 +582,14 @@ func (p *gamePack) loadWorldNPCs(root string, include func(int32) bool) error {
 					}
 				} else if starterZone {
 					if d.Type != "Monster" || d.Level > 20 || d.Level <= 4 || row.Delay <= 0 {
+						continue
+					}
+				} else if dwarfZone {
+					if (dwarfHunt(d.ID) || destinyMob(d.ID)) != (d.Type == "Monster") {
+						return fmt.Errorf("invalid dwarf spawn %d", d.ID)
+					}
+				} else if missing != nil {
+					if row.Delay <= 0 || d.Type != "Monster" && d.Type != "Folk" && d.Type != "VillageMaster" && d.Type != "Merchant" {
 						continue
 					}
 				} else if field && !extra && !dutyZone && !trialZone {
@@ -468,7 +608,12 @@ func (p *gamePack) loadWorldNPCs(root string, include func(int32) bool) error {
 					return fmt.Errorf("NPC %d: %w", d.ID, err)
 				}
 				if d.Type == "Monster" {
-					if !d.validMonster() || p.mods == nil {
+					if !d.validMonster() && missing != nil {
+						// Only scripted CT0 quest mobs with no ordinary XP/SP/drop table.
+						if row.ID < 27000 || row.ID >= 28000 || !d.validateCombat(true) {
+							continue
+						}
+					} else if !d.validMonster() || p.mods == nil {
 						return fmt.Errorf("unsupported monster %d", d.ID)
 					}
 					if id := d.Equipment.RightHand; id > 0 {
@@ -549,21 +694,37 @@ func (p *gamePack) loadWorldNPCs(root string, include func(int32) bool) error {
 			}
 		}
 	}
+	if missing != nil {
+		return nil
+	}
+	if p.report.BigAdventure {
+		if err := p.addTreeGuards(data[27189]); err != nil {
+			return err
+		}
+	}
+	if destiny {
+		if err := p.destinyBosses(root); err != nil {
+			return err
+		}
+	}
 	return p.loadLocalRaid(root, read)
 }
 func (n *npc) combatResponder() bool {
 	return n.monster() || n.data.Type == "RaidBoss" && n.data.hasDots()
 }
 func (d *npcData) hasDots() bool { return len(d.dotSkills[0])+len(d.dotSkills[1]) > 0 }
-func (n *npc) monster() bool     { return n.data.Type == "Monster" || n.raid != nil }
-func (n *npc) info(m *statMods) packet {
+func (n *npc) monster() bool {
+	return n.castleTower || n.castleGuard || n.data.Type == "Monster" || n.raid != nil
+}
+func (n *npc) info(m *statMods) packet { return n.infoGear(m, [2]int32{}) }
+func (n *npc) infoGear(m *statMods, gear [2]int32) packet {
 	d := n.data
 	id := d.Display
 	if id == 0 {
 		id = d.ID
 	}
 	var attackable int32
-	if n.monster() {
+	if n.monster() || n.flagClan != 0 {
 		attackable = 1
 	}
 	speed := max(d.Stats.Attack.Speed, 1)
@@ -576,7 +737,7 @@ func (n *npc) info(m *statMods) packet {
 		walk = int32(math.Round(d.fractionalWalk))
 	}
 	p := packet{0x16}.ints(n.id, id+1000000, attackable, pos.x, pos.y, pos.z, heading, 0, 333, atk, d.Stats.Run.Speed, walk, 0, 0, 0, 0, 0, 0)
-	p = p.doubles(dex, float64(float32(1.1*float64(atk)/float64(speed))), d.Radius.Value, d.Height.Value).zero(12).bytes(1, 0, 0, 0, 0).text("").text(d.Title)
+	p = p.doubles(dex, float64(float32(1.1*float64(atk)/float64(speed))), d.Radius.Value, d.Height.Value).ints(gear[0], gear[1], 0).bytes(1, 0, 0, 0, 0).text("").text(d.Title)
 	return p.zero(34).doubles(d.Radius.Value, d.Height.Value).zero(8)
 }
 func (s *play) syncNPCs() error {
@@ -591,6 +752,7 @@ func (s *play) syncNPCs() error {
 	if s.game.fishing != nil {
 		ghosts = s.game.visibleCatches(ghosts, time.Now())
 	}
+	ghosts = s.nearbyFlags(ghosts)
 	if s.visible != nil && s.cell == k {
 		// A temporary spirit elsewhere must not invalidate every player's view.
 		nearby := 0
@@ -599,7 +761,7 @@ func (s *play) syncNPCs() error {
 			loc := n.location()
 			if nearCell(k, cellID(loc)) {
 				nearby++
-				if prev, seen := s.observed[n.id]; !seen || prev != loc {
+				if prev, seen := s.observed[n.id]; !seen || prev != loc || (n.castleTower || n.castleGuard) && s.visible[n.id] != n {
 					dirty = true
 					break
 				}
@@ -641,6 +803,11 @@ func (s *play) syncNPCs() error {
 			continue
 		}
 		s.spiritCount++
+		if (n.castleTower || n.castleGuard) && s.visible[n.id] != nil && s.visible[n.id] != n {
+			delete(s.observed, n.id)
+			delete(s.hp, n.id)
+			msgs = append(msgs, packet{0x12}.ints(n.id, 0))
+		}
 		next[n.id] = n
 		seen[n.id] = loc
 		if prev, ok := s.observed[n.id]; !ok {

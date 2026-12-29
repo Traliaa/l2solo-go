@@ -1,0 +1,9 @@
+version: "2"
+sql:
+  - engine: postgresql
+    schema: [../../migrations/054_pet_state.sql, ../../migrations/055_pet_gear.sql, state.sql]
+    queries: query.sql
+    gen:
+      go:
+        package: professiondb
+        out: ../../internal/interlude/profession/professiondb

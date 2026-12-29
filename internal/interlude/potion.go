@@ -95,7 +95,7 @@ func (s *play) healOverTime(now time.Time, capHP float64) {
 		return
 	}
 	for !now.Before(p.next) && p.next.Before(p.until) {
-		s.health = min(capHP, s.health+p.Power*float64(float32(p.period().Milliseconds())/1000))
+		s.health = s.recoverHP(capHP, p.Power*float64(float32(p.period().Milliseconds())/1000))
 		p.next = p.next.Add(p.period())
 	}
 	if !now.Before(p.until) {

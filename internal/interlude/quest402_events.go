@@ -51,7 +51,7 @@ func (r *route402) owns(s *play) bool {
 	return s.inside && s.knight == r && s.actor != nil && s.health > 0 && s.user == r.j.Owner && s.actor.owner == s.user && s.selected != nil && s.actor.id == r.j.Character && s.selected.ObjectID == r.j.Character
 }
 func (r *route402) apply(s *play, e q402.Event) error {
-	ctx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(s.questContext(s.ctx), 5*time.Second)
 	defer cancel()
 	ok, err := r.j.Apply(ctx, s.game.db, r.saved.State, e)
 	if err != nil {

@@ -191,6 +191,13 @@ func (s *play) flushAnimations() error {
 		if current == nil || current.generation != e.generation || current.dead {
 			continue
 		}
+		// Attack may reference the owner's temporary pet in either direction.
+		if len(e.msg) >= 9 && e.msg[0] == 5 {
+			src, dst := int32(le.Uint32(e.msg[1:])), int32(le.Uint32(e.msg[5:]))
+			if !visiblePetEndpoint(src, peer.view, current) || !visiblePetEndpoint(dst, peer.view, current) {
+				continue
+			}
+		}
 		buf = le.AppendUint16(buf, uint16(len(e.msg)+2))
 		start := len(buf)
 		buf = append(buf, e.msg...)
@@ -208,4 +215,11 @@ func (s *play) flushAnimations() error {
 		return io.ErrShortWrite
 	}
 	return err
+}
+
+func visiblePetEndpoint(id int32, known, current *peerView) bool {
+	if id < 0x28000000 || id >= 0x29000000 {
+		return true
+	}
+	return known.pet.id == id && current.pet.id == id && !known.petDead && !current.petDead
 }

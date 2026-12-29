@@ -64,6 +64,7 @@ func loadExperience(root string) (*experienceData, error) {
 }
 
 type PackReport struct {
+	AdvancedTrials           bool `json:",omitempty"`
 	PaladinTrials            bool `json:",omitempty"`
 	DutyQuest                bool `json:",omitempty"`
 	KnightQuest              bool `json:",omitempty"`
@@ -72,8 +73,14 @@ type PackReport struct {
 	JSONFiles                int  `json:",omitempty"`
 	JSONNPCs                 int  `json:",omitempty"`
 	JSONItems                int  `json:",omitempty"`
+	HuntQuests               int  `json:",omitempty"`
+	QuestForFishingShot      bool `json:",omitempty"`
+	RepentYourSins           bool `json:",omitempty"`
+	BigAdventure             bool `json:",omitempty"`
 	LittleWing               bool `json:",omitempty"`
 	GetAPet                  bool `json:",omitempty"`
+	BountyHunter             bool `json:",omitempty"`
+	Warsmith                 bool `json:",omitempty"`
 	Artisan                  bool `json:",omitempty"`
 	ShamanScavenger          bool `json:",omitempty"`
 	OrcPaths                 bool `json:",omitempty"`
@@ -95,7 +102,21 @@ type PackReport struct {
 type npcBatchReader func(string) ([]*npcData, error)
 
 type gamePack struct {
+	relic            *npc
+	headquarters     *npcData
+	gludio           *castleMap
+	striders         [3]petTemplate
+	nobleSkills      []skillDefinition
+	enchants         map[int32]enchantScroll
+	dwarves          *dwarfPack
+	noStore          []territory
+	bounty           [13]string
+	warsmith         [13]string
+	careers          *careerPack
+	advanced         *advancedPack
 	dots             map[[2]int32]*attackSkill
+	hunts            map[int32]*huntQuest
+	repent           *repentPack
 	wing             *wingPack
 	wolf             *wolfPack
 	recipes          map[int32]craftRecipe
@@ -240,6 +261,9 @@ func buildGamePack(root, dir string, catalog *gamedata.Catalog) (gamePack, error
 			return p, fmt.Errorf("quest 402: %w", err)
 		}
 	}
+	if os.Getenv("CT0_ADVANCED_DIR") != "" {
+		p.advanced = &advancedPack{}
+	}
 	if path := os.Getenv("CT0_PALADIN_DIR"); path != "" {
 		p.trials, err = loadTrials(path)
 		if err != nil {
@@ -279,8 +303,25 @@ func buildGamePack(root, dir string, catalog *gamedata.Catalog) (gamePack, error
 	if err = p.loadWing(root); err != nil {
 		return p, err
 	}
+	if err = p.loadAdventure(root); err != nil {
+		return p, err
+	}
+	if err = p.loadRepent(root); err != nil {
+		return p, err
+	}
+	if err = p.loadHunts(root); err != nil {
+		return p, err
+	}
 	if err = p.loadNPCs(root); err != nil {
 		return p, err
+	}
+	if err = p.checkHunts(); err != nil {
+		return p, err
+	}
+	if p.repent != nil {
+		if err = p.checkRepent(); err != nil {
+			return p, err
+		}
 	}
 	if err = p.loadMonsterDots(root); err != nil {
 		return p, err
@@ -306,6 +347,9 @@ func buildGamePack(root, dir string, catalog *gamedata.Catalog) (gamePack, error
 			return p, err
 		}
 	}
+	if err = p.loadWarsmith(root); err != nil {
+		return p, err
+	}
 	if p.knightPages != nil {
 		if err = p.checkKnightWorld(root); err != nil {
 			return p, err
@@ -324,6 +368,11 @@ func buildGamePack(root, dir string, catalog *gamedata.Catalog) (gamePack, error
 	if err = p.loadWizardQuest(root); err != nil {
 		return p, fmt.Errorf("quest 404: %w", err)
 	}
+	if p.advanced != nil {
+		if err = p.loadAdvanced(root, os.Getenv("CT0_ADVANCED_DIR")); err != nil {
+			return p, err
+		}
+	}
 	if p.clericPages != nil {
 		if err = p.enableCleric(root); err != nil {
 			return p, fmt.Errorf("quest 405: %w", err)
@@ -332,6 +381,11 @@ func buildGamePack(root, dir string, catalog *gamedata.Catalog) (gamePack, error
 	if os.Getenv("CT0_STARTER_ZONES") == "1" {
 		if dir := os.Getenv("CT0_FISHING_ROOT"); dir != "" {
 			if err = p.loadFishing(root, dir); err != nil {
+				return p, err
+			}
+		}
+		if p.report.Warsmith {
+			if err = p.loadNoStore(root); err != nil {
 				return p, err
 			}
 		}
@@ -349,6 +403,19 @@ func buildGamePack(root, dir string, catalog *gamedata.Catalog) (gamePack, error
 	}
 	if p.report.ElvenMystics {
 		if err = p.enableMages(root); err != nil {
+			return p, err
+		}
+	}
+	if p.report.JSONFiles > 0 && p.catalog != nil || os.Getenv("CT0_STARTER_ZONES") == "1" {
+		if err = p.loadEnchants(root); err != nil {
+			return p, err
+		}
+	}
+	if err = p.loadDwarfQuests(root); err != nil {
+		return p, err
+	}
+	if dir := os.Getenv("CT0_PROFESSIONS_DIR"); dir != "" {
+		if err = p.loadCareers(root, dir); err != nil {
 			return p, err
 		}
 	}

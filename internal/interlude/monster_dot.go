@@ -13,7 +13,7 @@ func (p *gamePack) loadMonsterDots(root string) error {
 	for _, cell := range p.npcs {
 		for _, n := range cell {
 			d := n.data
-			if (!n.monster() && d.Type != "RaidBoss") || d.hasDots() {
+			if (!n.monster() && d.Type != "RaidBoss" && d.Type != "GrandBoss") || d.hasDots() {
 				continue
 			}
 			for _, ref := range d.SkillList {
@@ -115,6 +115,9 @@ func (m *monsterMagic) spend(now time.Time, cost int32) {
 }
 
 func (s *play) beginMonsterDot(n *npc, now time.Time, roll func(int32) int32) packet {
+	return s.beginMonsterCast(n, now, roll, nil)
+}
+func (s *play) beginMonsterCast(n *npc, now time.Time, roll func(int32) int32, pet *participant) packet {
 	if !n.data.hasDots() || n.running || n.victim != nil || s.game.geo == nil {
 		return nil
 	}
@@ -122,6 +125,9 @@ func (s *play) beginMonsterDot(n *npc, now time.Time, roll func(int32) int32) pa
 		return nil
 	}
 	from, to := n.location(), position(s.selected)
+	if pet != nil {
+		to = s.pet.pos
+	}
 	// AttackableAI checks short range first, then long. A disabled skill
 	// does not cause a reroll inside its own range list.
 	for bucket, list := range n.data.dotSkills {
@@ -135,13 +141,16 @@ func (s *play) beginMonsterDot(n *npc, now time.Time, roll func(int32) int32) pa
 		if w.reach > 0 && distance3(from, to) >= float64(w.reach) || n.magic != nil && now.Before(n.magic.cooldowns[w.id]) {
 			continue
 		}
-		if msg := s.startMonsterDot(n, w, now, from, to); msg != nil {
+		if pet != nil && w.area <= 0 {
+			continue
+		}
+		if msg := s.startMonsterCast(n, w, now, from, to, pet); msg != nil {
 			return msg
 		}
 	}
 	return nil
 }
-func (s *play) startMonsterDot(n *npc, w *attackSkill, now time.Time, from, to point) packet {
+func (s *play) startMonsterCast(n *npc, w *attackSkill, now time.Time, from, to point, pet *participant) packet {
 	stats := n.data.Stats
 	mods := s.game.mods
 	capacity := n.data.maxMonsterMP(mods)
@@ -154,7 +163,7 @@ func (s *play) startMonsterDot(n *npc, w *attackSkill, now time.Time, from, to p
 		return nil
 	}
 	if w.area > 0 {
-		m.targets = s.monsterAreaTargets(n, w)
+		m.targets = s.monsterAreaTargets(n, w, pet)
 		if len(m.targets) == 0 {
 			return nil
 		}
@@ -168,6 +177,10 @@ func (s *play) startMonsterDot(n *npc, w *attackSkill, now time.Time, from, to p
 		cast = max(500, int32(float64(w.hit+w.cool)/float64(speed)*300))
 		reuse = int32(float64(w.reuse) * (333 / float64(speed)))
 	}
+	if w.id == 5117 || w.id == 5118 {
+		cast = w.hit + w.cool
+		reuse = w.reuse
+	}
 	m.spell, m.target, m.checked = w, s.actor, false
 	m.ready = now.Add(time.Duration(reuse) * time.Millisecond)
 	if reuse > 0 {
@@ -180,6 +193,10 @@ func (s *play) startMonsterDot(n *npc, w *attackSkill, now time.Time, from, to p
 	n.ready = now.Add(m.cast)
 	n.step = time.Time{}
 	target := s.selected.ObjectID
+	if pet != nil {
+		target = pet.id
+		m.target = pet
+	}
 	if monsterDotSpecs[w.id].target == "AURA" {
 		to, target = from, n.id
 	} else {

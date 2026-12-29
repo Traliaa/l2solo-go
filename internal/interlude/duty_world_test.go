@@ -11,7 +11,9 @@ import (
 	"l2solo/internal/storage"
 )
 
-func TestDutyWorldPostgres(t *testing.T) {
+func TestDutyWorldPostgres(t *testing.T) { dutyWorld(t, nil) }
+
+func dutyWorld(t *testing.T, afterTrust func(*play, func() *play)) {
 	root, dir, dsn := os.Getenv("TEST_CT0_0127"), os.Getenv("TEST_QUEST212_PAGES"), os.Getenv("TEST_CT0_REWARD_DB")
 	if root == "" || dsn == "" || dir == "" {
 		t.Skip("requires private CT0 pack, original pages and disposable PostgreSQL")
@@ -447,6 +449,10 @@ func TestDutyWorldPostgres(t *testing.T) {
 		login()
 		if s.count(2734) != 1 || s.selected.Xp != xp+39571 || s.selected.Sp != sp+2500 {
 			t.Fatal("trust reward", s.count(2734), s.selected.Xp-xp, s.selected.Sp-sp, s.journal[217])
+		}
+		if afterTrust != nil {
+			afterTrust(s, session)
+			return
 		}
 		level(38)
 		talk(30473, "02")

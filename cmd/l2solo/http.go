@@ -112,6 +112,14 @@ func (a *console) handler(login *auth) http.Handler {
 				return
 			}
 		}
+		if r.URL.Path == "/api/directory/gm" {
+			if !admin || user.subject == "" {
+				w.WriteHeader(403)
+				return
+			}
+			a.gmAccess(ctx, w, r, user.subject)
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, "/api/bots") {
 			if !admin {
 				w.WriteHeader(403)
@@ -150,6 +158,8 @@ func (a *console) handler(login *auth) http.Handler {
 	mux.HandleFunc("PUT /api/bots", private)
 	mux.HandleFunc("POST /api/bots/test", private)
 	mux.HandleFunc("GET /api/directory", private)
+	mux.HandleFunc("GET /api/directory/gm", private)
+	mux.HandleFunc("PUT /api/directory/gm", private)
 	mux.HandleFunc("POST /api/directory/players", private)
 	mux.HandleFunc("PUT /api/directory/block", private)
 	mux.HandleFunc("POST /api/directory/servers", private)

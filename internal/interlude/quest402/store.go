@@ -174,7 +174,7 @@ func (j Journal) Apply(ctx context.Context, db *sql.DB, expected State, event Ev
 		return false, err
 	}
 	if reward.XP != 0 {
-		_, err = q.AwardInterlude(ctx, storage.AwardInterludeParams{ObjectID: j.Character, OwnerName: j.Owner, GainXp: reward.XP, GainSp: reward.SP})
+		_, err = q.GrantExperience(ctx, storage.AwardInterludeParams{ObjectID: j.Character, OwnerName: j.Owner, GainXp: reward.XP, GainSp: reward.SP})
 		if err != nil {
 			return false, fmt.Errorf("quest 402 payout: %w", err)
 		}

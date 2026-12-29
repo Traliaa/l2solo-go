@@ -70,8 +70,38 @@ type GameServer struct {
 	ReportedAt      sql.NullTime `json:"reported_at"`
 }
 
+type InterludeAdventure struct {
+	CharacterID int32 `json:"character_id"`
+	ControlID   int32 `json:"control_id"`
+}
+
+type InterludeAttacker struct {
+	Castle    int32     `json:"castle"`
+	StartAt   time.Time `json:"start_at"`
+	Clan      int32     `json:"clan"`
+	Defending bool      `json:"defending"`
+	Waiting   bool      `json:"waiting"`
+}
+
 type InterludeBag struct {
 	CharacterID int32 `json:"character_id"`
+}
+
+type InterludeCabal struct {
+	CharacterID int32  `json:"character_id"`
+	Side        string `json:"side"`
+}
+
+type InterludeCastle struct {
+	Castle         int32           `json:"castle"`
+	Lord           sql.NullInt32   `json:"lord"`
+	StartAt        time.Time       `json:"start_at"`
+	Dusk           bool            `json:"dusk"`
+	Phase          int32           `json:"phase"`
+	SealValidation bool            `json:"seal_validation"`
+	Dawn           bool            `json:"dawn"`
+	Fortifications json.RawMessage `json:"fortifications"`
+	Mercenaries    json.RawMessage `json:"mercenaries"`
 }
 
 type InterludeCharacter struct {
@@ -90,6 +120,29 @@ type InterludeCharacter struct {
 	Heading   int32  `json:"heading"`
 	Xp        int64  `json:"xp"`
 	Sp        int32  `json:"sp"`
+	PkKills   int32  `json:"pk_kills"`
+}
+
+type InterludeClan struct {
+	Leader   int32  `json:"leader"`
+	Name     string `json:"name"`
+	Rank     int32  `json:"rank"`
+	Alliance int32  `json:"alliance"`
+}
+
+type InterludeClass struct {
+	CharacterID int32           `json:"character_id"`
+	Slot        int32           `json:"slot"`
+	Active      bool            `json:"active"`
+	ClassID     int32           `json:"class_id"`
+	Xp          int64           `json:"xp"`
+	Sp          int32           `json:"sp"`
+	Training    json.RawMessage `json:"training"`
+}
+
+type InterludeDragon struct {
+	ControlID int32 `json:"control_id"`
+	Xp        int64 `json:"xp"`
 }
 
 type InterludeFishingChampionship struct {
@@ -103,12 +156,54 @@ type InterludeFishingPotion struct {
 	RemainingSeconds int32 `json:"remaining_seconds"`
 }
 
+type InterludeGmEvent struct {
+	EventID       int64     `json:"event_id"`
+	CharacterID   int32     `json:"character_id"`
+	OwnerName     string    `json:"owner_name"`
+	CharacterName string    `json:"character_name"`
+	Revision      int32     `json:"revision"`
+	Enabled       bool      `json:"enabled"`
+	Actor         string    `json:"actor"`
+	CreatedAt     time.Time `json:"created_at"`
+}
+
 type InterludeItem struct {
 	ObjectID     int32 `json:"object_id"`
 	CharacterID  int32 `json:"character_id"`
 	ItemID       int32 `json:"item_id"`
 	Quantity     int32 `json:"quantity"`
 	EquippedSlot int32 `json:"equipped_slot"`
+	EnchantLevel int32 `json:"enchant_level"`
+}
+
+type InterludeMember struct {
+	Member int32 `json:"member"`
+	Clan   int32 `json:"clan"`
+}
+
+type InterludeProfessionPet struct {
+	ControlID   int32  `json:"control_id"`
+	OwnerName   string `json:"owner_name"`
+	CharacterID int32  `json:"character_id"`
+	ItemID      int32  `json:"item_id"`
+	Xp          int32  `json:"xp"`
+	BeforeXp    int32  `json:"before_xp"`
+	Hp          int32  `json:"hp"`
+	Mp          int32  `json:"mp"`
+	Fed         int32  `json:"fed"`
+	Active      bool   `json:"active"`
+	UntilMs     int64  `json:"until_ms"`
+	X           int32  `json:"x"`
+	Y           int32  `json:"y"`
+	Z           int32  `json:"z"`
+}
+
+type InterludeProfessionPetItem struct {
+	ObjectID  int32 `json:"object_id"`
+	ControlID int32 `json:"control_id"`
+	ItemID    int32 `json:"item_id"`
+	Quantity  int32 `json:"quantity"`
+	Slot      int32 `json:"slot"`
 }
 
 type InterludeQuest struct {
@@ -126,6 +221,13 @@ type InterludeRaidTimer struct {
 type InterludeRecipe struct {
 	CharacterID int32 `json:"character_id"`
 	RecipeID    int32 `json:"recipe_id"`
+}
+
+type InterludeSinEater struct {
+	ControlID    int32 `json:"control_id"`
+	InitialLevel int32 `json:"initial_level"`
+	Xp           int64 `json:"xp"`
+	Sp           int64 `json:"sp"`
 }
 
 type InterludeSkillState struct {

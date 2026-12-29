@@ -2,6 +2,7 @@ package interlude
 
 import (
 	"context"
+	"errors"
 	"l2solo/internal/storage"
 	"math"
 	"math/rand/v2"
@@ -29,11 +30,13 @@ func (n *npc) rollSpoil(level int32, draw func() float64, amount func(int32) int
 func (s *play) sweep(n *npc, now time.Time) error {
 	n.mu.Lock()
 	claim := n.spoil
-	if n.hp != 0 || claim == nil || claim.owner != s.selected.ObjectID || claim.busy || n.revive.IsZero() || !now.Before(n.revive) {
+	r := s.actor.roster()
+	if n.hp != 0 || claim == nil || claim.owner != s.selected.ObjectID && !r.contains(claim.owner) || claim.busy || n.revive.IsZero() || !now.Before(n.revive) {
 		n.mu.Unlock()
 		return s.send(packet{37})
 	}
 	claim.busy = true
+	center := n.location()
 	n.mu.Unlock()
 	defer func() { n.mu.Lock(); claim.busy = false; n.mu.Unlock() }()
 	slots := len(s.bag())
@@ -52,6 +55,24 @@ func (s *play) sweep(n *npc, now time.Time) error {
 	}
 	if slots > 100 || weight > int64(s.base().maxLoad) {
 		return s.send(packet{37})
+	}
+	if r != nil {
+		err := s.shareLoot(r, claim.loot, center, true)
+		if err == errRefused {
+			return s.send(packet{37})
+		}
+		if err != nil && !errors.Is(err, errPartyCommit) {
+			return err
+		}
+		n.mu.Lock()
+		if n.spoil == claim {
+			n.spoil = nil
+		}
+		n.mu.Unlock()
+		if err != nil {
+			return err
+		}
+		return s.syncPartyLoot()
 	}
 	err := s.exchange(func(ctx context.Context, q *storage.Queries) error {
 		for id, count := range claim.loot {

@@ -248,9 +248,30 @@ func TestFighterTrees(t *testing.T) {
 		ranks += 219
 		trainable += 39
 	}
+	if p.report.BountyHunter {
+		want++
+		ranks += 275
+		if p.report.Warsmith {
+			want += 2
+			ranks += 23
+			if len(p.recipes) > 0 {
+				trainable += 8
+			}
+		}
+	}
+	if p.report.Warsmith {
+		want++
+		ranks += 284
+		if len(p.recipes) > 0 {
+			trainable += 8 // inherited ranks 2–4 and Warsmith ranks 5–9
+		}
+	}
 	if p.report.Artisan {
 		want++
 		ranks += 87
+		if len(p.recipes) > 0 {
+			trainable += 3
+		}
 	}
 	if p.report.ShamanScavenger {
 		want += 2

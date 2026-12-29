@@ -10,6 +10,7 @@ import (
 // Keep one winner per abnormal group until
 // the recipient's next tick. No foreign session writes its boosts or stream.
 type shieldDelivery struct {
+	hit *areaImpact
 	herbEffect
 	from int32
 }
@@ -25,6 +26,7 @@ func (a *participant) publishView(v *peerView) {
 	a.shields.mu.Lock()
 	defer a.shields.mu.Unlock()
 	if v == nil || v.dead {
+
 		a.shields.launch = nil
 		a.shields.pending = nil
 		a.shields.healing = 0
@@ -59,6 +61,8 @@ func (w *attackSkill) peerShield() bool {
 		return false
 	}
 	switch w.id {
+	case 1323:
+		return w.rank == 1 && w.modifier.group == "PRESERVE_ABNORMAL"
 	case 1068:
 		return w.rank == 1 && w.modifier.group == "PA_UP"
 	case 1010, 1040:
@@ -156,13 +160,17 @@ func (s *play) deliverShield(now time.Time, h impact) bool {
 		return false
 	}
 	b := h.spell.buff(now)
-	return q.enqueue(now, shieldDelivery{b, s.selected.ObjectID})
+	return q.enqueue(now, shieldDelivery{herbEffect: b, from: s.selected.ObjectID})
 }
 
 // Caller holds q.mu. Effects from NPCs and players share stacking rules.
 func (q *shieldInbox) enqueue(now time.Time, next shieldDelivery) bool {
 	b := next.herbEffect
-	for i, old := range q.pending {
+	for i := len(q.pending) - 1; i >= 0; i-- {
+		old := q.pending[i]
+		if old.hit != nil {
+			break
+		}
 		if old.group != b.group {
 			continue
 		}

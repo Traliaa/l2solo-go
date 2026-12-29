@@ -88,11 +88,23 @@ func (w *attackSkill) curseChance(d *npcData, mods *statMods, magic, shot float6
 		shot = 1
 	}
 	chance := float64((w.magicLevel-d.Level+3)*w.levelBonus+w.activation+30-stat) * math.Sqrt(magic*shot) * 11 / def
+	// CT0 DefenceTrait 4045. Apply the multiplier before the skill chance clamp.
+	if w.id == 1092 || w.id == 1097 {
+		for _, r := range d.SkillList {
+			if r.ID == 4045 {
+				if w.id == 1092 {
+					return 0
+				}
+				chance *= .1
+				break
+			}
+		}
+	}
 	return max(10, min(90, chance*1.01))
 }
 func (s *play) curseHit(n *npc, h impact, now time.Time) error {
 	w := h.spell
-	if s.health <= 0 || s.mp < w.cost || s.game.geo == nil || distance3(position(s.selected), n.location()) > float64(w.escape)+s.base().radius[s.selected.Sex] || !s.game.geo.canSeeTarget(position(s.selected), n.location()) {
+	if n.castleTower || n.castleGuard && !s.guardHostile(n) || s.health <= 0 || s.mp < w.cost || s.game.geo == nil || distance3(position(s.selected), n.location()) > float64(w.escape)+s.base().radius[s.selected.Sex] || !s.game.geo.canSeeTarget(position(s.selected), n.location()) {
 		return s.send(packet{0x49}.ints(s.selected.ObjectID))
 	}
 	t, _, _ := s.attributes()
@@ -120,6 +132,10 @@ func (s *play) curseHit(n *npc, h impact, now time.Time) error {
 	return s.send(packet{0x76}.ints(s.selected.ObjectID, w.id, w.rank, 1, n.id), s.mana())
 }
 func (n *npc) provoke(a *participant) {
+	if n.castleGuard {
+		n.guardAggro(guardFocus{owner: a}, 0, 1)
+		return
+	}
 	if n.hate == nil {
 		n.hate = map[*participant]int64{}
 		n.damage = map[*participant]int64{}

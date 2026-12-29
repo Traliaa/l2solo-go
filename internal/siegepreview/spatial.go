@@ -70,6 +70,10 @@ func (e *encounter) clanRoster(c *combatant) []*combatant {
 // Only the broad phase is planar. Callers retain their own height, range,
 // line of sight, party and invulnerability tests.
 func (e *encounter) nearby(center Point, r float64) []*combatant {
+	return e.nearbyInto(nil, center, r)
+}
+
+func (e *encounter) nearbyInto(dst []*combatant, center Point, r float64) []*combatant {
 	e.ai.Queries++
 	if e.grid == nil || !(r >= 0 && r <= 8192) {
 		e.ai.Candidates += len(e.all)
@@ -89,7 +93,7 @@ func (e *encounter) nearby(center Point, r float64) []*combatant {
 	if count == len(e.all) {
 		return e.all
 	}
-	out := make([]*combatant, 0, count)
+	out := slices.Grow(dst[:0], count)
 	for x := lo.x; x <= hi.x; x++ {
 		for y := lo.y; y <= hi.y; y++ {
 			bucket := e.grid.cells[combatCell{x, y}]

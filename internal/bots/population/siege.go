@@ -30,7 +30,7 @@ func (s SiegeClan) valid() bool {
 	if !s.Autonomous || s.ID <= 0 {
 		return false
 	}
-	seen := map[int64]bool{}
+	seen := make(map[int64]bool, len(s.Members))
 	for _, m := range s.Members {
 		if m.ID <= 0 || !m.Bot || seen[m.ID] {
 			return false
@@ -313,7 +313,7 @@ func (o SiegeOrder) Refresh(s SiegeClan) SiegeOrder {
 	if o.Defense || o.Clan != s.ID || o.Leader != s.Leader || !s.valid() {
 		return o
 	}
-	members := map[int64]bool{}
+	members := make(map[int64]bool, len(s.Members))
 	for _, m := range s.Members {
 		members[m.ID] = true
 	}

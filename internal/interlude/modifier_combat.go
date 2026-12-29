@@ -37,7 +37,7 @@ func (n *npc) attackPower(power float64, now time.Time) float64 {
 }
 
 func (w *attackSkill) selfBuff() bool {
-	return w.modifier != nil && (w.selfOnly() || w.id == 1010 || w.id == 1040 || w.id == 1068 || w.id == 1243 || w.id == 1304)
+	return w.modifier != nil && (w.selfOnly() || w.id == 1323 || w.id == 1010 || w.id == 1040 || w.id == 1068 || w.id == 1243 || w.id == 1304)
 }
 
 func (s *play) canCastModifier(now time.Time, t template, w *attackSkill) bool {
@@ -54,6 +54,11 @@ func (s *play) castAt(now time.Time, n *npc, t template, w *attackSkill, peer kn
 	}
 	if err := s.stopAttack(); err != nil {
 		return err
+	}
+	if w.consumeID != 0 {
+		if ok, err := s.payNobleCast(w, t); !ok || err != nil {
+			return err
+		}
 	}
 	c := s.selected
 	id, to := c.ObjectID, position(c)
@@ -87,6 +92,9 @@ func (s *play) modifierImpact(now time.Time, h impact, roll int) error {
 	cancel := func() error { return s.send(packet{0x49}.ints(c.ObjectID)) }
 	if s.actor == nil || s.health <= 0 || s.mp < w.cost {
 		return cancel()
+	}
+	if w.id == 1324 {
+		return s.completeCPMagic(h)
 	}
 	n := h.target
 	id := c.ObjectID
@@ -128,7 +136,7 @@ func (s *play) modifierImpact(now time.Time, h impact, roll int) error {
 
 func (w *attackSkill) buff(now time.Time) herbEffect {
 	m := w.modifier
-	return herbEffect{group: m.group, id: w.id, level: w.rank, priority: m.priority, stat: modifierStat(w.id), amount: m.factor, until: now.Add(m.duration)}
+	return herbEffect{stealable: w.id != 1164, magicLevel: w.magicLevel, group: m.group, id: w.id, level: w.rank, priority: m.priority, stat: modifierStat(w.id), amount: m.factor, until: now.Add(m.duration)}
 }
 
 func (s *play) applyModifier(now time.Time, b herbEffect) bool {
@@ -145,6 +153,7 @@ func (s *play) applyModifier(now time.Time, b herbEffect) bool {
 		}
 		delete(s.boosts, key)
 	}
+	b.applied = now
 	s.boosts[b.id] = b
 	return true
 }

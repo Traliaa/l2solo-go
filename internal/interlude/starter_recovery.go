@@ -91,12 +91,22 @@ func (s *play) zoneTick(now time.Time) error {
 			amount *= 1 - d.Bonus/100
 		}
 	}
-	return s.send(s.takeDamage(amount)...)
+	return s.send(s.takeDamageAt(amount, now)...)
 }
-func (s *play) takeDamage(amount float64) []packet {
+func (s *play) takeDamageAt(amount float64, now time.Time) []packet {
+	if s.health <= 0 {
+		return nil
+	}
+	if amount > 0 && s.battlefield != nil {
+		s.woundedUntil = now.Add(15 * time.Second)
+	}
 	s.health = max(0, s.health-amount)
 	out := []packet{s.vitals()}
 	if s.health == 0 {
+		if s.mount == 12621 {
+			s.landMount()
+		}
+		s.mount = 0
 		s.actor.here.Store(nil)
 		s.picking = 0
 		s.auto = nil
@@ -104,14 +114,25 @@ func (s *play) takeDamage(amount float64) []packet {
 		s.pending = nil
 		s.cry = nil
 		s.stances = nil
-		s.boosts = nil
-		s.potion.next = time.Time{}
+		if bless, ok := s.boosts[1323]; ok && now.Before(bless.until) {
+			s.preservedOnDeath = true
+			delete(s.boosts, 1323)
+			s.expireBoosts(now)
+			out = append(out, s.effects(now))
+		} else {
+			s.boosts = nil
+			s.potion.next = time.Time{}
+		}
 		s.move.path = nil
 		s.move.remaining = nil
 		s.sitting = false
 		s.relax = nil
 		s.zoneNext = time.Time{}
-		out = append(out, packet{6}.ints(s.selected.ObjectID, 1).zero(20))
+		var hq int32
+		if _, ok := s.hqSpawn(); ok {
+			hq = 1
+		}
+		out = append(out, packet{6}.ints(s.selected.ObjectID, 1, 0, 0, hq, 0, 0))
 	}
 	return out
 }

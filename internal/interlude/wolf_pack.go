@@ -4,6 +4,7 @@ package interlude
 import (
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -23,9 +24,19 @@ type wolfPack struct {
 	pages   map[string]string
 	petTemplate
 }
+
+// PetLevelData reads these as Java floats, before applying stat modifiers.
+type petBase struct{ hp, attack, defence, magic, mDef float64 }
 type petTemplate struct {
-	npc   *npcData
-	stats map[string]int32
+	summon             *summonSpec
+	commands           map[uint32]petCommand
+	food, hungry, feed int32
+	base               []petBase
+	levels             []map[string]int32
+	controlID          int32
+	npc                *npcData
+	stats              map[string]int32
+	previous           map[string]int32
 }
 
 var wolfHunts = map[int32]int32{
@@ -148,6 +159,7 @@ func (p *gamePack) checkWolf(root string) error {
 }
 
 func (p *gamePack) loadPet(root string, control, npcID, start int32, file string, w *petTemplate) error {
+	w.controlID = control
 	w.stats = map[string]int32{}
 	d, err := p.readItem(root, control)
 	if err != nil {
@@ -195,6 +207,17 @@ func (p *gamePack) loadPet(root string, control, npcID, start int32, file string
 		return errors.New("invalid collar link")
 	}
 	for _, attr := range doc.Pets[0].Sets {
+		if (control == collarID || control >= 3500 && control <= 3502) && (attr.Name == "food" || attr.Name == "hungry_limit") {
+			v, err := strconv.ParseInt(attr.Value, 10, 32)
+			if err != nil {
+				return err
+			}
+			if attr.Name == "food" {
+				w.food = int32(v)
+			} else {
+				w.hungry = int32(v)
+			}
+		}
 		if attr.Name == "load" {
 			v, e := strconv.ParseInt(attr.Value, 10, 32)
 			if e != nil {
@@ -203,29 +226,97 @@ func (p *gamePack) loadPet(root string, control, npcID, start int32, file string
 			w.stats["load"] = int32(v)
 		}
 	}
+	if control != collarID && (control < 3500 || control > 3502) {
+		if control == manacles {
+			start = 1
+		}
+		last := start
+		if control != collarID {
+			last = 80
+		}
+		w.levels = make([]map[string]int32, last+2)
+		for _, level := range doc.Pets[0].Levels {
+			if level.Level < start || level.Level > last+1 {
+				continue
+			}
+			values := map[string]int32{"load": w.stats["load"]}
+			for _, attr := range level.Sets {
+				v, e := strconv.ParseFloat(attr.Value, 64)
+				if e != nil {
+					return e
+				}
+				values[attr.Name] = int32(v)
+			}
+			w.levels[level.Level] = values
+		}
+		for l := start; l <= last; l++ {
+			a := w.levels[l]
+			if a == nil || w.levels[l+1]["exp"] <= a["exp"] {
+				return fmt.Errorf("invalid pet XP %d/%d", control, l)
+			}
+			a["next"] = w.levels[l+1]["exp"]
+			for _, key := range []string{"load", "exp", "next", "org_hp", "org_mp", "max_meal", "org_pattack", "org_mattack", "org_pdefend", "org_mdefend", "soulshot_count", "spiritshot_count"} {
+				if a[key] <= 0 {
+					return fmt.Errorf("invalid pet stat %s", key)
+				}
+			}
+		}
+		w.stats = w.levels[start]
+		return nil
+	}
+	if p.experience == nil || p.experience.PetMax <= int(start) || p.experience.PetMax > len(doc.Pets[0].Levels) {
+		return errors.New("invalid pet experience limit")
+	}
+	// Last entry is the exclusive XP boundary, never a playable level.
+	w.levels = make([]map[string]int32, p.experience.PetMax+1)
+	w.base = make([]petBase, len(w.levels))
 	for _, level := range doc.Pets[0].Levels {
-		if level.Level != start && level.Level != start+1 {
+		if level.Level >= int32(len(w.levels)) {
 			continue
 		}
+		if level.Level < 1 || w.levels[level.Level] != nil {
+			return errors.New("invalid pet level")
+		}
+		stats := map[string]int32{"load": w.stats["load"]}
+		w.levels[level.Level] = stats
 		for _, attr := range level.Sets {
-			key := attr.Name
-			if level.Level == start+1 {
-				if key != "exp" {
-					continue
-				}
-				key = "next"
-			}
 			v, e := strconv.ParseFloat(attr.Value, 64)
 			if e != nil {
 				return e
 			}
-			w.stats[key] = int32(v)
+			if math.IsNaN(v) || math.Abs(v) > math.MaxInt32 {
+				return fmt.Errorf("invalid pet value %s", attr.Name)
+			}
+			base := &w.base[level.Level]
+			switch attr.Name {
+			case "org_hp":
+				base.hp = float64(float32(v))
+			case "org_mattack":
+				base.magic = float64(float32(v))
+			case "org_mdefend":
+				base.mDef = float64(float32(v))
+			case "org_pattack":
+				base.attack = float64(float32(v))
+			case "org_pdefend":
+				base.defence = float64(float32(v))
+			}
+			stats[attr.Name] = int32(v)
+		}
+
+	}
+	for i := 1; i < p.experience.PetMax; i++ {
+		a := w.levels[i]
+		ratio, ok := a["get_exp_type"]
+		if !ok || ratio < 0 || a["exp"] < 0 || w.levels[i+1]["exp"] <= a["exp"] {
+			return fmt.Errorf("invalid pet XP at level %d", i)
+		}
+		a["next"] = w.levels[i+1]["exp"]
+		for _, key := range []string{"load", "org_hp", "org_mp", "max_meal", "org_pattack", "org_mattack", "org_pdefend", "org_mdefend", "soulshot_count", "spiritshot_count"} {
+			if v, ok := a[key]; !ok || v < 0 || (v == 0 && (i >= int(start) || key == "org_hp" || key == "max_meal")) {
+				return fmt.Errorf("invalid pet stat %s at level %d", key, i)
+			}
 		}
 	}
-	for _, key := range []string{"load", "exp", "next", "org_hp", "org_mp", "max_meal", "org_pattack", "org_mattack", "org_pdefend", "org_mdefend", "soulshot_count", "spiritshot_count"} {
-		if w.stats[key] <= 0 {
-			return fmt.Errorf("invalid pet stat %s", key)
-		}
-	}
+	w.stats, w.previous = w.levels[start], w.levels[start-1]
 	return nil
 }

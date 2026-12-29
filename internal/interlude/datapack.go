@@ -24,6 +24,13 @@ type levelGain struct {
 	CPRegen float64 `xml:"cpRegen"`
 }
 type template struct {
+	clanID, relation, mount                         int32
+	noble                                           byte
+	originalClass                                   int32
+	currentCP                                       int32
+	setRegen                                        float64
+	enchantSpeed, enchantFocus                      float64
+	critAdd                                         float64
 	fishingRod                                      bool
 	swordOrBlunt                                    bool
 	jewelry                                         [6]int32

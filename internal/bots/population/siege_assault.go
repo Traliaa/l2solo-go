@@ -170,6 +170,8 @@ func (p *AssaultProgress) selectRoute(b *SiegeBattle, f AssaultFrame, melee int,
 	return route, true, false
 }
 
+// Only these flags are needed by the per-tick assault planner.
+type assaultRole struct{ Ranged, Caster, Healer, Tank bool }
 type assaultTick struct {
 	escort      [2]int64
 	awaitHealer bool
@@ -177,7 +179,7 @@ type assaultTick struct {
 	b          *SiegeBattle
 	o          SiegeOrder
 	clan       SiegeClan
-	members    map[int64]SiegeMember
+	members    map[int64]assaultRole
 	route      AssaultRoute
 	op         AssaultStep
 	controller int64
@@ -194,9 +196,9 @@ func (p *AssaultProgress) Plan(b *SiegeBattle, o SiegeOrder, s SiegeClan, f Assa
 	}
 	o.Defense = false
 	o = o.Refresh(s)
-	t := assaultTick{AssaultFrame: f, b: b, o: o, clan: s, members: map[int64]SiegeMember{}, controller: f.controller(o)}
+	t := assaultTick{AssaultFrame: f, b: b, o: o, clan: s, members: make(map[int64]assaultRole, len(s.Members)), controller: f.controller(o)}
 	for _, m := range s.Members {
-		t.members[m.ID] = m
+		t.members[m.ID] = assaultRole{m.Ranged, m.Caster, m.Healer, m.Tank}
 	}
 	flag, placed := b.Flags[s.ID]
 	outside, total, available := 0, 0, 0
@@ -272,6 +274,9 @@ func (p *AssaultProgress) Plan(b *SiegeBattle, o SiegeOrder, s SiegeClan, f Assa
 			cmd := t.command(id, index, group)
 			cmd.Actor = id
 			if cmd.Action != "" {
+				if plan.Commands == nil {
+					plan.Commands = make([]AssaultCommand, 0, total)
+				}
 				plan.Commands = append(plan.Commands, cmd)
 			}
 		}

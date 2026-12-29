@@ -202,6 +202,9 @@ func (p *gamePack) loadTaxes(dir string) error {
 }
 
 type npcMenu struct {
+	shotVendor                      int32
+	smith                           int32
+	summonQuote                     *summonSpec
 	fishVendor                      int32
 	shop, merchant, trainer, master int32
 	selling                         bool
@@ -224,8 +227,24 @@ func (s *play) service(cmd string) error {
 		return s.send(packet{37})
 	}
 	s.npcMenu = npcMenu{}
+	if n.data.ID == 30300 && s.game.repent != nil && n == s.pageSource {
+		switch action {
+		case "Link common/crafting_01.htm":
+			return s.showPage(n, s.game.repent.craftPage)
+		case "multisell 1004":
+			s.smith = n.id
+			return s.send(slices.Clone(s.game.repent.forgeList))
+		}
+	}
+	if action == "EnchantSkillList" {
+		return s.summonList(n)
+	}
 	switch n.data.Type {
 	case "Fisherman":
+		if action == "multisell 426" && s.game.report.QuestForFishingShot && s.game.fishing.shots.offers(n.data.ID) && n == s.pageSource && s.journal[426] == 1 && s.ownsCharacter() {
+			s.shotVendor = n.id
+			return s.send(slices.Clone(s.game.fishing.shots.exchange.list))
+		}
 		if action == "multisell 009" {
 			return s.openFish(n)
 		}

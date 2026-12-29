@@ -43,6 +43,19 @@ func (s *play) resumeTraining(ctx context.Context) error {
 		training = slices.Concat(training, f.skills)
 	}
 	for _, row := range rows {
+		if m := s.game.gludio; m != nil && row.SkillLevel >= 101 && s.selected.ClassID >= 88 {
+			if w := m.bySkill[[2]int32{row.SkillID, row.SkillLevel}]; w != nil {
+				for _, v := range training {
+					if v.ID == w.ID && v.Level == w.Base && v.Def.ID == w.ID {
+						d := v.Def
+						d.DisplayLevel = w.Rank
+						s.learned = append(s.learned, d)
+						break
+					}
+				}
+				continue
+			}
+		}
 		for _, v := range training {
 			if v.Def.ID != 0 && v.ID == row.SkillID && v.Level == row.SkillLevel {
 				s.learned = append(s.learned, v.Def)
@@ -65,6 +78,10 @@ func (s *play) available() []skillLearn {
 		}
 		// Only offer ranks whose effects are executable. Never charge for a placeholder.
 		switch v.ID {
+		case 13, 25, 283, 299, 301, 448, 1111, 1128, 1129, 1154, 1225, 1226, 1227, 1228, 1276, 1277, 1278, 1331, 1332, 1333, 1334, 1406, 1407, 1408:
+			if s.game.gludio == nil || v.Def.ID != v.ID || s.game.gludio.bySkill[[2]int32{v.ID, v.Level}] == nil {
+				continue
+			}
 		case 147, 153, 217, 232, 318, 322:
 			if !promotedFighter(t.class) || v.Def.ID != v.ID || v.Def.DisplayLevel != v.Level || !v.NPC || v.Auto || v.Cost <= 0 {
 				continue
@@ -74,7 +91,11 @@ func (s *play) available() []skillLearn {
 				continue
 			}
 		case 172, 1368:
-			if (t.class != 53 && t.class != 54 && t.class != 56) || len(s.game.recipes) == 0 || v.Required > 20 || v.Def.ID != v.ID || !v.NPC || v.Auto || v.ID == 1368 && len(v.Books) != 1 {
+			capRank := dwarfCraftLimit(t.class)
+			if capRank == 0 || len(s.game.recipes) == 0 || v.Def.ID != v.ID || !v.NPC || v.Auto {
+				continue
+			}
+			if v.ID == 172 && v.Level > capRank || v.ID == 1368 && (v.Required > 20 || len(v.Books) != 1) {
 				continue
 			}
 		case 295:
@@ -141,7 +162,7 @@ func (s *play) learn(b []byte) error {
 		var gain storage.SpendSPRow
 		before := s.actor.progress.Load()
 		err := s.exchange(func(ctx context.Context, q *storage.Queries) error {
-			if promotedFighter(c.ClassID) {
+			if promotedFighter(c.ClassID) || v.ID == 172 || s.game.gludio != nil && s.game.gludio.bySkill[[2]int32{v.ID, v.Level}] != nil {
 				class, e := q.LockFighterTraining(ctx, storage.LockFighterTrainingParams{OwnerName: s.user, ObjectID: c.ObjectID, MinXp: s.game.experience.ToLevel[v.Required]})
 				if e != nil {
 					return e

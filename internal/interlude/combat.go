@@ -41,15 +41,28 @@ func (n *npc) health(now time.Time, damage int32) int32 {
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	return n.healthLocked(now, damage)
+}
+func (n *npc) healthLocked(now time.Time, damage int32) int32 {
 	n.regenerate(now)
-	if n.raid == nil && n.hp == 0 && !n.revive.IsZero() && !now.Before(n.revive) {
+	if n.raid == nil && n.hp == 0 && (n.control == nil || !n.control.destroyed.Load()) && !n.revive.IsZero() && !now.Before(n.revive) {
 		n.moved.Store(nil)
 		n.battle = battle{}
+		if n.castleGuard {
+			n.passiveUntil = now.Add(10 * time.Second)
+		}
 		n.hp = n.maxHP
 		n.revive = time.Time{}
 	}
 	if damage > 0 && n.hp > 0 {
+		if n.castleGuard {
+			n.woundedUntil = now.Add(15 * time.Second)
+			delete(n.curses, "SLEEP")
+		}
 		n.hp = max(0, n.hp-damage)
+		if n.hp == 0 && n.castleTower {
+			n.destroyed.Store(true)
+		}
 		if n.hp == 0 && n.raid != nil {
 			n.raid.deathLocked(n, now, rand.Int32N)
 		} else if n.hp == 0 && n.respawn > 0 {
@@ -91,16 +104,43 @@ func (s *play) reportHit(h impact) error {
 }
 
 func (s *play) tick(now time.Time) error {
-	return s.tickWithNPCs(now, nil)
+	if err := s.tickWithNPCs(now, nil); err != nil {
+		return err
+	}
+	return s.serveOrder()
 }
 
 // A local owner may supply its own NPC observer. Network sessions always
 // follow the per-connection status and packet path.
 func (s *play) tickWithNPCs(now time.Time, observe func(*play, time.Time) error) error {
+	if !s.unicornAt.IsZero() && !now.Before(s.unicornAt) {
+		s.spawnUnicorn(now)
+	}
+	if err := s.matchTick(); err != nil {
+		return err
+	}
+	if s.pet.id != 0 && s.sinEater() {
+		if err := s.sinTick(); err != nil {
+			return err
+		}
+	} else if s.pet.id != 0 && s.game.report.BigAdventure {
+		if err := s.dragonTick(now); err != nil {
+			return err
+		}
+	}
 	if s.fishingSession != nil {
 		if err := s.fishTick(now, rand.IntN); err != nil {
 			return err
 		}
+	}
+	if !s.bugbears.IsZero() && !now.Before(s.bugbears) {
+		s.bugbears = time.Time{}
+		if s.journal[231] > 0 {
+			s.spawnDwarf(20150)
+		}
+	}
+	if err := s.careerTick(now); err != nil {
+		return err
 	}
 	if err := s.dutyTick(now); err != nil {
 		return err
@@ -110,6 +150,24 @@ func (s *play) tickWithNPCs(now time.Time, observe func(*play, time.Time) error)
 	}
 	if s.actor != nil {
 		if err := s.tutorialTick(now); err != nil {
+			return err
+		}
+		if err := s.syncCastle(now); err != nil {
+			return err
+		}
+		if err := s.companionTick(now); err != nil {
+			return err
+		}
+		if err := s.trapTick(now); err != nil {
+			return err
+		}
+		if err := s.showCastle(); err != nil {
+			return err
+		}
+		if err := s.syncPartyLoot(); err != nil {
+			return err
+		}
+		if err := s.partyTick(now); err != nil {
 			return err
 		}
 		if err := s.socialTick(); err != nil {
@@ -135,7 +193,7 @@ func (s *play) tickWithNPCs(now time.Time, observe func(*play, time.Time) error)
 			}
 			continue
 		}
-		if h.spell != nil && h.spell.modifier != nil {
+		if h.spell != nil && (h.spell.modifier != nil || h.spell.id == 1324) {
 			if err := s.modifierImpact(now, h, rand.IntN(100)); err != nil {
 				return err
 			}
@@ -211,7 +269,7 @@ func (s *play) tickWithNPCs(now time.Time, observe func(*play, time.Time) error)
 		}
 		if applied > 0 && h.spell != nil && h.spell.drain > 0 && s.health > 0 {
 			t, _, _ := s.attributes()
-			s.health = min(t.hp, s.health+float64(applied)*h.spell.drain)
+			s.health = s.recoverHP(t.hp, float64(applied)*h.spell.drain)
 			out = append(out, s.vitals())
 		}
 	}
@@ -336,6 +394,9 @@ func combatDirection(from, to point) float64 {
 
 func (b hitBonus) condition(p point, n *npc, night bool) (int, float64) {
 	loc, heading := n.pose()
+	return b.facing(p, loc, heading, night)
+}
+func (b hitBonus) facing(p, loc point, heading int32, night bool) (int, float64) {
 	diff := absDelta(combatHeading(p, loc), heading)
 	bonus, proximity := b.Back.Value, 1.2
 	switch {
@@ -383,7 +444,7 @@ func (s *play) strike(now time.Time, n *npc, t template, roll func(int32) int32)
 	s.ready = now.Add(time.Duration(period) * time.Millisecond)
 	mod, proximity := s.game.bonus.condition(p, n, gameMinutes(s.game.reference, now) < 360)
 	chance := hitRate(t.accuracy, accuracy(n.data.Stats.Dex, n.data.Level, 0), mod)
-	def := math.Trunc(n.data.Stats.Defence.Physical) * (float64(n.data.Level+89) / 100)
+	def := n.shadeDefence(now) * math.Trunc(n.data.Stats.Defence.Physical) * (float64(n.data.Level+89) / 100)
 	// CT0 passes the full period to doAttackHitByBow even on a miss.
 	// A bow occupies both hands but schedules only one impact.
 	count := 1
@@ -423,7 +484,7 @@ func (s *play) strike(now time.Time, n *npc, t template, roll func(int32) int32)
 			}
 			if t.crit > roll(1000) {
 				h.flags |= 0x20
-				d *= 2
+				d = d*2*s.powerStat(4699, "critDmg", 1) + t.critAdd*77/def
 			}
 			// Formulas.calcAttackTraitBonus precedes both spread rolls and the floor.
 			if bow {
@@ -461,13 +522,14 @@ func (s *play) cast(now time.Time, n *npc, t template, w *attackSkill, armed boo
 	}
 	hit, mult := s.magicCharge(int32(float64(w.hit) * 333 / float64(t.mSpeed)))
 	reuse := int32(float32(w.reuse) * 333 / float32(t.mSpeed))
+	reuse = int32(float64(reuse) * s.powerStat(4703, "mReuse", 1))
 	s.startReuse(w.id, w.rank, now, reuse)
 	if w.id == 1177 {
 		s.reuse = now.Add(time.Duration(reuse) * time.Millisecond)
 	}
 	s.ready = now.Add(time.Duration(hit) * time.Millisecond)
 	s.mp -= w.initial
-	def := math.Trunc(n.data.Stats.Defence.Magic) * factor(&t.mods.men, n.data.Stats.Men) * (float64(n.data.Level+89) / 100)
+	def := n.shadeDefence(now) * math.Trunc(n.data.Stats.Defence.Magic) * factor(&t.mods.men, n.data.Stats.Men) * (float64(n.data.Level+89) / 100)
 	d := 91 * math.Sqrt(mult*t.magic) * float64(w.power) / def
 	fail := int(math.Round(math.Pow(1.3, float64(n.data.Level-w.magicLevel))))
 	if rand.IntN(100) >= 100-fail {
@@ -518,6 +580,13 @@ func (s *play) action(b []byte, now time.Time) error {
 	s.npcMenu = npcMenu{}
 	s.picking = 0
 	fail := func() error { return s.send(packet{0x25}) }
+	if err := s.syncCastle(now); err != nil {
+		return err
+	}
+	if b[0] == 4 && len(b) == 18 && s.pet.dead && int32(le.Uint32(b[1:])) == s.pet.id {
+		s.target = s.pet.id
+		return s.send(packet{0xa6}.ints(s.pet.id).short(0))
+	}
 	if b[0] == 0x37 {
 		if len(b) != 3 {
 			return errPacket
@@ -538,6 +607,16 @@ func (s *play) action(b []byte, now time.Time) error {
 		}
 		for _, d := range t.skills {
 			if d.ID == int32(le.Uint32(b[1:])) {
+				_, role := s.fieldRole()
+				if role.Flying && d.ID != 327 || role.Strider && d.Attack != nil && d.Attack.physical() || d.disabled {
+					return fail()
+				}
+				if m := s.game.gludio; m != nil && m.bySkill[[2]int32{d.ID, d.DisplayLevel}] != nil {
+					return s.summonServitor(now, m.bySkill[[2]int32{d.ID, d.DisplayLevel}])
+				}
+				if d.ID == 246 {
+					return s.engrave(now)
+				}
 				if d.ID >= 1312 && d.ID <= 1314 {
 					return s.useFishing(d, now, rand.IntN)
 				}
@@ -554,8 +633,14 @@ func (s *play) action(b []byte, now time.Time) error {
 					return s.self(now, &d, t)
 				}
 				w = d.Attack
+				if w != nil && (w.id >= 325 && w.id <= 327 || w.id >= 1325 && w.id <= 1327) {
+					return s.castField(now, t, w)
+				}
 				if w != nil && w.modifier != nil && !s.canCastModifier(now, t, w) {
 					return fail()
+				}
+				if w != nil && w.id == 1324 {
+					return s.castAt(now, nil, t, w, knownPeer{})
 				}
 				if w != nil && w.id == 42 {
 					if n == nil || !n.monster() || n.health(now, 0) != 0 || distance2(n.location(), position(c)) > s.attackLimit(t, n, w) || s.mp < w.cost || now.Before(s.ready) || now.Before(s.skillReuse[w.id]) || len(s.pending) > 0 {
@@ -590,6 +675,9 @@ func (s *play) action(b []byte, now time.Time) error {
 			return errPacket
 		}
 		id := int32(le.Uint32(b[1:]))
+		if h, ok := s.postings[id]; ok && b[0] == 4 && b[17] == 0 {
+			return s.reclaimPosting(id, h)
+		}
 		if b[0] == 4 && b[17] == 0 && s.seen[id] != nil {
 			if len(s.pending) > 0 {
 				return fail()
@@ -607,6 +695,13 @@ func (s *play) action(b []byte, now time.Time) error {
 			}
 			return s.pick(id, now)
 		}
+		if flag := s.visible[id]; flag != nil && flag.flagClan != 0 {
+			return s.attackFlag(flag, now)
+		}
+		if f, _ := s.fieldRole(); f != nil && id > 0 && (id == f.castle.GateID || f.walls[id].ID != 0) && b[0] == 4 && s.inSiege(f) {
+			s.target = id
+			return s.send(packet{0xa6}.ints(id).short(0).ints(0))
+		}
 		if b[0] == 4 && id == c.ObjectID && b[17] == 0 {
 			if s.target == id {
 				return fail()
@@ -617,6 +712,16 @@ func (s *play) action(b []byte, now time.Time) error {
 			s.target = id
 			s.pending = nil
 			return s.send(packet{0xa6}.ints(id).short(0).ints(0), packet{0x29}.ints(id, id, c.PosX, c.PosY, c.PosZ, 0))
+		}
+		if peer, known := s.peers[id]; known && s.seat != nil && s.target == id && b[17] <= 1 {
+			return s.startMatchAttack(now, peer, t, nil)
+		}
+		if wolf := s.deadWolf(id); b[0] == 4 && b[17] == 0 && wolf.valid(s, now) {
+			if err := s.stopAttack(); err != nil {
+				return err
+			}
+			s.target = id
+			return s.send(packet{0xa6}.ints(id).short(0).ints(0), packet{0x29}.ints(c.ObjectID, id, c.PosX, c.PosY, c.PosZ, 0), packet{14}.ints(id, 2, 9, 0, 10, wolf.body.maxHP))
 		}
 		if peer, known := s.peers[id]; known && b[0] == 4 && b[17] == 0 {
 			return s.selectPeer(peer)
@@ -641,6 +746,12 @@ func (s *play) action(b []byte, now time.Time) error {
 			}
 			return s.send(out...)
 		}
+	}
+	if peer, known := s.peers[s.target]; known && w != nil {
+		return s.startMatchAttack(now, peer, t, w)
+	}
+	if s.mount != 0 && w == nil && n.monster() {
+		return fail()
 	}
 	if b[0] == 4 && !n.monster() {
 		return s.interact(n, now)

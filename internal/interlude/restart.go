@@ -16,6 +16,7 @@ type restartZone struct {
 	} `xml:"race"`
 }
 type restartMap struct {
+	bbs   map[string]int32
 	towns map[string][]point
 	grid  map[xy]string
 	bans  map[string]map[string]string
@@ -28,12 +29,14 @@ func (m *restartMap) load(root string) error {
 		return err
 	}
 	m.towns = map[string][]point{}
+	m.bbs = map[string]int32{}
 	m.grid = map[xy]string{}
 	m.bans = map[string]map[string]string{}
 	for _, f := range files {
 		var doc struct {
 			Enabled bool `xml:"enabled,attr"`
 			Regions []struct {
+				BBS   int32  `xml:"bbs,attr"`
 				Name  string `xml:"name,attr"`
 				Maps  []xy   `xml:"map"`
 				Spawn []struct {
@@ -55,6 +58,7 @@ func (m *restartMap) load(root string) error {
 			continue
 		}
 		for _, r := range doc.Regions {
+			m.bbs[r.Name] = r.BBS
 			for _, k := range r.Maps {
 				m.grid[k] = r.Name
 			}
@@ -102,16 +106,27 @@ func (m *restartMap) town(p point, race int32) []point {
 	return m.towns[town]
 }
 func (s *play) restoreLife(hp float64, level int32) {
+	s.preservedOnDeath = false
 	s.health = hp
 	s.regen = time.Time{}
 	s.actor.here.Store(&presence{position(s.selected), level})
 }
 func (s *play) restartTown(b []byte) error {
-	if len(b) != 5 || le.Uint32(b[1:]) != 0 || s.health > 0 {
+	if len(b) != 5 || s.health > 0 || le.Uint32(b[1:]) != 0 && le.Uint32(b[1:]) != 3 {
 		return s.send(packet{37})
 	}
 	c, t := s.selected, s.base()
 	options := s.game.restart.town(position(c), t.race)
+	if le.Uint32(b[1:]) == 3 {
+		if err := s.syncCastle(s.commandTime()); err != nil {
+			return err
+		}
+		h, ok := s.hqSpawn()
+		if !ok {
+			return s.send(packet{37})
+		}
+		options = []point{h}
+	}
 	if len(options) == 0 || s.game.geo == nil {
 		return s.send(packet{37})
 	}

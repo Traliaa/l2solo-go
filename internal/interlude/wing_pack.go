@@ -11,14 +11,29 @@ import (
 const wingScript = "Script Q00420_LittleWing "
 
 type wingPack struct {
-	pages map[string]string
-	pets  [3]petTemplate
-	mimyu *npc
+	pages     map[string]string
+	pets      [3]petTemplate
+	mimyu     *npc
+	adventure map[string]string
+	striders  [3]petTemplate
+	guards    map[*npc][]*npc
 }
 
 func (p *gamePack) petFor(id int32) *petTemplate {
+	if id == manacles && p.repent != nil {
+		return &p.repent.pet
+	}
+	if id >= 4422 && id <= 4424 && p.report.BigAdventure {
+		return &p.wing.striders[id-4422]
+	}
+	if id >= 4422 && id <= 4424 && p.striders[id-4422].npc != nil {
+		return &p.striders[id-4422]
+	}
 	if id == collarID && p.wolf != nil {
 		return &p.wolf.petTemplate
+	}
+	if id == collarID && p.careers != nil {
+		return p.careers.wolf
 	}
 	if id >= 3500 && id <= 3502 && p.wing != nil {
 		return &p.wing.pets[id-3500]
@@ -128,6 +143,13 @@ func (p *gamePack) checkWing(root string) error {
 				}
 			}
 			seen[id] = true
+		}
+	}
+	if p.report.BigAdventure {
+		for id := int32(27185); id <= 27188; id++ {
+			if !seen[id] {
+				return fmt.Errorf("missing fairy tree %d", id)
+			}
 		}
 	}
 	for id := range wingMenus {

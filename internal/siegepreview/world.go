@@ -185,7 +185,7 @@ func (w *World) assault(id, at int64, terrain Terrain, used map[int64]bool) (Rep
 			}
 		}
 	}
-	frame := p.AssaultFrame{At: at, Camp: s.Camp, CanPlace: s.CampApproved && s.CampSupplies >= 300 && s.CampHP > 0, Actors: map[int64]p.AssaultActor{}, Terrain: geo}
+	frame := p.AssaultFrame{At: at, Camp: s.Camp, CanPlace: s.CampApproved && s.CampSupplies >= 300 && s.CampHP > 0, Actors: make(map[int64]p.AssaultActor, len(s.Units)), Terrain: geo}
 	for actor, u := range s.Units {
 		a := u.Actor
 		a.Inside = w.Layout.Inside(a.Position)

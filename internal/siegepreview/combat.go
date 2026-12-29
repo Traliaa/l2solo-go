@@ -38,7 +38,13 @@ func (m CastleMap) onField(v Point) bool {
 }
 
 func (w *World) encounter(at int64, terrain Terrain) (*encounter, error) {
-	e := &encounter{world: w, at: at, elapsed: min(1000, at-max(w.At, w.Battle.Start)), geo: terrain.Bind(w.Layout, &w.Battle), byID: map[int64]*combatant{}, used: map[int64]bool{}}
+	size := len(w.Guards)
+	for _, s := range w.Squads {
+		if s != nil {
+			size += len(s.Units)
+		}
+	}
+	e := &encounter{all: make([]*combatant, 0, size), world: w, at: at, elapsed: min(1000, at-max(w.At, w.Battle.Start)), geo: terrain.Bind(w.Layout, &w.Battle), byID: make(map[int64]*combatant, size), used: make(map[int64]bool, size)}
 	if t, ok := terrain.(interface{ petAcademy() *Academy }); ok {
 		e.academy = t.petAcademy()
 	}
@@ -57,8 +63,9 @@ func (w *World) encounter(at int64, terrain Terrain) (*encounter, error) {
 		if s.LastTick >= at {
 			return nil, ErrConflict
 		}
-		members := map[int64]p.SiegeMember{}
-		for _, m := range s.Clan.Members {
+		members := make(map[int64]*p.SiegeMember, len(s.Clan.Members))
+		for i := range s.Clan.Members {
+			m := &s.Clan.Members[i]
 			members[m.ID] = m
 		}
 		for i, group := range order.Parties {
@@ -76,16 +83,20 @@ func (w *World) encounter(at int64, terrain Terrain) (*encounter, error) {
 				if p := u.Companion; p != nil && (!e.inBounds(p.Position, u.PetPlan != nil || w.Raids[id] != nil) || p.HP < 0 || p.HP > p.Stats.MaxHP || p.MP < 0 || p.MP > p.Stats.MaxMP || p.Life < 0 || p.Next <= 0 || p.Feed < 0 || p.Feed > p.Stats.MaxFeed || p.Life == 0 && p.Stats.FeedNormal <= 0) {
 					return nil, errors.New("invalid companion position or vitals")
 				}
+				member := members[actor]
+				if member == nil {
+					return nil, errors.New("invalid combat roster or vitals")
+				}
 				if trainer, ok := terrain.(interface{ prepare(*Fighter, int) error }); ok && u.Training != nil {
-					if err := trainer.prepare(u, members[actor].Level); err != nil {
+					if err := trainer.prepare(u, member.Level); err != nil {
 						return nil, err
 					}
 				}
 				u.syncEpicHP()
-				if u.MP < 0 || u.MaxMP < 0 || u.MaxMP > 0 && u.MP > u.MaxMP || actor <= 0 || members[actor].ID != actor || e.byID[actor] != nil || u.MaxHP <= 0 || u.HP < 0 || u.HP > u.MaxHP || u.CP < 0 || u.Defence <= 0 || u.Actor.Alive != (u.HP > 0) || u.Cooldown <= 0 || u.HealCost < 0 || u.ReviveCost < 0 {
+				if u.MP < 0 || u.MaxMP < 0 || u.MaxMP > 0 && u.MP > u.MaxMP || actor <= 0 || e.byID[actor] != nil || u.MaxHP <= 0 || u.HP < 0 || u.HP > u.MaxHP || u.CP < 0 || u.Defence <= 0 || u.Actor.Alive != (u.HP > 0) || u.Cooldown <= 0 || u.HealCost < 0 || u.ReviveCost < 0 {
 					return nil, errors.New("invalid combat roster or vitals")
 				}
-				c := &combatant{Fighter: u, id: actor, clan: id, group: i, groups: len(order.Parties), member: members[actor], side: w.Battle.Side(id)}
+				c := &combatant{Fighter: u, id: actor, clan: id, group: i, groups: len(order.Parties), member: *member, side: w.Battle.Side(id)}
 				e.all = append(e.all, c)
 				e.byID[actor] = c
 			}
@@ -330,11 +341,15 @@ func (e *encounter) attacks() {
 		if e.raidBlocked(c, o, false) {
 			continue
 		}
+		if hits == nil {
+			hits = make([]blow, 0, len(e.all))
+		}
 		hits = e.swing(c, o, hits)
 		e.used[c.id] = true
 		c.ReadyAt = e.at + max(1, int64(float64(c.Cooldown)/c.jewels().speed()/c.factor("dance_of_fury", "haste", "decrease_atk_spd")))
 	}
 	// Resolve all swings selected on the same snapshot, even mutual kills.
+	e.events = slices.Grow(e.events, len(hits))
 	for _, h := range hits {
 		e.melee(h)
 	}

@@ -16,6 +16,7 @@ import (
 )
 
 type social struct {
+	partyWindow
 	inbox       chan packet
 	flood       *rate.Limiter
 	approaching int32
@@ -55,10 +56,41 @@ func readText(b []byte, limit int) (string, []byte) {
 
 func (s *play) say(b []byte) error {
 	text, tail := readText(b, 105)
-	if len(tail) != 4 || le.Uint32(tail) != 0 || strings.TrimSpace(text) == "" || s.actor == nil || !s.flood.Allow() {
+	if len(tail) != 4 || strings.TrimSpace(text) == "" || s.actor == nil || !s.flood.Allow() {
 		return s.send(packet{37})
 	}
+	if le.Uint32(tail) == 4 {
+		return s.clanMessage(text)
+	}
+	if le.Uint32(tail) == 0 && strings.HasPrefix(text, "//") {
+		return s.gmCommand(text)
+	}
 	c := s.selected
+	if kind := int32(le.Uint32(tail)); kind != 3 && kind != 0 {
+		msg := packet{0x4a}.ints(c.ObjectID, kind).text(c.Name).text(text)
+		if s.game.groupChat(s.actor, kind, msg) {
+			return s.send(msg)
+		}
+		return s.send(packet{37})
+	}
+	if le.Uint32(tail) == 3 {
+		g := s.game
+		g.mu.Lock()
+		r := s.actor.party.Load()
+		msg := packet{0x4a}.ints(c.ObjectID, 3).text(c.Name).text(text)
+		if r != nil {
+			for _, m := range r.members {
+				if m != s.actor {
+					g.partySend(m, msg)
+				}
+			}
+		}
+		g.mu.Unlock()
+		if r == nil {
+			return s.send(packet{37})
+		}
+		return s.send(msg)
+	}
 	msg := packet{0x4a}.ints(c.ObjectID, 0).text(c.Name).text(text)
 	s.game.broadcast(s.actor, position(c), msg)
 	return s.send(msg)
@@ -140,6 +172,8 @@ func (d *npcData) loadPagesFrom(root, dir string) error {
 
 func (s *play) talk(n *npc, page int) error {
 	s.fishVendor = 0
+	s.shotVendor = 0
+	s.smith = 0
 	s.page = ""
 	if s.duty != nil {
 		s.duty.source = nil
@@ -151,7 +185,38 @@ func (s *play) talk(n *npc, page int) error {
 	if n == nil || n.monster() || n.id != s.target || distance3(position(s.selected), n.location()) > 250 {
 		return s.send(packet{37})
 	}
+	if (n.data.ID == 35100 || n.data.ID == 35102) && s.game.gludio != nil {
+		return s.defencePage(n)
+	}
+	if n.data.ID == 35101 && s.game.gludio != nil {
+		return s.showPage(n, `<html><body><a action="bypass -h RideWyvern">Ride Wyvern (25 B crystals)</a></body></html>`)
+	}
+	if n.dwarfOwner != 0 && n.dwarfOwner == s.actor.id && (n.data.ID == 31596 || n.data.ID == 31601) {
+		for _, q := range dwarfQuests {
+			if dwarfClass(q.id, s.selected.ClassID) && q.id < 200 && s.journal[q.id] == 17 {
+				return s.dwarfTalk(n, q, "talk")
+			}
+		}
+	}
 	html := n.data.pages[page]
+	if page == 0 && s.game.dwarves != nil {
+		if pages, ok := s.game.dwarves.alliance[n.data.ID]; ok {
+			mark := int32(7211)
+			if n.data.ID >= 31378 {
+				mark = 7221
+			}
+			html = pages[0]
+			for i := range int32(5) {
+				if s.count(mark+i) > 0 {
+					html = pages[1]
+					if i >= 2 {
+						html = pages[2]
+					}
+					break
+				}
+			}
+		}
+	}
 	if s.duty != nil && page == 0 {
 		s.duty.source = n
 	}
@@ -183,7 +248,21 @@ func (s *play) talk(n *npc, page int) error {
 			html = s.game.tutorial[name]
 		}
 	}
-	return s.showPage(n, html)
+	if page == 0 && s.game.dwarves != nil && s.game.dwarves.destiny {
+		if n.data.ID == 31862 {
+			html = vortexPage
+		}
+		if destinyNPC(n.data.ID) && !hasBypass(html, "Script") {
+			html = destinyMenu(html)
+		}
+		if subclassTeacher(n) != 0 {
+			html = s.clanMenu(s.classMenu(html, n))
+		}
+	}
+	if s.career != nil && page == 0 {
+		html = s.careerMenu(n, html)
+	}
+	return s.showPage(n, s.enchantLink(n, html))
 }
 func (s *play) showPage(n *npc, html string) error {
 	html = strings.ReplaceAll(html, "%objectId%", strconv.Itoa(int(n.id)))
@@ -191,6 +270,8 @@ func (s *play) showPage(n *npc, html string) error {
 	if html == "" || len(msg) > 16384 {
 		return s.send(packet{37})
 	}
+	s.shotVendor = 0
+	s.smith = 0
 	s.pageSource = n
 	s.page = html
 	return s.send(msg, packet{37})
@@ -217,7 +298,66 @@ func hasBypass(html, cmd string) bool {
 
 func (s *play) bypass(b []byte) error {
 	cmd, rest := readText(b, 128)
+	if len(rest) == 0 && len(s.game.hunts) > 0 && (cmd == "Script" || strings.HasPrefix(cmd, "Script Q00")) {
+		if handled, err := s.huntDialog(cmd); handled {
+			return err
+		}
+	}
+	if len(rest) == 0 && s.game.report.QuestForFishingShot && (cmd == "Script" || strings.HasPrefix(cmd, shotScript)) {
+		if n := s.visible[s.target]; n != nil && n.data != nil && n.data.Type == "Fisherman" {
+			return s.shotTalk(n, cmd)
+		}
+	}
+	if len(rest) == 0 && s.game.repent != nil {
+		if handled, err := s.repentDialog(cmd); handled {
+			return err
+		}
+	}
+	if len(rest) == 0 && strings.HasPrefix(cmd, "Gludio ") {
+		return s.manageGludio(cmd, nil)
+	}
+	if len(rest) == 0 && cmd == "RideWyvern" {
+		return s.wyvern()
+	}
+	if len(rest) == 0 && (strings.HasPrefix(cmd, "ClanCreate ") || strings.HasPrefix(cmd, "ClanRaise ")) {
+		return s.clanMaster(cmd)
+	}
+	if len(rest) == 0 && cmd == "BaiumEnter" {
+		return s.enterVortex()
+	}
+	if len(rest) == 0 && strings.HasPrefix(cmd, "ClassSlot ") {
+		return s.chooseClass(cmd)
+	}
+	if strings.HasPrefix(cmd, "admin_") {
+		if len(rest) != 0 || s.flood == nil || !s.flood.Allow() {
+			return s.send(packet{37})
+		}
+		return s.gmCommand(cmd)
+	}
+	if len(rest) == 0 && s.game.dwarves != nil && strings.HasPrefix(cmd, "Script") {
+		if handled, err := s.dwarfDialog(cmd); handled {
+			return err
+		}
+	}
+	if len(rest) == 0 && s.career != nil {
+		if handled, err := s.careerDialog(cmd); handled {
+			return err
+		}
+	}
+	if len(rest) == 0 && s.game.advanced != nil && s.career == nil {
+		if s.game.advanced.wizardPages != nil && (cmd == "Script "+necromancer.script || strings.HasPrefix(cmd, "Script "+necromancer.script+" ")) {
+			return s.necromancerDialog(cmd)
+		}
+		if handled, err := s.advancedDialog(cmd); handled {
+			return err
+		}
+	}
 	if len(rest) == 0 && s.game.wing != nil {
+		if s.game.report.BigAdventure {
+			if handled, err := s.adventureDialog(cmd); handled {
+				return err
+			}
+		}
 		if handled, err := s.wingDialog(cmd); handled {
 			return err
 		}
@@ -229,6 +369,12 @@ func (s *play) bypass(b []byte) error {
 	}
 	if len(rest) == 0 && s.game.report.ShamanScavenger && strings.HasPrefix(cmd, warehouseScript) {
 		return s.dwarfTransfer(cmd, warehouseScript, 417, scavengerPath)
+	}
+	if len(rest) == 0 && s.game.report.Warsmith && strings.HasPrefix(cmd, warsmithScript) {
+		return s.dwarfSecond(cmd, warsmithPath, warsmithScript, s.game.warsmith)
+	}
+	if len(rest) == 0 && s.game.report.BountyHunter && strings.HasPrefix(cmd, bountyScript) {
+		return s.dwarfSecond(cmd, bountyPath, bountyScript, s.game.bounty)
 	}
 	if len(rest) == 0 && s.game.report.Artisan && strings.HasPrefix(cmd, blacksmithScript) {
 		return s.dwarfTransfer(cmd, blacksmithScript, 418, artisanPath)

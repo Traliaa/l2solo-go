@@ -188,7 +188,7 @@ func TestWolfWorld(t *testing.T) {
 			}
 			must(s.process(ctx, use))
 			login()
-			if s.pet.id != 0 || s.itemObject(collarID) != collar {
+			if s.itemObject(collarID) != collar || (p.gludio != nil && (s.pet.id == 0 || s.petControl != collar || s.companion.hp <= 0)) || (p.gludio == nil && s.pet.id != 0) {
 				t.Fatal("pet persistence")
 			}
 		})
@@ -262,7 +262,7 @@ func TestWolfVisibility(t *testing.T) {
 	item.EquippedSlot = -1
 	owner.bags = map[int32]bag{1: {item}}
 	owner.petControl = 44
-	owner.pet = petView{&owner.game.wolf.petTemplate, 700, position(owner.selected)}
+	owner.pet = petView{template: &owner.game.wolf.petTemplate, id: 700, pos: position(owner.selected)}
 	syncPlayers(t, owner, other)
 	frames := peerPackets(t, other, 3, 0x16)
 	if le.Uint32(frames[1][1:]) != 700 || le.Uint32(frames[1][5:]) != 1012077 {
@@ -279,7 +279,7 @@ func TestWolfVisibility(t *testing.T) {
 	}
 	owner.bags = map[int32]bag{1: {item}}
 	owner.petControl = 44
-	owner.pet = petView{&owner.game.wolf.petTemplate, 701, position(owner.selected)}
+	owner.pet = petView{template: &owner.game.wolf.petTemplate, id: 701, pos: position(owner.selected)}
 	syncPlayers(t, owner, other)
 	peerPackets(t, other, 0x16)
 	owner.leave()

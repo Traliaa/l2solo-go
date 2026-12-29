@@ -27,20 +27,41 @@ type presence struct {
 	level int32
 }
 type participant struct {
-	shields    shieldInbox
-	view       atomic.Pointer[peerView]
-	name       string
-	profession int32
-	id         int32
-	owner      string
-	here       atomic.Pointer[presence]
-	progress   atomic.Pointer[storage.AwardInterludeRow]
+	indexed    bool // Written and read only by the owning session.
+	cellSlot   int  // guarded by peerIndex.mu
+	pkChanged  atomic.Bool
+	clanInvite clanInvitation
+	clan       clanRecord
+	field      atomic.Pointer[NobleField]
+	request    practiceRequest // protected by Game.mu
+	match      atomic.Pointer[matchSeat]
+	petChanged atomic.Bool
+	penance    atomic.Pointer[storage.Penance]
+	matchState
+	master        *participant
+	party         atomic.Pointer[partyRoster]
+	pendingInvite atomic.Bool
+	partyEffects  atomic.Pointer[packet]
+	invite        *invitation // Game.mu
+	lootDirty     atomic.Bool
+	petDirty      atomic.Bool
+	shields       shieldInbox
+	view          atomic.Pointer[peerView]
+	name          string
+	profession    int32
+	id            int32
+	owner         string
+	here          atomic.Pointer[presence]
+	progress      atomic.Pointer[storage.AwardInterludeRow]
 }
 type share struct {
-	a     *participant
-	level int32
-	xp    int64
-	sp    int32
+	partySP float64 // PlayerStat rounds after the pet split.
+	a       *participant
+	level   int32
+	xp      int64
+	sp      int32
+	dragons []dragonHit
+	penance *storage.Penance
 }
 
 func (n *npc) split() ([]share, int32) { return n.splitKill(nil, 0) }
@@ -59,8 +80,20 @@ func (n *npc) splitRated(finisher *participant, excess int32, rates rewardRates)
 			owner = a.id
 			highest = damage
 		}
-		shares = append(shares, share{a: a, level: p.level})
+		shares = append(shares, share{a: a, level: p.level, penance: a.penanceTarget()})
 	}
+	var parties []*partyRoster
+	solo := shares[:0]
+	for _, m := range shares {
+		if r := m.a.party.Load(); r != nil {
+			if !slices.Contains(parties, r) {
+				parties = append(parties, r)
+			}
+		} else {
+			solo = append(solo, m)
+		}
+	}
+	shares = solo
 	for i := range shares {
 		v := &shares[i]
 		delta := v.level - n.data.Level
@@ -71,7 +104,40 @@ func (n *npc) splitRated(finisher *participant, excess int32, rates rewardRates)
 			xp += xp * min(0.25, float64(excess)/float64(n.maxHP))
 		}
 		v.xp = int64(min(float64(1<<63-1024), math.Round(xp*rates.xp)))
+		var dragonDamage int64
+		for _, h := range n.dragonHits[v.a] {
+			dragonDamage += h.damage
+			petRate := math.Pow(5.0/6.0, float64(max(0, h.level-n.data.Level-5)))
+			h.gain = int64(min(float64(h.cap), math.Round(float64(n.data.Reward.XP)*float64(h.damage)/float64(total)*rates.xp*petRate)))
+			if h.gain > 0 {
+				v.dragons = append(v.dragons, h)
+			}
+		}
+		if dragonDamage > 0 {
+			damage = max(0, damage-dragonDamage)
+			v.xp = int64(math.Round(float64(v.xp) * float64(damage) / float64(n.damage[v.a])))
+		}
 		v.sp = int32(min(math.MaxInt32, float64(int64(n.data.Reward.SP)*damage/total)*rate*rates.sp))
+	}
+	var pools []*partyRoster
+	for _, r := range parties {
+		var credit int64
+		for _, a := range r.members {
+			if d := n.damage[a]; d > 1 {
+				credit += d
+			}
+		}
+		if credit > highest {
+			owner = r.members[0].id
+			highest = credit
+		}
+		if view := r.members[0].looters.Load(); view != nil {
+			r = &view.pool
+		}
+		if !slices.Contains(pools, r) {
+			pools = append(pools, r)
+			shares = append(shares, n.partyShares(r, total, finisher, excess, rates)...)
+		}
 	}
 	slices.SortFunc(shares, func(a, b share) int { return int(a.a.id) - int(b.a.id) })
 	return
@@ -107,17 +173,40 @@ func (s *play) award(shares []share, firstKill bool, death *storage.CommitRaidDe
 		}
 	}
 	results := make([]storage.AwardInterludeRow, len(shares))
+	var gained []*participant
 	for i, r := range shares {
-		results[i], err = q.AwardInterlude(ctx, storage.AwardInterludeParams{ObjectID: r.a.id, OwnerName: r.a.owner, GainXp: r.xp, GainSp: r.sp})
+		if s.career != nil {
+			changed, e := s.awardPet(ctx, tx, &r)
+			if e != nil {
+				return e
+			}
+			if changed {
+				gained = append(gained, r.a)
+			}
+		}
+		results[i], err = q.GrantExperience(storage.WithPenance(ctx, r.penance), storage.AwardInterludeParams{ObjectID: r.a.id, OwnerName: r.a.owner, GainXp: r.xp, GainSp: r.sp})
 		if err != nil {
 			return err
+		}
+	}
+	for _, r := range shares {
+		for _, h := range r.dragons {
+			if err = h.awardDragon(ctx, tx, r.a.id); err != nil {
+				return err
+			}
 		}
 	}
 	if err = tx.Commit(); err != nil {
 		return err
 	}
 	for i, r := range shares {
+		if len(r.dragons) > 0 || r.penance != nil {
+			r.a.petChanged.Store(true)
+		}
 		r.a.publishAward(results[i])
+	}
+	for _, a := range gained {
+		a.petDirty.Store(true)
 	}
 	return nil
 }
@@ -134,6 +223,7 @@ func (a *participant) publishAward(result storage.AwardInterludeRow) {
 }
 
 type pile struct {
+	raidDrop    bool
 	item, stack int32
 	duration    time.Duration
 	point
@@ -172,7 +262,7 @@ func (g *lootStore) place(n *npc, owner int32, now time.Time, id, count int32, p
 		p = pack.geo.getValidLocation(origin, p, geoPolicy{pathfinding: true})
 	}
 	defs := pack.defs
-	v := &pile{point: p, id: g.next, owner: owner, source: n.id, item: id, count: count, at: now, duration: 600 * time.Second}
+	v := &pile{raidDrop: n.raid != nil && n.raid.boss == n, point: p, id: g.next, owner: owner, source: n.id, item: id, count: count, at: now, duration: 600 * time.Second}
 	if defs[v.item].stackable {
 		v.stack = 1
 	}
@@ -225,12 +315,18 @@ func (s *play) pick(id int32, now time.Time) error {
 	c := s.selected
 	g.Lock()
 	v := g.items[id]
-	if v == nil || v.claimed || now.Sub(v.at) >= v.duration || v.owner != 0 && v.owner != c.ObjectID && now.Sub(v.at) < 15*time.Second || !s.withinPickupRange(v.point) {
+	roster := s.actor.roster()
+	if v == nil || v.claimed || now.Sub(v.at) >= v.duration || v.owner != 0 && v.owner != c.ObjectID && !roster.contains(v.owner) && v.protected(now) || !s.withinPickupRange(v.point) {
 		g.Unlock()
 		return s.send(packet{0x25})
 	}
 	v.claimed = true
 	g.Unlock()
+	if s.actor != nil && s.game.defs[v.item].herb == nil {
+		if r := roster; r != nil {
+			return s.partyPickup(r, v, s.actor.id)
+		}
+	}
 	if s.writes != nil && v.item == 57 {
 		s.writes.pickups = append(s.writes.pickups, pendingPickup{s, v})
 		return nil

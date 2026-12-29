@@ -311,7 +311,7 @@ func TestStarterProgression(t *testing.T) {
 				t.Fatal("relogin")
 			}
 			if base.class == 53 {
-				if s.craftLimit() != 62 || len(p.recipes) != 33 {
+				if s.craftLimit() != 62 || len(p.recipes) != 736 {
 					t.Fatal("dwarf book", s.craftLimit(), len(p.recipes))
 				}
 				insert := func(id, count int32) {

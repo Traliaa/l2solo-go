@@ -139,6 +139,9 @@ func (t *template) calculate(hit float64, baseSpeed int32) {
 	t.mpFactor = 1
 	casting := 1.0
 	physical := 1.0
+	if t.enchantSpeed > 0 {
+		physical *= t.enchantSpeed
+	}
 	weaponFactor, magicFactor := 1.0, 1.0
 	var magicBonus, magicDefBonus float64
 	var attackBonus, armorBonus, evasionBonus float64
@@ -226,7 +229,7 @@ func (t *template) calculate(hit float64, baseSpeed int32) {
 		t.atkSpeedRatio = float64(float32(1.1 * float64(t.pSpeed) / float64(baseSpeed)))
 	}
 	t.mSpeed = int32(math.Round(float64(t.mSpeed) * casting * factor(&m.wit, t.wit)))
-	t.crit = int32(math.Round(float64(t.crit) * dex * 10 * critical))
+	t.crit = int32(math.Round(float64(t.crit)*dex*10*critical + t.enchantFocus))
 	t.accuracy, t.evasion = accuracy(t.dex, level, hit), accuracy(t.dex, level, 0)
 	t.evasion += int32(evasionBonus)
 	t.defence += armorBonus

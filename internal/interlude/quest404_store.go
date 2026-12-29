@@ -160,7 +160,7 @@ func (c characterKey) commitPath(ctx context.Context, tx *sql.Tx, quest, first, 
 		}
 	}
 	if xp != 0 || sp != 0 {
-		_, err = q.AwardInterlude(ctx, storage.AwardInterludeParams{ObjectID: c.id, OwnerName: c.owner, GainXp: xp, GainSp: sp})
+		_, err = q.GrantExperience(ctx, storage.AwardInterludeParams{ObjectID: c.id, OwnerName: c.owner, GainXp: xp, GainSp: sp})
 		if err != nil {
 			return false, fmt.Errorf("quest payout: %w", err)
 		}

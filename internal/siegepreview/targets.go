@@ -25,6 +25,9 @@ type combatant struct {
 	member        p.SiegeMember
 }
 type encounter struct {
+	// Reused by sequential target scans. Never store e.all in the scratch slice.
+	targetScratch    []*combatant
+	recentAttackers  map[int64]bool
 	elementalSources []elementalSource
 	foes             []*combatant // scratch for one sequential skill decision
 	grid             *combatGrid
@@ -140,7 +143,11 @@ func (e *encounter) target(c *combatant) *combatant {
 // ranking once, bounding the cost even behind a wall.
 func (e *encounter) pickTarget(c *combatant, checkAll bool) *combatant {
 	counts := map[int64]int{}
-	recent := map[int64]bool{}
+	if e.recentAttackers == nil {
+		e.recentAttackers = make(map[int64]bool)
+	}
+	recent := e.recentAttackers
+	clear(recent)
 	for _, a := range e.clanRoster(c) {
 		if a.clan != c.clan || !a.present() {
 			continue
@@ -158,7 +165,11 @@ func (e *encounter) pickTarget(c *combatant, checkAll bool) *combatant {
 	if s := e.world.Squads[c.clan]; s != nil {
 		leader = e.byID[s.Clan.Leader]
 	}
-	for _, o := range e.nearby(c.Actor.Position, 950) {
+	near := e.nearbyInto(e.targetScratch, c.Actor.Position, 950)
+	if len(near) < len(e.all) {
+		e.targetScratch = near
+	}
+	for _, o := range near {
 		if o.id < 0 && e.world.Guards[-o.id] != nil && e.world.Guards[-o.id].Raid != nil && c.Aggressor != o.id {
 			continue
 		}

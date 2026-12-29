@@ -29,29 +29,13 @@ func (s *play) monsterSkillHit(n *npc, t template, now time.Time, roll func(int3
 		if shield.success {
 			out = append(out, packet{0x64}.ints(111, 0))
 		}
-		attack := math.Trunc(stats.Attack.Power) * factor(&mods.str, stats.Str) * float64(n.data.Level+89) / 100
-		attack = n.attackPower(attack, now)
-		def := math.Max(1, t.defence+float64(shield.defence))
-		spread := 1.0
-		if !n.data.armed {
-			width := 5 + int32(math.Sqrt(float64(n.data.Level)))
-			spread = rollFactor(width, roll)
-			if w.blow == 0 {
-				spread *= rollFactor(width, roll)
-			}
-		}
-		if w.blow > 0 {
-			// FatalBlow keeps double precision until HP reduction.
-			damage = math.Max(1, 77*(attack+float64(w.power))/def*pos*spread)
-		} else {
-			damage = float64(physicalSkillDamage(attack, float64(w.power), pos, def, spread, false))
-		}
+		damage = s.monsterPhysicalImpact(n, w, now, t.defence+float64(shield.defence), pos, roll)
 	}
 	if damage <= 0 {
 		return out
 	}
 	out = append(out, packet{0x64}.ints(36, 2, 0).text(n.data.Name).ints(1, int32(damage)))
-	out = append(out, s.monsterDamage(damage, now, roll)...)
+	out = append(out, s.damageFrom(n, damage, now, roll)...)
 	if w.blow > 0 && s.health > 0 && s.interruptMonsterBlow(now, damage, t, roll) {
 		out = append(out, packet{0x49}.ints(s.selected.ObjectID), packet{0x64}.ints(27, 0))
 	}
@@ -75,4 +59,28 @@ func (s *play) interruptMonsterBlow(now time.Time, damage float64, t template, r
 	s.pending = nil
 	s.ready = time.Time{}
 	return true
+}
+
+func (s *play) monsterPhysicalImpact(n *npc, w *attackSkill, now time.Time, def, pos float64, roll func(int32) int32) float64 {
+	stats := n.data.Stats
+	mods := s.game.mods
+	var damage float64
+	attack := math.Trunc(stats.Attack.Power) * factor(&mods.str, stats.Str) * float64(n.data.Level+89) / 100
+	attack = n.attackPower(attack, now)
+	def = math.Max(1, def)
+	spread := 1.0
+	if !n.data.armed {
+		width := 5 + int32(math.Sqrt(float64(n.data.Level)))
+		spread = rollFactor(width, roll)
+		if w.blow == 0 {
+			spread *= rollFactor(width, roll)
+		}
+	}
+	if w.blow > 0 {
+		// FatalBlow keeps double precision until HP reduction.
+		damage = math.Max(1, 77*(attack+float64(w.power))/def*pos*spread)
+	} else {
+		damage = float64(physicalSkillDamage(attack, float64(w.power), pos, def, spread, false))
+	}
+	return damage
 }

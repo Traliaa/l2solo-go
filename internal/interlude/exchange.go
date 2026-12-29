@@ -29,7 +29,19 @@ func (s *play) count(id int32) int32 {
 }
 
 func (s *play) spend(ctx context.Context, q *storage.Queries, v *held, amount int32) error {
-	if v == nil || amount <= 0 || v.Quantity < amount || v.EquippedSlot >= 0 {
+	return s.spendExceptControl(ctx, q, v, amount, false)
+}
+func (s *play) spendExceptControl(ctx context.Context, q *storage.Queries, v *held, amount int32, endingPenance bool) error {
+	if v != nil && s.game != nil && s.game.gludio != nil && s.game.petFor(v.ItemID) != nil {
+		rows, e := q.PetGear(ctx, v.ObjectID)
+		if e != nil {
+			return e
+		}
+		if len(rows) > 0 {
+			return errRefused
+		}
+	}
+	if v == nil || s.petControl != 0 && v.ObjectID == s.petControl && (!endingPenance || v.ItemID != manacles || !s.sinEater()) || amount <= 0 || v.Quantity < amount || v.EquippedSlot >= 0 {
 		return errRefused
 	}
 	var n int64
@@ -82,6 +94,9 @@ func (s *play) give(ctx context.Context, q *storage.Queries, id, amount int32) e
 }
 
 func (s *play) exchange(fn func(context.Context, *storage.Queries) error) error {
+	return s.exchangeTx(func(ctx context.Context, q *storage.Queries, _ *sql.Tx) error { return fn(ctx, q) })
+}
+func (s *play) exchangeTx(fn func(context.Context, *storage.Queries, *sql.Tx) error) error {
 	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
 	defer cancel()
 	tx, err := s.game.db.BeginTx(ctx, nil)
@@ -89,7 +104,7 @@ func (s *play) exchange(fn func(context.Context, *storage.Queries) error) error 
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	err = fn(ctx, s.game.q.WithTx(tx))
+	err = fn(ctx, s.game.q.WithTx(tx), tx)
 	if errors.Is(err, sql.ErrNoRows) {
 		return errRefused
 	}

@@ -45,6 +45,9 @@ func (s *play) wingDialog(cmd string) (bool, error) {
 	if !s.ownsCharacter() || n.id != s.target || n != s.serviceNPC() || n != s.pageSource || !hasBypass(s.page, cmd) {
 		return true, s.send(packet{37})
 	}
+	if cmd == wingScript+"choose" {
+		cmd = "Script"
+	}
 	if id == 30747 {
 		if s.game.currentMimyu(nil) != n {
 			return true, s.send(packet{37})

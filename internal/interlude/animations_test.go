@@ -22,7 +22,7 @@ func animationFixture(t *testing.T) (*play, *play, *npc) {
 	n.data.Stats.Attack.Reach = 40
 	s := testFighter(gamePack{geo: geo, mods: mods, classes: roster{0: {hp: 100, pDef: 1000, mods: mods}}}, 0, n)
 	s.selected.PosX -= 16
-	s.actor.publishView(&peerView{point: position(s.selected)})
+	s.game.visibility.publish(s.actor, &peerView{point: position(s.selected)})
 	w := &play{inside: true, game: s.game, stream: &stream{Conn: &packetSink{}}, visible: map[int32]*npc{n.id: n}, selected: &character{ObjectID: 3, PosX: n.x, PosY: n.y}}
 	w.enter()
 	w.peers = map[int32]knownPeer{s.actor.id: {s.actor, s.actor.view.Load()}}
@@ -103,7 +103,7 @@ func TestAnimationBoundaries(t *testing.T) {
 	w.spectator.group.events[len(w.spectator.group.events)-1].at = time.Now().Add(-2 * time.Second)
 	flush()
 	emit()
-	s.actor.publishView(&peerView{generation: 1})
+	s.game.visibility.publish(s.actor, &peerView{generation: 1})
 	flush()
 	w.peers[s.actor.id] = knownPeer{s.actor, s.actor.view.Load()}
 	emit()

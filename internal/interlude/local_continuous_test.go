@@ -67,7 +67,7 @@ func TestBotFallen(t *testing.T) {
 	n.hate = map[*participant]int64{dd.actor: 1}
 	g.npcs = cells{cellID(at): {n}}
 	g.mobiles = []*npc{n}
-	tank.takeDamage(200)
+	tank.takeDamageAt(200, time.Now())
 	far := false
 	for tick := range 220 {
 		now = now.Add(100 * time.Millisecond)

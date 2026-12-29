@@ -7,7 +7,7 @@
    servers:{id:number,name:string,address:string,port:number,online:boolean,chronicle:string,wanted:boolean,command_revision:number,state:string}[],
    events:{action:string,target:string,created_at:string}[]
  }
- let {admin,en}:{admin:boolean,en:boolean}=$props()
+ let {admin,en,manage}:{admin:boolean,en:boolean,manage:(name:string)=>void}=$props()
  const t=(ru:string,eng:string)=>en?eng:ru
  let data=$state<Directory>(),busy=$state(false),error=$state(0)
  let cursor=$state(''),creating=$state(''),selected=$state<Player>()
@@ -226,7 +226,8 @@
         <button disabled={busy} onclick={()=>selected=undefined}>{t('Нет','No')}</button>
        </footer>
       {:else}
-       <button disabled={busy} onclick={()=>{selected=p;creating=''}}>{p.disabled?t('Разблокировать','Unblock'):t('Блокировать','Block')}</button>
+       <footer><button disabled={busy} onclick={()=>manage(p.username)}>{t('Права GM','GM access')}</button>
+       <button disabled={busy} onclick={()=>{selected=p;creating=''}}>{p.disabled?t('Разблокировать','Unblock'):t('Блокировать','Block')}</button></footer>
       {/if}
      {/if}
     </div>
@@ -292,12 +293,12 @@
 <style>
  .download a{color:inherit;text-underline-offset:4px}
  .download p{margin:6px 0 2px;color:var(--text)}
- .download .win{display:inline-block;background:var(--accent);color:#112323;padding:12px 16px;font-weight:650;border-radius:12px;text-decoration:none}
+ .download .win{display:inline-block;background:var(--accent);color:var(--bg);padding:12px 16px;font-weight:650;border-radius:12px;text-decoration:none}
  .download .win:hover{text-decoration:underline}
  .toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:20px}
  .toolbar h1,.toolbar h2{margin:0}
- form{padding:16px;margin:12px 0;background:var(--bg)}
- select{margin-top:10px;width:100%;min-width:0;background:var(--card);border:1px solid var(--edge);border-radius:12px;padding:12px;color:inherit;font:inherit}
+ form{border-radius:10px;padding:16px;margin:12px 0;background:var(--bg)}
+ select{margin-top:8px;width:100%;min-width:0}
  .row,footer{flex-wrap:wrap;gap:8px;overflow-wrap:anywhere}
  article{min-width:0}
  p{color:var(--muted);line-height:1.55}

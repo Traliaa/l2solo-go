@@ -70,6 +70,48 @@ WHERE username > sqlc.arg(cursor_name)::text
   AND (sqlc.arg(status_filter)::text = '' OR disabled = (sqlc.arg(status_filter)::text = 'blocked'))
 ORDER BY username LIMIT 51;
 
+-- name: CharacterGM :one
+SELECT EXISTS (
+ SELECT 1 FROM interlude_characters c JOIN player_accounts a ON a.username=c.owner_name
+ WHERE c.object_id=$1 AND c.owner_name=$2 AND NOT a.disabled
+ AND (SELECT e.enabled FROM interlude_gm_events e
+      WHERE e.character_id=c.object_id AND e.owner_name=c.owner_name
+      ORDER BY e.revision DESC LIMIT 1)
+)::boolean AS allowed;
+
+-- name: GMCharacters :many
+SELECT c.object_id,c.name,c.owner_name,a.disabled,
+ COALESCE(g.enabled,false)::boolean AS enabled,COALESCE(g.revision,0)::integer AS revision
+FROM interlude_characters c JOIN player_accounts a ON a.username=c.owner_name
+LEFT JOIN LATERAL (
+ SELECT e.enabled,e.revision FROM interlude_gm_events e
+ WHERE e.character_id=c.object_id AND e.owner_name=c.owner_name
+ ORDER BY e.revision DESC LIMIT 1
+) g ON true
+WHERE c.object_id > sqlc.arg(cursor_id)::integer
+ AND (sqlc.arg(account)::text='' OR c.owner_name=sqlc.arg(account)::text)
+ AND (NOT sqlc.arg(only_gm)::boolean OR g.enabled)
+ AND (strpos(lower(c.name),sqlc.arg(fragment)::text)>0 OR strpos(c.owner_name,sqlc.arg(fragment)::text)>0 OR c.object_id::text=sqlc.arg(fragment)::text)
+ORDER BY c.object_id LIMIT 51;
+
+-- name: ChangeCharacterGM :execrows
+INSERT INTO interlude_gm_events(character_id,owner_name,character_name,revision,enabled,actor)
+SELECT c.object_id,c.owner_name,c.name,sqlc.arg(expected)::integer+1,sqlc.arg(grant_gm)::boolean,sqlc.arg(actor)::text
+FROM interlude_characters c JOIN player_accounts a ON a.username=c.owner_name
+LEFT JOIN LATERAL (
+ SELECT e.enabled,e.revision FROM interlude_gm_events e
+ WHERE e.character_id=c.object_id AND e.owner_name=c.owner_name
+ ORDER BY e.revision DESC LIMIT 1
+) g ON true
+WHERE c.object_id=sqlc.arg(character_id)::integer AND c.owner_name=sqlc.arg(owner_name)::text
+ AND (NOT a.disabled OR NOT sqlc.arg(grant_gm)::boolean)
+ AND COALESCE(g.revision,0)=sqlc.arg(expected)::integer
+ AND COALESCE(g.enabled,false)<>sqlc.arg(grant_gm)::boolean
+ON CONFLICT(character_id,owner_name,revision) DO NOTHING;
+
+-- name: GMHistory :many
+SELECT * FROM interlude_gm_events ORDER BY event_id DESC LIMIT 10;
+
 -- name: DirectoryEvents :many
 SELECT action,target,created_at FROM directory_events ORDER BY event_id DESC LIMIT 10;
 
@@ -474,3 +516,279 @@ FROM game_servers WHERE chronicle='interlude' AND id BETWEEN 1 AND 255 ORDER BY 
 UPDATE game_servers SET runtime_state=sqlc.arg(state),reported_at=clock_timestamp()
 WHERE id=sqlc.arg(server_id) AND command_revision=sqlc.arg(expected)
  AND (runtime_state<>sqlc.arg(state) OR reported_at IS NULL OR reported_at<now()-interval '5 seconds');
+
+-- name: FeedSinEaterExperience :execrows
+UPDATE interlude_sin_eaters e SET xp=LEAST(e.xp+sqlc.arg(gain_xp)::bigint,sqlc.arg(max_xp)::bigint),
+ sp=e.sp+sqlc.arg(gain_sp)::integer
+FROM interlude_items i
+WHERE e.control_id=i.object_id AND i.character_id=sqlc.arg(character_id)::integer
+ AND i.object_id=sqlc.arg(control_id)::integer AND i.item_id=4425 AND i.quantity=1;
+
+-- name: WorkshopBook :many
+SELECT r.recipe_id FROM interlude_recipes r
+JOIN interlude_characters c ON c.object_id=r.character_id
+WHERE c.object_id=$1 AND c.owner_name=$2 AND c.class_id IN (57,118)
+ORDER BY r.recipe_id;
+
+-- name: LockWorkshopParticipants :many
+SELECT object_id FROM interlude_characters
+WHERE (object_id=sqlc.arg(buyer_id) AND owner_name=sqlc.arg(buyer_name))
+   OR (object_id=sqlc.arg(seller_id) AND owner_name=sqlc.arg(seller_name) AND class_id IN (57,118))
+ORDER BY object_id FOR UPDATE;
+
+-- name: LockWorkshopRecipe :one
+SELECT r.recipe_id FROM interlude_recipes r
+JOIN interlude_training t ON t.character_id=r.character_id AND t.skill_id=172
+WHERE r.character_id=$1 AND r.recipe_id=$2 AND t.skill_level >= sqlc.arg(min_rank)
+FOR SHARE OF r,t;
+
+-- name: LockDwarfStock :many
+SELECT * FROM interlude_items WHERE character_id=$1 AND equipped_slot=-1
+AND (item_id IN (57,1661,1867,2916,3023,3024,3025,3030,3428,6622,7562,7607,7608)
+ OR item_id BETWEEN 2784 AND 2809 OR item_id BETWEEN 2864 AND 2878
+ OR item_id BETWEEN 3119 AND 3139 OR item_id BETWEEN 3238 AND 3275
+ OR item_id BETWEEN 7080 AND 7515)
+ORDER BY object_id FOR UPDATE;
+
+-- name: LockEnchantItems :many
+SELECT i.* FROM interlude_items i
+JOIN interlude_characters c ON c.object_id=i.character_id
+WHERE c.object_id=sqlc.arg(actor_id) AND c.owner_name=sqlc.arg(owner_name)
+ AND i.object_id IN (sqlc.arg(scroll_id),sqlc.arg(target_id))
+ORDER BY i.object_id FOR UPDATE OF i;
+
+-- name: SetEnchant :execrows
+UPDATE interlude_items SET enchant_level=sqlc.arg(level),
+ equipped_slot=CASE WHEN sqlc.arg(unequip)::boolean THEN -1 ELSE equipped_slot END
+WHERE object_id=$1 AND character_id=$2 AND quantity=1;
+
+-- name: BreakEnchantedItem :execrows
+DELETE FROM interlude_items WHERE object_id=$1 AND character_id=$2 AND quantity=1;
+
+-- name: ClassSlots :many
+SELECT * FROM interlude_classes WHERE character_id=$1 ORDER BY slot;
+
+-- name: SaveActiveClass :execrows
+INSERT INTO interlude_classes(character_id,slot,active,class_id,xp,sp,training)
+SELECT object_id,sqlc.arg(slot)::int,false,class_id,xp,sp,COALESCE(
+ (SELECT jsonb_agg(jsonb_build_object('id',skill_id,'rank',skill_level) ORDER BY skill_id)
+ FROM interlude_training WHERE character_id=c.object_id),'[]'::jsonb)
+FROM interlude_characters c WHERE object_id=$1
+ON CONFLICT(character_id,slot) DO UPDATE SET active=false,class_id=excluded.class_id,
+ xp=excluded.xp,sp=excluded.sp,training=excluded.training WHERE interlude_classes.active;
+
+-- name: NewSubclass :exec
+INSERT INTO interlude_classes(character_id,slot,active,class_id,xp,sp,training)
+VALUES ($1,$2,false,$3,$4,0,$5);
+
+-- name: ClearClassTraining :exec
+DELETE FROM interlude_training WHERE character_id=$1;
+
+-- name: RestoreClassTraining :exec
+INSERT INTO interlude_training(character_id,skill_id,skill_level)
+SELECT character_id,t.id,t.rank FROM interlude_classes s
+CROSS JOIN LATERAL jsonb_to_recordset(s.training) AS t(id integer,rank integer)
+WHERE s.character_id=$1 AND s.slot=$2;
+
+-- name: ActivateClass :execrows
+WITH chosen AS (
+ UPDATE interlude_classes AS x SET active=true WHERE x.character_id=$1 AND x.slot=$2 AND NOT active
+ RETURNING character_id,class_id,xp,sp
+)
+UPDATE interlude_characters c SET class_id=s.class_id,xp=s.xp,sp=s.sp
+FROM chosen s WHERE c.object_id=s.character_id;
+
+-- name: LockDestinyStock :many
+SELECT * FROM interlude_items WHERE character_id=$1 AND equipped_slot=-1
+AND (item_id IN (57,1061,1831,79,97,171,175,210,234,268,287,2626,7883,7889,7893,7901,1460,5011,5904,5905)
+ OR item_id BETWEEN 4287 AND 4295 OR item_id BETWEEN 4397 AND 4399 OR item_id BETWEEN 4665 AND 4673 OR item_id BETWEEN 6007 AND 6034
+ OR item_id BETWEEN 6317 AND 6322 OR item_id BETWEEN 7587 AND 7599 OR item_id BETWEEN 7677 AND 7679)
+ORDER BY object_id FOR UPDATE;
+
+-- name: TakePipetteKnife :execrows
+DELETE FROM interlude_items WHERE character_id=$1 AND equipped_slot=7 AND item_id=4665 AND quantity=1;
+
+-- name: AccountBaseClasses :many
+SELECT s.character_id,s.class_id FROM interlude_classes s
+JOIN interlude_characters c ON c.object_id=s.character_id
+WHERE c.owner_name=$1 AND s.slot=0 AND NOT s.active;
+
+-- name: ClassStorageAccess :one
+SELECT (has_table_privilege('interlude_classes','SELECT')
+ AND has_table_privilege('interlude_classes','INSERT')
+ AND has_table_privilege('interlude_classes','UPDATE')
+ AND has_table_privilege('interlude_training','DELETE')
+ AND has_column_privilege('interlude_characters','xp','UPDATE')
+ AND has_column_privilege('interlude_characters','sp','UPDATE')
+ AND has_column_privilege('interlude_characters','class_id','UPDATE'))::boolean AS ready;
+
+-- name: LiveClan :one
+SELECT c.* FROM interlude_clans c JOIN interlude_members m ON c.leader=m.clan WHERE m.member=$1;
+-- name: FoundClan :one
+INSERT INTO interlude_clans(leader,name) VALUES($1,$2) ON CONFLICT DO NOTHING RETURNING leader;
+-- name: LockClan :one
+SELECT * FROM interlude_clans WHERE leader=$1 FOR UPDATE;
+-- name: Enlist :one
+INSERT INTO interlude_members(member,clan)
+SELECT $1,$2 WHERE (SELECT count(*) FROM interlude_members WHERE clan=$2)<sqlc.arg(capacity)::integer
+ON CONFLICT DO NOTHING RETURNING member;
+-- name: LeaveClan :one
+DELETE FROM interlude_members WHERE member=$1 AND member<>clan RETURNING member;
+-- name: RaiseClan :one
+UPDATE interlude_clans SET rank=rank+1 WHERE leader=$1 AND rank=$2 AND rank<4 RETURNING rank;
+-- name: PayClanSP :one
+UPDATE interlude_characters SET sp=sp-sqlc.arg(cost)::integer WHERE object_id=$1 AND sp>=sqlc.arg(cost)::integer RETURNING sp;
+-- name: CastleStatus :one
+SELECT * FROM interlude_castles WHERE castle=$1;
+-- name: RegisterCastle :one
+INSERT INTO interlude_attackers(castle,start_at,clan)
+SELECT c.castle,c.start_at,k.leader FROM interlude_castles c JOIN interlude_clans k ON k.leader=$2
+WHERE c.castle=$1 AND k.rank>=4 AND c.lord IS DISTINCT FROM k.leader AND c.start_at>now()+interval '24 hours'
+AND NOT EXISTS(SELECT FROM interlude_castles WHERE lord=k.leader)
+ON CONFLICT DO NOTHING RETURNING clan;
+-- name: WithdrawCastle :one
+DELETE FROM interlude_attackers a USING interlude_castles c WHERE a.castle=c.castle AND a.start_at=c.start_at AND c.start_at>now()+interval '24 hours' AND a.castle=$1 AND a.clan=$2 RETURNING a.clan;
+-- name: SiegeClans :many
+SELECT a.clan,a.defending,k.alliance FROM interlude_attackers a JOIN interlude_clans k ON k.leader=a.clan WHERE a.castle=$1 AND a.start_at=$2 AND NOT a.waiting;
+-- name: ClanRoster :many
+SELECT p.object_id,p.name,p.class_id,p.sex,p.xp,c.leader,c.name AS clan_name,c.rank
+FROM interlude_members m JOIN interlude_characters p ON p.object_id=m.member
+JOIN interlude_clans c ON c.leader=m.clan WHERE c.leader=$1
+ORDER BY (p.object_id=c.leader) DESC,p.object_id;
+-- name: EngraveGludio :one
+UPDATE interlude_castles c SET lord=sqlc.arg(winner)::integer, fortifications='{}',mercenaries='[]',
+ phase=CASE WHEN sqlc.arg(final_win)::boolean THEN 0 ELSE phase+1 END,
+ start_at=CASE WHEN sqlc.arg(final_win)::boolean THEN c.start_at + interval '14 days' ELSE c.start_at END
+WHERE c.castle=1 AND c.start_at=$1 AND c.phase=$2 AND c.lord IS DISTINCT FROM sqlc.arg(winner)::integer
+AND now()>=c.start_at AND now()<c.start_at + interval '120 minutes'
+AND EXISTS(SELECT FROM interlude_attackers a JOIN interlude_clans k ON k.leader=a.clan
+ WHERE a.castle=c.castle AND a.start_at=c.start_at AND NOT a.waiting AND NOT a.defending AND k.rank>=4 AND k.leader=sqlc.arg(winner)::integer)
+RETURNING castle;
+-- name: FormerLordAttacks :exec
+INSERT INTO interlude_attackers(castle,start_at,clan) VALUES(1,$1,$2)
+ON CONFLICT(castle,start_at,clan) DO UPDATE SET defending=false;
+-- name: SwitchGludio :exec
+UPDATE interlude_attackers a SET defending=(a.clan=w.leader OR (w.alliance>0 AND w.alliance=m.alliance))
+FROM interlude_clans m,interlude_clans w
+WHERE NOT a.waiting AND a.castle=1 AND a.start_at=$1 AND a.clan=m.leader AND w.leader=$2;
+-- name: FinishGludio :exec
+UPDATE interlude_castles SET phase=0,mercenaries='[]',start_at=start_at+interval '14 days'
+WHERE castle=1 AND start_at=$1 AND start_at+interval '120 minutes'<=now();
+
+-- name: ApplyDefender :one
+INSERT INTO interlude_attackers(castle,start_at,clan,waiting)
+SELECT c.castle,c.start_at,k.leader,true FROM interlude_castles c JOIN interlude_clans k ON k.leader=$1
+WHERE c.castle=1 AND c.lord<>k.leader AND k.rank>=4 AND c.start_at>now()+interval '24 hours'
+AND NOT EXISTS(SELECT FROM interlude_castles WHERE lord=k.leader)
+ON CONFLICT DO NOTHING RETURNING clan;
+-- name: ApproveDefender :one
+UPDATE interlude_attackers a SET waiting=false,defending=true
+FROM interlude_castles c WHERE a.castle=1 AND c.castle=a.castle AND a.start_at=c.start_at
+AND c.lord=$1 AND a.clan=$2 AND a.waiting AND c.start_at>now()+interval '24 hours' RETURNING a.clan;
+-- name: RejectDefender :one
+DELETE FROM interlude_attackers a USING interlude_castles c WHERE a.castle=1 AND c.castle=a.castle
+AND a.start_at=c.start_at AND c.lord=$1 AND a.clan=$2 AND (a.waiting OR a.defending)
+AND c.start_at>now()+interval '24 hours' RETURNING a.clan;
+
+-- name: LockGludio :one
+SELECT * FROM interlude_castles WHERE castle=1 AND lord=$1 AND start_at>clock_timestamp() FOR UPDATE;
+-- name: SetGludioDefences :one
+UPDATE interlude_castles SET fortifications=$1,mercenaries=$2
+WHERE castle=1 AND lord=$3 AND start_at>clock_timestamp() RETURNING castle;
+
+-- name: GludioSummoner :one
+SELECT c.castle FROM interlude_castles c
+JOIN interlude_attackers a ON (a.castle,a.start_at)=(c.castle,c.start_at)
+JOIN interlude_members m ON a.clan=m.clan
+WHERE c.castle=1 AND m.member=$1 AND c.start_at=$2 AND c.phase=$3
+AND NOT a.waiting AND NOT a.defending AND c.lord IS DISTINCT FROM a.clan
+AND c.start_at<=clock_timestamp() AND clock_timestamp()<c.start_at+interval '120 minutes'
+AND NOT (c.seal_validation AND c.dawn AND EXISTS (SELECT FROM interlude_cabal s WHERE s.character_id=m.member AND s.side='dusk'))
+FOR SHARE OF c,m;
+
+-- name: ActivePet :one
+SELECT * FROM interlude_profession_pets WHERE character_id=$1 AND owner_name=$2 AND active;
+
+-- name: CallPet :one
+INSERT INTO interlude_profession_pets(control_id,character_id,item_id,xp,hp,mp,fed,owner_name,active,before_xp,until_ms,x,y,z)
+SELECT i.object_id,i.character_id,i.item_id,$1,$2,$3,$4,c.owner_name,true,0,0,0,0,0
+FROM interlude_items i JOIN interlude_characters c ON c.object_id=i.character_id
+WHERE i.object_id=$5 AND i.character_id=$6 AND i.item_id=$7 AND c.owner_name=$8
+ AND i.quantity=1 AND i.equipped_slot=-1
+ON CONFLICT(control_id) DO UPDATE SET active=true
+WHERE interlude_profession_pets.owner_name=excluded.owner_name AND NOT interlude_profession_pets.active AND interlude_profession_pets.character_id=excluded.character_id
+AND interlude_profession_pets.item_id=excluded.item_id
+RETURNING *;
+
+-- name: StorePetHealth :execrows
+UPDATE interlude_profession_pets SET mp=sqlc.arg(mana)::integer,hp=$1,until_ms=$2,x=$3,y=$4,z=$5,active=$6,
+before_xp=CASE WHEN $1=0 THEN xp ELSE 0 END,
+xp=CASE WHEN $1=0 THEN xp-sqlc.arg(loss)::integer WHEN before_xp>0 THEN before_xp ELSE xp END
+WHERE control_id=sqlc.arg(control_id) AND interlude_profession_pets.character_id=sqlc.arg(character_id) AND active
+AND mp=sqlc.arg(previous_mp)::integer AND hp=sqlc.arg(previous_hp) AND until_ms=sqlc.arg(previous_until)
+AND EXISTS (SELECT FROM interlude_items i WHERE i.object_id=control_id AND i.character_id=interlude_profession_pets.character_id AND i.item_id=interlude_profession_pets.item_id);
+
+-- name: DecayPet :one
+WITH expired AS (
+ DELETE FROM interlude_items i USING interlude_profession_pets p
+ WHERE i.object_id=p.control_id AND i.character_id=p.character_id AND i.item_id=p.item_id
+AND p.control_id=$1 AND p.character_id=$2 AND p.active AND p.hp=0 AND p.until_ms<=$3
+ RETURNING i.character_id,i.object_id
+), returned AS (
+ INSERT INTO interlude_items(character_id,object_id,item_id,quantity) OVERRIDING SYSTEM VALUE
+ SELECT e.character_id,g.object_id,g.item_id,g.quantity FROM expired e
+ JOIN interlude_profession_pet_items g ON g.control_id=e.object_id
+)
+SELECT count(*)::bigint FROM expired;
+
+-- name: ExpiredPetControls :many
+SELECT owner_name,character_id,control_id FROM interlude_profession_pets
+WHERE active AND hp=0 AND until_ms<=$1 ORDER BY until_ms;
+
+-- name: PetStorageAccess :one
+SELECT (has_table_privilege('interlude_profession_pet_items','SELECT')
+ AND has_table_privilege('interlude_profession_pet_items','INSERT')
+ AND has_table_privilege('interlude_profession_pet_items','UPDATE')
+ AND has_table_privilege('interlude_profession_pet_items','DELETE')
+ AND has_table_privilege('interlude_profession_pets','SELECT')
+ AND has_table_privilege('interlude_profession_pets','INSERT')
+ AND has_table_privilege('interlude_profession_pets','UPDATE')
+ AND has_table_privilege('interlude_items','INSERT')
+ AND has_table_privilege('interlude_items','DELETE'))::boolean;
+
+-- name: PetGear :many
+SELECT * FROM interlude_profession_pet_items WHERE control_id=$1 ORDER BY object_id;
+
+-- name: LockPetGear :one
+SELECT control_id FROM interlude_profession_pets
+WHERE control_id=$1 AND character_id=$2 AND active AND hp>0 FOR UPDATE;
+
+-- name: GivePetGear :execrows
+WITH moved AS (
+ DELETE FROM interlude_items WHERE character_id=$1 AND interlude_items.object_id=$2 AND interlude_items.item_id=$3
+ AND equipped_slot=-1 AND quantity=1 AND enchant_level=0 RETURNING object_id,item_id
+)
+INSERT INTO interlude_profession_pet_items(control_id,object_id,item_id,quantity)
+SELECT $4,object_id,item_id,1 FROM moved;
+
+-- name: TakePetGear :execrows
+WITH moved AS (
+ DELETE FROM interlude_profession_pet_items WHERE control_id=$1 AND interlude_profession_pet_items.object_id=$2 AND interlude_profession_pet_items.quantity=1 RETURNING object_id,item_id
+)
+INSERT INTO interlude_items(character_id,object_id,item_id,quantity) OVERRIDING SYSTEM VALUE
+SELECT $3,object_id,item_id,1 FROM moved;
+
+-- name: UnequipPet :exec
+UPDATE interlude_profession_pet_items SET slot=-1 WHERE control_id=$1 AND slot=$2;
+
+-- name: EquipPet :execrows
+UPDATE interlude_profession_pet_items SET slot=$1 WHERE control_id=$2 AND object_id=$3 AND slot=-1;
+
+-- name: ChangeSummonRank :execrows
+UPDATE interlude_training SET skill_level=$1
+WHERE character_id=$2 AND skill_id=$3 AND skill_level=sqlc.arg(previous)::integer;
+
+-- name: PaySummonEnchant :one
+UPDATE interlude_characters SET xp=xp-sqlc.arg(experience)::bigint,sp=sp-sqlc.arg(cost)::integer
+WHERE object_id=$1 AND owner_name=$2 AND class_id=$3 AND xp=sqlc.arg(before_xp)::bigint
+AND sp>=sqlc.arg(required_sp)::integer AND xp-sqlc.arg(experience)>=sqlc.arg(level_floor)::bigint RETURNING xp,sp;

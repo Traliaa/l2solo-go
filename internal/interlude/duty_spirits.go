@@ -10,6 +10,8 @@ import (
 // Temporary NPCs are shared by all sessions. The static spawn index is
 // immutable after pack loading. Never hold this lock across a database call.
 type dutySpirits struct {
+	evert      *npc
+	unlock     time.Time
 	mimyu      *npc
 	mimyuIndex int
 	mu         sync.Mutex
@@ -27,7 +29,7 @@ func (g *Game) spawnDuty(o q.Outcome, where point, now time.Time) {
 func (g *Game) spawnDutyLocked(o q.Outcome, where point, now time.Time) {
 	g.spawnTemporaryLocked(g.duty.spirits[o.Spawn], where, now.Add(o.Lifetime))
 }
-func (g *Game) spawnTemporaryLocked(d *npcData, where point, end time.Time) {
+func (g *Game) spawnTemporaryLocked(d *npcData, where point, end time.Time) *npc {
 	n := &npc{data: d, point: where}
 	if n.monster() {
 		n.maxHP = int32(float64(float32(d.Stats.HP.Value)) * g.mods.conAt(d.Stats.Con))
@@ -40,6 +42,7 @@ func (g *Game) spawnTemporaryLocked(d *npcData, where point, end time.Time) {
 	w.next++
 	n.id = 0x28000000 + w.next
 	w.live[n] = end
+	return n
 }
 
 func (w *dutySpirits) snapshot(now time.Time) []*npc {

@@ -32,6 +32,7 @@ func (s skillLearn) initial() bool {
 }
 
 type skillDefinition struct {
+	disabled     bool
 	Wake         string `xml:"removedOnDamage"`
 	ElementPower string `xml:"elementPower"`
 	stance       *stanceSpec
@@ -78,6 +79,9 @@ type skillDefinition struct {
 	} `xml:"table"`
 	Effects []struct {
 		Dispel string `xml:"dispel"`
+		Slot   string `xml:"slot"`
+		Rate   string `xml:"rate"`
+		Max    string `xml:"max"`
 		Name   string `xml:"name,attr"`
 		Ticks  int    `xml:"ticks,attr"`
 		Power  string `xml:"power"`
@@ -254,12 +258,17 @@ func (t template) skillList() packet {
 		if s.Mode == "P" {
 			passive = 1
 		}
-		p = p.ints(passive, s.DisplayLevel, s.DisplayID).bytes(0)
+		disabled := byte(0)
+		if s.disabled {
+			disabled = 1
+		}
+		p = p.ints(passive, s.DisplayLevel, s.DisplayID).bytes(disabled)
 	}
 	return p
 }
 
 type attackSkill struct {
+	consumeID, consumeCount                                                     int32
 	elementPower                                                                int32
 	area                                                                        int32
 	cure                                                                        int32

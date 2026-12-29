@@ -202,6 +202,15 @@ func (s *play) resumeDuty(ctx context.Context) error {
 		if s.game.report.PaladinTrials && (row.QuestID == 217 || row.QuestID == 226) {
 			s.journal[row.QuestID] = trialCond(row.Stage)
 		}
+		if s.game.advanced != nil && (row.QuestID == 214 || row.QuestID == 229) {
+			if row.Stage < -1 || row.Stage > 31 || row.QuestID == 229 && row.Stage > 10 {
+				return errors.New("invalid advanced trial stage")
+			}
+			s.journal[row.QuestID] = row.Stage
+		}
+		if row.QuestID == 214 {
+			started = true
+		}
 		if row.QuestID == 212 {
 			stage, started = row.Stage, true
 		}
@@ -245,6 +254,9 @@ func (s *play) commitDuty(e dutyEvent, expected q.Opening, output q.Outcome) err
 		var prev int32
 		var started bool
 		for _, row := range rows {
+			if row.QuestID == 214 {
+				started = true
+			}
 			if row.QuestID == 212 {
 				prev, started = row.Stage, true
 			}
@@ -296,7 +308,7 @@ func (s *play) commitDuty(e dutyEvent, expected q.Opening, output q.Outcome) err
 			return err
 		}
 		if o.MarkCount == 1 {
-			progress, err = db.AwardInterlude(ctx, storage.AwardInterludeParams{OwnerName: s.user, ObjectID: id, GainXp: o.BaseXP, GainSp: o.BaseSP})
+			progress, err = db.GrantExperience(s.questContext(ctx), storage.AwardInterludeParams{OwnerName: s.user, ObjectID: id, GainXp: o.BaseXP, GainSp: o.BaseSP})
 		}
 		return err
 	})

@@ -104,7 +104,7 @@ func (s *play) applyWizard(e q404.Event) error {
 	if next == state {
 		return errRefused
 	}
-	ctx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(s.questContext(s.ctx), 5*time.Second)
 	defer cancel()
 	key := characterKey{s.user, s.selected.ObjectID}
 	ok, err := key.applyWizard(ctx, s.game.db, state, e, s.game.experience.ToLevel[19])

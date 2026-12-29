@@ -438,7 +438,7 @@ func (s *play) fighterEvent(q int32, e pathEvent, n *npc) error {
 	before := s.pathState(q)
 	after, page := before.advance(q, e, s.selected.ClassID, s.base().level)
 	if before != after {
-		ctx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
+		ctx, cancel := context.WithTimeout(s.questContext(s.ctx), 5*time.Second)
 		defer cancel()
 		key := characterKey{s.user, s.selected.ObjectID}
 		ok, err := key.applyFighterPath(ctx, s.game.db, q, before, e, s.game.experience.ToLevel[19])

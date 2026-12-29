@@ -17,7 +17,7 @@ const letters = "Q00001_LettersOfLove"
 const women = "Q00002_WhatWomenWant"
 
 type stories map[string]string
-type journal [421]int32
+type journal [625]int32
 
 func (p *gamePack) loadStories(root string) error {
 	dir := filepath.Join(root, "data", "scripts", "quests")
@@ -61,11 +61,60 @@ func (s *play) resumeStories(ctx context.Context) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
+	if s.game.dwarves != nil && s.game.dwarves.destiny {
+		slots, e := s.game.q.ClassSlots(ctx, s.selected.ObjectID)
+		if e != nil {
+			return e
+		}
+		for _, slot := range slots {
+			if slot.Slot == 0 {
+				s.baseClass = slot.ClassID
+			}
+			if slot.Active {
+				s.activeSlot = slot.Slot
+			}
+		}
+	}
 	rows, e := s.game.q.CharacterQuests(ctx, storage.CharacterQuestsParams{OwnerName: s.user, ObjectID: s.selected.ObjectID})
 	if e != nil {
 		return e
 	}
 	for _, r := range rows {
+		if s.game.hunts[r.QuestID] != nil {
+			if r.Stage < 0 || r.Stage > 2 {
+				return fmt.Errorf("invalid hunt quest %d stage %d", r.QuestID, r.Stage)
+			}
+			s.journal[r.QuestID] = r.Stage
+		}
+		if r.QuestID == 426 && s.game.report.QuestForFishingShot {
+			if r.Stage < 0 || r.Stage > 1 {
+				return fmt.Errorf("invalid fishing shot stage %d", r.Stage)
+			}
+			s.journal[426] = r.Stage
+		}
+		if r.QuestID == 422 && s.game.repent != nil {
+			if r.Stage < 0 || r.Stage == 1 || r.Stage > 16 {
+				return fmt.Errorf("invalid repent stage %d", r.Stage)
+			}
+			s.journal[422] = r.Stage
+		}
+		if r.QuestID == 421 && s.game.report.BigAdventure {
+			if r.Stage != 0 && adventureCondition(r.Stage) == 0 {
+				return fmt.Errorf("invalid adventure stage %d", r.Stage)
+			}
+			s.journal[421] = r.Stage
+		}
+		if s.game.dwarves != nil {
+			for _, q := range dwarfQuests {
+				if r.QuestID == q.id {
+					stage := dwarfCond(q.id, r.Stage)
+					if stage < -1 || stage > map[int32]int32{348: 24, 234: 10, 235: 8, 241: 21, 242: 11, 246: 6, 247: 2, 373: 1, 216: 6, 221: 9, 225: 19, 231: 2, 99: 20, 100: 20, 605: 2, 611: 2, 609: 3, 615: 3, 624: 2}[q.id] {
+						return fmt.Errorf("invalid dwarf stage %d/%d", q.id, stage)
+					}
+					s.journal[q.id] = stage
+				}
+			}
+		}
 		if r.QuestID == 420 && s.game.wing != nil {
 			if r.Stage < 0 || r.Stage > wingBrokenAtCronos {
 				return fmt.Errorf("invalid little wing stage %d", r.Stage)
@@ -109,6 +158,9 @@ func (j journal) list() packet {
 	msg := packet{0x80, 0, 0}
 	for id, cond := range j {
 		if cond > 0 {
+			if id == 421 {
+				cond = adventureCondition(cond)
+			}
 			if id == 420 {
 				cond = wingCondition(cond)
 			}
@@ -341,6 +393,22 @@ func (s *play) abortStory(b []byte) error {
 		return errPacket
 	}
 	id := int32(le.Uint32(b[1:]))
+	if s.game.dwarves != nil && s.ownsCharacter() && dwarfClass(id, s.selected.ClassID) && s.journal[id] > 0 {
+		s.page = ""
+		err := s.runDwarf(&dwarfStep{q: id, action: "abort"})
+		if err == errRefused {
+			return s.send(packet{37})
+		}
+		return err
+	}
+	if s.career != nil && s.game.careers.scripts[int(id)] != "" {
+		return s.abandonCareer(int(id))
+	}
+	if (id == 214 || id == 229) && s.game.advanced != nil && s.duty.owns(s) && s.health > 0 && s.journal[id] > 0 {
+		s.page = ""
+		_, err := s.applyAdvanced(id, abandonAdvanced(id))
+		return s.advancedUpdate(err)
+	}
 	if (id == 217 || id == 226) && s.game.report.PaladinTrials && s.duty.owns(s) && s.health > 0 && s.journal[id] > 0 {
 		s.page = ""
 		s.duty.source = nil
@@ -352,6 +420,18 @@ func (s *play) abortStory(b []byte) error {
 	}
 	if id == 212 && s.duty != nil {
 		return s.abandonDuty()
+	}
+	if q := s.game.hunts[id]; q != nil && s.journal[id] > 0 {
+		return s.changeHunt(q, huntCancel)
+	}
+	if id == 426 && s.game.report.QuestForFishingShot && s.journal[426] == 1 {
+		return s.updateFluid(0, 0)
+	}
+	if id == 422 && s.game.repent != nil {
+		return s.runRepent(nil, pathAbort)
+	}
+	if id == 421 && s.game.report.BigAdventure {
+		return s.runAdventure(nil, pathAbort)
 	}
 	if id == 420 && s.game.wing != nil {
 		return s.runWing(nil, wingEvent{action: pathAbort})

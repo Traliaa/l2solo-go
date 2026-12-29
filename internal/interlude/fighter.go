@@ -18,7 +18,7 @@ import (
 
 func promotedFighter(class int32) bool {
 	switch class {
-	case 1, 4, 5, 7, 19, 22, 32, 35, 45, 47, 54, 56:
+	case 1, 4, 5, 6, 7, 19, 22, 32, 35, 45, 47, 54, 55, 56, 57, 117, 118:
 		return true
 	}
 	return false
@@ -109,6 +109,9 @@ func (p *gamePack) installFighters(root, dir string) error {
 }
 
 func (p *gamePack) loadFighterTree(dir string, step fighterStep) error {
+	return p.loadClassTree(dir, step, "")
+}
+func (p *gamePack) loadClassTree(dir string, step fighterStep, templateFile string) error {
 	var doc struct {
 		Trees []struct {
 			Type   string       `xml:"type,attr"`
@@ -137,8 +140,18 @@ func (p *gamePack) loadFighterTree(dir string, step fighterStep) error {
 		return errors.New("wrong fighter class or parent")
 	}
 	var base templateXML
-	if err := readDataXML(filepath.Join(dir, "templates", step.tree), &base); err != nil {
-		return err
+	if templateFile == "" {
+		if err := readDataXML(filepath.Join(dir, "templates", step.tree), &base); err != nil {
+			return err
+		}
+	} else {
+		raw, err := os.ReadFile(templateFile)
+		if err != nil {
+			return err
+		}
+		if err = gamedata.DecodeDefinition(raw, &base); err != nil {
+			return err
+		}
 	}
 	if base.Class == nil || *base.Class != step.class {
 		return errors.New("wrong fighter template")
@@ -263,33 +276,40 @@ func (s *play) fighterAction(cmd string) error {
 	}
 	if m.class == 5 {
 		id = 30109
+		if s.game.advanced != nil && arg == "6" {
+			m.fighterStep = darkAvenger
+		}
 	}
 	page := m.first
 	switch arg {
 	case "":
 	case strconv.Itoa(int(m.class)):
-		proof := true
-		for _, item := range m.proofs {
-			proof = proof && s.count(item) > 0
-		}
-		switch {
-		case s.base().level < m.level:
-			page = m.low
-			if !proof {
-				page++
-			}
-		case !proof:
-			page = m.low + 3
-		default:
-			if err := s.promoteFighter(m.fighterStep); err != nil {
-				return s.exchangeResult(err)
-			}
-			page = m.low + 2
+		var err error
+		page, err = s.attemptPromotion(m.fighterStep)
+		if err != nil {
+			return s.exchangeResult(err)
 		}
 	default:
 		return s.showPage(n, m.pages[arg])
 	}
 	return s.showPage(n, m.pages[fmt.Sprintf("%d-%02d.htm", id, page)])
+}
+
+func (s *play) attemptPromotion(step fighterStep) (int, error) {
+	proof := true
+	for _, item := range step.proofs {
+		proof = proof && s.count(item) > 0
+	}
+	if s.base().level < step.level {
+		if !proof {
+			return step.low + 1, nil
+		}
+		return step.low, nil
+	}
+	if !proof {
+		return step.low + 3, nil
+	}
+	return step.low + 2, s.promoteFighter(step)
 }
 
 func (s *play) promoteFighter(step fighterStep) error {

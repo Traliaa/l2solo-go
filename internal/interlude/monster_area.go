@@ -8,29 +8,53 @@ func withinMonsterArea(center, other *peerView, radius int32) bool {
 	return distance3(center.point, other.point) <= float64(radius+int32(center.radius)+int32(other.radius))
 }
 
-func (s *play) monsterAreaTargets(n *npc, w *attackSkill) []knownPeer {
+func (s *play) monsterAreaTargets(n *npc, w *attackSkill, pet *participant) []knownPeer {
 	s.publishPeer()
-	center := s.actor.view.Load()
+	primary := s.actor
+	if pet != nil {
+		primary = pet
+	}
+	center := primary.view.Load()
+	if center == nil {
+		return nil
+	}
 	from := n.location()
 	var targets []knownPeer
-	if monsterDotSpecs[w.id].target != "AURA" || distance3(from, center.point) <= float64(w.area) {
-		targets = append(targets, knownPeer{actor: s.actor, view: center})
+	add := func(a *participant) {
+		if a == nil {
+			return
+		}
+		v := a.view.Load()
+		if v == nil || v.dead || a.here.Load() == nil {
+			return
+		}
+		if a != primary && (!nearCell(cellID(from), cellID(v.point)) || !s.game.geo.canSeeTarget(from, v.point)) {
+			return
+		}
+		if monsterDotSpecs[w.id].target == "AURA" {
+			if distance3(from, v.point) > float64(w.area) {
+				return
+			}
+		} else if !withinMonsterArea(center, v, w.area) {
+			return
+		}
+		targets = append(targets, knownPeer{actor: a, view: v})
+	}
+	add(primary)
+	if pet != nil {
+		add(s.actor)
+	} else {
+		add(center.companion)
 	}
 	for _, peer := range s.peers {
 		v := peer.actor.view.Load()
-		if peer.actor == s.actor || v == nil || v.dead || v.generation != peer.view.generation || !nearCell(cellID(from), cellID(v.point)) ||
-			!s.game.geo.canSeeTarget(from, v.point) {
+		if peer.actor == s.actor || v == nil || v.dead || v.generation != peer.view.generation {
 			continue
 		}
-		// Aura is centered on the caster without collision padding.
-		if monsterDotSpecs[w.id].target == "AURA" {
-			if distance3(from, v.point) > float64(w.area) {
-				continue
-			}
-		} else if !withinMonsterArea(center, v, w.area) {
-			continue
+		add(peer.actor)
+		if peer.view.companion == v.companion {
+			add(v.companion)
 		}
-		targets = append(targets, knownPeer{actor: peer.actor, view: v})
 	}
 	return targets
 }
@@ -74,8 +98,17 @@ func (s *play) finishAreaPoison(n *npc, now time.Time, roll func(int32) int32) [
 		for _, peer := range kept {
 			msg = msg.ints(peer.actor.id)
 		}
+		notified := map[*participant]bool{}
 		for _, peer := range kept {
-			q := &peer.actor.shields
+			recipient := peer.actor
+			if recipient.master != nil {
+				recipient = recipient.master
+			}
+			if notified[recipient] {
+				continue
+			}
+			notified[recipient] = true
+			q := &recipient.shields
 			q.mu.Lock()
 			if peer.areaView() != nil {
 				// stream.send copies into a per-recipient frame before writing.
@@ -92,8 +125,13 @@ func (s *play) finishAreaPoison(n *npc, now time.Time, roll func(int32) int32) [
 	for _, peer := range m.targets {
 		q := &peer.actor.shields
 		q.mu.Lock()
-		if v := peer.areaView(); v != nil && float64(roll(100)) < w.monsterChance(n.data, s.game.mods, template{level: v.level, con: v.con, men: v.men, mDef: v.mDef}) {
-			q.enqueue(now, shieldDelivery{w.dotEffect(now), n.id})
+		if v := peer.areaView(); v != nil {
+			landed := w.curse != nil && (w.activation > 99 || float64(roll(100)) < w.monsterChance(n.data, s.game.mods, template{level: v.level, con: v.con, men: v.men, mDef: v.mDef}))
+			if monsterDotSpecs[w.id].instant != "" {
+				q.pending = append(q.pending, shieldDelivery{hit: &areaImpact{at: now, source: n.id, from: n.location(), data: n.data, spell: w, weakness: n.weakness, until: n.weakUntil, landed: landed}})
+			} else if landed {
+				q.enqueue(now, shieldDelivery{herbEffect: w.dotEffect(now), from: n.id})
+			}
 		}
 		q.mu.Unlock()
 	}

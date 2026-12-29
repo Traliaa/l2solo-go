@@ -85,7 +85,7 @@ func (s *play) finishRestoration(h impact) error {
 		a.shields.mu.Unlock()
 		target = a.id
 	} else {
-		s.health = min(t.hp, s.health+amount)
+		s.health = s.recoverHP(t.hp, amount)
 		if s.curePoison(w.cure) {
 			if err := s.send(s.effects(h.at)); err != nil {
 				return err

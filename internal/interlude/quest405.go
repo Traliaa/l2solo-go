@@ -218,7 +218,7 @@ func (s *play) clericEvent(id int32, cmd string, n *npc) error {
 	}
 	after, page := before.advance(id, cmd, s.selected.ClassID, s.base().level)
 	if before != after {
-		ctx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
+		ctx, cancel := context.WithTimeout(s.questContext(s.ctx), 5*time.Second)
 		defer cancel()
 		key := characterKey{s.user, s.selected.ObjectID}
 		ok, err := key.applyCleric(ctx, s.game.db, before, id, cmd, s.game.experience.ToLevel[19])

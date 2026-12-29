@@ -40,12 +40,12 @@ func (d *npcData) validateCombat(raidGuard bool) bool {
 			}
 		}
 	}
-	rewards := len(d.Groups) > 0 && d.Reward.XP > 0 && d.Reward.SP >= 0
-	if raidGuard || d.ID == 27024 || d.ID == 27030 || oracleMob(d.ID) || d.ID == 27056 || d.ID == 27058 || d.ID == 27319 || d.ID == 27045 || d.ID == 27054 || d.ID == 27320 || d.ID == 27031 || d.ID == 27036 || d.ID == 27038 || d.ID == 27119 || trialSummon(d.ID) {
+	rewards := (len(d.Groups) > 0 || d.ID == 20150) && d.Reward.XP > 0 && d.Reward.SP >= 0
+	if (d.ID >= 27099 && d.ID <= 27101) || fairyTree(d.ID) || raidGuard || dwarfQuestMonster(d.ID) || d.ID == 27024 || d.ID == 27030 || oracleMob(d.ID) || d.ID == 27056 || d.ID == 27058 || d.ID == 27319 || d.ID == 27045 || d.ID == 27054 || d.ID == 27320 || d.ID == 27031 || d.ID == 27036 || d.ID == 27038 || d.ID == 27119 || trialSummon(d.ID) {
 		// These CT0 guards and quest mobs have no ordinary acquisition or drop table.
 		rewards = len(d.Groups) == 0 && d.Reward.XP == 0 && d.Reward.SP == 0
 	}
-	return rewards && d.Level >= 1 && !d.AI.Aggressive && a.Power > 0 && a.Speed > 0 && a.Spread >= 0 && a.Spread <= 100
+	return rewards && d.Level >= 1 && (!d.AI.Aggressive || d.ID == 20966) && a.Power > 0 && a.Speed > 0 && a.Spread >= 0 && a.Spread <= 100
 }
 
 // Default CT0 Rates.ini, independent item rolls and ordinary player rates.
@@ -76,6 +76,9 @@ func (d *npcData) rollRated(level int32, random func() float64, multiplier float
 }
 
 type herbEffect struct {
+	stealable             bool
+	applied               time.Time
+	magicLevel            int32
 	period                time.Duration
 	next                  time.Time
 	group                 string
@@ -185,7 +188,7 @@ func (s *play) applyHerb(v *pile, effects []herbEffect, now time.Time) error {
 	for _, h := range effects {
 		switch h.stat {
 		case "HealPercent":
-			s.health = min(t.hp, s.health+t.hp*h.amount/100)
+			s.health = s.recoverHP(t.hp, t.hp*h.amount/100)
 		case "ManaHealPercent":
 			s.setMana(min(t.mp, float64(s.mp)+s.mpPart+t.mp*h.amount/100))
 		default:
@@ -193,6 +196,7 @@ func (s *play) applyHerb(v *pile, effects []herbEffect, now time.Time) error {
 				s.boosts = map[int32]herbEffect{}
 			}
 			h.until = now.Add(h.duration)
+			h.applied = now
 			s.boosts[h.id] = h
 		}
 		msgs = append(msgs, packet{0x48}.ints(c.ObjectID, c.ObjectID, h.id, h.level, h.hit, h.reuse, c.PosX, c.PosY, c.PosZ, 0, c.PosX, c.PosY, c.PosZ), packet{0x76}.ints(c.ObjectID, h.id, h.level, 1, c.ObjectID))

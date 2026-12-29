@@ -24,6 +24,7 @@ type dutyRoute struct {
 	source    *npc
 	page      string
 	pending   []dutyKill
+	advanced  []advancedDeath
 	draw      func(int) int
 }
 
@@ -174,6 +175,13 @@ func (s *play) dutyTick(now time.Time) error {
 	r := s.duty
 	if !r.owns(s) {
 		return nil
+	}
+	for len(r.advanced) > 0 && !now.Before(r.advanced[0].due) {
+		k := r.advanced[0]
+		r.advanced = r.advanced[1:]
+		if err := s.advancedKill(k); err != nil {
+			return err
+		}
 	}
 	for len(r.pending) > 0 && !now.Before(r.pending[0].due) {
 		k := r.pending[0]

@@ -89,6 +89,9 @@ func (s *play) movement(b []byte, now time.Time) []packet {
 			s.move.remaining = nil
 			return []packet{packet{0x47}.ints(c.ObjectID, from.x, from.y, from.z, c.Heading), {0x25}}
 		}
+		if s.mount == 12621 {
+			return s.fly(from, target, now)
+		}
 		destinations := s.game.geo.destinations(from, target)
 		if len(destinations) == 0 {
 			return reject()
@@ -105,6 +108,9 @@ func (s *play) movement(b []byte, now time.Time) []packet {
 // Flush before releasing the account lock, including on socket close.
 func (s *play) savePosition(ctx context.Context) error {
 	if !s.move.dirty {
+		return nil
+	}
+	if s.mount == 12621 {
 		return nil
 	}
 	s.advance(time.Now())
@@ -150,16 +156,20 @@ func (s *play) changeSpeed(b []byte, now time.Time) packet {
 
 func (s *play) speed() int {
 	t := s.game.classes[s.selected.ClassID]
-	if s.walking {
-		return int(math.Round(float64(t.walk) * t.mods.dexAt(t.dex)))
+	factor := t.mods.dexAt(t.dex)
+	if s.swamp {
+		factor *= 0.2
 	}
-	t.run = scaledRun(t.run, s.boosts)
+	if s.walking {
+		return max(1, int(math.Round(float64(t.walk)*factor)))
+	}
+	t.run = s.penaltyRun(scaledRun(t.run, s.boosts))
 	for _, h := range s.boosts {
 		if h.stat == "runSpd" {
 			t.run += int32(h.amount)
 		}
 	}
-	return int(math.Round(float64(t.run) * t.mods.dexAt(t.dex)))
+	return max(1, int(math.Round(float64(t.run)*factor)))
 }
 
 func (s *play) nextSegment(now time.Time) packet {
@@ -183,7 +193,7 @@ func (s *play) nextSegment(now time.Time) packet {
 				s.writes.segment = path
 			}
 		}
-		if len(path) == 0 {
+		if len(path) == 0 || s.castleBlocks(path) {
 			continue
 		}
 		angle := math.Atan2(float64(dest.y-from.y), float64(dest.x-from.x))

@@ -56,8 +56,11 @@ func (s *play) snapshotSkills(now time.Time) ([]savedSkill, savedSkill) {
 	for _, v := range s.liveStamps(now) {
 		byID[v.ID] = savedSkill{skillStamp: v}
 	}
+	if s.raidPenalty > 0 {
+		byID[5076] = penaltyRow(s.raidPenalty)
+	}
 	var fishing savedSkill
-	if s.health > 0 {
+	if s.health > 0 || s.preservedOnDeath {
 		for _, h := range s.boosts {
 			sec := pausedSeconds(h.until, now)
 			if sec == 0 {
@@ -142,6 +145,9 @@ func (g *Game) effectCatalog() map[[2]int32]herbEffect {
 				index[[2]int32{h.id, h.level}] = h
 			}
 		}
+		for i := range g.nobleSkills {
+			add(&g.nobleSkills[i])
+		}
 		for _, t := range g.classes {
 			for i := range t.skills {
 				add(&t.skills[i])
@@ -165,6 +171,16 @@ func (g *Game) effectCatalog() map[[2]int32]herbEffect {
 				index[key] = w.dotEffect(time.Time{})
 			}
 		}
+		if g.gludio != nil {
+			for key := range g.gludio.bySkill {
+				index[key] = herbEffect{}
+			}
+			for key, w := range g.gludio.powerIndex {
+				if w.Target == "PARTY" && w.AbnormalTime > 0 {
+					index[key] = w.effect(time.Time{})
+				}
+			}
+		}
 		g.effectIndex = index
 	})
 	return g.effectIndex
@@ -174,6 +190,10 @@ func (s *play) resumeSkills(rows []savedSkill, now time.Time) error {
 	for _, v := range rows {
 		if v.ID <= 0 || v.Rank <= 0 || v.Seconds < 0 || v.ReuseMS < 0 {
 			return errors.New("invalid offline skill")
+		}
+		if v.ID == 5076 && v.Rank <= 15 {
+			s.raidPenalty = v.Rank
+			continue
 		}
 		// Player.restoreEffects skips missing definitions, including reuse-only rows.
 		h, ok := s.game.effectCatalog()[[2]int32{v.ID, v.Rank}]
@@ -215,6 +235,7 @@ func (s *play) resumeSkills(rows []savedSkill, now time.Time) error {
 			s.boosts = map[int32]herbEffect{}
 		}
 		h.until = now.Add(remaining)
+		h.applied = h.until.Add(-h.duration)
 		if h.period > 0 {
 			h.next = now.Add(h.period)
 		}
@@ -278,6 +299,7 @@ func (s *play) restoreSkillState(parent context.Context, now time.Time) error {
 	if err = tx.Commit(); err != nil {
 		return err
 	}
+	s.raidPenalty = staged.raidPenalty
 	s.boosts, s.potion = staged.boosts, staged.potion
 	s.skillReuse, s.timestamps = staged.skillReuse, staged.timestamps
 	return nil

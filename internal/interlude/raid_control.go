@@ -38,6 +38,9 @@ func (s *play) controlPackets(group string) []packet {
 }
 
 func scaledRun(base int32, boosts map[int32]herbEffect) int32 {
+	if siegeGuard(boosts) {
+		base = base * 5 / 4
+	}
 	for _, h := range boosts {
 		if h.stat == "runSpdMul" {
 			return int32(float64(base) * h.amount)
@@ -56,7 +59,7 @@ func (s *play) monsterDamage(amount float64, now time.Time, roll func(int32) int
 			changed = true
 		}
 	}
-	out := s.takeDamage(amount)
+	out := s.takeDamageAt(amount, now)
 	if changed && s.health > 0 {
 		out = append(out, s.effects(now))
 	}

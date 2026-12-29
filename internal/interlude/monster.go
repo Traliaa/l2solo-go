@@ -15,6 +15,17 @@ type homeLeg struct {
 }
 
 type battle struct {
+	attackTimeout           time.Time
+	threats                 map[guardFocus]guardThreat
+	passiveUntil            time.Time
+	consumedBody            bool
+	helpAt                  time.Time
+	focus                   guardFocus
+	petBlow                 int32
+	casting                 *guardCast
+	woundedUntil            time.Time
+	dwarfHits               int
+	rights                  raidClaim
 	chaos                   raidChaos
 	magic                   *monsterMagic
 	spoil                   *spoilClaim
@@ -29,6 +40,7 @@ type battle struct {
 	weakUntil               time.Time
 	resolving               bool
 	damage, hate            map[*participant]int64
+	dragonHits              map[*participant]map[int32]dragonHit
 	regen, ready, hit, step time.Time
 	fraction, travel        float64
 	victim                  *participant
@@ -79,6 +91,36 @@ func (s *play) landSkill(n *npc, now time.Time, damage int32, overHit bool) erro
 // Capture effective damage while owning the target lock. A lost race for
 // the last hit must not heal a second caster.
 func (s *play) landMeasured(n *npc, now time.Time, damage int32, overHit bool, applied *int32) error {
+	return s.landFrom(n, now, damage, overHit, applied, 0)
+}
+
+func (s *play) landFrom(n *npc, now time.Time, damage int32, overHit bool, applied *int32, pet int32) error {
+	if pet != 0 && (s.petDead() || pet != s.pet.id || !s.hasPetControl() || !s.ownsCharacter()) {
+		return errRefused
+	}
+	return s.landCombined(n, now, damage, overHit, applied, pet, dragonHit{})
+}
+func (s *play) landWithDragon(n *npc, now time.Time, damage int32, overHit bool, applied *int32, dragon dragonHit) error {
+	return s.landCombined(n, now, damage, overHit, applied, 0, dragon)
+}
+func (s *play) landCombined(n *npc, now time.Time, damage int32, overHit bool, applied *int32, pet int32, dragon dragonHit) error {
+	if n.castleTower {
+		if f := s.battlefield; f != nil && !f.retired.Load() && s.actor != nil && f.castle.Attackers[s.actor.clan.id] && s.inSiege(f) && absDelta(position(s.selected).z, n.z) < 100 && s.game.geo != nil && s.game.geo.canSeeTarget(position(s.selected), n.point) {
+			for _, tower := range f.towers {
+				if tower == n {
+					n.health(now, damage)
+					break
+				}
+			}
+		}
+		return nil
+	}
+	if n.castleGuard {
+		if s.guardHostile(n) && damage > 0 {
+			n.guardHit(now, damage, guardFocus{owner: s.actor})
+		}
+		return nil
+	}
 	if s.actor == nil {
 		n.health(now, damage)
 		return nil
@@ -86,24 +128,78 @@ func (s *play) landMeasured(n *npc, now time.Time, damage int32, overHit bool, a
 	if damage <= 0 {
 		return nil
 	}
+	if s.game.dwarves != nil && s.game.dwarves.destiny && s.journal[348] > 0 && (n.data.ID == 27184 || n.data.ID == 20828 || n.data.ID == 20829) {
+		consumed, err := s.arkAttack(n, damage)
+		if err != nil || consumed {
+			return err
+		}
+	}
+	if n.data.ID == 29020 && s.journal[234] == 7 && s.game.dwarves != nil && s.game.dwarves.destiny {
+		if err := s.stabBaium(n); err != nil {
+			return err
+		}
+	}
+	if q := wisdomWatcher(n.data.ID); s.game.dwarves != nil && q != 0 {
+		if s.journal[q] == 2 {
+			if err := s.runDwarf(&dwarfStep{q: q, n: n.data.ID, action: "watched"}); err != nil {
+				return err
+			}
+		}
+	}
 	n.mu.Lock()
 	if n.hp <= 0 || n.resolving {
 		n.mu.Unlock()
 		return nil
+	}
+	if n.dwarfOwner != 0 && n.dwarfOwner != s.actor.id {
+		n.mu.Unlock()
+		return nil
+	}
+	if s.game.dwarves != nil && n.data.ID == 20781 && s.journal[225] == 3 && n.dwarfHits == 0 {
+		n.dwarfHits++
+		defer s.spawnDwarf(27092)
+	}
+	if n.dwarfOwner != 0 && (n.data.ID == 27308 || n.data.ID == 27309) {
+		n.dwarfHits++
+		if n.dwarfHits >= 15 {
+			n.mu.Unlock()
+			return s.dwarfKill(n, false)
+		}
 	}
 	n.regenerate(now)
 	if applied != nil {
 		*applied = min(damage, n.hp)
 	}
 	delete(n.curses, "SLEEP")
+	beforeHit := n.hp
 	if n.damage == nil {
 		n.damage = map[*participant]int64{}
 	}
 	if n.hate == nil {
 		n.hate = map[*participant]int64{}
 	}
+	previous := n.dragonHits[s.actor][dragon.control]
+	if dragon.control != 0 {
+		if n.dragonHits == nil {
+			n.dragonHits = map[*participant]map[int32]dragonHit{}
+		}
+		if n.dragonHits[s.actor] == nil {
+			n.dragonHits[s.actor] = map[int32]dragonHit{}
+		}
+		dragon.damage = int64(damage) + previous.damage
+		n.dragonHits[s.actor][dragon.control] = dragon
+	}
+	threat := s.actor
+	if pet != 0 {
+		if a := s.petCombatant(n); a != nil {
+			threat = a
+		}
+	}
+	if n.raid != nil && n.raid.boss == n {
+		n.rights.hit(now, s.actor.looters.Load())
+	}
 	n.damage[s.actor] += int64(damage)
-	n.hate[s.actor] += int64(damage) * 100 / int64(n.data.Level+7)
+	n.hate[threat] += int64(damage) * 100 / int64(n.data.Level+7)
 	if n.regen.IsZero() {
 		n.regen = now.Add(regenPeriod)
 	}
@@ -116,9 +212,18 @@ func (s *play) landMeasured(n *npc, now time.Time, damage int32, overHit bool, a
 		n.hp -= damage
 		n.mu.Unlock()
 		if n.raid != nil {
-			n.raid.assist(n, s.actor)
+			n.raid.assist(n, threat)
+		}
+		if fairyTree(n.data.ID) {
+			s.protectTree(n, now, false)
 		}
 		s.game.catchSpeech(n, 1, "")
+		if s.career != nil {
+			return s.careerHit(n, now, beforeHit, false, pet)
+		}
+		if s.game.advanced != nil && n.data.ID == 27101 {
+			return s.advancedHit(n, now, false)
+		}
 		return nil
 	}
 	var finisher *participant
@@ -126,11 +231,20 @@ func (s *play) landMeasured(n *npc, now time.Time, damage int32, overHit bool, a
 		finisher = s.actor
 	}
 	rates := s.game.rates.current()
+	s.game.partyGuard.RLock()
 	shares, owner := n.splitRated(finisher, damage-n.hp, rates)
+	s.game.partyGuard.RUnlock()
 	var death *storage.CommitRaidDeathParams
 	if n.raid != nil && n.raid.boss == n {
 		delay := time.Duration(n.raid.minMS+rand.Int32N(n.raid.spanMS)) * time.Millisecond
 		death = &storage.CommitRaidDeathParams{BossID: n.data.ID, KilledMs: now.UnixMilli(), RespawnMs: now.Add(delay).UnixMilli()}
+	}
+	hasPet := len(n.dragonHits) > 0
+	for _, r := range shares {
+		if r.penance != nil {
+			hasPet = true
+			break
+		}
 	}
 	n.resolving = true
 	n.mu.Unlock()
@@ -139,12 +253,19 @@ func (s *play) landMeasured(n *npc, now time.Time, damage int32, overHit bool, a
 		n.mu.Lock()
 		n.resolving = false
 		if err != nil {
+			if dragon.control != 0 {
+				if previous.control == 0 {
+					delete(n.dragonHits[s.actor], dragon.control)
+				} else {
+					n.dragonHits[s.actor][dragon.control] = previous
+				}
+			}
 			n.damage[s.actor] -= int64(damage)
-			n.hate[s.actor] -= int64(damage) * 100 / int64(n.data.Level+7)
+			n.hate[threat] -= int64(damage) * 100 / int64(n.data.Level+7)
 			if n.damage[s.actor] == 0 {
 				delete(n.damage, s.actor)
-				if n.hate[s.actor] == 0 {
-					delete(n.hate, s.actor)
+				if n.hate[threat] == 0 {
+					delete(n.hate, threat)
 				}
 			}
 			n.mu.Unlock()
@@ -163,8 +284,12 @@ func (s *play) landMeasured(n *npc, now time.Time, damage int32, overHit bool, a
 		} else if n.respawn > 0 {
 			n.revive = now.Add(n.respawn)
 		}
+		lootOwner := n.rights.owner(now)
 		n.mu.Unlock()
 		s.game.catchSpeech(n, 1, "")
+		if fairyTree(n.data.ID) {
+			s.protectTree(n, now, true)
+		}
 		s.game.catchSpeech(n, 2, "")
 		level := s.base().level
 		if owner == 0 {
@@ -176,6 +301,9 @@ func (s *play) landMeasured(n *npc, now time.Time, damage int32, overHit bool, a
 					break
 				}
 			}
+		}
+		if n.raid != nil && n.raid.boss == n {
+			owner = lootOwner
 		}
 		s.game.ground.drop(n, owner, now, level, &s.game.gamePack, rates)
 		if overHit {
@@ -197,6 +325,18 @@ func (s *play) landMeasured(n *npc, now time.Time, damage int32, overHit bool, a
 				return err
 			}
 		}
+		if s.career != nil {
+			if err := s.careerHit(n, now, beforeHit, false, pet); err != nil {
+				return err
+			}
+			if err := s.careerHit(n, now, beforeHit, true, pet); err != nil {
+				return err
+			}
+		} else if s.game.advanced != nil && advancedMob(n.data.ID) != 0 {
+			if err := s.advancedHit(n, now, true); err != nil {
+				return err
+			}
+		}
 		// CT0 Attackable.doDie credits the killer, independently of loot ownership.
 		if s.duty != nil && s.game.report.PaladinTrials && (s.journal[217] > 0 && (trialField(n.data.ID) || n.data.ID == 27120 || n.data.ID == 27121) || s.journal[226] > 0 && trialSummon(n.data.ID) && n.data.ID >= 27123) {
 			s.duty.pending = append(s.duty.pending, dutyKill{now.Add(2500 * time.Millisecond), n.data.ID, n.location()})
@@ -206,6 +346,25 @@ func (s *play) landMeasured(n *npc, now time.Time, damage int32, overHit bool, a
 		}
 		if s.knight != nil && s.journal[402] > 0 && s.selected.ClassID == 0 && knightHunt(n.data.ID) {
 			s.knight.pending = append(s.knight.pending, knightKill{now.Add(2500 * time.Millisecond), n.data.ID})
+		}
+		if q := s.game.huntFor(n.data.ID); q != nil && s.journal[q.id] == 1 && s.pathRoll(100) < q.targets[n.data.ID] {
+			if err := s.changeHunt(q, huntDrop); err != nil {
+				return err
+			}
+		}
+		if s.journal[426] == 1 && s.game.report.QuestForFishingShot {
+			if rule, ok := fluidDrops[n.data.ID]; ok {
+				if amount := rule.amount(s.pathRoll(1000)); amount > 0 {
+					if err := s.updateFluid(1, amount); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		if stage := s.journal[422]; s.game.repent != nil && stage >= 6 && stage <= 9 && repentRoutes[stage-6].mob == n.data.ID {
+			if err := s.runRepent(n, pathKill); err != nil {
+				return err
+			}
 		}
 		if s.game.wing != nil && s.journal[420] > 0 {
 			if err := s.wingKill(n); err != nil {
@@ -217,6 +376,11 @@ func (s *play) landMeasured(n *npc, now time.Time, damage int32, overHit bool, a
 				if err := s.wolfEvent(nil, wolfEvent{npc: n.data.ID, action: pathKill}); err != nil {
 					return err
 				}
+			}
+		}
+		if !summonExpired && s.game.dwarves != nil {
+			if err := s.dwarfKill(n, spoiledByKiller); err != nil {
+				return err
 			}
 		}
 		if !summonExpired && s.game.report.ShamanScavenger {
@@ -266,7 +430,7 @@ func (s *play) landMeasured(n *npc, now time.Time, damage int32, overHit bool, a
 		return s.tutorialKill(n, now)
 	}
 	// Tutorial progress and its XP must stay in the same transaction.
-	if death == nil && s.writes != nil && !firstKill && len(shares) > 0 {
+	if s.career == nil && !hasPet && death == nil && s.writes != nil && !firstKill && len(shares) > 0 {
 		s.writes.kills = append(s.writes.kills, pendingKill{n, shares, settle})
 		return nil
 	}
@@ -279,6 +443,7 @@ func (n *npc) enemy() *participant {
 		if a.here.Load() == nil {
 			delete(n.hate, a)
 			delete(n.damage, a)
+			delete(n.dragonHits, a)
 			continue
 		}
 		if v > highest || v == highest && enemy != nil && a.id < enemy.id {
@@ -292,7 +457,7 @@ func (s *play) respond(n *npc, now time.Time) error {
 	return s.respondWithRoll(n, now, rand.Int32N)
 }
 func (s *play) respondWithRoll(n *npc, now time.Time, roll func(int32) int32) error {
-	if s.health <= 0 || !n.combatResponder() {
+	if n.castleTower || s.health <= 0 || !n.combatResponder() {
 		return nil
 	}
 	guard := n.raid != nil && n != n.raid.boss
@@ -305,12 +470,59 @@ func (s *play) respondWithRoll(n *npc, now time.Time, roll func(int32) int32) er
 		b.mu.Unlock()
 	}
 	n.mu.Lock()
-	if n.resolving || n.hp == 0 || (!guard && len(n.hate) == 0 && n.homePath == nil && (n.magic == nil || len(n.magic.targets) == 0)) {
+	if n.castleGuard {
+		n.tickCurses(now)
+		if _, sleep := n.curses["SLEEP"]; sleep || n.curses["STUN"].npcCurse != nil {
+			n.cancelGuardCast()
+			n.mu.Unlock()
+			return nil
+		}
+		if s.battlefield == nil || s.battlefield.retired.Load() || n.hp == 0 || s.game.geo == nil {
+			n.mu.Unlock()
+			return nil
+		}
+		s.chooseGuardTarget(n, now)
+		s.notifyGuard(n, now)
+		if used, out := s.guardMagic(n, now, roll); used {
+			n.mu.Unlock()
+			if e := s.persistPet(now, true); e != nil {
+				return e
+			}
+			if len(out) > 0 {
+				return s.send(out...)
+			}
+			return nil
+		}
+		if n.focus.owner == nil && n.mobileHire {
+			s.walkHome(n, now)
+		}
+		if n.focus.owner != s.actor || !s.guardHostile(n) {
+			n.mu.Unlock()
+			return nil
+		}
+		if n.focus.pet != 0 {
+			out := s.guardVsPet(n, now, roll)
+			n.mu.Unlock()
+			if e := s.persistPet(now, true); e != nil {
+				return e
+			}
+			if len(out) > 0 {
+				return s.send(out...)
+			}
+			return nil
+		}
+		if (!n.mobileHire || n.curses["ROOT_MAGICALLY"].npcCurse != nil || absDelta(n.location().z, position(s.selected).z) >= 170) && distance3(n.location(), position(s.selected)) > float64(n.data.Stats.Attack.Reach)+n.data.Radius.Value+s.base().radius[s.selected.Sex] {
+			n.mu.Unlock()
+			return nil
+		}
+	}
+	if n.resolving || n.hp == 0 || (!n.castleGuard && !guard && len(n.hate) == 0 && n.homePath == nil && (n.magic == nil || len(n.magic.targets) == 0)) {
 		n.mu.Unlock()
 		return nil
 	}
 	n.tickCurses(now)
-	if _, sleep := n.curses["SLEEP"]; sleep {
+	_, stun := n.curses["STUN"]
+	if _, sleep := n.curses["SLEEP"]; sleep || stun {
 		n.running = false
 		if n.magic != nil {
 			n.magic.target = nil
@@ -329,11 +541,14 @@ func (s *play) respondWithRoll(n *npc, now time.Time, roll func(int32) int32) er
 		n.mu.Unlock()
 		return s.send(out...)
 	}
-	enemy := n.enemy()
+	enemy := n.focus.owner
+	if !n.castleGuard {
+		enemy = n.enemy()
+	}
 	if n.raid != nil && enemy != nil {
 		enemy = n.reconsiderRaid(enemy, now, roll)
 	}
-	if len(n.hate) == 0 {
+	if !n.castleGuard && len(n.hate) == 0 {
 		if n.magic != nil {
 			n.magic.target = nil
 		}
@@ -346,7 +561,9 @@ func (s *play) respondWithRoll(n *npc, now time.Time, roll func(int32) int32) er
 		return nil
 	}
 	var dmg int32
-	if n.victim == s.actor && !now.Before(n.hit) {
+	companion := s.petCombatant(n)
+	petHit := companion != nil && n.victim == companion
+	if (petHit || n.victim == s.actor) && !now.Before(n.hit) {
 		dmg = n.amount
 		n.victim = nil
 	}
@@ -364,19 +581,40 @@ func (s *play) respondWithRoll(n *npc, now time.Time, roll func(int32) int32) er
 	}
 	var msg, block packet
 	var from point
-	if enemy == s.actor && !now.Before(n.ready) && s.health > float64(dmg) {
+	if companion != nil && enemy == companion && !now.Before(n.ready) && (!petHit || dmg < s.career.pet.hp) {
+		from = n.location()
+		if n.raid != nil {
+			msg = s.beginMonsterCast(n, now, roll, companion)
+		}
+		if msg == nil {
+			msg, block = s.counterTarget(n, now, roll, companion)
+		}
+	} else if enemy == s.actor && !now.Before(n.ready) && (petHit || s.health > float64(dmg)) {
 		from = n.location()
 		msg = s.beginMonsterDot(n, now, roll)
 		if msg == nil {
 			msg, block = s.counterWithRoll(n, now, roll)
+			if n.castleGuard && msg != nil {
+				n.attackTimeout = now.Add(30 * time.Second)
+			}
 		}
 	}
 	n.mu.Unlock()
 	var out []packet
-	if dmg > 0 {
+	if petHit && dmg > 0 {
+		if err := s.damageDuelPet(n, now, dmg); err != nil {
+			return err
+		}
+	} else if dmg > 0 {
 		// PlayerStatus.reduceHp reports the full hit before clamping HP.
 		out = append(out, packet{0x64}.ints(36, 2, 0).text(n.data.Name).ints(1, dmg))
-		out = append(out, s.monsterDamage(float64(dmg), now, roll)...)
+		alive := s.health > 0
+		out = append(out, s.damageFrom(n, float64(dmg), now, roll)...)
+		if alive && s.health == 0 {
+			if err := s.duelLoss(n, now); err != nil {
+				return err
+			}
+		}
 	}
 	if block != nil {
 		out = append(out, block)
@@ -388,14 +626,31 @@ func (s *play) respondWithRoll(n *npc, now time.Time, roll func(int32) int32) er
 		return err
 	}
 	if msg != nil && msg[0] != 0x48 {
-		s.observeAttack(n, from, position(s.selected), msg)
+		to := position(s.selected)
+		if companion != nil && len(msg) >= 9 && int32(le.Uint32(msg[5:])) == companion.id {
+			to = s.pet.pos
+		}
+		s.observeAttack(n, from, to, msg)
 	}
 	return nil
 }
 func (s *play) counterWithRoll(n *npc, now time.Time, roll func(int32) int32) (packet, packet) {
+	return s.counterTarget(n, now, roll, nil)
+}
+func (s *play) counterTarget(n *npc, now time.Time, roll func(int32) int32, pet *participant) (packet, packet) {
 	c := s.selected
 	p, from := position(c), n.location()
 	t, _, _ := s.attributes()
+	targetID := c.ObjectID
+	victim, heading, radius := s.actor, c.Heading, t.radius[c.Sex]
+	if pet != nil {
+		w := s.pet.template
+		targetID = pet.id
+		victim, p, heading, radius = pet, s.pet.pos, 0, w.npc.Radius.Value
+		level, _ := s.career.pet.xp.stats(w)
+		t.defence = s.petStats(now).defence
+		t.evasion = accuracy(w.npc.Stats.Dex, level, 0)
+	}
 	d := n.data.Stats
 	a := d.Attack
 	dex := s.game.mods.dexAt(d.Dex)
@@ -415,7 +670,7 @@ func (s *play) counterWithRoll(n *npc, now time.Time, roll func(int32) int32) (p
 		}
 		return nil, nil
 	}
-	reach := float64(a.Reach) + t.radius[c.Sex] + n.data.Radius.Value
+	reach := float64(a.Reach) + radius + n.data.Radius.Value
 	if distance3(from, p) > reach {
 		if n.step.IsZero() {
 			n.running = false
@@ -433,6 +688,9 @@ func (s *play) counterWithRoll(n *npc, now time.Time, roll func(int32) int32) (p
 			return nil, nil
 		}
 		path := s.game.geo.segment(from, route[0])
+		if n.mobileHire && s.castleBlocks(path) {
+			return nil, nil
+		}
 		if len(path) < 2 {
 			return nil, nil
 		}
@@ -458,15 +716,18 @@ func (s *play) counterWithRoll(n *npc, now time.Time, roll func(int32) int32) (p
 	period := 500000 / max(1, int32(math.Round(float64(a.Speed)*dex*n.curseFactor("ATTACK_TIME_UP"))))
 	n.ready = now.Add(time.Duration(period) * time.Millisecond)
 	n.hit = now.Add(time.Duration(period/2) * time.Millisecond)
-	n.victim = s.actor
+	n.victim = victim
 	n.amount = 0
-	mod, bonus := s.game.bonus.condition(from, &npc{point: p, heading: c.Heading}, gameMinutes(s.game.reference, now) < 360)
+	mod, bonus := s.game.bonus.condition(from, &npc{point: p, heading: heading}, gameMinutes(s.game.reference, now) < 360)
 	flags := byte(0)
 	var block packet
 	if hitRate(accuracy(d.Dex, n.data.Level, a.Hit), t.evasion, mod) < int(roll(1000)) {
 		flags = 128
 	} else {
-		shield := s.bag().blockMelee(p, c.Heading, from, t, roll)
+		var shield shieldResult
+		if pet == nil {
+			shield = s.bag().blockMelee(p, heading, from, t, roll)
+		}
 		if int32(math.Round(float64(a.Critical)*dex*10)) > roll(1000) {
 			flags |= 32
 		}
@@ -495,13 +756,16 @@ func (s *play) counterWithRoll(n *npc, now time.Time, roll func(int32) int32) (p
 			n.amount = autoPhysicalDamage(damage)
 		}
 	}
-	return packet{5}.ints(n.id, c.ObjectID, n.amount).bytes(flags).ints(from.x, from.y, from.z).short(0).ints(p.x, p.y, p.z), block
+	return packet{5}.ints(n.id, targetID, n.amount).bytes(flags).ints(from.x, from.y, from.z).short(0).ints(p.x, p.y, p.z), block
 }
 
 // CT0 AttackableAI.thinkActive and Attackable.returnHome. Normal monsters only.
 // Require a complete ground route. Caller holds n.mu across observer ticks.
 func (s *play) walkHome(n *npc, now time.Time) {
-	const maxDriftRange = 300 // 0.1.27 NPC.ini
+	maxDriftRange := float64(300) // 0.1.27 NPC.ini
+	if n.castleGuard {
+		maxDriftRange = 40
+	}
 	if n.homePath == nil {
 		n.running = false
 		n.victim = nil
@@ -513,7 +777,9 @@ func (s *play) walkHome(n *npc, now time.Time) {
 			return
 		}
 		n.homePath, n.homeLegs = geo.monsterHomePath(from, n.point)
-		if len(n.homePath) == 0 {
+		if len(n.homePath) == 0 || n.castleGuard && s.castleBlocks(n.homePath) {
+			n.homePath = nil
+			n.homeLegs = nil
 			return
 		}
 		n.facing, n.turned = n.homeLegs[0].heading, true

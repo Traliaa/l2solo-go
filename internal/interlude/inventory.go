@@ -13,11 +13,18 @@ import (
 	"time"
 
 	"l2solo/internal/gamedata"
+	"l2solo/internal/interlude/profession"
 	"l2solo/internal/interlude/quest404"
 	"l2solo/internal/storage"
 )
 
 type itemDef struct {
+	petSpecies                           string
+	pvp                                  *weaponPvP
+	enchant                              *enchantGear
+	etcType                              string
+	petRestricted                        bool
+	petLevel                             uint16 // Per-bag copy only. CT0 encodes the control level in the enchant field.
 	lure, nonCombatRod                   bool
 	archery                              bowStats
 	weaponType                           string
@@ -98,6 +105,8 @@ func (items itemBatch) lookup(root string, id int32) (itemDef, error) {
 				if attr.Value != "NONE" {
 					d.grade = attr.Value
 				}
+			case "is_dropable", "is_destroyable", "is_tradable":
+				d.petRestricted = d.petRestricted || attr.Value == "false"
 			case "is_sellable":
 				d.noSale = attr.Value == "false"
 			case "handler":
@@ -113,6 +122,7 @@ func (items itemBatch) lookup(root string, id int32) (itemDef, error) {
 			case "is_stackable":
 				d.stackable = attr.Value == "true"
 			case "etcitem_type":
+				d.etcType = attr.Value
 				d.lure = i.Type == "EtcItem" && attr.Value == "LURE"
 				d.arrow = i.Type == "EtcItem" && attr.Value == "ARROW"
 			case "isAttackWeapon":
@@ -147,10 +157,14 @@ func (items itemBatch) lookup(root string, id int32) (itemDef, error) {
 				d.weight = int32(n)
 			case "bodypart":
 				switch attr.Value {
+				case "underwear", "shirt":
+					d.slot, d.mask = 0, 1
 				case "rhand":
 					d.slot, d.mask = 7, 128
 				case "lrhand":
 					d.slot, d.mask = 7, 16384
+				case "hair":
+					d.slot, d.mask = 15, 0x10000
 				case "head":
 					d.slot, d.mask = 6, 64
 				case "feet":
@@ -324,7 +338,7 @@ func (s *play) loadBags(ctx context.Context) error {
 		return nil
 	}
 	for _, c := range s.chars {
-		if promotedFighter(c.ClassID) || c.ClassID == 11 || c.ClassID == 15 || c.ClassID == 26 || c.ClassID == 29 || c.ClassID == 39 || c.ClassID == 42 || c.ClassID == 50 {
+		if profession.IsAdvanced(int(c.ClassID)) || promotedFighter(c.ClassID) || c.ClassID == 13 || c.ClassID == 11 || c.ClassID == 15 || c.ClassID == 26 || c.ClassID == 29 || c.ClassID == 39 || c.ClassID == 42 || c.ClassID == 50 {
 			if _, ok := s.game.classes[c.ClassID]; !ok {
 				return errors.New("promoted character requires class pack")
 			}
@@ -342,7 +356,7 @@ func (s *play) loadBags(ctx context.Context) error {
 	s.bags = map[int32]bag{}
 	for _, i := range rows {
 		d, ok := s.game.defs[i.ItemID]
-		if !ok || i.EquippedSlot >= 0 && i.EquippedSlot != d.slot && ((d.mask != 6 && d.mask != 48) || i.EquippedSlot != d.slot+1) {
+		if !ok || i.EquippedSlot >= 0 && d.petSpecies != "" || i.EquippedSlot >= 0 && i.EquippedSlot != d.slot && ((d.mask != 6 && d.mask != 48) || i.EquippedSlot != d.slot+1) {
 			return errors.New("unknown or invalid stored equipment")
 		}
 		if i.EquippedSlot == 11 || d.mask == 0x8000 && i.EquippedSlot == 10 {
@@ -352,7 +366,13 @@ func (s *play) loadBags(ctx context.Context) error {
 				}
 			}
 		}
-		s.bags[i.CharacterID] = append(s.bags[i.CharacterID], held{i, d})
+		if i.EnchantLevel != 0 && (d.enchant == nil || i.EnchantLevel < 0 || i.EnchantLevel > 16 || i.Quantity != 1) {
+			return fmt.Errorf("invalid stored enchant %d", i.ObjectID)
+		}
+		s.bags[i.CharacterID] = append(s.bags[i.CharacterID], held{i, d.enchanted(s.effectiveEnchant(i.CharacterID, i.EnchantLevel))})
+	}
+	if s.career != nil && s.selected != nil {
+		return s.loadControlLevels(ctx)
 	}
 	return nil
 }
@@ -365,7 +385,11 @@ func (b bag) list(show uint16) packet {
 		if i.EquippedSlot >= 0 {
 			equipped = 1
 		}
-		p = p.short(i.def.kind).ints(i.ObjectID, i.ItemID, i.Quantity).short(i.def.category).short(0).short(equipped).ints(i.def.mask).short(0).short(0).ints(0, -1)
+		grade := uint16(i.EnchantLevel)
+		if i.def.petLevel != 0 {
+			grade = i.def.petLevel
+		}
+		p = p.short(i.def.kind).ints(i.ObjectID, i.ItemID, i.Quantity).short(i.def.category).short(0).short(equipped).ints(i.def.mask).short(grade).short(0).ints(0, -1)
 	}
 	return p
 }
@@ -400,6 +424,21 @@ func (s *play) changeGear(ctx context.Context, b []byte) error {
 			break
 		}
 	}
+	if target != nil && b[0] == 0x14 && s.game.gludio != nil && s.game.gludio.tickets[target.ItemID].Item != 0 {
+		return s.manageGludio("", target)
+	}
+	if target != nil && b[0] == 0x14 && target.ItemID >= 8594 && target.ItemID <= 8599 {
+		return s.recoverPenalty(target, s.commandTime())
+	}
+	if target != nil && b[0] == 0x14 && target.ItemID == 5592 {
+		return s.drinkCP(target, s.commandTime())
+	}
+	if target != nil && b[0] == 0x14 && s.game.dwarves != nil && s.game.dwarves.destiny && target.ItemID >= 6007 && target.ItemID <= 6010 {
+		return s.openCatch(target, reagentBags[target.ItemID-6007], 100*rand.Float64())
+	}
+	if target != nil && b[0] == 0x14 && s.game.enchants[target.ItemID].ID != 0 {
+		return s.chooseEnchant(target)
+	}
 	if f := s.anglingData(); f != nil && target != nil && b[0] == 0x14 {
 		if potion, ok := f.potions[target.ItemID]; ok {
 			return s.drinkFishing(target, potion, time.Now())
@@ -410,6 +449,12 @@ func (s *play) changeGear(ctx context.Context, b []byte) error {
 		if rows := f.rewards[target.ItemID]; len(rows) > 0 {
 			return s.openCatch(target, rows, 100*rand.Float64())
 		}
+	}
+	if target != nil && target.ItemID == wolfScroll && b[0] == 0x14 && s.career != nil {
+		return s.startWolfRevival(target, s.commandTime())
+	}
+	if target != nil && target.ItemID == 6387 && b[0] == 0x14 {
+		return s.revivePet(s.commandTime())
 	}
 	if target != nil && s.game.petFor(target.ItemID) != nil && b[0] == 0x14 {
 		return s.callPet(target)
@@ -423,7 +468,7 @@ func (s *play) changeGear(ctx context.Context, b []byte) error {
 	if target != nil && target.def.potion != nil && b[0] == 0x14 {
 		return s.drink(ctx, target, s.commandTime())
 	}
-	if target == nil || target.def.slot < 0 || (target.def.slot == 8 && !target.def.isShield() && !target.def.lure) {
+	if target == nil || target.def.petSpecies != "" || target.def.slot < 0 || (target.def.slot == 8 && !target.def.isShield() && !target.def.lure) {
 		return s.send(packet{0x25})
 	}
 	rod, _ := s.fishingGear()
@@ -531,6 +576,7 @@ func (s *play) changeGear(ctx context.Context, b []byte) error {
 			return err
 		}
 	}
+	s.clampGear()
 	return s.send(bag.list(0), s.info())
 }
 func (s *play) resetWeaponShots() error {
@@ -555,6 +601,8 @@ func (b bag) attributes(t template) (template, int32, int32) {
 		load += i.def.weight * i.Quantity
 		stats := i.def.stats
 		switch i.EquippedSlot {
+		case 0:
+			t.pDef += stats["pDef"]
 		case 1, 2, 3, 4, 5:
 			t.mDef += stats["mDef"] - t.jewelry[i.EquippedSlot]
 		case 7:
@@ -587,7 +635,27 @@ func (b bag) attributes(t template) (template, int32, int32) {
 			t.pDef += stats["pDef"] - t.legs
 		}
 	}
+	bonus := b.weaponBonus()
+	if bonus != nil {
+		switch bonus.skill {
+		case 3046:
+			hit += bonus.power
+		case 3044:
+			t.enchantFocus = bonus.power
+		case 3045:
+			t.enchantSpeed = bonus.power
+		case 3042:
+			t.critAdd = bonus.power
+		}
+	}
 	t.calculate(hit, baseSpeed)
+	if set := b.armorBonus(); set != nil {
+		t.setRegen = set.regen
+		t.defence += float64(set.physical)
+		t.pDef += set.physical
+		t.mDef += set.magic
+		t.evasion += set.evade
+	}
 	t.evasion += shieldEvasion
 	return t, load, weapon
 }

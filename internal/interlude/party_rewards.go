@@ -1,0 +1,300 @@
+package interlude
+
+import (
+	"context"
+	"errors"
+	"math"
+	"slices"
+	"time"
+
+	"l2solo/internal/storage"
+)
+
+// Attackable.calculateRewards and Party.distributeXpAndSp, LEVEL cutoff.
+// The caller holds npc.mu. Take one immutable membership snapshot per group.
+func (n *npc) partyShares(r *partyRoster, total int64, finisher *participant, excess int32, rates rewardRates) []share {
+	var damage int64
+	var top int32
+	var over bool
+	var members []share
+	for _, a := range r.members {
+		d := n.damage[a]
+
+		p := a.here.Load()
+		v := a.view.Load()
+		if r.channelPool && v != nil {
+			top = max(top, v.level)
+		}
+		if p == nil || v == nil || v.dead || distance3(n.location(), p.point) >= 1500 {
+			continue
+		}
+		if d > 1 {
+			damage += d
+			over = over || a == finisher
+		}
+		top = max(top, p.level)
+		members = append(members, share{a: a, level: p.level})
+	}
+	if damage == 0 || total == 0 || absDelta(top, n.data.Level) >= 11 {
+		return nil
+	}
+	var squares int32
+	eligible := members[:0]
+	for _, m := range members {
+		if top-m.level <= 20 {
+			eligible = append(eligible, m)
+			squares += m.level * m.level
+		}
+	}
+	if squares == 0 {
+		return nil
+	}
+	bonus := [9]float64{1, 1.10, 1.20, 1.30, 1.40, 1.50, 2, 2.1, 2.2}[min(9, len(eligible))-1]
+	// In 0.1.27 calculateExpAndSp already apportions damage before partyMul.
+	mul := float64(damage) / float64(total)
+	xp := math.Trunc(math.Trunc(float64(n.data.Reward.XP)*rates.xp)*mul) * mul
+	sp := math.Trunc(math.Trunc(float64(n.data.Reward.SP)*rates.sp)*mul) * mul
+	if over && excess > 0 && n.maxHP > 0 {
+		xp += math.Round(xp * min(.25, float64(excess)/float64(n.maxHP)))
+	}
+	for i, m := range eligible {
+		portion := float64(m.level*m.level) / float64(squares)
+		eligible[i].xp = int64(math.Round(xp * bonus * portion))
+		eligible[i].partySP = min(math.MaxInt32, sp*bonus*portion)
+		eligible[i].sp = int32(math.Round(eligible[i].partySP))
+	}
+	return eligible
+}
+
+type lootRecipient struct {
+	a     *participant
+	items bag
+}
+
+func (v *lootRecipient) fits(id int32, d itemDef) bool {
+	if len(v.items) < 100 {
+		return true
+	}
+	return d.stackable && slices.ContainsFunc(v.items, func(i held) bool { return i.ItemID == id })
+}
+
+func partyAllocation(group []*lootRecipient, picker *lootRecipient, mode int32, cursor *int, id, count int32, d itemDef, spoil bool, draw func(int) int) map[*lootRecipient]int32 {
+	result := map[*lootRecipient]int32{}
+	if id == 57 {
+		size := int32(len(group))
+		for _, m := range group {
+			result[m] = count / size
+		}
+		if rem := int(count % size); rem > 0 {
+			start := draw(len(group))
+			for i := range rem {
+				result[group[(start+i)%len(group)]]++
+			}
+		}
+		return result
+	}
+	target := picker
+	if !spoil || mode == 2 || mode == 4 {
+		switch mode {
+		case 1, 2:
+			var candidates []*lootRecipient
+			for _, v := range group {
+				if v.fits(id, d) {
+					candidates = append(candidates, v)
+				}
+			}
+			if len(candidates) > 0 {
+				target = candidates[draw(len(candidates))]
+			}
+		case 3, 4:
+			for range group {
+				*cursor = (*cursor + 1) % len(group)
+				v := group[*cursor]
+				if v != nil && v.fits(id, d) {
+					target = v
+					break
+				}
+			}
+		}
+	}
+	result[target] = count
+	return result
+}
+
+var errPartyCommit = errors.New("party loot commit outcome unknown")
+
+// Lock the participant rows in character order. Commit the entire pickup or
+// sweep before advancing the turn. Only owners reload their live bags.
+func (s *play) shareLoot(r *partyRoster, loot map[int32]int32, center point, spoil bool) error {
+	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
+	defer cancel()
+	r.cursor.mu.Lock()
+	defer r.cursor.mu.Unlock()
+	if s.actor.party.Load() != r {
+		return errRefused
+	}
+	var group, ordered []*lootRecipient
+	var picker *lootRecipient
+	for _, a := range r.members {
+		p := a.here.Load()
+		if p == nil || a.party.Load() != r {
+			return errRefused
+		}
+		v := &lootRecipient{a: a}
+		if a == s.actor {
+			picker = v
+		}
+		if distance3(center, p.point) <= 1500 {
+			group = append(group, v)
+			ordered = append(ordered, v)
+		} else {
+			group = append(group, nil)
+		}
+	}
+	if picker == nil || len(ordered) == 0 || !slices.Contains(ordered, picker) {
+		return errRefused
+	}
+	slices.SortFunc(ordered, func(x, y *lootRecipient) int { return int(x.a.id) - int(y.a.id) })
+	tx, err := s.game.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := storage.New(tx)
+	for _, m := range ordered {
+		var key int32
+		if err = tx.QueryRowContext(ctx, "SELECT object_id FROM interlude_characters WHERE object_id=$1 AND owner_name=$2 FOR UPDATE", m.a.id, m.a.owner).Scan(&key); err != nil {
+			return err
+		}
+		rows, e := q.ListInterludeItems(ctx, m.a.owner)
+		if e != nil {
+			return e
+		}
+		for _, i := range rows {
+			if i.CharacterID == key {
+				m.items = append(m.items, held{i, s.game.defs[i.ItemID]})
+			}
+		}
+	}
+	var notices []partyNotice
+	cursor := r.cursor.index
+	ids := make([]int32, 0, len(loot))
+	for id := range loot {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		d, ok := s.game.defs[id]
+		if !ok || loot[id] <= 0 {
+			return errRefused
+		}
+		pool := group
+		if id == 57 || r.mode <= 2 {
+			pool = slices.DeleteFunc(slices.Clone(group), func(m *lootRecipient) bool { return m == nil })
+		}
+		// A non-stackable spoil can contain multiple separate items.
+		amount := loot[id]
+		if !d.stackable {
+			amount = 1
+		}
+		allocation := partyAllocation(pool, picker, r.mode, &cursor, id, loot[id], d, spoil, s.pathRoll)
+		for _, m := range ordered {
+			n := allocation[m]
+			if n == 0 {
+				continue
+			}
+			notices = append(notices, partyNotice{m.a, id, n})
+			if d.stackable {
+				amount = n
+			}
+			recipient := &play{game: s.game, user: m.a.owner, selected: &character{ObjectID: m.a.id}}
+			recipient.bags = map[int32]bag{m.a.id: m.items}
+			for ; n > 0; n -= amount {
+				if !m.fits(id, d) {
+					return errRefused
+				}
+				if err = recipient.give(ctx, q, id, amount); err != nil {
+					return err
+				}
+				if !d.stackable || recipient.receivingStack(id) == nil {
+					m.items = append(m.items, held{storage.InterludeItem{ItemID: id, Quantity: amount, EquippedSlot: -1}, d})
+				}
+			}
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return errors.Join(errPartyCommit, err)
+	}
+	r.cursor.index = cursor
+	s.game.mu.Lock()
+	for _, v := range notices {
+		v.a.lootDirty.Store(true)
+		v.send(s.game, r, spoil)
+	}
+	s.game.mu.Unlock()
+	return nil
+}
+func (s *play) syncPartyLoot() error {
+	if s.actor == nil || !s.actor.lootDirty.Swap(false) {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
+	defer cancel()
+	if err := s.loadBags(ctx); err != nil {
+		s.actor.lootDirty.Store(true)
+		return err
+	}
+	return s.send(s.bag().list(0), s.info())
+}
+func (s *play) partyPickup(r *partyRoster, v *pile, source int32) error {
+	err := s.shareLoot(r, map[int32]int32{v.item: v.count}, position(s.selected), false)
+	g := &s.game.ground
+	g.Lock()
+	if err == nil || errors.Is(err, errPartyCommit) {
+		delete(g.items, v.id)
+	} else {
+		v.claimed = false
+	}
+	g.Unlock()
+	if errors.Is(err, errRefused) {
+		return s.send(packet{37})
+	}
+	if err != nil {
+		return err
+	}
+	delete(s.seen, v.id)
+	if err = s.send(packet{13}.ints(source, v.id, v.x, v.y, v.z)); err != nil {
+		return err
+	}
+	return s.syncPartyLoot()
+}
+
+type partyNotice struct {
+	a           *participant
+	item, count int32
+}
+
+// Game.mu protects recipient queues. Notifications follow a successful commit.
+func (v partyNotice) send(g *Game, r *partyRoster, spoil bool) {
+	if v.item == 57 {
+		g.partySend(v.a, packet{0x64}.ints(52, 1, 1, v.count))
+		return
+	}
+	id := int32(300)
+	if spoil {
+		id = 609
+	}
+	own := packet{0x64}.ints(30, 1, 3, v.item)
+	other := packet{0x64}.ints(id, 2, 0).text(v.a.name).ints(3, v.item)
+	if v.count > 1 {
+		own = packet{0x64}.ints(29, 2, 3, v.item, 1, v.count)
+		other = packet{0x64}.ints(id-1, 3, 0).text(v.a.name).ints(3, v.item, 1, v.count)
+	}
+	for _, m := range r.members {
+		if m == v.a {
+			g.partySend(m, own)
+		} else {
+			g.partySend(m, other)
+		}
+	}
+}

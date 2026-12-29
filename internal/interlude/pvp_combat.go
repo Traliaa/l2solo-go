@@ -1,0 +1,186 @@
+// Adapted from CT0 Formulas.calcPhysDam, calcBlowDamage and calcMagicDam.
+// The caller has already resolved the attack from the session's learned skills.
+package interlude
+
+import (
+	"math"
+	"math/rand/v2"
+	"time"
+)
+
+func (s *play) matchTarget(peer knownPeer) *peerView {
+	if s.seat == nil || s.actor == nil || s.actor.match.Load() != s.seat || peer.actor != s.seat.opponent ||
+		peer.view == nil || s.target != peer.actor.id || s.peers[s.target].actor != peer.actor {
+		return nil
+	}
+	v := peer.actor.view.Load()
+	if !v.selectable(position(s.selected)) || v.generation != peer.view.generation || v.shop != nil ||
+		v.seat == nil || v.seat.opponent != s.actor || v.seat != peer.actor.match.Load() {
+		return nil
+	}
+	return v
+}
+
+func (s *play) startMatchAttack(now time.Time, peer knownPeer, t template, w *attackSkill) error {
+	fail := func() error { return s.send(packet{37}) }
+	v := s.matchTarget(peer)
+	if v == nil || !s.ownsCharacter() || s.sitting || s.stall != nil || s.managing || t.fishingRod || len(s.move.path) != 0 || len(s.pending) != 0 || now.Before(s.ready) || s.game.geo == nil {
+		return fail()
+	}
+	pos := position(s.selected)
+	reach := t.reach
+	if w != nil {
+		if w.power <= 0 || w.modifier != nil || w.curse != nil || w.area > 0 || w.heal > 0 || w.cure > 0 || w.id == 42 || w.id == 254 || now.Before(s.skillReuse[w.id]) || s.mp < w.initial+w.cost {
+			return fail()
+		}
+		reach = w.reach
+	}
+	if distance2(pos, v.point) > float64(reach)+t.radius[s.selected.Sex]+v.radius || !s.game.geo.canSeeTarget(pos, v.point) {
+		return fail()
+	}
+	if err := s.stopAttack(); err != nil {
+		return err
+	}
+	var weapon *held
+	for i := range s.bag() {
+		if s.bag()[i].EquippedSlot == 7 {
+			weapon = &s.bag()[i]
+			break
+		}
+	}
+	if weapon == nil {
+		t.spread = 5 + int32(math.Sqrt(float64(t.level)))
+	}
+	if w == nil && weapon != nil && weapon.def.bow {
+		if ok, e := s.prepareBow(now, *weapon, t.pSpeed, rand.Int32N); e != nil || !ok {
+			return e
+		}
+	}
+	s.selected.Heading = combatHeading(pos, v.point)
+	b := s.bag()
+	var duration, reuse int32
+	kind := pvpAttack
+	shot := 1
+	power := 1.0
+	if s.shots.loaded[1] != 0 {
+		power = 2
+	}
+	switch {
+	case w == nil:
+		duration = 500000 / max(1, t.pSpeed)
+	case w.physical():
+		kind = pvpPhysical
+		duration = max(500, int32(float64(w.hit+w.cool)*300/float64(max(1, t.pSpeed))))
+		reuse = int32(float32(w.reuse) * (333 / float32(max(1, t.pSpeed))))
+	default:
+		kind = pvpMagic
+		shot = 2
+		duration, power = s.magicCharge(int32(float64(w.hit) * 333 / float64(max(1, t.mSpeed))))
+		reuse = int32(float32(w.reuse) * 333 / float32(max(1, t.mSpeed)))
+	}
+	delay := duration
+	if w != nil {
+		s.startReuse(w.id, w.rank, now, reuse)
+		s.mp -= w.initial + w.cost
+	} else if weapon == nil || !weapon.def.bow {
+		delay /= 2
+	}
+	s.ready = now.Add(time.Duration(duration) * time.Millisecond)
+	dmg, flags := s.matchDamage(now, t, v, w, kind, power, b.pvpFactor(kind), rand.Int32N)
+	if v.bowGuard && weapon != nil && weapon.def.bow && kind != pvpMagic && dmg > 0 {
+		dmg = max(1, dmg/5)
+	}
+	if power > 1 && flags&0x80 == 0 {
+		if w == nil {
+			flags |= 0x10 | shotGrade[s.game.defs[s.shots.loaded[1]].grade]
+		}
+		if err := s.reload(shot); err != nil {
+			return err
+		}
+	}
+	id, target := s.actor.id, peer.actor.id
+	anim := packet{5}.ints(id, target, dmg).bytes(flags).ints(pos.x, pos.y, pos.z).short(0).ints(v.x, v.y, v.z)
+	if w != nil {
+		anim = packet{0x48}.ints(id, target, w.id, w.rank, duration, reuse, pos.x, pos.y, pos.z, 0, v.x, v.y, v.z)
+	}
+	seat := s.seat
+	s.pending = []impact{{at: now.Add(time.Duration(delay) * time.Millisecond), support: func(time.Time) error {
+		current := s.matchTarget(peer)
+		if s.health <= 0 || s.seat != seat || current == nil || current.seat != v.seat || !s.game.geo.canSeeTarget(position(s.selected), current.point) {
+			return fail()
+		}
+		select {
+		case v.seat.hits <- matchHit{damage: dmg, animation: anim}:
+			if w != nil {
+				return s.send(packet{0x76}.ints(id, w.id, w.rank, 1, target))
+			}
+			return nil
+		default:
+			return fail()
+		}
+	}}}
+	return s.send(anim, s.mana())
+}
+
+func (s *play) matchDamage(now time.Time, t template, v *peerView, w *attackSkill, kind pvpKind, shot, mult float64, roll func(int32) int32) (int32, byte) {
+	pos := position(s.selected)
+	if kind == pvpMagic {
+		d := 91 * math.Sqrt(t.magic*shot) * float64(w.power) / float64(max(1, v.mDef))
+		fail := int32(math.Round(math.Pow(1.3, float64(v.level-w.magicLevel))))
+		if roll(100) >= 100-fail {
+			if roll(100) >= 100-fail {
+				d = 1
+			} else {
+				d /= 2
+			}
+		}
+		if 5*factor(&t.mods.wit, t.wit) > float64(roll(1000)) {
+			d *= 4
+		}
+		return int32(d * rollFactor(t.spread, roll) * mult), 0
+	}
+	mod, proximity := s.game.bonus.facing(pos, v.point, v.heading, gameMinutes(s.game.reference, now) < 360)
+	if w == nil && hitRate(t.accuracy, v.evasion, mod) < int(roll(1000)) {
+		return 0, 0x80
+	}
+	def := math.Max(1, v.defence)
+	if v.blockRate > 0 && shieldSector(combatDirection(v.point, pos), v.heading, v.blockAngle) {
+		if roll(100) > 90 {
+			return 1, 0x40
+		}
+		if v.blockRate > float64(roll(100)) {
+			def += float64(v.blockDef)
+		}
+	}
+	if w != nil && w.id == 16 {
+		if float64(roll(100)) >= blowRate(w, t.mods.dexAt(t.dex), proximity) {
+			return 0, 0
+		}
+		attack := t.attack
+		if shot > 1 {
+			attack *= 1.458
+		}
+		// calcBlowDamage applies the PvP multiplier before the flat critical bonus.
+		d := 77 * (attack + float64(w.power)) / def * proximity * mult
+		return int32(math.Max(1, d+t.critAdd*6.1*77/def)), 0
+	}
+	attack := t.attack * shot
+	var flags byte
+	if w != nil {
+		// CT0 0.1.27 calcPhysDam boosts P.Atk before adding skill power.
+		attack += float64(w.power)
+	}
+	d := 76 * attack * proximity / def
+	if w == nil {
+		if t.crit > roll(1000) {
+			flags = 0x20
+			d = d*2 + t.critAdd*77/def
+		}
+		d *= rollFactor(t.spread, roll)
+	}
+	d *= rollFactor(t.spread, roll)
+	if d > 0 {
+		d = max(1, d)
+	}
+	return int32(d * mult), flags
+}

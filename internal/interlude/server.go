@@ -102,6 +102,10 @@ func (w *Worlds) Login(ctx context.Context, ln net.Listener, accounts *login.Ser
 
 func ServeLogin(ctx context.Context, ln net.Listener, accounts *login.Service, w LoginRouter) error {
 	defer func() { _ = ln.Close() }()
+	limit, err := connectionLimit("LOGIN_MAX_CONNECTIONS")
+	if err != nil {
+		return err
+	}
 	key, err := generateKey()
 	if err != nil {
 		return err
@@ -111,11 +115,15 @@ func ServeLogin(ctx context.Context, ln net.Listener, accounts *login.Service, w
 		return err
 	}
 	srv := listener{key, initial, accounts, w}
-	return accept(ctx, ln, "login", srv.handle)
+	return accept(ctx, ln, "login", limit, srv.handle)
 }
 
 // Host returns only after connections have drained and character saves finished.
 func (g *Game) Host(parent context.Context, loginAddr net.Addr, ready func()) error {
+	limit, err := connectionLimit("GAME_MAX_CONNECTIONS")
+	if err != nil {
+		return err
+	}
 	groups, err := g.localGroups(loginAddr)
 	if err != nil {
 		return err
@@ -127,11 +135,11 @@ func (g *Game) Host(parent context.Context, loginAddr net.Addr, ready func()) er
 	}
 	ready()
 	if groups == nil {
-		return accept(ctx, g.ln, "game", g.handle)
+		return accept(ctx, g.ln, "game", limit, g.handle)
 	}
 	done := make(chan error, 2)
 	go func() { done <- groups(ctx) }()
-	go func() { done <- accept(ctx, g.ln, "game", g.handle) }()
+	go func() { done <- accept(ctx, g.ln, "game", limit, g.handle) }()
 	first := <-done
 	cancel()
 	return errors.Join(first, <-done)
@@ -143,6 +151,12 @@ func Run(parent context.Context, ln net.Listener, accounts *login.Service, game 
 		return Serve(parent, ln, accounts)
 	}
 	defer func() { _ = game.ln.Close() }()
+	defer func() { _ = ln.Close() }()
+	for _, key := range []string{"LOGIN_MAX_CONNECTIONS", "GAME_MAX_CONNECTIONS"} {
+		if _, err := connectionLimit(key); err != nil {
+			return err
+		}
+	}
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	var worlds Worlds
@@ -159,7 +173,7 @@ func Run(parent context.Context, ln net.Listener, accounts *login.Service, game 
 	return errors.Join(first, <-done)
 }
 
-func accept(parent context.Context, ln net.Listener, endpoint string, handle func(context.Context, net.Conn, *connectionTrace) error) error {
+func accept(parent context.Context, ln net.Listener, endpoint string, maxConnections int, handle func(context.Context, net.Conn, *connectionTrace) error) error {
 	ctx, cancel := context.WithCancel(parent)
 	var wg sync.WaitGroup
 	defer wg.Wait()
@@ -168,7 +182,7 @@ func accept(parent context.Context, ln net.Listener, endpoint string, handle fun
 	stop := context.AfterFunc(ctx, func() { _ = ln.Close() })
 	defer stop()
 	limit := rate.NewLimiter(20, 40)
-	slots := make(chan struct{}, 100)
+	slots := make(chan struct{}, maxConnections)
 	slog.Info("Interlude endpoint ready", "address", ln.Addr())
 	for {
 		conn, err := ln.Accept()

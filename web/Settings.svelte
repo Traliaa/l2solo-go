@@ -248,10 +248,10 @@
 <style>
 .storage{margin-top:14px;padding:14px 10px;border-top:1px solid var(--edge);font-size:14px;overflow-wrap:anywhere}
 .bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.bar{margin-bottom:20px;position:sticky;top:0;background:var(--bg);z-index:2;padding:10px 0}
+.bar{margin-bottom:20px;position:sticky;top:76px;background:var(--bg);z-index:2;padding:10px 0}
 h1{font-size:28px;margin:0 auto 0 0}
 .layout{display:grid;grid-template-columns:212px minmax(0,1fr);gap:24px}
-aside{display:flex;flex-direction:column;gap:3px;position:sticky;top:82px;align-self:start;max-height:calc(100vh - 100px);overflow:auto}
+aside{display:flex;flex-direction:column;gap:3px;position:sticky;top:158px;align-self:start;max-height:calc(100vh - 180px);overflow:auto}
 aside button{text-align:left;background:transparent;border:none;font-size:14px;font-weight:450;padding:10px}
 aside input{margin-bottom:12px}
 aside button.active,aside button:hover,h3,.hint{background:color-mix(in srgb,var(--accent) 12%,var(--card))}
@@ -274,5 +274,6 @@ select{font:inherit;background:var(--bg);color:inherit;border:1px solid var(--ed
 input[type=checkbox]{justify-self:end;width:22px;height:22px;accent-color:var(--accent)}
 .dirty{box-shadow:inset 3px 0 var(--accent)}
 .bad{box-shadow:inset 3px 0 tomato}
+@media(max-width:980px){.bar{top:62px}}
 @media(max-width:760px){.layout{grid-template-columns:1fr;gap:14px}aside{position:static;flex-flow:row wrap;max-height:none}aside input{width:100%}label{grid-template-columns:1fr;gap:8px}.bar{position:static}input[type=checkbox]{justify-self:start}}
 </style>

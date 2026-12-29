@@ -1,13 +1,18 @@
 <script lang="ts">
+ import GMAccess from './GMAccess.svelte'
  import Directory from './Directory.svelte'
  import Settings from './Settings.svelte'
  import Observer from './Observer.svelte'
- let page=$state(location.hash==='#observer'||sessionStorage.getItem('returnWorld')?'world':'home')
+ const sprite=new URL('./world-icons.svg',import.meta.url).href
+ let page=$state(location.hash==='#observer'||sessionStorage.getItem('returnWorld')?'world':(['players','gm','settings'].includes(location.hash.slice(1))?location.hash.slice(1):'home'))
+ let account=$state('')
  sessionStorage.removeItem('returnWorld')
  let edited=$state(false)
  function leave(){return !edited||confirm(t('Отменить несохранённые изменения?','Discard unsaved changes?'))}
  function openPage(next:string){if(next!==page&&leave()){edited=false;page=next
- history.replaceState(null,'',location.pathname+(next==='world'?'#observer':''))}}
+ if(next!=='gm')account=''
+ window.scrollTo(0,0)
+ history.replaceState(null,'',location.pathname+(next==='world'?'#observer':next==='home'?'':'#'+next))}}
 type Config = { agents: number; paused: boolean; revision: number };
 type State = {
   admin: boolean;
@@ -24,7 +29,14 @@ type State = {
   goroutines: number;
   version: string;
 };
- let en = $state(false), light = $state(false)
+ let en=$state(localStorage.getItem('world.lang')==='en')
+ let theme=$state(localStorage.getItem('world.theme')==='dark'?'dark':'light')
+ $effect(()=>{
+  document.documentElement.dataset.theme=theme
+  document.documentElement.lang=en?'en':'ru'
+  localStorage.setItem('world.lang',en?'en':'ru')
+  localStorage.setItem('world.theme',theme)
+ })
  const t=(ru:string,eng:string)=>en?eng:ru
  const reason=new URLSearchParams(location.search).get('login')
  let localDev=$state(false)
@@ -32,6 +44,12 @@ type State = {
  let data=$state<State>(), draft=$state<Config>()
  let error=$state(0), saving=$state(false), generation=$state(0)
  let c=$derived(draft??data?.settings)
+ const menu=$derived([
+  ['home','castle',t('Обзор','Overview')],
+  ['world','map',t('Обзор мира','World observer')],
+  ['players','users',t('Игроки и серверы','Players and servers')],
+  ...(data?.admin?[['gm','shield',t('Права GM','GM access')],['settings','settings',t('Настройки сервера','Server settings')]]:[])
+ ])
  async function logout(){
    if(!leave())return
    saving=true
@@ -80,19 +98,42 @@ type State = {
  }
 </script>
 
-<main class:light>
+{#snippet symbol(id:string)}<svg aria-hidden="true"><use href={sprite+'#'+id}/></svg>{/snippet}
+
+<aside class="app-navigation">
+ <a class="app-brand" href="#home" onclick={e=>{e.preventDefault();openPage('home')}}>
+  {@render symbol('castle')}<div><strong>Server Console</strong><small>LINEAGE II · INTERLUDE</small></div>
+ </a>
+ {#if data}
+ <p class="app-nav-label">{t('Управление','Administration')}</p>
+ <nav>
+  {#each menu as [id,icon,label]}
+   <a href={'#'+(id==='world'?'observer':id)} aria-current={page===id?'page':undefined} onclick={e=>{e.preventDefault();openPage(id)}}>{@render symbol(icon)}{label}</a>
+  {/each}
+ </nav>
+ {/if}
+ <div class="app-nav-footer">
+  <label for="theme">{t('Оформление','Appearance')}</label>
+  <select id="theme" aria-label={t('Оформление','Appearance')} bind:value={theme}><option value="light">{t('Светлое','Light')}</option><option value="dark">{t('Тёмное','Dark')}</option></select>
+  <label for="language">{t('Язык','Language')}</label>
+  <select id="language" aria-label={t('Язык','Language')} bind:value={en}><option value={false}>Русский</option><option value={true}>English</option></select>
+  {#if data}<span>V{data.version} · {data.admin?'ADMIN':'OBSERVER'}</span>{/if}
+ </div>
+</aside>
+<header class="app-header">
+ <div class="app-page-heading"><span>Server Console</span><strong>{data?menu.find(v=>v[0]===page)?.[2]??menu[0][2]:t('Вход','Sign in')}</strong></div>
+ {#if data}
+  <span class="app-connection" class:is-disconnected={!!error}><i></i>{error?t('Ошибка','Error'):localDev?t('Локальный стенд','Local server'):t('Сервер Interlude','Interlude server')}</span>
+  {#if !localDev}<button disabled={saving} onclick={logout}>{t('Выйти','Sign out')}</button>{/if}
+ {/if}
+</header>
+<main>
  <div class="wrap">
-  <header>
-   <strong>◈　SOLO <small> / CONSOLE</small></strong>
-   <button onclick={()=>en=!en}>{en?'RU':'EN'}</button>
-   <button aria-label={t('Тема','Theme')} onclick={()=>light=!light}>◐</button>
-   {#if localDev}<strong>{t("Локальная разработка","Local development")}</strong>{:else if data}<button disabled={saving} onclick={logout}>{t('Выйти','Sign out')}</button>{/if}
-  </header>
   {#if error}
    <p role="alert">{error===409?t('Настройки изменились. Сбросьте правки.','Settings changed. Reset edits.'):t('Ошибка подключения или записи','Connection or write error')} · {error}</p>
   {/if}
   {#if signedOut}
-   <form action="/auth/login" method="GET">
+   <form class="signin" action="/auth/login" method="GET">
     <small>SOLO / SSO</small>
     <h1>{t('Управление сервером','Server console')}</h1>
     {#if reason}
@@ -101,25 +142,20 @@ type State = {
     <button class="primary">{t('Войти через Keycloak →','Sign in with Keycloak →')}</button>
    </form>
   {:else if data && c}
-   <small>V{data.version}　 /　 {data.admin?'ADMIN':'OBSERVER'}　 /　 POSTGRESQL</small>
-   <nav>
-    <button aria-pressed={page==='home'} onclick={()=>openPage('home')}>{t('Обзор','Overview')}</button>
-    <button aria-pressed={page==='world'} onclick={()=>openPage('world')}>{t('Обзор мира','World observer')}</button>
-    <button aria-pressed={page==='players'} onclick={()=>openPage('players')}>{t('Игроки и серверы','Players and servers')}</button>
-    {#if data.admin}<button aria-pressed={page==='settings'} onclick={()=>openPage('settings')}>{t('Настройки сервера','Server settings')}</button>{/if}
-   </nav>
    {#if page==='settings' && data.admin}
     <Settings {en} bind:edited/>
    {:else if page==='world'}
     <a class="open-world" href={location.origin==='https://l2-admin.etk3.xyz'?'https://l2-world.etk3.xyz/':'/world/'} target="_blank" rel="noopener">{t('Открыть World Observer ↗','Open World Observer ↗')}</a>
     <Observer {en}/>
    {:else if page==='players'}
-    <Directory admin={data.admin} {en}/>
+    <Directory admin={data.admin} {en} manage={name=>{account=name;openPage('gm')}}/>
+   {:else if page==='gm' && data.admin}
+    <GMAccess {en} initial={account}/>
    {:else}
    <h1>{t('Состояние сервера','Server status')}</h1>
-   <section>
+   <section class="summary">
     {#each [[t('Аптайм, с','Uptime, s'),data.uptime],['Goroutines',data.goroutines],[t('Агенты теста','Test agents'),data.simulation.Active],[t('Такт, мкс','Tick, µs'),data.simulation.TickUS]] as metric}
-     <article>{metric[0]}<b>{metric[1]}</b></article>
+     <article>{metric[0]}<strong>{metric[1]}</strong></article>
     {/each}
    </section>
    <div class="columns">
@@ -157,4 +193,4 @@ type State = {
  </div>
 </main>
 
-<style>.open-world{display:inline-block;margin-bottom:16px;color:var(--text)}</style>
+<style>.open-world{display:inline-block;margin-bottom:16px;color:var(--gold)}</style>

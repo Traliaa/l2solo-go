@@ -18,6 +18,12 @@ type attackModifier struct {
 }
 
 func modifierStat(id int32) string {
+	if id == 327 || id >= 1325 && id <= 1327 {
+		return "noble"
+	}
+	if id == 1323 {
+		return "preserveAbnormal"
+	}
 	if id == 1243 {
 		return "rShld"
 	}
