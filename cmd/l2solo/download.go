@@ -43,7 +43,7 @@ func serveArchive(w http.ResponseWriter, r *http.Request, dir, name string) {
 	// The panel's 12 s write deadline is too short for the full client.
 	if r.Method == http.MethodGet {
 		timeout := 2 * time.Minute
-		if name == "Interlude-C6.zip" || name == "HighFive-5.zip" {
+		if name == "Interlude-C6.zip" || name == "HighFive-5.zip" || strings.HasPrefix(name, "Patch-") {
 			timeout = 2 * time.Hour
 		}
 		if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout)); err != nil {
@@ -51,7 +51,11 @@ func serveArchive(w http.ResponseWriter, r *http.Request, dir, name string) {
 			return
 		}
 	}
-	w.Header().Set("Content-Type", "application/zip")
+	if strings.HasSuffix(name, ".json") {
+		w.Header().Set("Content-Type", "application/json")
+	} else {
+		w.Header().Set("Content-Type", "application/zip")
+	}
 	w.Header().Set("Content-Disposition", "attachment; filename="+name)
 	http.ServeContent(w, r, name, opened.ModTime(), file)
 }

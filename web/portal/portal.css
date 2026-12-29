@@ -62,3 +62,9 @@ h1{font-size:clamp(42px,11.8vw,68px)}.lead{font-size:16px;margin:16px 0 24px}.ac
 .standalone .hero,.standalone #downloads{display:none}
 .standalone{background:linear-gradient(180deg,#07191c88,#07191cea 70%),url(/aden.svg) 68% top /cover no-repeat fixed;min-height:100vh}
 .standalone #home{padding-top:120px}.standalone #observer{margin-top:46px}.standalone .report{background:#0d2529ea}
+
+article .actions{gap:10px;flex-wrap:wrap}
+article .download{gap:12px;justify-content:space-between}
+article .bundle[href]{background:#e8c389;color:#162426;font-weight:600}
+article .bundle[href]:hover{background:#ffdfa7}
+@media(max-width:540px){article .download{width:100%}}

@@ -73,13 +73,26 @@ form.onsubmit = async e => {
   finally {button.disabled=false}
 }
 load('releases').then(files => {
-  for (const a of document.querySelectorAll('[data-file]')) {
-    if (files[a.dataset.file]) {a.href='/download/'+a.dataset.file;a.hidden=false}
-    else if (!a.hidden) a.textContent='Лаунчер готовится'
+  for (const [edition,client,info] of [['Interlude','Interlude-C6','ilInfo'],['HighFive','HighFive-5','hfInfo']]) {
+    const ready=files['Patch-'+edition+'.zip'] && files['Patch-'+edition+'.json']
+    const bundle=ready && files[client+'.zip']
+    const launcher=ready && files['Solo-'+edition+'.zip']
+    for (const [name,available] of [[client,bundle],['Solo-'+edition,launcher]]) {
+      const a=document.querySelector('[data-file="'+name+'.zip"]')
+      if (available) {
+        a.href='/download/'+name+'.zip'
+        a.removeAttribute('aria-disabled')
+      } else a.title='Загрузка пока недоступна'
+    }
+    const note=!launcher?'Готовим обновление для этой версии.':!bundle?'Полный клиент готовится. Лаунчер доступен для установленной игры.':'Для новой установки выберите комплект. Если игра уже есть, скачайте только лаунчер.'
+    el(info).textContent=note+(edition==='HighFive'?' Игровой мир HF5 ещё не запущен.':'')
   }
-  el('ilInfo').textContent=files['Interlude-C6.zip']?'Установите клиент и выберите мир при входе.':files['Solo746-Windows.zip']?'Полный клиент готовится. Для установленной игры доступен Solo746.':'Полный клиент готовится к публикации.'
-  el('hfInfo').textContent=files['HighFive-5.zip']?'Клиент доступен. Игровой мир ещё не запущен.':'Клиент и игровой мир готовятся. Лаунчер проверит доступность сборки.'
-}).catch(()=>{el('ilInfo').textContent='Не удалось проверить загрузки.'})
+  if (files['Interlude-Mac.zip']) {
+    const mac=document.querySelector('[data-file="Interlude-Mac.zip"]')
+    mac.href='/download/Interlude-Mac.zip'
+    mac.hidden=false
+  }
+}).catch(()=>{el('ilInfo').textContent=el('hfInfo').textContent='Не удалось проверить загрузки.'})
 function renderWorld() {
   const world = worlds.find(w=>w.id===selected)
   const snap = world?.snapshot

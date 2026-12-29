@@ -53,7 +53,7 @@ func install(client *http.Client, link, dest string) error {
 	}
 	defer os.RemoveAll(dir)
 	path := filepath.Join(dir, "client.zip")
-	if err = download(client, link, path, sum); err != nil {
+	if err = downloadLimited(client, link, path, sum, limit); err != nil {
 		return err
 	}
 	unpacked := filepath.Join(dir, "client")
@@ -67,13 +67,13 @@ func install(client *http.Client, link, dest string) error {
 	return os.Rename(unpacked, dest)
 }
 
-func download(client *http.Client, link, path, sum string) error {
+func downloadLimited(client *http.Client, link, path, sum string, maxSize int64) error {
 	res, err := client.Get(link)
 	if err != nil {
 		return err
 	}
 	defer res.Body.Close()
-	if res.StatusCode != 200 || res.ContentLength < 1 || res.ContentLength > limit {
+	if res.StatusCode != 200 || res.ContentLength < 1 || res.ContentLength > maxSize {
 		return errors.New("неверный ответ сервера загрузки")
 	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)

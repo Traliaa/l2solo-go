@@ -127,7 +127,9 @@ func (p *publicPortal) register(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-var portalFiles = []string{"Solo-Interlude.zip", "Solo-HighFive.zip", "Interlude-Mac.zip", "Solo746-Windows.zip", "Interlude-C6.zip", "HighFive-5.zip"}
+var portalFiles = []string{
+	"Patch-Interlude.json", "Patch-Interlude.zip", "Patch-HighFive.json", "Patch-HighFive.zip",
+	"Solo-Interlude.zip", "Solo-HighFive.zip", "Interlude-Mac.zip", "Solo746-Windows.zip", "Interlude-C6.zip", "HighFive-5.zip"}
 
 func clientDigest(name string) string {
 	var key string

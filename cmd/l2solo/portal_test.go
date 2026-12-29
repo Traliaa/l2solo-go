@@ -95,3 +95,31 @@ func testPortal(t *testing.T, db *sql.DB) {
 		t.Fatal(err)
 	}
 }
+
+func TestPortalUpdateRoutes(t *testing.T) {
+	p := testSite()
+	p.dir = t.TempDir()
+	srv := httptest.NewServer(p.handler())
+	defer srv.Close()
+	for _, tc := range []struct {
+		name, kind string
+		code       int
+	}{
+		{"Patch-Interlude.json", "application/json", 200},
+		{"Patch-HighFive.zip", "application/zip", 200},
+		{"Patch-Other.zip", "", 404},
+		{"portal-patch.pem", "", 404},
+	} {
+		if err := os.WriteFile(filepath.Join(p.dir, tc.name), []byte("fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		res, err := srv.Client().Get(srv.URL + "/download/" + tc.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		if res.StatusCode != tc.code || (tc.kind != "" && res.Header.Get("Content-Type") != tc.kind) {
+			t.Fatalf("%s: %d %v", tc.name, res.StatusCode, res.Header)
+		}
+	}
+}

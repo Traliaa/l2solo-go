@@ -37,7 +37,7 @@ paths:
     get:
       parameters: [{name: name, in: path, required: true, schema: {type: string}}]
       responses:
-        '200': {description: Launcher ZIP or published client ZIP or corresponding .sha256 file}
+        '200': {description: Launcher ZIP, signed patch manifest, patch ZIP, client and launcher bundle or its .sha256 file}
         '206': {description: Single byte range}
         '404': {description: Unknown or unpublished release}
         '416': {description: Invalid range}
