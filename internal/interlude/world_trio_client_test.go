@@ -106,6 +106,12 @@ func testTrioClient(t *testing.T, base *Game) {
 	if p := wait(0x45); !bytes.Equal(p, empty) {
 		t.Fatalf("initial shortcuts %x", p)
 	}
+	for range 2 {
+		must(client.send(packet{0xcd}))
+		if p := wait(0x9d); !bytes.Equal(p, packet{0x9d}.ints(1665).bytes(0)) {
+			t.Fatalf("world map %x", p)
+		}
+	}
 	must(client.send(packet{0x33}.ints(3, 12, 0, 0)))
 	if p := wait(0x44); !bytes.Equal(p, packet{0x44}.ints(3, 12, 0, 1)) {
 		t.Fatalf("registered shortcut %x", p)

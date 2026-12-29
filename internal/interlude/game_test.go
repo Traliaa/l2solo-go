@@ -158,3 +158,25 @@ func TestWorldSelection(t *testing.T) {
 		t.Fatal("stale endpoint")
 	}
 }
+
+func TestInterludeMapButton(t *testing.T) {
+	sink := &packetSink{}
+	s := &play{stream: &stream{Conn: sink}, game: &Game{}, selected: &character{ObjectID: 9}, inside: true, target: 77}
+	for range 2 {
+		if err := s.process(t.Context(), packet{0xcd}); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(sink.buf.Bytes(), []byte{8, 0, 0x9d, 0x81, 6, 0, 0, 0}) || s.target != 77 {
+			t.Fatalf("map frame %x target %d", sink.buf.Bytes(), s.target)
+		}
+		sink.buf.Reset()
+	}
+	if err := s.process(t.Context(), packet{0xcd, 1}); err != nil {
+		t.Fatal(err)
+	}
+	peerPackets(t, s, 37)
+	s.inside = false
+	if err := s.process(t.Context(), packet{0xcd}); err == nil || sink.buf.Len() != 0 {
+		t.Fatal("map before EnterWorld")
+	}
+}

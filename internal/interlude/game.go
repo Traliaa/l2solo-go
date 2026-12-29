@@ -499,6 +499,14 @@ func (s *play) process(ctx context.Context, b []byte) error {
 		if err := s.syncPartyLoot(); err != nil {
 			return err
 		}
+		// CT0 RequestShowMiniMap is a view request even during a shop or
+		// fishing session. Seven Signs is not scheduled, use period zero.
+		if b[0] == 0xcd {
+			if len(b) != 1 {
+				return s.send(packet{37})
+			}
+			return s.send(packet{0x9d}.ints(1665).bytes(0))
+		}
 		if b[0] == 0x6d && s.actor != nil {
 			if s.fishingSession != nil && s.health <= 0 {
 				if err := s.endFish(false, nil, time.Now()); err != nil {
