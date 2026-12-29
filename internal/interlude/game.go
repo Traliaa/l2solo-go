@@ -428,6 +428,7 @@ type play struct {
 	worldBot        bool
 	maestroAccepted bool
 	botBook         []int32
+	bazaar          botBazaar
 	botQuarry       *npc
 	sweepUntil      time.Time
 	nextSupply      time.Time

@@ -24,6 +24,9 @@ func (t *huntingParty) pulse(now time.Time) error {
 		}
 	}
 	lead := t.members[0]
+	if busy, err := t.marketPulse(now); busy || err != nil {
+		return err
+	}
 	if !t.assemble(now) {
 		return nil
 	}

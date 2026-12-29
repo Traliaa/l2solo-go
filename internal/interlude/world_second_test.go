@@ -34,14 +34,14 @@ func testSecondHunt(t *testing.T, g *Game, start int64) {
 	g.mobiles = nil
 	g.teachers = map[int32][]int32{}
 	g.defs[8870] = itemDef{slot: -1, stackable: true}
-	exp := &experienceData{Max: 62, ToLevel: make([]int64, 63)}
+	exp := &experienceData{Max: 77, ToLevel: make([]int64, 78)}
 	copy(exp.ToLevel, g.experience.ToLevel)
 	g.experience = exp
 	c := g.classes[11]
 	c.curve = exp
 	c.pAtk = 50
 	c.pSpeed = 450
-	for i := 21; i <= 62; i++ {
+	for i := 21; i <= 77; i++ {
 		c.gains[i] = levelGain{Level: i, HP: 100, MP: 200}
 		exp.ToLevel[i] = start + int64(i-20)*100
 	}
@@ -350,4 +350,145 @@ func testSecondHunt(t *testing.T, g *Game, start int64) {
 		t.Fatal("trade re-entry")
 	}
 	t.Log("material sale, paid B commission and level 61 persisted")
+	must(w.close())
+	w.campus = courseMap{}
+	w.nextMarket = time.Time{}
+	g.npcs = cells{}
+	g.mobiles = nil
+	// Two synthetic towns in one flat geodata tile, with normal gate menus.
+	west := home
+	west.x -= 8000
+	gate := func(id int32, at point) {
+		n := spawn(id, 0, at)
+		n.data.Type = "Teleporter"
+		n.data.pages[0] = "<html><a action=\"bypass -h npc_%objectId%_showTeleports\">Go</a></html>"
+	}
+	gate(30001, home)
+	gate(30002, west)
+	g.gateHTML = "<html>%locations%</html>"
+	route := destination{Name: "West", X: west.x + 320, Y: west.y, Z: west.z, Fee: 20, Item: 57}
+	g.gates = map[int32][]destination{30001: {route}, 30002: {{Name: "East", X: home.x, Y: home.y, Z: home.z, Fee: 25, Item: 57}}}
+	g.defs[6202] = itemDef{slot: 6, grade: "C", price: 1000, stats: map[string]int32{"pDef": 50}}
+	sql("INSERT INTO interlude_items(character_id,item_id,quantity) SELECT actor,1868,2 FROM world_one_starters WHERE slot=4")
+	g.defs[6206] = itemDef{slot: 6, grade: "A", price: 2000, stats: map[string]int32{"pDef": 130}}
+	a := order
+	a.ID, a.Scroll = 101, 6207
+	a.Output = craftItem{6206, 1}
+	g.recipes[101] = a
+	sql("INSERT INTO interlude_recipes(character_id,recipe_id) SELECT actor,101 FROM world_one_starters WHERE slot=8; INSERT INTO interlude_items(character_id,item_id,quantity) SELECT actor,1867,2 FROM world_one_starters WHERE slot=4")
+	sql(fmt.Sprintf("UPDATE interlude_characters SET pos_x=CASE WHEN class_id=57 THEN %d ELSE %d END,pos_y=%d,pos_z=%d WHERE object_id IN (SELECT actor FROM world_one_starters WHERE slot IN (4,8))", west.x+420, home.x, home.y, home.z))
+	for i := int32(0); i < 5; i++ {
+		at := west
+		at.x += 800 + i*1100
+		n := spawn(20601+i, 61+i*3, at)
+		n.data.Reward.XP = 300
+	}
+	must(w.refresh(ctx))
+	buyer, smith = w.members[3], w.members[7]
+	must(smith.smithCraft())
+	var forge *huntingParty
+	for _, p := range w.parties {
+		if p.members[0] == buyer {
+			party = p
+		}
+		if p.members[0] == smith {
+			forge = p
+		}
+	}
+	if forge == nil || party.members[0] != buyer {
+		t.Fatal("missing parties")
+	}
+	for _, b := range []*play{buyer, smith} {
+		must(b.syncNPCs())
+		must(b.syncPeers())
+	}
+	now = time.Now()
+	// A blocked outbound gate should send the idle smith instead.
+	g.gates[30001][0].Min = 77
+	solo := map[*play]bool{buyer: true, smith: true}
+	if !w.campus.matchTown(buyer, []*play{smith}, solo, now) || !smith.bazaar.visit.moving || buyer.bazaar.visit.moving {
+		t.Fatal("reverse route")
+	}
+	_, err = forge.marketPulse(now.Add(76 * time.Second))
+	must(err)
+	if buyer.bazaar.visit != nil || smith.bazaar.visit != nil {
+		t.Fatal("expired trip")
+	}
+	now = now.Add(4 * time.Minute)
+	g.gates[30001][0].Min = 0
+	must(w.market(now))
+	if smith.stall == nil || smith.actor.view.Load().shop != smith.stall || buyer.bazaar.visit == nil {
+		t.Fatal("advertisement", smith.stall != nil, smith.shopSite(), smith.botBook, len(w.campus.gates), len(forge.members), len(party.members), buyer.count(57), buyer.base().level, position(buyer.selected), position(smith.selected))
+	}
+	first := smith.stall
+	if v, ok := first.find(101); !ok || v.price != 100 {
+		t.Fatal("public quote", v)
+	}
+	must(party.pulse(now))
+	fare := 710 - buyer.count(57)
+	if fare != 10 && fare != 20 || distance3(position(buyer.selected), west) > 500 {
+		t.Fatal("gate fare", fare, position(buyer.selected), buyer.page)
+	}
+	for i := 0; i < 12 && buyer.count(6206) == 0; i++ {
+		now = now.Add(time.Second)
+		must(party.pulse(now))
+		must(forge.pulse(now))
+		must(w.market(now))
+	}
+	if buyer.count(6206) != 1 || buyer.count(57) != 610-fare || smith.count(57) != cash+170 || buyer.bazaar.visit != nil {
+		t.Fatal("public commission", buyer.count(6206), buyer.count(57), smith.count(57), position(buyer.selected), buyer.bazaar.visit != nil)
+	}
+	// Emulate an independent customer's normal selection and RecipeShop order.
+	selectShop := packet{4}.ints(smith.actor.id, 0, 0, 0).bytes(0)
+	must(buyer.process(ctx, selectShop))
+	must(buyer.process(ctx, selectShop))
+	if buyer.quote != first {
+		t.Fatal("client shop menu", buyer.target, smith.actor.id)
+	}
+	request := packet{0xb6}.ints(smith.actor.id, 99, 1)
+	result := make(chan error, 1)
+	go func() { result <- buyer.process(ctx, request) }()
+waitOrder:
+	for {
+		select {
+		case err := <-result:
+			must(err)
+			break waitOrder
+		case <-time.After(5 * time.Millisecond):
+			must(smith.serveOrder())
+		}
+	}
+	if buyer.count(6202) != 1 || buyer.count(1868) != 1 || buyer.count(57) != 560-fare || smith.count(57) != cash+220 {
+		t.Fatal("client order", buyer.count(6202), buyer.count(57), smith.count(57))
+	}
+	must(forge.pulse(smith.bazaar.closeAt))
+	if smith.stall != nil || smith.sitting || smith.ask(a) != 110 || smith.ask(order) != 45 {
+		t.Fatal("reprice", smith.ask(a), smith.ask(order))
+	}
+	must(smith.startBazaar(smith.bazaar.reopen))
+	if smith.stall == nil || smith.stall == first {
+		t.Fatal("failed to reopen")
+	}
+	if row, ok := smith.stall.find(99); !ok || row.price != 55 {
+		t.Fatal("paid public recipe", row)
+	}
+	must(buyer.process(ctx, request))
+	if buyer.count(1868) != 1 || buyer.count(57) != 560-fare || smith.count(57) != cash+220 {
+		t.Fatal("stale quote charged")
+	}
+	must(smith.closeShop())
+	for i := 0; i < 600 && buyer.base().level < 76; i++ {
+		now = now.Add(time.Second)
+		must(party.pulse(now))
+	}
+	if buyer.base().level != 76 || equipped(buyer) != 6206 {
+		t.Fatal("level 76", buyer.base().level, position(buyer.selected), party.home, equipped(buyer))
+	}
+	must(w.close())
+	must(w.refresh(ctx))
+	buyer, smith = w.members[3], w.members[7]
+	if buyer.base().level != 76 || equipped(buyer) != 6206 || buyer.count(57) != 560-fare || smith.count(57) != cash+220 || smith.stall != nil {
+		t.Fatal("public re-entry")
+	}
+	t.Log("two towns, public forge, paid travel, A commission, repricing and level 76 persisted", fare)
 }

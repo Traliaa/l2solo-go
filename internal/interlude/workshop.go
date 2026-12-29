@@ -295,6 +295,9 @@ func (s *play) serveOrder() error {
 			return nil
 		}
 		s.mp -= r.Cost.MP
+		if s.worldBot {
+			s.bazaar.sale(r.ID)
+		}
 		o.result <- s.mp
 		ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
 		defer cancel()

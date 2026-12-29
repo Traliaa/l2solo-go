@@ -13,13 +13,26 @@ import (
 // uses the workshop transaction directly: waiting on the other session's
 // order channel here would block the seller's tick.
 func (t *worldTrio) market(now time.Time) error {
-	if t.g.server.ID != 1 || !t.g.report.Warsmith || len(t.members) < 2 || now.Before(t.nextMarket) {
+	if t.g.server.ID != 1 || !t.g.report.Warsmith || len(t.members) == 0 || now.Before(t.nextMarket) {
 		return nil
 	}
 	t.nextMarket = now.Add(2 * time.Second)
 	var smiths []*play
+	solo := make(map[*play]bool)
+	for _, p := range t.parties {
+		if len(p.members) == 1 && p.trip == nil && p.focus == nil && p.members[0].actor.roster() == nil {
+			solo[p.members[0]] = true
+		}
+	}
+	opened := false
 	for _, s := range t.members {
-		if s.selected != nil && s.selected.ClassID == 57 && len(s.botBook) > 0 && s.marketReady(now) {
+		if s.selected != nil && s.selected.ClassID == 57 && len(s.botBook) > 0 && (s.marketReady(now) || s.openForBusiness()) {
+			if !opened && solo[s] && s.stall == nil && s.bazaar.visit == nil && !now.Before(s.bazaar.reopen) && t.campus.town(position(s.selected)) && s.shopSite() {
+				if err := s.startBazaar(now); err != nil {
+					return err
+				}
+				opened = s.stall != nil
+			}
 			smiths = append(smiths, s)
 		}
 	}
@@ -29,10 +42,13 @@ func (t *worldTrio) market(now time.Time) error {
 	for range min(32, len(t.members)) {
 		b := t.members[t.marketTurn%len(t.members)]
 		t.marketTurn = (t.marketTurn + 1) % len(t.members)
-		if !b.marketReady(now) || secondParent(b.selected.ClassID) == 0 || supplyGrade(b.base().level) == "" || b.count(57) < 2 || b.gearUpgrade() != 0 {
+		if b.bazaar.visit != nil && !b.bazaar.visit.buyer || !b.marketReady(now) || secondParent(b.selected.ClassID) == 0 || supplyGrade(b.base().level) == "" || b.count(57) < 2 || b.gearUpgrade() != 0 {
 			continue
 		}
 		for _, s := range smiths {
+			if s.bazaar.visit != nil && s.bazaar.visit.peer != b || b.bazaar.visit != nil && b.bazaar.visit.peer != s {
+				continue
+			}
 			if b == s || b.peers[s.actor.id].actor != s.actor || s.peers[b.actor.id].actor != b.actor {
 				continue
 			}
@@ -40,9 +56,12 @@ func (t *worldTrio) market(now time.Time) error {
 			if distance3(from, to) > 150 || !b.game.geo.canSeeTarget(from, to) || !s.shopSite() {
 				continue
 			}
-			if done, err := b.commission(s); done || err != nil {
+			if done, err := b.commission(s, now); done || err != nil {
 				return err
 			}
+		}
+		if solo[b] && b.bazaar.visit == nil && !now.Before(b.bazaar.retry) && t.campus.matchTown(b, smiths, solo, now) {
+			return nil
 		}
 	}
 	return nil
@@ -104,7 +123,7 @@ func (b *play) quoteSupply(s *play, r craftRecipe, fee int32) ([]supplyDeal, boo
 	return deals, int64(s.count(57))+total <= math.MaxInt32 && slots <= limit && weight <= int64(b.base().maxLoad)
 }
 
-func (b *play) commission(s *play) (bool, error) {
+func (b *play) estimate(s *play) (craftRecipe, int32, []supplyDeal) {
 	grade := supplyGrade(b.base().level)
 	score := b.candidateScore()
 	var best craftRecipe
@@ -121,13 +140,24 @@ func (b *play) commission(s *play) (bool, error) {
 		if delta <= 0 || delta < gain || delta == gain && id >= best.ID {
 			continue
 		}
-		price := max(1, d.price/20)
+		price := s.ask(r)
+		if s.stall != nil {
+			a, listed := s.stall.find(id)
+			if !listed {
+				continue
+			}
+			price = a.price
+		}
 		deals, ok := b.quoteSupply(s, r, price)
 		if !ok {
 			continue
 		}
 		best, gain, fee, buy = r, delta, price, deals
 	}
+	return best, fee, buy
+}
+func (b *play) commission(s *play, now time.Time) (bool, error) {
+	best, fee, buy := b.estimate(s)
 	if best.ID == 0 {
 		return false, nil
 	}
@@ -149,7 +179,9 @@ func (b *play) commission(s *play) (bool, error) {
 		return false, err
 	}
 	if outcome >= 0 {
+		b.endVisit(now)
 		s.mp -= best.Cost.MP
+		s.bazaar.sale(best.ID)
 	}
 	if err = b.loadBags(b.ctx); err != nil {
 		return true, err

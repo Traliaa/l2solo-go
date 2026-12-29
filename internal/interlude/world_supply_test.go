@@ -55,7 +55,7 @@ func TestBotSpecializations(t *testing.T) {
 }
 
 func TestBotMarketLimits(t *testing.T) {
-	for level, grade := range map[int32]string{39: "", 40: "C", 51: "C", 52: "B", 60: "B", 61: ""} {
+	for level, grade := range map[int32]string{39: "", 40: "C", 51: "C", 52: "B", 60: "B", 61: "A", 75: "A", 76: ""} {
 		if supplyGrade(level) != grade {
 			t.Fatal(level)
 		}
@@ -85,5 +85,25 @@ func TestBotMarketLimits(t *testing.T) {
 		if _, ok := buyer.quoteSupply(seller, r, 30); ok {
 			t.Fatal("invalid offer")
 		}
+	}
+}
+
+func TestBazaarPricing(t *testing.T) {
+	b := botBazaar{}
+	rows := []listing{{11, 100}, {12, 100}}
+	for range 20 {
+		b.sold = map[int32]bool{}
+		b.sale(11)
+		b.sale(11)
+		b.reprice(rows)
+	}
+	if b.rates[11] != 150 || b.rates[12] != 60 || rows[0].price != 100 {
+		t.Fatal(b.rates, rows)
+	}
+	b.sold = map[int32]bool{}
+	b.sale(12)
+	b.reprice(rows)
+	if b.rates[11] != 140 || b.rates[12] != 70 {
+		t.Fatal("reverse demand", b.rates)
 	}
 }
