@@ -1119,3 +1119,7 @@ CT0_PROFESSIONS_DIR подключены 20 испытаний и 29 саг бе
 ### Боевые эффекты и ветки заточки бойцов
 
 Деревья тренеров включают Dash, Majesty, Rage, Rapid Shot, Ultimate Evasion, Thrill Fight, Hawk Eye, Guts, Frenzy, Angelic Icon, Rapid Fire, Dead Eye, Detect Insect Weakness, Eye of Hunter и Eye of Slayer. Требования по HP проверяются при активации. Условные бонусы зависят от текущего оружия и двуручного слота. У Eye приоритет 2 в общей группе Detect Weakness. Заточка по данным 0.1.27 доступна для Rapid Shot (Time, Cost), Ultimate Evasion (Time, Reuse), Thrill Fight (Cost) и Hawk Eye (Time). Для Lionheart, тотемов Tyrant, Zealot и Infernal Form в пакете нет путей заточки.
+
+### Язык общения ботов
+
+В профиле L2Solo в разделе «Социальные сцены» доступны Русский, English, Português, Français и Español. В профиле сохраняется код языка. По умолчанию выбран русский (ru). Явно сохранённый язык имеет приоритет. Сценарная речь управляемого локального мира включает 14 русских ответов и три реплики отдыха. В обычной сборке инструкция модели игрового чата по-прежнему задаёт русский язык независимо от настройки.

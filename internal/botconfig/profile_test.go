@@ -112,3 +112,21 @@ func TestRetireDatabasePath(t *testing.T) {
 		t.Fatal("unexpected key silently discarded")
 	}
 }
+
+func TestRussianSpeechProfile(t *testing.T) {
+	const key = "BotPopulation.speechLanguage"
+	for raw, want := range map[string]string{`{}`: "ru", `{"BotPopulation.speechLanguage":"en"}`: "en"} {
+		v, err := Decode([]byte(raw))
+		if err != nil || v[key] != want {
+			t.Fatalf("profile %s: got %q, want %q, error %v", raw, v[key], want, err)
+		}
+	}
+	v, err := Decode([]byte(`{"BotPopulation.speechLanguage":"ru"}`))
+	if err != nil || v[key] != "ru" {
+		t.Fatal("Russian unavailable", err)
+	}
+	v[key] = "unknown"
+	if v.Invalid() != key {
+		t.Fatal("accepted unknown language")
+	}
+}

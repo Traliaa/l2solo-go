@@ -128,6 +128,8 @@
  const title=(f:Field)=>{if(f.id==='AI.enabled')return t('Ответы ботов в чате','Bot chat replies');if(f.id==='BotPopulation.enabled')return t('Включить ботов','Enable bots');const k=f.id.split('.')[1];return (!en&&labels[k])||f.label||words(k)}
  const active=new Set(['AI.enabled','General.expRate','General.spRate','General.adenaRate','General.dropChanceRate','AI.apiUrl','AI.model','AI.partyRouterModel','AI.npcModel','AI.temperature','AI.reasoningEffort','AI.strictSchema','AI.maxConcurrentRequests','AI.timeoutMs','AI.requestsPerMinute','AI.maxTokens'])
  const options:Values={off:'Отключено',low:'Низкая',medium:'Средняя',high:'Высокая'}
+ const speechLanguages:Values={ru:'Русский',en:'English',pt:'Português',fr:'Français',es:'Español'}
+ const optionLabel=(f:Field,opt:string)=>f.id==='BotPopulation.speechLanguage'?(speechLanguages[opt]||opt):((!en&&options[opt])||opt||'—')
  const category=(id:string)=>id==='Controls'?t('Управление','Controls'):id==='Profile'?t('Профиль L2Solo','L2Solo profile'):en?(id==='Quick'?'Quick setup':words(id)):names[id]
  let p=$state<Profile>(),v=$state<Values>({}),tab=$state(''),search=$state(''),key=$state(''),clear=$state(false),busy=$state(false),error=$state(''),notice=$state(''),bad=$state('')
  let changed=$derived(p?Object.keys(v).filter(k=>p!.values[k]!==v[k]).length+Number(!!key||clear):0)
@@ -139,7 +141,7 @@
    generatedColdSeedDelayMs:t('Интервал набора стартового резерва в мс, минимум 1000.','Starter reserve interval in ms, minimum 1000.'),
    pvpAggression:t('От 0 до 1. В разрешённом сервером поединке влияет на отступление при низком здоровье.','From 0 to 1. Controls low-health retreat in server-authorized matches.'),
    knowledgeErrorsEnabled:t('Личные оценки доходности целей и обучение после побед. Нужны данные об опыте для всего грейда.','Personal reward estimates and learning after kills. Requires XP data for the full grade.'),
-   speechLanguage:t('Язык ответов и диалогов во время отдыха.','Language of scripted replies and rest conversations.'),
+   speechLanguage:t('Язык сценарных ответов и диалогов во время отдыха.','Language of scripted replies and rest conversations.'),
    devLogPlayerChat:t('Диагностика обращений к ботам. Только канал и число слов, без текста.','Debug addressed chat by channel and word count only.'),
    backgroundResolverEnabled:t('Разрешить набор охотников без игроков рядом.','Allow autonomous recruitment without observers in the world.'),
    backgroundPartyEnabled:t('Разрешить сбор новых групп и поиск замены из резерва.','Enable new groups and replacements from the reserve.'),
@@ -353,7 +355,7 @@
  {:else if f.id===endpoint}
  <strong>{v[endpoint]==='http://127.0.0.1:11435/v1/chat/completions'?'Ollama · 501':v[endpoint]}</strong>
  {:else if f.options}
- <select value={v[f.id]} onchange={e=>set(f.id,e.currentTarget.value)}>{#each f.options as opt}<option value={opt}>{(!en&&options[opt])||opt||'—'}</option>{/each}</select>
+ <select value={v[f.id]} onchange={e=>set(f.id,e.currentTarget.value)}>{#each f.options as opt}<option value={opt}>{optionLabel(f,opt)}</option>{/each}</select>
  {:else}
  <input list={modelKeys.includes(f.id)&&v[endpoint]==='http://127.0.0.1:11435/v1/chat/completions'?"home-models":undefined} value={v[f.id]} oninput={e=>set(f.id,e.currentTarget.value)} maxlength="512"/>
  {/if}

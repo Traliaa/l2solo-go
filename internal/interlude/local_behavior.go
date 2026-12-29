@@ -133,10 +133,16 @@ func (w *localWorld) converse(now time.Time) error {
 
 // Original local wording. Keep Russian for unmanaged fixtures.
 var managedSpeech = map[string][17]string{
+	"ru": {"Пока держусь в стороне.", "Привет! Помню, мы вместе охотились.", "Привет! Мы уже были в одной группе.", "Привет ещё раз!", "Привет!", "Я уже в группе.", "Приглашение отправлено.", "Сейчас не могу.", "Всегда пожалуйста!", "Собираю добычу.", "Сражаюсь.", "В пути.", "Жду цель лидера.", "Ищу монстра.", "Передохнём?", "Да, мне нужно восстановить ману.", "Давай отдохнём здесь."},
 	"en": {"I'll keep my distance.", "Hi! We hunted together.", "Hi! We grouped before.", "Hi again!", "Hi!", "Already in a party.", "Invite sent.", "Can't right now.", "You're welcome!", "Picking up loot.", "Fighting.", "On the way.", "Waiting for a target.", "Looking for monsters.", "Time for a break?", "Yes, I need mana.", "Let's rest here."},
 	"es": {"Prefiero mantener distancia.", "¡Hola! Cazamos juntos.", "¡Hola! Ya estuvimos en grupo.", "¡Hola de nuevo!", "¡Hola!", "Ya tengo grupo.", "Invitación enviada.", "Ahora no puedo.", "¡De nada!", "Recogiendo botín.", "Luchando.", "En camino.", "Espero un objetivo.", "Busco monstruos.", "¿Descansamos?", "Sí, necesito maná.", "Quedémonos aquí."},
 	"fr": {"Je reste à distance.", "Salut ! On a chassé ensemble.", "Salut ! On était dans le même groupe.", "Rebonjour !", "Salut !", "Déjà en groupe.", "Invitation envoyée.", "Pas maintenant.", "De rien !", "Je ramasse le butin.", "En combat.", "En route.", "J'attends une cible.", "Je cherche des monstres.", "Une pause ?", "Oui, il me faut du mana.", "Restons ici."},
 	"pt": {"Vou manter distância.", "Olá! Já caçamos juntos.", "Olá! Já estivemos no mesmo grupo.", "Olá de novo!", "Olá!", "Já estou em grupo.", "Convite enviado.", "Agora não posso.", "De nada!", "Pegando itens.", "Lutando.", "A caminho.", "Aguardando um alvo.", "Procurando monstros.", "Uma pausa?", "Sim, preciso de mana.", "Vamos descansar aqui."},
 }
 
-func (b *managedBehavior) say(i int) string { return managedSpeech[b.language][i] }
+func (b *managedBehavior) say(i int) string {
+	if b == nil {
+		return managedSpeech["ru"][i]
+	}
+	return managedSpeech[b.language][i]
+}

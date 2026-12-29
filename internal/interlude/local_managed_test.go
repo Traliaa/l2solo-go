@@ -101,6 +101,7 @@ func TestManagedBots(t *testing.T) {
 	wait(save(true, 6, "maxActivationsPerScan", "2"), 3)
 	wait(save(true, 6, "maxActivationsPerScan", "3"), 6)
 	wait(save(true, 6, "speechLanguage", "pt", "ambientScenesEnabled", "false"), 6)
+	wait(save(true, 6, "speechLanguage", "ru", "ambientScenesEnabled", "true"), 6)
 	wait(save(true, 3), 3)
 	wait(save(true, 7), 6)
 	wait(save(true, 1700), 12)

@@ -16,7 +16,7 @@ func TestManagedBehavior(t *testing.T) {
 	b := new(managedBehavior)
 	now := time.Unix(1_000_000, 0)
 	b.apply(v)
-	if b.say(4) != "Hi!" || !b.diagnostics {
+	if b.say(4) != "Привет!" || b.say(14) != "Передохнём?" || !b.diagnostics {
 		t.Fatal("default speech")
 	}
 	pair := [2]int32{10, 11}
@@ -129,7 +129,7 @@ func TestManagedSpeechPacket(t *testing.T) {
 	b := new(managedBehavior)
 	p.behavior = b
 	v := botconfig.Defaults()
-	for _, tc := range []struct{ lang, text string }{{"fr", "De rien !"}, {"es", "¡De nada!"}} {
+	for _, tc := range []struct{ lang, text string }{{"fr", "De rien !"}, {"ru", "Всегда пожалуйста!"}, {"es", "¡De nada!"}} {
 		v["BotPopulation.speechLanguage"] = tc.lang
 		b.apply(v)
 		if err := p.chat(bot, packet{0x4a}.ints(player.actor.id, 0).text(player.actor.name).text("Two, спасибо!")); err != nil {

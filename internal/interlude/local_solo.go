@@ -50,49 +50,44 @@ func (p *localPartner) chat(s *play, msg packet) error {
 	if p.behavior != nil && p.behavior.diagnostics && sender.events.Load() == nil {
 		slog.Debug("local bot addressed", "channel", channel, "words", len(words)-1)
 	}
-	reply := func(i int, ru string) string {
-		if p.behavior != nil {
-			return p.behavior.say(i)
-		}
-		return ru
-	}
+	reply := p.behavior.say
 	var answer string
 	switch strings.ToLower(strings.TrimRight(strings.Join(words[1:], " "), "!?.,")) {
 	case "привет", "здравствуй", "помнишь меня":
 		switch {
 		case rel.PartyRefusal(false, false) != "":
-			answer = reply(0, "Пока держусь в стороне.")
+			answer = reply(0)
 		case rel.Counts["hunted_together"] > 0:
-			answer = reply(1, "Привет! Помню, мы вместе охотились.")
+			answer = reply(1)
 		case rel.Counts["party_formed"] > 0:
-			answer = reply(2, "Привет! Мы уже были в одной группе.")
+			answer = reply(2)
 		case rel.Known:
-			answer = reply(3, "Привет ещё раз!")
+			answer = reply(3)
 		default:
-			answer = reply(4, "Привет!")
+			answer = reply(4)
 		}
 	case "пати", "в группу", "пойдём охотиться":
 		if s.actor.roster() != nil && (p.team == nil || p.team.roster.Leader().ID != p.owner) {
-			answer = reply(5, "Я уже в группе.")
+			answer = reply(5)
 		} else if p.recruit(s, now, sender) {
-			answer = reply(6, "Приглашение отправлено.")
+			answer = reply(6)
 		} else {
-			answer = reply(7, "Сейчас не могу.")
+			answer = reply(7)
 		}
 	case "спасибо":
-		answer = reply(8, "Всегда пожалуйста!")
+		answer = reply(8)
 	case "статус", "как дела":
 		switch {
 		case s.picking != 0 || len(s.seen) > 0:
-			answer = reply(9, "Собираю добычу.")
+			answer = reply(9)
 		case s.auto != nil || len(s.pending) > 0:
-			answer = reply(10, "Сражаюсь.")
+			answer = reply(10)
 		case len(s.move.path) > 0:
-			answer = reply(11, "В пути.")
+			answer = reply(11)
 		case p.leader != nil:
-			answer = reply(12, "Жду цель лидера.")
+			answer = reply(12)
 		default:
-			answer = reply(13, "Ищу монстра.")
+			answer = reply(13)
 		}
 	default:
 		return nil
