@@ -26,17 +26,6 @@ var gmTowns = []struct{ key, region, label string }{
 	{"orc", "orc_town", "Деревня орков"},
 	{"dwarf", "dwarf_town", "Деревня гномов"},
 }
-var gmBuffs = []struct {
-	key, label string
-	id         int32
-}{
-	{"power", "Физическая атака", 2280},
-	{"magic", "Магическая атака", 2281},
-	{"haste", "Скорость атаки", 2282},
-	{"casting", "Скорость магии", 2283},
-	{"critical", "Шанс критического удара", 2284},
-	{"speed", "Скорость бега", 2285},
-}
 
 func gmTool(cmd string) string {
 	switch cmd {
@@ -69,8 +58,16 @@ func gmLinks(action string) string {
 			fmt.Fprintf(&body, `<a action="bypass -h admin_teleport %s">%s</a><br1>`, t.key, t.label)
 		}
 	} else {
-		body.WriteString(`Усиления на 5 минут<br><a action="bypass -h admin_buff">Все усиления</a><br>`)
+		body.WriteString(`<a action="bypass -h admin_buff">Все 30 усилений</a><br>Бафы на 20 минут, песни и танцы на 2 минуты.<br>`)
 		for _, b := range gmBuffs {
+			switch b.id {
+			case 1068:
+				body.WriteString(`<font color="LEVEL">Бафы</font><br1>`)
+			case 264:
+				body.WriteString(`<br><font color="LEVEL">Песни</font><br1>`)
+			case 271:
+				body.WriteString(`<br><font color="LEVEL">Танцы</font><br1>`)
+			}
 			fmt.Fprintf(&body, `<a action="bypass -h admin_buff %s">%s</a><br1>`, b.key, b.label)
 		}
 	}
@@ -112,20 +109,7 @@ func (s *play) runGMTool(action, cmd string) error {
 		}
 		return s.gmNotice("В этой локации нет доступной точки телепорта.")
 	case "buff":
-		var effects []herbEffect
-		for _, b := range gmBuffs {
-			if cmd != "admin_buff" && cmd != "admin_buff all" && cmd != "admin_buff "+b.key {
-				continue
-			}
-			h := s.game.effectCatalog()[[2]int32{b.id, 1}]
-			if h.id != b.id || h.duration <= 0 {
-				return s.gmNotice("Эффект отсутствует в данных сервера.")
-			}
-			effects = append(effects, h)
-		}
-		if len(effects) > 0 {
-			return s.applyHerb(&pile{}, effects, time.Now())
-		}
+		return s.gmBuff(cmd, time.Now())
 	}
 	return s.send(packet{37})
 }

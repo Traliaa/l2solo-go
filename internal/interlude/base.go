@@ -310,6 +310,10 @@ func (t *template) calculate(hit float64, baseSpeed int32) {
 	t.traits.cancel = spirit.cancel
 
 	t.traits.fire = spirit.fire
+	for i, id := range [...]int32{306, 307, 308, 309} {
+		wards[i] += int32(t.boosts[id].amount)
+	}
+	wards[5] += int32(t.boosts[270].amount)
 	t.applyProtections(spirit.fireRes, wards)
 	t.traits.criticalDamage = spirit.criticalDamage
 	if t.boosts[363].id == 363 {
@@ -371,6 +375,12 @@ func (t *template) calculate(hit float64, baseSpeed int32) {
 	physical *= spirit.speed
 	for _, h := range t.boosts {
 		switch h.stat {
+		case "mDef":
+			magicDef *= h.amount
+		case "accCombat":
+			hit += h.amount
+		case "critDmg":
+			t.traits.criticalDamage *= h.amount
 		case "pDef":
 			t.defence *= h.amount
 		case "pAtk":

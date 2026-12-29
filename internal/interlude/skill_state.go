@@ -210,6 +210,12 @@ func (g *Game) effectCatalog() map[[2]int32]herbEffect {
 				}
 			}
 		}
+		for _, h := range g.gmEffects {
+			key := [2]int32{h.id, h.level}
+			if index[key].id == 0 {
+				index[key] = h
+			}
+		}
 		g.effectIndex = index
 	})
 	return g.effectIndex

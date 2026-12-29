@@ -132,19 +132,53 @@ func TestGMWorld(t *testing.T) {
 	if s.health != s.base().hp || s.mp != int32(s.base().mp) {
 		t.Fatal("heal")
 	}
+	base, _, _ := s.attributes()
 	native("buff speed", 0x48)
-	if len(s.boosts) != 1 || s.boosts[2285].id != 2285 {
+	if len(s.boosts) != 1 || s.boosts[1204].level != 2 {
 		t.Fatal("individual effect")
 	}
-	native("buff", 0x48)
-	for id := int32(2280); id <= 2285; id++ {
-		if h := s.boosts[id]; h.duration != 5*time.Minute || !h.until.After(time.Now()) {
-			t.Fatal("buff", id)
+	native("buff", 0x7f)
+	beforeRefresh := s.boosts[1204].until
+	native("buff all", 0x7f)
+	now := time.Now()
+	if len(s.boosts) != 30 || !s.boosts[1204].until.After(beforeRefresh) || le.Uint16(s.effects(now)[1:]) != 30 {
+		t.Fatal("buff count or refresh", len(s.boosts))
+	}
+	for _, b := range gmBuffs {
+		h := s.boosts[b.id]
+		life := 20 * time.Minute
+		if b.id < 1000 {
+			life = 2 * time.Minute
+		}
+		if h.duration != life || h.until.Sub(h.applied) != life || h.level < 1 || gmTool("admin_buff "+b.key) != "buff" {
+			t.Fatal("buff", b.id, h)
 		}
 	}
-	native("buff", 0x48)
-	if len(s.boosts) != 6 {
-		t.Fatal("stacked buffs")
+	boosted, _, _ := s.attributes()
+	if boosted.attack <= base.attack || boosted.magic <= base.magic || boosted.defence <= base.defence || boosted.mDef <= base.mDef || boosted.pSpeed <= base.pSpeed || boosted.mSpeed <= base.mSpeed || boosted.accuracy != base.accuracy+8 || boosted.evasion != base.evasion+3 || boosted.run != base.run+53 || boosted.crit <= base.crit || boosted.traits.criticalDamage <= base.traits.criticalDamage || boosted.traits.resistance[0] != base.traits.resistance[0]+60 || boosted.regenHPFactor() < 1.43 {
+		t.Fatalf("buff stats: run %d/%d accuracy %d/%d evasion %d/%d crit %d/%d hp %f", base.run, boosted.run, base.accuracy, boosted.accuracy, base.evasion, boosted.evasion, base.crit, boosted.crit, boosted.regenHPFactor())
+	}
+	rows, _ := s.snapshotSkills(now)
+	restored := play{game: s.game}
+	must(restored.resumeSkills(rows, now))
+	if len(restored.boosts) != 30 || restored.boosts[1068].level != 3 || restored.boosts[1086].level != 2 || restored.boosts[1036].level != 2 {
+		t.Fatal("restored ranks")
+	}
+	restored.expireBoosts(now.Add(2 * time.Minute))
+	if len(restored.boosts) != 14 {
+		t.Fatal("song expiration")
+	}
+	restored.expireBoosts(now.Add(20 * time.Minute))
+	if len(restored.boosts) != 0 {
+		t.Fatal("buff expiration")
+	}
+	strong := herbEffect{id: 1010, priority: 4, group: "PD_UP", until: now.Add(time.Hour), stat: "pDef", amount: 1.3}
+	if !s.applyModifier(now, strong) {
+		t.Fatal("stronger defense rejected")
+	}
+	native("buff all", 0x7f)
+	if s.boosts[1010].id != 1010 || s.boosts[1040].id != 0 || len(s.boosts) != 30 {
+		t.Fatal("replaced stronger buff")
 	}
 	before, gold := position(s.selected), s.count(57)
 	s.game.geo = nil
@@ -213,4 +247,20 @@ func TestGMWorld(t *testing.T) {
 	check(".admin", "")
 	check("admin_admin", "")
 	check("admin_position", "")
+}
+
+func TestGMBuffIncompletePack(t *testing.T) {
+	sink := &packetSink{}
+	g := &Game{}
+	g.gmEffects = make(map[int32]herbEffect)
+	for _, b := range gmBuffs[:len(gmBuffs)-1] {
+		g.gmEffects[b.id] = herbEffect{id: b.id, duration: time.Minute}
+	}
+	s := play{game: g, stream: &stream{Conn: sink}}
+	if err := s.gmBuff("admin_buff", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.boosts) != 0 || sink.buf.Len() < 3 || sink.buf.Bytes()[2] != 0x4a {
+		t.Fatal("partial buff or missing notice")
+	}
 }

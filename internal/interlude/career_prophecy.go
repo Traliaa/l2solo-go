@@ -72,8 +72,14 @@ func (t template) magicCriticalBase() float64 {
 	return rate
 }
 func (t template) regenHPFactor() float64 {
+	factor := 1.0
 	if t.boosts[1356].id == 1356 {
-		return 1.2
+		factor = 1.2
 	}
-	return 1
+	for _, id := range [...]int32{1044, 265} {
+		if h, ok := t.boosts[id]; ok {
+			factor *= h.amount
+		}
+	}
+	return factor
 }

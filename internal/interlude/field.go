@@ -206,7 +206,12 @@ func (s *play) applyHerb(v *pile, effects []herbEffect, now time.Time) error {
 			h.applied = now
 			s.boosts[h.id] = h
 		}
-		msgs = append(msgs, packet{0x48}.ints(c.ObjectID, c.ObjectID, h.id, h.level, h.hit, h.reuse, c.PosX, c.PosY, c.PosZ, 0, c.PosX, c.PosY, c.PosZ), packet{0x76}.ints(c.ObjectID, h.id, h.level, 1, c.ObjectID))
+		msgs = append(msgs, s.boostAnimation(h)...)
 	}
 	return s.send(append(msgs, s.effects(now), s.info())...)
+}
+
+func (s *play) boostAnimation(h herbEffect) []packet {
+	c := s.selected
+	return []packet{packet{0x48}.ints(c.ObjectID, c.ObjectID, h.id, h.level, h.hit, h.reuse, c.PosX, c.PosY, c.PosZ, 0, c.PosX, c.PosY, c.PosZ), packet{0x76}.ints(c.ObjectID, h.id, h.level, 1, c.ObjectID)}
 }
