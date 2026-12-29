@@ -502,6 +502,10 @@ func (s *play) process(ctx context.Context, b []byte) error {
 		if err := s.syncPartyLoot(); err != nil {
 			return err
 		}
+		// Release a rotation even when a new state blocks other actions.
+		if b[0] == 0x4b {
+			return s.finishRotation(b)
+		}
 		// CT0 RequestShowMiniMap is a view request even during a shop or
 		// fishing session. Seven Signs is not scheduled, use period zero.
 		if b[0] == 0xcd {
@@ -564,6 +568,13 @@ func (s *play) process(ctx context.Context, b []byte) error {
 			return s.send(packet{37})
 		}
 		switch b[0] {
+		case 0x1b, 0x1d, 0x4a:
+			return s.actionButton(b)
+		case 0x57:
+			if len(b) != 5 {
+				return s.send(packet{37})
+			}
+			return s.community("_bbshome")
 		case 0x33, 0x35:
 			return s.shortcutRequest(ctx, b)
 		case 0x3c:
@@ -738,6 +749,20 @@ func (s *play) process(ctx context.Context, b []byte) error {
 				return s.rest(time.Now(), nil)
 			}
 			return s.send(s.changeSpeed(b, time.Now()))
+		case 0x36:
+			// CannotMoveAnymore reports a collision. Only stop a current
+			// route, and use the server position, never the supplied coordinates.
+			if len(b) != 17 {
+				return s.send(packet{37})
+			}
+			if len(s.move.path) == 0 && len(s.move.remaining) == 0 {
+				return s.send(location(*s.selected))
+			}
+			s.advance(s.commandTime())
+			s.shieldWalk = nil
+			s.closingOn, s.closingSpell = nil, nil
+			s.approaching, s.picking = 0, 0
+			return s.send(s.stopMoving())
 		case 1, 0x48:
 			if s.sitting && b[0] == 1 {
 				return s.send(packet{37})

@@ -16,6 +16,8 @@ import (
 )
 
 type social struct {
+	rotating       bool
+	nextGesture    time.Time
 	trioReplyAfter time.Time
 	partyWindow
 	inbox       chan packet
@@ -57,7 +59,13 @@ func readText(b []byte, limit int) (string, []byte) {
 
 func (s *play) say(b []byte) error {
 	text, tail := readText(b, 105)
-	if len(tail) != 4 || strings.TrimSpace(text) == "" || s.actor == nil || !s.flood.Allow() {
+	if len(tail) < 4 || strings.TrimSpace(text) == "" || s.actor == nil || !s.flood.Allow() {
+		return s.send(packet{37})
+	}
+	if le.Uint32(tail) == 2 {
+		return s.whisper(text, tail[4:])
+	}
+	if len(tail) != 4 {
 		return s.send(packet{37})
 	}
 	if le.Uint32(tail) == 4 {
@@ -67,6 +75,11 @@ func (s *play) say(b []byte) error {
 		return s.gmCommand(text)
 	}
 	c := s.selected
+	if kind := int32(le.Uint32(tail)); kind == 1 || kind == 8 {
+		msg := packet{0x4a}.ints(c.ObjectID, kind).text(c.Name).text(text)
+		s.game.broadcastWithin(s.actor, position(c), msg, 10000)
+		return s.send(msg)
+	}
 	if kind := int32(le.Uint32(tail)); kind != 3 && kind != 0 {
 		msg := packet{0x4a}.ints(c.ObjectID, kind).text(c.Name).text(text)
 		if s.game.groupChat(s.actor, kind, msg) {
@@ -99,13 +112,17 @@ func (s *play) say(b []byte) error {
 
 // Only the recipient's session writes to its encrypted stream.
 func (g *Game) broadcast(sender *participant, from point, msg packet) {
+	g.broadcastWithin(sender, from, msg, 1250)
+}
+
+func (g *Game) broadcastWithin(sender *participant, from point, msg packet, radius float64) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for actor, in := range g.chat {
 		if actor == sender {
 			continue
 		}
-		if p := actor.here.Load(); p != nil && distance3(from, p.point) <= 1250 {
+		if p := actor.here.Load(); p != nil && distance3(from, p.point) <= radius {
 			select {
 			case in <- msg:
 			default:
@@ -313,6 +330,9 @@ func hasBypass(html, cmd string) bool {
 
 func (s *play) bypass(b []byte) error {
 	cmd, rest := readText(b, 128)
+	if len(rest) == 0 && (strings.HasPrefix(cmd, "_bbs") || cmd == "bbs_add_fav") {
+		return s.community(cmd)
+	}
 	if len(rest) == 0 && len(s.game.hunts) > 0 && (cmd == "Script" || strings.HasPrefix(cmd, "Script Q00")) {
 		if handled, err := s.huntDialog(cmd); handled {
 			return err

@@ -112,6 +112,16 @@ func testTrioClient(t *testing.T, base *Game) {
 			t.Fatalf("world map %x", p)
 		}
 	}
+	must(client.send(packet{0x57}.ints(0)))
+	for range 3 {
+		if p := wait(0x6e); len(p) < 3 || p[1] != 1 {
+			t.Fatalf("board %x", p)
+		}
+	}
+	must(client.send(packet{0x1b}.ints(2)))
+	if p := wait(0x2d); len(p) != 9 || le.Uint32(p[5:]) != 2 {
+		t.Fatalf("gesture %x", p)
+	}
 	must(client.send(packet{0x33}.ints(3, 12, 0, 0)))
 	if p := wait(0x44); !bytes.Equal(p, packet{0x44}.ints(3, 12, 0, 1)) {
 		t.Fatalf("registered shortcut %x", p)
