@@ -7,6 +7,7 @@ import socket
 import subprocess as sp
 import tempfile
 import time
+from urllib.request import urlopen
 
 
 def wait(check, timeout=30):
@@ -28,7 +29,8 @@ def verify(root, env):
     binary = "bin/l2solo"
     logs = root / "events.log"
     login, first, second = port(), port(), port()
-    env.update(LOGIN_LISTEN=f"127.0.0.1:{login}", GAME_LISTEN=f"127.0.0.1:{first}",
+    status = f"127.0.0.1:{port()}"
+    env.update(LOGIN_STATUS_LISTEN=status, LOGIN_LISTEN=f"127.0.0.1:{login}", GAME_LISTEN=f"127.0.0.1:{first}",
                L2_RUNTIME_DIR=str(root), DATABASE_URL=f"host={root} dbname=postgres sslmode=disable")
 
     def query(stmt):
@@ -59,6 +61,10 @@ def verify(root, env):
 
         try:
             wait(lambda: states() == "online,online" and pids("login started"))
+            with urlopen(f"http://{status}/", timeout=3) as response:
+                expected = f"Solo · Interlude\nLogin Server · TCP {login}\nGame Server · ONLINE · character preview\n"
+                if response.read().decode() != expected:
+                    raise RuntimeError("incompatible status with two worlds")
             original = set(pids(r"worker attached server=\d+"))
             if len(original) != 3:
                 raise RuntimeError("expected login and two worlds")

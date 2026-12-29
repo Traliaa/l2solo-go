@@ -4,12 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
-	"slices"
 	"strconv"
 	"time"
 
@@ -75,13 +73,7 @@ func runInterlude(ctx context.Context, db *sql.DB, cfg *pgx.ConnConfig) error {
 				return
 			}
 			_, loginPort, _ := net.SplitHostPort(instance.Address)
-			ids := manager.online()
-			slices.Sort(ids)
-			state := "OFFLINE"
-			if len(ids) > 0 {
-				state = fmt.Sprintf("ONLINE · %v", ids)
-			}
-			_, _ = w.Write([]byte("Solo · Interlude\nLogin Server · TCP " + loginPort + "\nGame Server · " + state + "\n"))
+			_, _ = w.Write([]byte(loginStatus(loginPort, manager.online())))
 		})
 		server := http.Server{Handler: mux, ReadTimeout: 4 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 8192}
 		done := make(chan struct{})
@@ -114,6 +106,16 @@ func runInterlude(ctx context.Context, db *sql.DB, cfg *pgx.ConnConfig) error {
 		return errors.Join(errHandedOff, err)
 	}
 	return err
+}
+
+// The status monitor matches the entire response. Per-world details belong
+// to the directory API, even when several worlds are available.
+func loginStatus(port string, worlds []int32) string {
+	state := "OFFLINE"
+	if len(worlds) > 0 {
+		state = "ONLINE · character preview"
+	}
+	return "Solo · Interlude\nLogin Server · TCP " + port + "\nGame Server · " + state + "\n"
 }
 
 func selectedWorld(rows []storage.InterludeServersRow, raw string) (storage.InterludeServersRow, error) {

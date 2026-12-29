@@ -154,3 +154,15 @@ func TestPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestLoginStatusCompatibility(t *testing.T) {
+	const prefix = "Solo · Interlude\nLogin Server · TCP 2106\nGame Server · "
+	if got := loginStatus("2106", nil); got != prefix+"OFFLINE\n" {
+		t.Fatalf("offline status %q", got)
+	}
+	for _, ids := range [][]int32{{1}, {2, 1}, {3}} {
+		if got := loginStatus("2106", ids); got != prefix+"ONLINE · character preview\n" {
+			t.Fatalf("status for %v: %q", ids, got)
+		}
+	}
+}
