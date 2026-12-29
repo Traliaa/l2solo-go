@@ -3,6 +3,7 @@
 package interlude
 
 import (
+	"log/slog"
 	"strings"
 	"time"
 
@@ -46,43 +47,52 @@ func (p *localPartner) chat(s *play, msg packet) error {
 	}
 	now := s.commandTime()
 	rel := p.memory.Snapshot(p.owner, int64(id), now, nil)
+	if p.behavior != nil && p.behavior.diagnostics && sender.events.Load() == nil {
+		slog.Debug("local bot addressed", "channel", channel, "words", len(words)-1)
+	}
+	reply := func(i int, ru string) string {
+		if p.behavior != nil {
+			return p.behavior.say(i)
+		}
+		return ru
+	}
 	var answer string
 	switch strings.ToLower(strings.TrimRight(strings.Join(words[1:], " "), "!?.,")) {
 	case "привет", "здравствуй", "помнишь меня":
 		switch {
 		case rel.PartyRefusal(false, false) != "":
-			answer = "Пока держусь в стороне."
+			answer = reply(0, "Пока держусь в стороне.")
 		case rel.Counts["hunted_together"] > 0:
-			answer = "Привет! Помню, мы вместе охотились."
+			answer = reply(1, "Привет! Помню, мы вместе охотились.")
 		case rel.Counts["party_formed"] > 0:
-			answer = "Привет! Мы уже были в одной группе."
+			answer = reply(2, "Привет! Мы уже были в одной группе.")
 		case rel.Known:
-			answer = "Привет ещё раз!"
+			answer = reply(3, "Привет ещё раз!")
 		default:
-			answer = "Привет!"
+			answer = reply(4, "Привет!")
 		}
 	case "пати", "в группу", "пойдём охотиться":
 		if s.actor.roster() != nil && (p.team == nil || p.team.roster.Leader().ID != p.owner) {
-			answer = "Я уже в группе."
+			answer = reply(5, "Я уже в группе.")
 		} else if p.recruit(s, now, sender) {
-			answer = "Приглашение отправлено."
+			answer = reply(6, "Приглашение отправлено.")
 		} else {
-			answer = "Сейчас не могу."
+			answer = reply(7, "Сейчас не могу.")
 		}
 	case "спасибо":
-		answer = "Всегда пожалуйста!"
+		answer = reply(8, "Всегда пожалуйста!")
 	case "статус", "как дела":
 		switch {
 		case s.picking != 0 || len(s.seen) > 0:
-			answer = "Собираю добычу."
+			answer = reply(9, "Собираю добычу.")
 		case s.auto != nil || len(s.pending) > 0:
-			answer = "Сражаюсь."
+			answer = reply(10, "Сражаюсь.")
 		case len(s.move.path) > 0:
-			answer = "В пути."
+			answer = reply(11, "В пути.")
 		case p.leader != nil:
-			answer = "Жду цель лидера."
+			answer = reply(12, "Жду цель лидера.")
 		default:
-			answer = "Ищу монстра."
+			answer = reply(13, "Ищу монстра.")
 		}
 	default:
 		return nil

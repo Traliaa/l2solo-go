@@ -52,12 +52,15 @@ func TestManagedBots(t *testing.T) {
 	must(err)
 	must(g.prepareLocalLoot(ctx))
 	must(g.restoreVisible(ctx))
-	save := func(enabled bool, limit int) int64 {
+	save := func(enabled bool, limit int, changes ...string) int64 {
 		profile, e := g.q.BotSettings(ctx, g.server.ID)
 		must(e)
 		v := botconfig.Defaults()
 		v["BotPopulation.enabled"] = strconv.FormatBool(enabled)
 		v["BotPopulation.maxPlayingPopulation"] = strconv.Itoa(limit)
+		for i := 0; i < len(changes); i += 2 {
+			v["BotPopulation."+changes[i]] = changes[i+1]
+		}
 		raw, e := json.Marshal(v)
 		must(e)
 		revision, e := g.q.UpdateBotSettings(ctx, storage.UpdateBotSettingsParams{ServerID: g.server.ID, Revision: profile.Revision, Settings: raw, Credential: []byte{}, Actor: "operator"})
@@ -79,7 +82,7 @@ func TestManagedBots(t *testing.T) {
 			var got int
 			var state string
 			e := db.QueryRowContext(ctx, "SELECT active,state FROM public.local_bot_runtime WHERE world=1 AND revision=$1", revision).Scan(&got, &state)
-			if e == nil && got == active && (state == "running" && active > 0 || state == "off" && active == 0) {
+			if e == nil && got == active && (state == "running" && active > 0 || (state == "off" || state == "waiting") && active == 0) {
 				g.mu.Lock()
 				n := len(g.active)
 				g.mu.Unlock()
@@ -93,6 +96,11 @@ func TestManagedBots(t *testing.T) {
 		t.Fatal("configuration not applied", revision, active)
 	}
 	wait(rev, 0)
+	wait(save(true, 6, "backgroundPartyEnabled", "false"), 0)
+	wait(save(true, 6, "backgroundResolverEnabled", "false"), 0)
+	wait(save(true, 6, "maxActivationsPerScan", "2"), 3)
+	wait(save(true, 6, "maxActivationsPerScan", "3"), 6)
+	wait(save(true, 6, "speechLanguage", "pt", "ambientScenesEnabled", "false"), 6)
 	wait(save(true, 3), 3)
 	wait(save(true, 7), 6)
 	wait(save(true, 1700), 12)

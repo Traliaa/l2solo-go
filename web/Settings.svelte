@@ -132,6 +132,24 @@
  let p=$state<Profile>(),v=$state<Values>({}),tab=$state(''),search=$state(''),key=$state(''),clear=$state(false),busy=$state(false),error=$state(''),notice=$state(''),bad=$state('')
  let changed=$derived(p?Object.keys(v).filter(k=>p!.values[k]!==v[k]).length+Number(!!key||clear):0)
  $effect(()=>{edited=changed>0})
+ const botHelp=(f:Field)=>{
+  const help:Values={
+   starterBotsPerRace:t('Число стартовых персонажей на расу в волне. Используются только подготовленные локальные персонажи.','Starters per race in a wave. Only provisioned local characters are eligible.'),
+   generatedColdBatchSize:t('Размер партии. Как в C4, недостающая волна набирается целиком, даже если она больше партии.','Batch size. C4 fills a full missing cohort even when it exceeds this value.'),
+   generatedColdSeedDelayMs:t('Интервал набора стартового резерва в мс, минимум 1000.','Starter reserve interval in ms, minimum 1000.'),
+   pvpAggression:t('От 0 до 1. В разрешённом сервером поединке влияет на отступление при низком здоровье.','From 0 to 1. Controls low-health retreat in server-authorized matches.'),
+   knowledgeErrorsEnabled:t('Личные оценки доходности целей и обучение после побед. Нужны данные об опыте для всего грейда.','Personal reward estimates and learning after kills. Requires XP data for the full grade.'),
+   speechLanguage:t('Язык ответов и диалогов во время отдыха.','Language of scripted replies and rest conversations.'),
+   devLogPlayerChat:t('Диагностика обращений к ботам. Только канал и число слов, без текста.','Debug addressed chat by channel and word count only.'),
+   backgroundResolverEnabled:t('Разрешить набор охотников без игроков рядом.','Allow autonomous recruitment without observers in the world.'),
+   backgroundPartyEnabled:t('Разрешить сбор новых групп и поиск замены из резерва.','Enable new groups and replacements from the reserve.'),
+   opportunisticRaidsEnabled:t('Предварительный подбор девяти кандидатов на рейд. Выход на босса пока недоступен.','Shortlist nine raid candidates. Boss pulls are unavailable.'),
+   ambientSceneCooldownMs:t('Перерыв между разговорами одного бота в мс. С учётом правил общения минимум 90 000.','Conversation cooldown per bot in ms, effective minimum 90,000.'),
+   ambientPairCooldownMs:t('Перерыв для пары в мс, минимум 30 000. Действует также личный перерыв.','Pair cooldown in ms, minimum 30,000. Personal cooldown also applies.'),
+   ambientSceneTtlMs:t('Срок жизни диалога в мс, минимум 2500.','Conversation lifetime in ms, minimum 2500.')
+  }
+  return help[f.id.split('.')[1]]??(en?f.description:f.ru)
+ }
  const liveKeys=['BotPopulation.enabled','BotPopulation.maxPlayingPopulation']
  const visible=(f:Field)=>bots?f.tab==='BotPopulation':active.has(f.id)
  const section=(f:Field)=>bots?(liveKeys.includes(f.id)?'Controls':'Profile'):f.tab
@@ -289,7 +307,7 @@
  <p class="hint">{t('Сохраните изменения, чтобы применить их в выбранном локальном мире. Боты выходят на охоту тройками, до четырёх групп на мир. Лимит меньше трёх останавливает группы. При смене числа групп боты перезаходят в игру.','Save to apply to the selected local world. Bots hunt in groups of three, up to four groups per world. A limit below three stops the groups. Changing the group count reconnects the bots.')}</p>
  {/if}
  {#if tab==='Profile'||search.trim()}
- <p class="hint">{t('Параметры профиля L2Solo сохраняются для дальнейшего переноса. В игре сейчас работают переключатель популяции и лимит.','L2Solo profile options are saved for future integration. The game currently uses the population switch and limit.')}</p>
+ <p class="hint">{t('Изменения применяются между тактами. Набор из резерва не разрывает действующие группы. Первая тройка входит целиком даже при меньшем лимите на проход.','Changes apply between ticks. Reserve settings preserve existing groups. The first trio enters together even below a three-bot scan limit.')}</p>
  {/if}
  {/if}
  {#if rows.some(f=>f.id===endpoint)}
@@ -318,8 +336,8 @@
  {#if !i||section(rows[i-1])!==section(f)||(section(f)!=='Controls'&&rows[i-1].group!==f.group)}
  <h3>{category(section(f))}{#if section(f)!=='Controls'}　/　{en?f.group:groups[f.group]}{/if}</h3>
  {/if}
- <label class:bad={bad===f.id} class:dirty={v[f.id]!==p.values[f.id]}>
- <span>{title(f)}<em>{#if f.id==='BotPopulation.maxPlayingPopulation'}{t('План для локального мира','Local target')} · {v['BotPopulation.enabled']==='true'?Math.min(4,Math.max(0,Math.floor(Number(v[f.id]) / 3)||0))*3:0} / 12{:else}{en?f.description:f.ru}{/if}</em></span>
+ <label data-setting={f.id} class:bad={bad===f.id} class:dirty={v[f.id]!==p.values[f.id]}>
+ <span>{title(f)}<em>{#if f.id==='BotPopulation.maxPlayingPopulation'}{t('План для локального мира','Local target')} · {v['BotPopulation.enabled']==='true'?Math.min(4,Math.max(0,Math.floor(Number(v[f.id]) / 3)||0))*3:0} / 12{:else}{bots?botHelp(f):en?f.description:f.ru}{/if}</em></span>
  {#if f.type==='boolean'}
  <input type="checkbox" checked={v[f.id]==='true'} onchange={e=>set(f.id,String(e.currentTarget.checked))}/>
   {:else if f.id==='BotPopulation.maxPlayingPopulation'}

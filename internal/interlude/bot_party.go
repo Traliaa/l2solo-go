@@ -11,6 +11,7 @@ import (
 // Only for bot sessions exclusively owned by one world loop. Never attach
 // network sessions: their play state belongs to their connection goroutine.
 type botParty struct {
+	incomeBias                func(int32, int32, int32) float64
 	live                      bool
 	roster                    pop.Party
 	members                   map[int64]*play
@@ -404,6 +405,9 @@ func (p *botParty) chooseView(now time.Time, claims map[*npc]*botParty, nearby h
 		for _, candidate := range targets {
 			n := candidate.n
 			dist := distance3(at, candidate.at)
+			if p.incomeBias != nil && n.data != nil {
+				dist /= p.incomeBias(leader.actor.id, leader.base().level, n.data.ID)
+			}
 			// With a free candidate, a farther camp cannot affect the result.
 			if focus != nil && (dist > best || dist == best && n.id >= focus.id) {
 				continue
@@ -431,6 +435,9 @@ func (p *botParty) chooseView(now time.Time, claims map[*npc]*botParty, nearby h
 	// without taking a reservation away from a party already in combat.
 	if focus != nil && focus != p.focus {
 		camp, nearest = focus, best
+	}
+	if camp != nil && p.incomeBias != nil {
+		nearest = distance3(at, camp.location())
 	}
 	if claims != nil && camp != nil && nearest > campRadius && (focus == nil || focus != p.focus) {
 		p.focus = nil

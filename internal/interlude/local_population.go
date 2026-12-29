@@ -216,6 +216,9 @@ func (pool *localPopulation) pickMember(plan *localPlan, role string, now time.T
 }
 
 func (w *localWorld) fillParty(ctx context.Context, p *botParty, now time.Time) error {
+	if b := w.behavior; b != nil && (!b.parties || b.reserve.remaining < 3-len(p.roster)) {
+		return nil
+	}
 	base := w.plan(p)
 	// Do not open partial sessions if the first available tank is isolated.
 	var chosen []*localCandidate
@@ -251,6 +254,9 @@ func (w *localWorld) fillParty(ctx context.Context, p *botParty, now time.Time) 
 	}
 	if len(chosen)+len(p.roster) != 3 {
 		return nil
+	}
+	if w.behavior != nil {
+		w.behavior.reserve.remaining -= len(chosen)
 	}
 	for _, c := range chosen {
 		role := c.Role
@@ -295,6 +301,9 @@ func (w *localWorld) replaceMembers(ctx context.Context, now time.Time) error {
 			l.retry = time.Time{}
 		}
 	}
+	if w.behavior != nil && (!w.behavior.parties || w.behavior.reserve.remaining <= 0) {
+		return nil
+	}
 	if now.Before(l.retry) {
 		return nil
 	}
@@ -316,6 +325,7 @@ func (w *localWorld) replaceMembers(ctx context.Context, now time.Time) error {
 			if err := l.refresh(ctx, w.game, w.owners); err != nil {
 				return err
 			}
+			w.filterReserve(now)
 			refreshed = true
 		}
 		if err := w.fillParty(ctx, p, now); err != nil {

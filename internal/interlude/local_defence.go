@@ -16,6 +16,11 @@ func (w *localWorld) decideParty(p *botParty, now time.Time) error {
 		p.focus = nil
 		return nil
 	}
+	if w.behavior != nil {
+		if engaged, err := w.duels(p, now); engaged || err != nil {
+			return err
+		}
+	}
 	if w.squad != nil {
 		if err := p.healSquad(now); err != nil {
 			return err

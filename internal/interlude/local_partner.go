@@ -7,6 +7,8 @@ import "time"
 // Read immutable party and presence snapshots. Only the local world loop
 // may issue commands to its fighter; it never drives the leader's session.
 type localPartner struct {
+	duel     managedDuel
+	behavior *managedBehavior
 	localMemory
 	team   *botParty
 	leader *participant

@@ -47,6 +47,14 @@ func (g *Game) runManagedBots(parent context.Context) (err error) {
 		return err
 	}
 	var w *localWorld
+	behavior := &managedBehavior{kills: map[int32]int{}, half: learningCurve(g)}
+	for _, cell := range g.npcs {
+		for _, n := range cell {
+			if n.raid != nil && n.raid.boss == n {
+				behavior.bosses = append(behavior.bosses, n)
+			}
+		}
+	}
 	stop := func() error {
 		if w == nil {
 			return nil
@@ -54,6 +62,7 @@ func (g *Game) runManagedBots(parent context.Context) (err error) {
 		drain, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		e := w.close(drain)
+		clear(behavior.scenes)
 		w = nil
 		return e
 	}
@@ -81,6 +90,7 @@ func (g *Game) runManagedBots(parent context.Context) (err error) {
 			slog.Warn("invalid bot profile", "revision", rev)
 			return nil
 		}
+		behavior.apply(v)
 		want := managedGroups(v)
 		if w != nil && len(w.parties) != want {
 			if e = stop(); e != nil {
@@ -89,8 +99,15 @@ func (g *Game) runManagedBots(parent context.Context) (err error) {
 		}
 		state, active := "off", 0
 		if want > 0 {
+			if w != nil {
+				w.beginScan(time.Now())
+				if e = w.replaceMembers(ctx, time.Now()); e != nil {
+					return e
+				}
+			}
 			if w == nil && (rev != previous || time.Now().After(retry)) {
-				w = &localWorld{game: g, population: &localPopulation{}, squad: make(map[*play]*localPartner), parties: make([]botParty, want)}
+				w = &localWorld{game: g, behavior: behavior, population: &localPopulation{}, squad: make(map[*play]*localPartner), parties: make([]botParty, want)}
+				w.beginScan(time.Now())
 				if e = w.joinBots(ctx, true); e != nil {
 					slog.Warn("managed bot group unavailable", "world", g.server.ID, "error", e)
 					if e = stop(); e != nil {

@@ -22,6 +22,7 @@ type botSink struct{ net.Conn }
 func (botSink) Write(b []byte) (int, error) { return len(b), nil }
 
 type localWorld struct {
+	behavior     *managedBehavior
 	population   *localPopulation
 	partner      localPartner
 	squad        map[*play]*localPartner
@@ -106,10 +107,14 @@ func (w *localWorld) joinBots(ctx context.Context, allowVacancies bool) error {
 		if err := w.population.refresh(ctx, w.game, w.owners); err != nil {
 			return err
 		}
+		w.filterReserve(time.Now())
 	}
 	for i := range w.parties {
 		p := &w.parties[i]
 		p.members = map[int64]*play{}
+		if w.behavior != nil {
+			p.incomeBias = w.behavior.bias
+		}
 		p.assembling = make(map[int64]bool)
 		if w.population != nil {
 			if err := w.fillParty(ctx, p, time.Now()); err != nil {
@@ -187,7 +192,7 @@ func (w *localWorld) enterMember(ctx context.Context, p *botParty, user, role st
 		return errors.New("bot did not enter world")
 	}
 	if w.squad != nil {
-		w.squad[s] = new(localPartner)
+		w.squad[s] = &localPartner{behavior: w.behavior}
 	}
 	if partner := w.socialFor(s); partner != nil {
 		if err := partner.load(ctx, s); err != nil {
@@ -308,6 +313,9 @@ func (w *localWorld) pulseWithContext(ctx context.Context, now time.Time) error 
 		w.sight.prepare(now)
 	}
 	if w.squad != nil {
+		if err := w.converse(now); err != nil {
+			return err
+		}
 		if err := w.maintainSquad(now); err != nil {
 			return err
 		}
@@ -393,8 +401,23 @@ func (w *localWorld) pulseWithContext(ctx context.Context, now time.Time) error 
 			w.first = (i + 1) % len(w.parties)
 		}
 	}
+	var lessons []int32
+	if w.behavior != nil && w.behavior.learn {
+		for _, k := range w.writes.kills {
+			if ordinaryHuntMob(k.target) {
+				for _, m := range k.shares {
+					if (m.xp > 0 || m.sp > 0) && w.owners[m.a.id] != nil {
+						lessons = append(lessons, m.a.id)
+					}
+				}
+			}
+		}
+	}
 	if err := w.writes.flushMode(ctx, w.game, w.writeTimeout, w.liveDB); err != nil {
 		return err
+	}
+	for _, id := range lessons {
+		w.behavior.kills[id]++
 	}
 	// Publish settled targets. Squad casters also need peer snapshots for spells.
 	if w.writes.solo != nil {
