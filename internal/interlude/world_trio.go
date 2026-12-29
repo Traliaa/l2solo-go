@@ -292,6 +292,7 @@ func (t *worldTrio) refresh(ctx context.Context) error {
 }
 
 type huntingParty struct {
+	formation    huntFormation
 	claims       huntClaims
 	survey       fieldSurvey
 	regroupUntil time.Time

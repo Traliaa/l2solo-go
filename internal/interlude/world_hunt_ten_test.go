@@ -27,7 +27,11 @@ func testTenHunts(t *testing.T, g *Game, home point, spawn func(int32, point) *n
 		c.points = []point{home}
 		g.classes[id] = c
 	}
-	travel := os.Getenv("TEST_HUNT_TRAVEL") == "1"
+	ridge := os.Getenv("TEST_HUNT_RIDGE") == "1"
+	if ridge {
+		g.geo = huntRidge(t, home)
+	}
+	travel := ridge || os.Getenv("TEST_HUNT_TRAVEL") == "1"
 	fields := 1
 	if travel {
 		fields = 2
@@ -38,6 +42,9 @@ func testTenHunts(t *testing.T, g *Game, home point, spawn func(int32, point) *n
 		at.y += int32(i%40/8-2) * 64
 		if i >= 40 {
 			at.x += 1500
+			if ridge {
+				at.z += 128
+			}
 		}
 		n := spawn(20101, at)
 		n.data.Level = 1
@@ -54,11 +61,22 @@ func testTenHunts(t *testing.T, g *Game, home point, spawn func(int32, point) *n
 	defer func() { must(c.Close()) }()
 	w := worldTrio{g: g, conn: c}
 	defer func() { must(w.close()) }()
-	must(w.refresh(ctx))
-	must(w.refresh(ctx))
+	// Admission may be deferred by the normal two-second database deadline.
+	for attempt := 0; attempt < 6 && len(w.members) < 30; attempt++ {
+		must(w.refresh(ctx))
+	}
 	if len(w.members) != 30 || len(w.parties) != 10 {
 		t.Fatal("population", len(w.members), len(w.parties))
 	}
+	if ridge {
+		for _, p := range w.parties {
+			p.members[2].walking = true
+		}
+	}
+	var spread float64
+	var peakAt time.Duration
+	var split int
+	climbed := make(map[*play]bool)
 	var stats huntWindow
 	var xp [10]int64
 	var crossed [10]bool
@@ -125,6 +143,23 @@ func testTenHunts(t *testing.T, g *Game, home point, spawn func(int32, point) *n
 				if r := s.actor.roster(); r == nil || len(r.members) != 3 || r != p.members[0].actor.roster() {
 					t.Fatal("roster", i, s.user)
 				}
+				if ridge {
+					at := position(s.selected)
+					if at.x > home.x+1050 && at.z == home.z+128 {
+						climbed[s] = true
+					}
+					d := distance3(at, position(p.members[0].selected))
+					if d > spread {
+						spread = d
+						peakAt = now.Sub(start)
+					}
+					if d > 300 {
+						split++
+					}
+					if floor, ok := g.geo.nearest(at); !ok || floor.mask == 0 || absDelta(floor.z, at.z) > maxStep {
+						t.Fatal("invalid position", s.user, at)
+					}
+				}
 				total += s.selected.Xp
 			}
 			gap = max(gap, now.Sub(last[i]))
@@ -142,6 +177,16 @@ func testTenHunts(t *testing.T, g *Game, home point, spawn func(int32, point) *n
 		}
 		if now.Sub(start) >= 2*time.Minute {
 			break
+		}
+	}
+	if ridge {
+		t.Logf("ridge climbed=%d spread=%.1f split_ticks=%d peak_at=%v", len(climbed), spread, split, peakAt)
+		// Count every separated follower on every tick, not just snapshots.
+		if split > 200 {
+			t.Error("excessive separation", split)
+		}
+		if len(climbed) != 30 {
+			t.Error("incomplete climb")
 		}
 	}
 	if travel {

@@ -158,10 +158,15 @@ func (t *huntingParty) pulse(now time.Time) error {
 				bestRank, best, t.focus = rank, d, n
 			}
 		}
-		t.waitingParty = apart && now.Before(t.regroupUntil) && t.focus == nil
+		if t.waitForPull(t.focus, bestRank, now) {
+			t.focus = nil
+			t.waitingParty = true
+		} else {
+			t.waitingParty = apart && now.Before(t.regroupUntil) && t.focus == nil
+		}
 		t.response.begin(t.focus, t.members, now)
 		if t.campus != nil && !recovering {
-			busy := t.focus != nil || len(lead.move.path) > 0 || len(lead.move.remaining) > 0 || apart && now.Before(t.regroupUntil)
+			busy := t.waitingParty || t.focus != nil || len(lead.move.path) > 0 || len(lead.move.remaining) > 0 || apart && now.Before(t.regroupUntil)
 			firstScan := t.survey.empty == 0
 			rescan := t.survey.scan(now, position(lead.selected), t.home, busy)
 			if firstScan && t.survey.empty == 1 && t.depleted(now) {
@@ -174,8 +179,19 @@ func (t *huntingParty) pulse(now time.Time) error {
 		}
 	}
 	home := t.home
+	hold := t.march(now)
 	for i, s := range t.members {
 		if s.auto != nil || s.closingOn != nil || len(s.pending) > 0 || now.Before(s.ready) {
+			continue
+		}
+		if hold > 0 && distance3(position(s.selected), home) < hold && s.partyIdle() {
+			if len(s.move.path) > 0 || len(s.move.remaining) > 0 {
+				if err := s.send(s.stopMoving()); err != nil {
+					return err
+				}
+				s.huntWalk = huntWalk{}
+			}
+			t.waitingParty = true
 			continue
 		}
 		if len(s.move.path) > 0 || len(s.move.remaining) > 0 {
@@ -200,6 +216,9 @@ func (t *huntingParty) pulse(now time.Time) error {
 			if huntBusy(n, []*play{s}, now) {
 				t.response.since = time.Time{}
 			}
+			continue
+		}
+		if !t.formation.pullSince.IsZero() && distance3(position(s.selected), home) < 240 {
 			continue
 		}
 		from := position(s.selected)
