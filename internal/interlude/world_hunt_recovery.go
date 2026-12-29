@@ -11,12 +11,24 @@ import (
 type huntWalk struct {
 	goal, from point
 	via        point
+	remaining  []point
 	routed     bool
 	retry      time.Time
 	attempts   int
 }
 
 func (w *huntWalk) waypoint(geo *region, from, goal point, now time.Time) (point, bool) {
+	// Reuse a route only from the exact previous landing and for the
+	// same destination. A changed field, missed corner or blocked edge replans.
+	if w.routed && from == w.via && goal == w.goal && len(w.remaining) > 0 {
+		next := w.remaining[0]
+		if next != from && geo.canMoveToTarget(from, next, geoPolicy{}) {
+			w.remaining = routeTail(w.remaining)
+			w.from, w.via = from, next
+			w.retry = now.Add(2 * time.Second)
+			return next, true
+		}
+	}
 	// Arrival at a short stair or corner is progress, even inside the
 	// retry radius for rejected clicks.
 	if w.routed && from == w.via || distance3(goal, w.goal) > 240 || distance3(from, w.from) > 120 {
@@ -26,12 +38,15 @@ func (w *huntWalk) waypoint(geo *region, from, goal point, now time.Time) (point
 		return point{}, false
 	}
 	w.routed = false
+	w.remaining = nil
 	w.retry = now.Add(2 * time.Second)
 	w.attempts++
 	d := distance2(from, goal)
 	if d <= 2400 && absDelta(from.z, goal.z) > 64 && !geo.canMoveToTarget(from, goal, geoPolicy{}) {
 		if path := geo.huntPath(from, goal); len(path) > 0 {
 			w.via, w.routed = path[0], path[0] != from
+			w.goal = goal
+			w.remaining = routeTail(path)
 			return path[0], true
 		}
 	}
@@ -75,10 +90,19 @@ func (w *huntWalk) waypoint(geo *region, from, goal point, now time.Time) (point
 	return step(angle, min(d, 480)), true
 }
 
+// Drop the backing array when the final waypoint is consumed.
+func routeTail(path []point) []point {
+	if len(path) < 2 {
+		return nil
+	}
+	return path[1:]
+}
+
 type fieldSurvey struct {
-	next, until time.Time
-	last, avoid point
-	empty       int
+	next, until    time.Time
+	checkDepletion time.Time
+	last, avoid    point
+	empty          int
 }
 
 // Like C4 groundLook, count completed empty scans, not game ticks.

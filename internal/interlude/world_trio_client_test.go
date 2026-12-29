@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"os"
 	"testing"
@@ -71,8 +72,12 @@ func testTrioClient(t *testing.T, base *Game) {
 	must(err)
 	done := make(chan error, 1)
 	go func() { err := g.handle(ctx, server, &connectionTrace{}); _ = server.Close(); done <- err }()
+	handlerDone := false
 	defer func() {
 		_ = c.Close()
+		if handlerDone {
+			return
+		}
 		if e := <-done; e != nil {
 			t.Error("connection", e)
 		}
@@ -198,6 +203,57 @@ func testTrioClient(t *testing.T, base *Game) {
 			break
 		}
 		time.Sleep(100 * time.Millisecond)
+	}
+	if os.Getenv("TEST_TRIO_RESET") == "1" {
+		// Reset the TCP connection without LeaveParty or Logout.
+		must(c.(*net.TCPConn).SetLinger(0))
+		must(c.Close())
+		select {
+		case e := <-done:
+			handlerDone = true
+			var op *net.OpError
+			if !errors.As(e, &op) || op.Timeout() {
+				t.Fatalf("expected transport failure, got %v", e)
+			}
+		case <-ctx.Done():
+			t.Fatal("session cleanup timeout")
+		}
+		snap := g.Observe()
+		if snap.Online != 0 || snap.Bots != 3 {
+			t.Fatal("stale connection", snap)
+		}
+		g.mu.Lock()
+		valid := !g.active[user] && len(g.chat) == 3
+		var roster *partyRoster
+		for a := range g.chat {
+			r := a.roster()
+			valid = valid && a.mapBot && r != nil && len(r.members) == 3 && (roster == nil || roster == r)
+			roster = r
+		}
+		g.mu.Unlock()
+		if !valid {
+			t.Fatal("stale guest in bot roster")
+		}
+		rewards := func() (bots, guest int64) {
+			must(g.db.QueryRowContext(ctx, `SELECT sum(xp) FILTER (WHERE owner_name IN ('world1_trio_1','world1_trio_2','world1_trio_3')),sum(xp) FILTER (WHERE owner_name=$1) FROM interlude_characters`, user).Scan(&bots, &guest))
+			return
+		}
+		base, guest := rewards()
+		for {
+			select {
+			case <-ctx.Done():
+				t.Fatal("no progress after reset")
+			case <-time.After(100 * time.Millisecond):
+				bots, current := rewards()
+				if current != guest {
+					t.Fatal("disconnected guest rewarded")
+				}
+				if bots > base {
+					t.Log("TCP reset: three bots continued, XP delta", bots-base, "guest XP", guest)
+					return
+				}
+			}
+		}
 	}
 	must(client.send(packet{0x2b}))
 	wait(0x50)

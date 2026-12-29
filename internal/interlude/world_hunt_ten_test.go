@@ -2,6 +2,7 @@ package interlude
 
 import (
 	"os"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -15,9 +16,18 @@ func testTenHunts(t *testing.T, g *Game, home point, spawn func(int32, point) *n
 			t.Fatal(err)
 		}
 	}
-	_, err := g.db.ExecContext(ctx, `UPDATE bot_profile SET settings='{"BotPopulation.enabled":"true","BotPopulation.maxPlayingPopulation":"30"}' WHERE server_id=1;
- SELECT ensure_world_one_starters(9,24);
- SELECT ensure_world_one_starters(25,30);
+	groups := 10
+	if os.Getenv("TEST_HUNT_THIRTY") == "1" {
+		groups = 30
+	}
+	population := groups * 3
+	_, err := g.db.ExecContext(ctx, `UPDATE bot_profile SET settings=jsonb_build_object('BotPopulation.enabled','true','BotPopulation.maxPlayingPopulation',$1::text) WHERE server_id=1`, strconv.Itoa(population))
+	must(err)
+	for i := 9; i <= population; i += 18 {
+		_, err = g.db.ExecContext(ctx, "SELECT ensure_world_one_starters($1,$2)", i, min(population, i+17))
+		must(err)
+	}
+	_, err = g.db.ExecContext(ctx, `
  UPDATE interlude_characters SET xp=0,sp=0,pos_x=-71354,pos_y=258267,pos_z=-3104 WHERE object_id IN (SELECT actor FROM world_one_population_ready);
  INSERT INTO interlude_bags(character_id) SELECT actor FROM world_one_starters WHERE slot>8;`)
 	must(err)
@@ -36,11 +46,13 @@ func testTenHunts(t *testing.T, g *Game, home point, spawn func(int32, point) *n
 	if travel {
 		fields = 2
 	}
-	for i := range 40 * fields {
+	perField := groups * 4
+	for i := range perField * fields {
 		at := home
 		at.x += int32(i%8-4) * 64
 		at.y += int32(i%40/8-2) * 64
-		if i >= 40 {
+		at.y += int32(i%perField/40) * 16
+		if i >= perField {
 			at.x += 1500
 			if ridge {
 				at.z += 128
@@ -52,7 +64,7 @@ func testTenHunts(t *testing.T, g *Game, home point, spawn func(int32, point) *n
 		n.data.Stats.HP.Value = 80
 		n.hp, n.maxHP = 80, 80
 		n.respawn = 4 * time.Second
-		if travel && i < 40 {
+		if travel && i < perField {
 			n.respawn = 3 * time.Minute
 		}
 	}
@@ -62,10 +74,10 @@ func testTenHunts(t *testing.T, g *Game, home point, spawn func(int32, point) *n
 	w := worldTrio{g: g, conn: c}
 	defer func() { must(w.close()) }()
 	// Admission may be deferred by the normal two-second database deadline.
-	for attempt := 0; attempt < 6 && len(w.members) < 30; attempt++ {
+	for attempt := 0; attempt < 12 && len(w.members) < population; attempt++ {
 		must(w.refresh(ctx))
 	}
-	if len(w.members) != 30 || len(w.parties) != 10 {
+	if len(w.members) != population || len(w.parties) != groups {
 		t.Fatal("population", len(w.members), len(w.parties))
 	}
 	if ridge {
@@ -81,9 +93,10 @@ func testTenHunts(t *testing.T, g *Game, home point, spawn func(int32, point) *n
 	var split int
 	climbed := make(map[*play]bool)
 	var stats huntWindow
-	var xp [10]int64
-	var crossed [10]bool
-	var last [10]time.Time
+	xp := make([]int64, groups)
+	crossed := make([]bool, groups)
+	last := make([]time.Time, groups)
+	t.Log("hunt population", population, "groups", groups)
 	start := time.Now()
 	for i := range last {
 		last[i] = start
@@ -104,7 +117,7 @@ func testTenHunts(t *testing.T, g *Game, home point, spawn func(int32, point) *n
 		}
 		must(w.olympiad(ctx, now))
 		must(w.market(now))
-		if len(w.parties) != 10 {
+		if len(w.parties) != groups {
 			t.Fatal("parties", len(w.parties))
 		}
 		w.beginHunts()
@@ -187,7 +200,7 @@ func testTenHunts(t *testing.T, g *Game, home point, spawn func(int32, point) *n
 			}
 		}
 		if !now.Before(sample) || now.Sub(start) >= 2*time.Minute {
-			t.Logf("ten hunts elapsed=%v ticks=%d xp=%v max_gap=%v starts=%d same=%d lost=%d dead=%d live=%d idle=%v contested=%d quick=%d/%d", now.Sub(start), ticks, xp, gap, stats.started, stats.immediate, stats.lost, stats.lostDead, stats.lostLive, stats.longest, contested, quick, ready)
+			t.Logf("group hunts elapsed=%v ticks=%d xp=%v max_gap=%v starts=%d same=%d lost=%d dead=%d live=%d idle=%v contested=%d quick=%d/%d", now.Sub(start), ticks, xp, gap, stats.started, stats.immediate, stats.lost, stats.lostDead, stats.lostLive, stats.longest, contested, quick, ready)
 			sample = sample.Add(30 * time.Second)
 		}
 		if now.Sub(start) >= 2*time.Minute {
@@ -201,10 +214,10 @@ func testTenHunts(t *testing.T, g *Game, home point, spawn func(int32, point) *n
 		}
 		t.Logf("ridge climbed=%d spread=%.1f split_ticks=%d peak_at=%v", len(climbed), spread, split, peakAt)
 		// Count every separated follower on every tick, not just snapshots.
-		if split > 200 {
+		if split > groups*20 {
 			t.Error("excessive separation", split)
 		}
-		if len(climbed) != 30 {
+		if len(climbed) != population {
 			t.Error("incomplete climb")
 		}
 	}
@@ -219,7 +232,7 @@ func testTenHunts(t *testing.T, g *Game, home point, spawn func(int32, point) *n
 	if stats.lostLive != 0 || stats.lost != stats.lostDead+stats.lostLive || ready == 0 || quick*100 < 95*ready || contested != 0 || gap > 30*time.Second || stats.longest > 2*time.Second || stats.started == 0 || ticks < 540 {
 		t.Fatal("unstable hunt")
 	}
-	if ridge {
+	if ridge && groups == 10 {
 		testHuntRejoin(t, &w)
 	}
 }

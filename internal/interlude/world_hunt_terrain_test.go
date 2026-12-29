@@ -45,8 +45,14 @@ func TestHuntStairs(t *testing.T) {
 	if _, ok := w.waypoint(r, from, to, time.Now()); ok {
 		t.Fatal("retry before movement")
 	}
-	if _, ok := w.waypoint(r, path[0], to, time.Now()); !ok {
-		t.Fatal("paused at stair landing")
+	if len(w.remaining) != len(path)-1 {
+		t.Fatal("missing route suffix")
+	}
+	if next, ok := w.waypoint(r, path[0], to, time.Now()); !ok || next != path[1] || len(w.remaining) != len(path)-2 {
+		t.Fatal("failed to resume saved stair route")
+	}
+	if next, ok := w.waypoint(r, path[1], path[1], time.Now()); ok || next != (point{}) || len(w.remaining) > 0 {
+		t.Fatal("stale route after destination change")
 	}
 	s, n := responseFighter(t, r, to)
 	s.selected.PosZ = from.z

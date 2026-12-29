@@ -167,10 +167,16 @@ func (t *huntingParty) pulse(now time.Time) error {
 		t.response.begin(t.focus, t.members, now)
 		if t.campus != nil && !recovering {
 			busy := t.waitingParty || t.focus != nil || len(lead.move.path) > 0 || len(lead.move.remaining) > 0 || apart && now.Before(t.regroupUntil)
-			firstScan := t.survey.empty == 0
-			rescan := t.survey.scan(now, position(lead.selected), t.home, busy)
-			if firstScan && t.survey.empty == 1 && t.depleted(now) {
-				rescan = true
+			from := position(lead.selected)
+			rescan := t.survey.scan(now, from, t.home, busy)
+			// Known long respawns allow an early move. Keep the usual
+			// scan interval for visibility gaps or short respawns.
+			if !busy && !rescan && distance3(from, t.home) <= 900 && !now.Before(t.survey.checkDepletion) {
+				t.survey.checkDepletion = now.Add(time.Second)
+				if t.depleted(now) {
+					t.survey.checkDepletion = now.Add(4 * time.Second)
+					rescan = true
+				}
 			}
 			if rescan {
 				t.nextField = now
