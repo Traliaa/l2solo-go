@@ -65,6 +65,9 @@ func (s *play) castPhysical(now time.Time, n *npc, t template, w *attackSkill) e
 }
 
 func physicalSkillDamage(attack, power, proximity, defence, spread float64, charged bool) int32 {
+	return physicalDamageWithAttribute(attack, power, proximity, defence, spread, charged, 1)
+}
+func physicalDamageWithAttribute(attack, power, proximity, defence, spread float64, charged bool, attr float64) int32 {
 	if defence <= 0 {
 		return 0
 	}
@@ -75,9 +78,9 @@ func physicalSkillDamage(attack, power, proximity, defence, spread float64, char
 	}
 	d = 76 * d * proximity / defence * spread
 	if d > 0 && d < 1 {
-		return 1
+		d = 1
 	}
-	return int32(d)
+	return int32(d * attr)
 }
 
 func (s *play) physicalImpact(now time.Time, h impact, n *npc) error {
@@ -101,6 +104,10 @@ func (s *play) physicalImpact(now time.Time, h impact, n *npc) error {
 	def := n.activeFactor("PD_UP", now) * n.stunDefence(now) * math.Trunc(n.data.Stats.Defence.Physical) * (float64(n.data.Level+89) / 100)
 	charged := s.shots.loaded[1] != 0
 	var damage int32
+	attr := 1.0
+	if t.traits.fire > 0 {
+		attr = n.elementBonus(&attackSkill{element: 0, elementPower: t.traits.fire}, now)
+	}
 	switch w.id {
 	case 16:
 		damage = mortalBlow(w, t.attack, t.mods.dexAt(t.dex), pos, def, randomFactor(t.spread), charged, rand.IntN(100), t.critAdd)
@@ -109,9 +116,9 @@ func (s *play) physicalImpact(now time.Time, h impact, n *npc) error {
 		if charged {
 			attack *= 2
 		}
-		damage = physicalSkillDamage(attack, float64(w.power), pos, def, randomFactor(t.spread)*n.bowMultiplier(now), false)
+		damage = physicalDamageWithAttribute(attack, float64(w.power), pos, def, randomFactor(t.spread)*n.bowMultiplier(now), false, attr)
 	default:
-		damage = physicalSkillDamage(t.attack, float64(w.power), pos, def, randomFactor(t.spread), charged)
+		damage = physicalDamageWithAttribute(t.attack, float64(w.power), pos, def, randomFactor(t.spread), charged, attr)
 	}
 	if err := s.landSkill(n, now, damage, w.overHit); err != nil {
 		return err

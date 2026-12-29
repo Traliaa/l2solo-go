@@ -92,7 +92,7 @@ func (s *play) applyHeal(to *play, t template, capHP float64, d *skillDefinition
 			return err
 		}
 	}
-	to.health = min(capHP, to.health+d.Bonus+bonus+math.Sqrt(mul*t.magic))
+	to.health = min(capHP, to.health+to.healAmount(d.Bonus+bonus+math.Sqrt(mul*t.magic)))
 	return nil
 }
 
@@ -507,16 +507,22 @@ func (s *play) strike(now time.Time, n *npc, t template, roll func(int32) int32)
 			}
 			if t.crit > roll(1000) {
 				h.flags |= 0x20
-				d = d*2*s.powerStat(4699, "critDmg", 1) + t.critAdd*77/def
+				d = d*2*max(1, t.traits.criticalDamage)*s.powerStat(4699, "critDmg", 1) + t.critAdd*77/def
 			}
 			// Formulas.calcAttackTraitBonus precedes both spread rolls and the floor.
+			weaponBonus := 1.0
 			if bow {
-				d *= n.bowMultiplier(now)
+				weaponBonus = n.bowMultiplier(now)
 			}
+			d *= s.attackTraits(now, n.data, weaponBonus)
 			// Player.ini 0.1.27 enables the extra auto-attack roll.
 			d *= rollFactor(t.spread, roll)
 			d *= rollFactor(t.spread, roll)
-			h.damage = autoPhysicalDamage(d) / int32(count)
+			if t.traits.fire > 0 && d > 0 {
+				h.damage = int32(max(1, d)*n.elementBonus(&attackSkill{element: 0, elementPower: t.traits.fire}, now)) / int32(count)
+			} else {
+				h.damage = autoPhysicalDamage(d) / int32(count)
+			}
 			// Creature.doAttackHitByBow casts calcPhysDam before scaling.
 			if bow && s.game.distanceBowDamage {
 				h.damage = rangedBowDamage(h.damage, p, n.location())

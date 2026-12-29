@@ -44,6 +44,12 @@ func (v seedWindows) permits(id int32, now time.Time) bool {
 	return id < 1289 || id > 1291 || now.Before(v[id-1289][1])
 }
 func (s *play) spellAttribute(n *npc, w *attackSkill, now time.Time) float64 {
+	if b := s.boosts[423]; b.spirit != nil && now.Before(b.until) && w.element <= 0 {
+		power := *w
+		power.element = 0
+		power.elementPower += int32(b.amount)
+		w = &power
+	}
 	if w.element >= 0 && w.element < 3 {
 		if b, ok := s.boosts[1285+w.element]; ok && now.Before(b.until) {
 			powered := *w

@@ -25,7 +25,7 @@ func (s *play) npcMagicHit(n *npc, w *attackSkill, t template, now time.Time, ro
 			out = append(out, packet{0x64}.ints(111, 0))
 		}
 		var msgs []packet
-		damage, msgs = s.raidSpellDamage(d, n.curseFactor("MA_DOWN"), w, t.level, float64(t.mDef)+float64(shield.defence), crit, roll)
+		damage, msgs = s.raidSpellDamage(d, n.curseFactor("MA_DOWN"), w, t.level, t.traits.fireRes, float64(t.mDef)+float64(shield.defence), crit, roll)
 		out = append(out, msgs...)
 	}
 	if damage <= 0 {
@@ -42,7 +42,7 @@ func (s *play) npcMagicHit(n *npc, w *attackSkill, t template, now time.Time, ro
 	return append(out, s.damageFrom(n, float64(damage), now, roll)...)
 }
 
-func (s *play) raidSpellDamage(d *npcData, power float64, w *attackSkill, level int32, def float64, crit bool, roll func(int32) int32) (int, []packet) {
+func (s *play) raidSpellDamage(d *npcData, power float64, w *attackSkill, level, fireRes int32, def float64, crit bool, roll func(int32) int32) (int, []packet) {
 	var out []packet
 	magic := math.Trunc(d.Stats.Attack.Magic) * math.Pow(factor(&s.game.mods.intel, d.Stats.Int)*float64(d.Level+89)/100, 2)
 	raw := 91 * math.Sqrt(magic*power) / max(1, def) * float64(w.power)
@@ -59,9 +59,11 @@ func (s *play) raidSpellDamage(d *npcData, power float64, w *attackSkill, level 
 	if !d.armed {
 		raw *= rollFactor(5+int32(math.Sqrt(float64(d.Level))), roll)
 	}
-	if w.elementPower > 0 {
-		raw *= min(1.25, 1.025+math.Sqrt(math.Pow(float64(w.elementPower), 3)/2)*0.0001)
+	diff := w.elementPower
+	if w.element == 0 {
+		diff -= fireRes
 	}
+	raw *= attributeFactor(float64(diff))
 
 	return int(raw), out
 }

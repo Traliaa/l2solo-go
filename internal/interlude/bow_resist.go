@@ -99,7 +99,8 @@ type bowSkill struct {
 	Target   string `xml:"targetType"`
 	Effects  []struct {
 		Name string `xml:"name,attr"`
-		Bow  string `xml:"BOW"`
+		weaknessFields
+		Bow string `xml:"BOW"`
 	} `xml:"effects>effect"`
 	Tables []struct {
 		Name   string `xml:"name,attr"`

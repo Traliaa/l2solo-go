@@ -11,6 +11,7 @@ import (
 // Base ranks only. No enchanted variants or operator duration overrides.
 // This describes the effect, not whether a cast lands or replaces another one.
 type attackModifier struct {
+	spirit      *spiritSpec
 	pvpPhysical float64
 	group       string
 	priority    int32
@@ -19,6 +20,12 @@ type attackModifier struct {
 }
 
 func modifierStat(id int32) string {
+	if fighterSpirit(id) {
+		return "fighterSpirit"
+	}
+	if detectWeakness(id) {
+		return "attackTrait"
+	}
 	if id == 297 {
 		return "pAtkSpd"
 	}

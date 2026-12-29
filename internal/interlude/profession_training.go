@@ -12,10 +12,14 @@ import (
 
 func firstFighterSkill(class, skill int32) bool {
 	switch class {
+	case 4:
+		return skill == 82
+	case 7, 22, 35:
+		return skill == 99 || skill == 111 || class == 7 && skill == 4
 	case 1, 45:
-		return skill == 245 || class == 1 && skill == 78
+		return class == 1 && skill == 75 || class == 45 && (skill == 94 || skill == 139 || skill == 176) || skill == 287 || skill == 245 || class == 1 && skill == 78
 	case 47:
-		return skill == 95 || skill == 50 || skill == 54 || skill == 284
+		return skill == 76 || skill == 83 || skill == 95 || skill == 50 || skill == 54 || skill == 284
 	}
 	return false
 }
@@ -32,10 +36,11 @@ func (p *gamePack) bindProfessionTraining(root string) error {
 		return err
 	}
 	fields := map[int32]*fieldSpec{}
+	ops := map[int32]spiritXML{}
 	forceChecked := false
 	batches := map[int32]map[int32]skillDefinition{}
 	for id, t := range p.classes {
-		first := id == 1 || id == 45 || id == 47
+		first := id == 1 || id == 45 || id == 47 || id == 4 || id == 7 || id == 22 || id == 35
 		if !first && !profession.IsAdvanced(int(id)) {
 			continue
 		}
@@ -94,6 +99,22 @@ func (p *gamePack) bindProfessionTraining(root string) error {
 					}
 					forceChecked = true
 				}
+				if detectWeakness(d.ID) && p.weakness == nil {
+					p.weakness, err = loadWeakness(root)
+					if err != nil {
+						return err
+					}
+				}
+				if fighterSpirit(d.ID) {
+					if ops[d.ID].ID == 0 {
+						if err := loadSpiritOps(root, lo, ops); err != nil {
+							return err
+						}
+					}
+					entry := ops[d.ID]
+					d.spirit = &entry
+					batches[lo][d.ID] = d
+				}
 				a, err := d.resolveAttack(v.Level)
 				if err != nil {
 					return fmt.Errorf("profession %d skill %d/%d: %w", id, d.ID, v.Level, err)
@@ -148,6 +169,8 @@ func (p *gamePack) bindProfessionTraining(root string) error {
 // Copy the computed trait multipliers into peer views for area attacks.
 // DefenceTrait stores products as Java floats, including Wisdom with War Frenzy.
 type professionTraits struct {
+	lion, criticalDamage                    float64
+	cancel, fire, fireRes                   int32
 	reflect                                 int32
 	magic                                   float64
 	wisdom, health, shock, paralysis, sleep float64
@@ -177,6 +200,9 @@ func (t template) professionResistance(trait string) float64 {
 		defence = t.traits.wisdom
 	case "POISON", "BLEED":
 		defence = t.traits.health
+	}
+	if t.traits.lion != 0 && (trait == "HOLD" || trait == "PARALYZE" || trait == "SLEEP" || trait == "SHOCK") {
+		defence = float64(float32(max(1, defence)) * float32(t.traits.lion))
 	}
 	if defence == 0 {
 		return 1

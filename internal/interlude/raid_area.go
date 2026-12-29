@@ -27,11 +27,11 @@ func (h areaImpact) attacker() *npc {
 	return a
 }
 
-// Formulas.calcCancelSuccess with CT0's 0..25 cap and neutral resistance.
-func (h areaImpact) cancels(level int32, draw func(int32) int32) bool {
-	chance := int32(25)
+// Formulas.calcCancelSuccess with CT0's 0..25 cap and cancel vulnerability before the level modifier.
+func (h areaImpact) cancels(level, vulnerability int32, draw func(int32) int32) bool {
+	chance := int32(25 / (1 - float64(vulnerability)/100))
 	if level > 0 {
-		chance = int32(25 * (1 + float64(h.spell.magicLevel-level)/100))
+		chance = int32(float64(chance) * (1 + float64(h.spell.magicLevel-level)/100))
 	}
 	return draw(100) < max(0, min(25, chance))
 }
@@ -56,9 +56,10 @@ func (s *play) dispelArea(h areaImpact, roll func(int32) int32) {
 		}
 		return int(b.id) - int(a.id)
 	})
+	vulnerability := template{boosts: s.boosts}.spiritStats().cancel
 	left := 5
 	for _, b := range buffs {
-		if h.cancels(b.magicLevel, roll) {
+		if h.cancels(b.magicLevel, vulnerability, roll) {
 			delete(s.boosts, b.id)
 			left--
 			if left == 0 {
@@ -105,7 +106,7 @@ func (s *play) resolvePetImpact(h areaImpact, now time.Time) error {
 		clear(p.effects)
 		return nil
 	case "DispelByCategory":
-		if now.Before(p.effects[4711]) && h.cancels(s.pet.template.commands[1004].magicLevel, rand.Int32N) {
+		if now.Before(p.effects[4711]) && h.cancels(s.pet.template.commands[1004].magicLevel, 0, rand.Int32N) {
 			if err := s.petTimer(4711, now, 0, 0); err != nil {
 				return err
 			}
@@ -117,7 +118,7 @@ func (s *play) resolvePetImpact(h areaImpact, now time.Time) error {
 		amount = int(s.monsterPhysicalImpact(n, h.spell, h.at, st.defence, pos, rand.Int32N))
 	case "MagicalDamage":
 		level, _ := p.xp.stats(s.pet.template)
-		amount, _ = s.raidSpellDamage(h.data, n.curseFactor("MA_DOWN"), h.spell, level, st.mDef, rand.Int32N(1000) < 10, rand.Int32N)
+		amount, _ = s.raidSpellDamage(h.data, n.curseFactor("MA_DOWN"), h.spell, level, 0, st.mDef, rand.Int32N(1000) < 10, rand.Int32N)
 	}
 	if err := s.damageDuelPet(n, h.at, int32(amount)); err != nil {
 		return err

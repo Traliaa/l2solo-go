@@ -179,6 +179,11 @@ func (g *Game) effectCatalog() map[[2]int32]herbEffect {
 		}
 		for key, r := range g.fighterRanks {
 			index[key] = herbEffect{}
+			if r.attack.modifier != nil {
+				h := r.attack.buff(time.Time{})
+				h.duration = r.attack.modifier.duration
+				index[key] = h
+			}
 			if r.attack.curse != nil {
 				index[key] = r.attack.dotEffect(time.Time{})
 			}

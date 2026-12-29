@@ -107,6 +107,7 @@ func (s *play) base() template {
 }
 func (s *play) attributes() (template, int32, int32) {
 	t := s.base()
+	t.pass.currentHP = s.health
 	t.pass.lowHP = t.hp > 0 && s.health*100 <= 30*t.hp
 	t.pass.moving = len(s.move.path) > 0
 	t.pass.running = t.pass.moving && !s.walking
@@ -250,7 +251,7 @@ func (s *play) updateLife(now time.Time) error {
 		}
 		if amount > 0 {
 			t, _, _ := s.attributes()
-			s.health = s.recoverHP(t.hp, amount)
+			s.health = s.recoverHP(t.hp, s.healAmount(amount))
 			if err := s.send(s.vitals()); err != nil {
 				return err
 			}

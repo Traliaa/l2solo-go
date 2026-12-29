@@ -177,7 +177,11 @@ func scaledEnergy(t template, w *attackSkill, def float64, charges int32, shot b
 func (s *play) energyStrike(n *npc, t template, w *attackSkill, now time.Time, charges int32, shot bool, roll func(int) int) error {
 	def := n.activeFactor("PD_UP", now) * n.shadeDefence(now) * math.Trunc(n.data.Stats.Defence.Physical) * float64(n.data.Level+89) / 100
 	const scale = 1 << 30
-	damage, crit := energyDamage(t, w, def, charges, shot, float64(roll(scale))/scale)
+	mult := 1.0
+	if t.traits.fire > 0 {
+		mult = s.spellAttribute(n, w, now)
+	}
+	damage, crit := scaledEnergy(t, w, def, charges, shot, float64(roll(scale))/scale, mult)
 	if damage <= 0 {
 		return nil
 	}

@@ -32,6 +32,7 @@ func (s skillLearn) initial() bool {
 }
 
 type skillDefinition struct {
+	spirit          *spiritXML
 	EnchantPower    []rankChange `xml:"enchant1"`
 	EnchantCost     []rankChange `xml:"enchant2"`
 	EnchantEffects  []rankEffect `xml:"enchant1effects>effect"`
@@ -100,6 +101,7 @@ type skillDefinition struct {
 			Race string `xml:"race,attr"`
 		} `xml:"target"`
 		Player struct {
+			HP      string `xml:"hp,attr"`
 			Charges string `xml:"Charges,attr"`
 			Seed    string `xml:"elementSeed,attr"`
 			Seeds   string `xml:"elementSeeds,attr"`
@@ -123,6 +125,7 @@ type skillDefinition struct {
 		Values string `xml:",chardata"`
 	} `xml:"table"`
 	Effects []struct {
+		weaknessFields
 		FieldNPC       string `xml:"npcId"`
 		FieldCount     string `xml:"npcCount"`
 		Element        string `xml:"element"`
@@ -362,6 +365,12 @@ func (d skillDefinition) resolveAttack(rank int32) (*attackSkill, error) {
 	effect := "MagicalDamage"
 	if fighterSelf(d.ID) {
 		effect = "Buff"
+		if d.ID == 287 {
+			effect = "DefenceTrait"
+		}
+		if detectWeakness(d.ID) {
+			effect = "AttackTrait"
+		}
 		if d.ID == 461 {
 			effect = "DispelBySlot"
 		}
@@ -538,7 +547,7 @@ func (d skillDefinition) resolveAttack(rank int32) (*attackSkill, error) {
 	if w.id == 42 && (len(d.Effects) != 2 || d.Effects[1].Name != "ConsumeBody") {
 		return nil, fmt.Errorf("invalid sweeper")
 	}
-	if !energySkill(w.id) && !hateAura(w.id) && !areaInstant(w.id) && w.id != 1417 && !channelMagic(w.id) && !seedSpell(w.id) && w.curse == nil && (len(d.Effects) == 0 || d.Effects[0].Name != effect || w.id != 42 && len(d.Effects) != 1) {
+	if !energySkill(w.id) && !hateAura(w.id) && !areaInstant(w.id) && w.id != 1417 && !channelMagic(w.id) && !seedSpell(w.id) && w.curse == nil && (len(d.Effects) == 0 || d.Effects[0].Name != effect || w.id != 42 && w.id != 287 && len(d.Effects) != 1) {
 		return nil, fmt.Errorf("invalid effect for skill %d", d.ID)
 	}
 	for dst, key := range params {

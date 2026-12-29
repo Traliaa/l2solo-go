@@ -105,6 +105,7 @@ type npcBatchReader func(string) ([]*npcData, error)
 
 type gamePack struct {
 	partyRevival     []skillLearn
+	weakness         *weaknessTable
 	fighterRanks     map[[2]int32]*strikeRank
 	relic            *npc
 	headquarters     *npcData

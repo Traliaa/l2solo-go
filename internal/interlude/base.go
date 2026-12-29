@@ -278,7 +278,15 @@ func (t *template) calculate(hit float64, baseSpeed int32) {
 			t.pass.reuse = v.reuse
 		}
 	}
-	t.run += runBonus
+	spirit := t.spiritStats()
+	t.traits.lion = spirit.lion
+	t.traits.cancel = spirit.cancel
+	t.traits.fireRes = int32(float64(t.baseFireRes) * spirit.fireRes)
+	t.traits.fire = spirit.fire
+	t.traits.criticalDamage = spirit.criticalDamage
+	t.run = int32(float64(t.run) * spirit.run)
+	t.run += runBonus + spirit.runAdd
+	physical *= spirit.speed
 	for _, h := range t.boosts {
 		switch h.stat {
 		case "pDef":
@@ -301,20 +309,37 @@ func (t *template) calculate(hit float64, baseSpeed int32) {
 	}
 	t.magic = t.magic*magicFactor + magicBonus
 	t.traits.magic = t.magic
-	t.attack = t.attack*weaponFactor + attackBonus + t.soul
+	t.attack = t.attack*spirit.attack*weaponFactor + attackBonus + t.soul + spirit.attackAdd
+	if spirit.rangeAdd != 0 {
+		t.reach = max(0, t.reach+spirit.rangeAdd)
+	}
 	t.pAtk, t.mAtk = int32(t.attack), int32(t.magic)
 	t.pSpeed = int32(math.Round(float64(t.pSpeed) * dex * physical))
+	if spirit.speed > 1 {
+		t.pSpeed = min(t.pSpeed, 1500)
+	}
 	if baseSpeed > 0 {
 		t.atkSpeedRatio = float64(float32(1.1 * float64(t.pSpeed) / float64(baseSpeed)))
 	}
 	t.mSpeed = int32(math.Round(float64(t.mSpeed) * casting * factor(&m.wit, t.wit)))
-	t.crit = int32(math.Round(float64(t.crit)*dex*10*critical + t.enchantFocus))
+	t.crit = int32(math.Round(float64(t.crit)*dex*10*critical+t.enchantFocus)) + spirit.crit
 	t.accuracy, t.evasion = accuracy(t.dex, level, hit), accuracy(t.dex, level, 0)
-	t.evasion += int32(evasionBonus)
+	t.accuracy += spirit.accuracy
+	t.evasion += int32(evasionBonus) + spirit.evasion
+	t.defence *= spirit.defence
 	t.defence += armorBonus
 	for _, a := range t.stances {
 		t.defence += a.spec.armor
 	}
+	if spirit.crit > 0 {
+		t.crit = min(t.crit, 500)
+	}
+	if spirit.run > 1 || spirit.runAdd > 0 {
+		t.run = min(t.run, 250)
+	}
+	if spirit.evasion > 0 {
+		t.evasion = min(t.evasion, 250)
+	}
 	t.pDef = int32(t.defence)
-	t.mDef = int32(magicDef + magicDefBonus)
+	t.mDef = int32(magicDef*spirit.magicDef + magicDefBonus)
 }

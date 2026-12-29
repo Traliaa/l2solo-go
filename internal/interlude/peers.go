@@ -71,6 +71,7 @@ func (s *play) publishPeer() {
 	} else if v.bowGuard {
 		v.cancelVulnerability = -80
 	}
+	v.cancelVulnerability += t.traits.cancel
 	if s.stall != nil && !v.dead {
 		v.shop = s.stall
 		v.title = s.title

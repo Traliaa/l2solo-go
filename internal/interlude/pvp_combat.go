@@ -138,7 +138,17 @@ func (s *play) matchDamage(now time.Time, t template, v *peerView, w *attackSkil
 	if h, ok := s.boosts[297]; ok && now.Before(h.until) && kind != pvpMagic && h.pvpPhysical > 0 {
 		mult *= h.pvpPhysical
 	}
+	if kind != pvpMagic && (w == nil || w.id != 347) && (t.traits.fire > 0 || w != nil && w.id == 280) {
+		power := t.traits.fire
+		if w != nil && w.id == 280 {
+			power += w.elementPower
+		}
+		mult *= attributeFactor(float64(power - v.traits.fireRes))
+	}
 	if kind == pvpMagic {
+		if w.element == 0 && (t.traits.fire != 0 || v.traits.fireRes != 0) {
+			mult *= attributeFactor(float64(w.elementPower+t.traits.fire-v.traits.fireRes)) / attributeFactor(float64(w.elementPower))
+		}
 		d := 91 * math.Sqrt(t.magic*shot) * float64(w.power) / float64(max(1, v.mDef))
 		fail := int32(math.Round(math.Pow(1.3, float64(v.level-w.magicLevel))))
 		if roll(100) >= 100-fail {
@@ -175,9 +185,7 @@ func (s *play) matchDamage(now time.Time, t template, v *peerView, w *attackSkil
 		}
 		return dmg, 0
 	}
-	if w != nil && w.id == 280 {
-		mult *= attributeFactor(float64(w.elementPower))
-	}
+
 	if w != nil && w.id == 16 {
 		if float64(roll(100)) >= blowRate(w, t.mods.dexAt(t.dex), proximity) {
 			return 0, 0
@@ -198,13 +206,13 @@ func (s *play) matchDamage(now time.Time, t template, v *peerView, w *attackSkil
 	}
 	d := 76 * attack * proximity / def
 	if w != nil && w.id == 81 && w.physicalCritical(t, int(roll(1000))) {
-		d = d*2*s.powerStat(4699, "critDmg", 1) + t.critAdd*77/def
+		d = d*2*max(1, t.traits.criticalDamage)*s.powerStat(4699, "critDmg", 1) + t.critAdd*77/def
 		flags = 0x20
 	}
 	if w == nil {
 		if t.crit > roll(1000) {
 			flags = 0x20
-			d = d*2 + t.critAdd*77/def
+			d = d*2*max(1, t.traits.criticalDamage) + t.critAdd*77/def
 		}
 		d *= rollFactor(t.spread, roll)
 	}

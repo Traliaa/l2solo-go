@@ -180,7 +180,7 @@ func (s *play) finishCompanion(now time.Time, roll func(int) int) error {
 	case 4707:
 		heal := w.Stats["power"] + math.Sqrt(x.magic)
 		if c.ally == s.actor {
-			s.health = s.recoverHP(s.base().hp, heal)
+			s.health = s.recoverHP(s.base().hp, s.healAmount(heal))
 			out = append(out, s.vitals())
 		} else {
 			q := &c.ally.shields

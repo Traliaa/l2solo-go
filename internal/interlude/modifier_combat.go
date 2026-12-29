@@ -136,7 +136,7 @@ func (s *play) modifierImpact(now time.Time, h impact, roll int) error {
 
 func (w *attackSkill) buff(now time.Time) herbEffect {
 	m := w.modifier
-	return herbEffect{pvpPhysical: m.pvpPhysical, stealable: w.id != 1164, magicLevel: w.magicLevel, group: m.group, id: w.id, level: w.rank, priority: m.priority, stat: modifierStat(w.id), amount: m.factor, until: now.Add(m.duration)}
+	return herbEffect{spirit: m.spirit, pvpPhysical: m.pvpPhysical, stealable: w.id != 1164, magicLevel: w.magicLevel, group: m.group, id: w.id, level: w.rank, priority: m.priority, stat: modifierStat(w.id), amount: m.factor, until: now.Add(m.duration)}
 }
 
 func (s *play) applyModifier(now time.Time, b herbEffect) bool {

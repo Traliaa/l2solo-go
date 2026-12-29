@@ -76,7 +76,11 @@ func checkRankTraining(t *testing.T, s *play, teacher, skill int32) {
 		}
 	}
 	open("SkillList")
-	for rank := int32(1); rank <= 37; rank++ {
+	base := int32(37)
+	if skill == 99 {
+		base = 2
+	}
+	for rank := int32(1); rank <= base; rank++ {
 		must(s.process(s.ctx, packet{0x6c}.ints(skill, rank, 0)))
 		if !slices.ContainsFunc(s.learned, func(d skillDefinition) bool { return d.ID == skill && d.DisplayLevel == rank }) {
 			t.Fatal("learn rank", skill, rank)
@@ -98,7 +102,9 @@ func checkRankTraining(t *testing.T, s *play, teacher, skill int32) {
 		t.Fatal("skipped rank")
 	}
 	apply(101, 96)
-	if s.count(6622) != 1 || s.selected.Xp != xp-3060000 || s.selected.Sp != sp-306000 || !slices.ContainsFunc(s.learned, func(d skillDefinition) bool { return d.ID == skill && d.Attack.power == 2151 && d.DisplayLevel == 101 }) {
+	if s.count(6622) != 1 || s.selected.Xp != xp-3060000 || s.selected.Sp != sp-306000 || !slices.ContainsFunc(s.learned, func(d skillDefinition) bool {
+		return d.ID == skill && (skill == 99 && d.Attack.modifier.duration > 1200*time.Second || skill != 99 && d.Attack.power == 2151) && d.DisplayLevel == 101
+	}) {
 		t.Fatal("power", skill)
 	}
 	must(s.process(s.ctx, req(6, 141)))
@@ -106,7 +112,7 @@ func checkRankTraining(t *testing.T, s *play, teacher, skill int32) {
 		t.Fatal("route switch")
 	}
 	apply(102, 99)
-	if s.count(6622) != 1 || s.selected.Xp != xp-3060000 || s.selected.Sp != sp-306000 || !slices.ContainsFunc(s.learned, func(d skillDefinition) bool { return d.ID == skill && d.DisplayLevel == 37 }) {
+	if s.count(6622) != 1 || s.selected.Xp != xp-3060000 || s.selected.Sp != sp-306000 || !slices.ContainsFunc(s.learned, func(d skillDefinition) bool { return d.ID == skill && d.DisplayLevel == base }) {
 		t.Fatal("reset", skill)
 	}
 	apply(141, 0)
@@ -283,6 +289,20 @@ func checkFighterSelf(t *testing.T, d skillDefinition) {
 	t.Helper()
 	a := spellFixture(t, d, 1)
 	now := time.Now()
+	if spiritTotem(d.ID) {
+		castShield(t, a, now)
+		if len(a.pending) != 0 || a.mp != 500 {
+			t.Fatal("totem without fists", d.ID)
+		}
+	}
+	if pinchSkill(d.ID) {
+		a.health = 1501
+		castShield(t, a, now)
+		if len(a.pending) != 0 || a.mp != 500 {
+			t.Fatal("above 30%", d.ID)
+		}
+		a.health = 1500
+	}
 	if d.Attack.energySpend > 0 {
 		castShield(t, a, now)
 		if len(a.pending) > 0 {
@@ -299,7 +319,14 @@ func checkFighterSelf(t *testing.T, d skillDefinition) {
 	if d.ID == 461 {
 		a.boosts = map[int32]herbEffect{1: {group: "ROOT_MAGICALLY", priority: 3, until: now.Add(time.Minute)}, 2: {group: "SPEED_DOWN", priority: 1, until: now.Add(time.Minute)}, 3: {group: "ROOT_PHYSICALLY", priority: 4, until: now.Add(time.Minute)}}
 	}
-	equipTestWeapon(a, itemDef{weaponType: "DUAL", stats: map[string]int32{"pAtk": 50, "pAtkSpd": 325}})
+	kind := "DUAL"
+	if fighterSpirit(d.ID) {
+		kind = "DUALFIST"
+		if bowSpirit(d.ID) {
+			kind = "BOW"
+		}
+	}
+	equipTestWeapon(a, itemDef{weaponType: kind, stats: map[string]int32{"pAtk": 50, "pAtkSpd": 325}})
 	before, _, _ := a.attributes()
 	castShield(t, a, now)
 	for range 2 {
@@ -312,10 +339,15 @@ func checkFighterSelf(t *testing.T, d skillDefinition) {
 			t.Fatal(err)
 		}
 	}
-	if a.mp != 500-d.Attack.cost || d.Attack.energySpend > 0 && a.energy.level != 3-d.Attack.energySpend {
+	if a.mp != 500-d.Attack.cost-d.Attack.initial || d.Attack.energySpend > 0 && a.energy.level != 3-d.Attack.energySpend {
 		t.Fatal("self payment", d.ID)
 	}
 	after, _, _ := a.attributes()
+	if fighterSpirit(d.ID) {
+		if a.boosts[d.ID].spirit == nil || d.ID == 420 && a.health != 1500-float64(d.Attack.hpCost) {
+			t.Fatal("spirit payment or effect", d.ID, a.health)
+		}
+	}
 	switch d.ID {
 	case 461:
 		if _, ok := a.boosts[1]; ok || a.boosts[3].priority != 4 || (a.boosts[2].priority > 0) != (d.DisplayLevel == 1) {

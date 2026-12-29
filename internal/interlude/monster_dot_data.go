@@ -185,6 +185,9 @@ func (d skillDefinition) monsterDot(spec monsterDotSpec) (*attackSkill, error) {
 		params[&w.reach] = d.RawRange
 		params[&w.escape] = d.RawEffectRange
 	}
+	if d.Element != "0" {
+		w.element = -1
+	}
 	if d.ElementPower != "" {
 		params[&w.elementPower] = d.ElementPower
 	}

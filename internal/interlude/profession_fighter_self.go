@@ -6,9 +6,14 @@ import (
 	"time"
 )
 
-func fighterSelf(id int32) bool { return id == 78 || id == 297 || id == 451 || id == 461 }
+func fighterSelf(id int32) bool {
+	return fighterSpirit(id) || detectWeakness(id) || id == 78 || id == 297 || id == 451 || id == 461
+}
 
 func (d skillDefinition) bindFighterSelf(w *attackSkill, p map[*int32]string) error {
+	if fighterSpirit(d.ID) {
+		return d.bindSpirit(w, p)
+	}
 	bad := fmt.Errorf("unexpected fighter self skill %d/%d", d.ID, w.rank)
 	if w.rank < 1 || w.rank > 2 || d.TargetKind != "SELF" || d.MagicKind != "" || len(d.Effects) != 1 || d.Reagent != "" {
 		return bad
@@ -35,12 +40,28 @@ func (d skillDefinition) bindFighterSelf(w *attackSkill, p map[*int32]string) er
 		return bad
 	}
 	priority, err := d.scalar(d.Priority)
-	if err != nil || priority != float64(w.rank) || d.Mode != "A2" {
+	want := w.rank
+	if d.ID == 359 || d.ID == 360 {
+		want = 2
+	}
+	if err != nil || priority != float64(want) || d.Mode != "A2" {
 		return bad
 	}
 	m := &attackModifier{duration: time.Minute, priority: w.rank, group: d.Group}
 	w.modifier = m
 	switch d.ID {
+	case 75, 80, 87, 88, 104, 359, 360:
+		m.priority = want
+		for _, i := range weaknessTraits[d.ID] {
+			if e.values()[i] != "30" {
+				return bad
+			}
+		}
+		if w.rank != 1 || d.Group != "DETECT_WEAKNESS" || d.Lifetime != "600" {
+			return bad
+		}
+		m.duration = 10 * time.Minute
+		m.factor = float64(float32(1.3))
 	case 78:
 		if d.Group != "PA_UP_SPECIAL" || d.Lifetime != "60" || len(e.Mul) != 1 || e.Mul[0].Stat != "pAtk" {
 			return bad
@@ -65,7 +86,13 @@ func (d skillDefinition) bindFighterSelf(w *attackSkill, p map[*int32]string) er
 }
 
 func (s *play) castFighterSelf(now time.Time, t template, w *attackSkill) error {
-	if s.actor == nil || s.health <= 0 || s.mp < w.cost || len(s.pending) > 0 || now.Before(s.ready) || now.Before(s.skillReuse[w.id]) || t.pSpeed <= 0 || s.energy.current(now) < w.energySpend || w.id == 451 && t.pass.weapon != "DUAL" {
+	if bowSpirit(w.id) && t.pass.weapon != "BOW" || pinchSkill(w.id) && (t.hp <= 0 || s.health*100 > 30*t.hp) || spiritTotem(w.id) && t.pass.weapon != "DUALFIST" {
+		return s.send(packet{37})
+	}
+	if w.hpCost > 0 && s.health <= float64(w.hpCost) {
+		return s.send(packet{0x64}.ints(23, 0), packet{37})
+	}
+	if s.actor == nil || s.health <= 0 || s.mp < w.cost+w.initial || len(s.pending) > 0 || now.Before(s.ready) || now.Before(s.skillReuse[w.id]) || t.pSpeed <= 0 || s.energy.current(now) < w.energySpend || w.id == 451 && t.pass.weapon != "DUAL" {
 		return s.send(packet{37})
 	}
 	if err := s.stopAttack(); err != nil {
@@ -75,6 +102,7 @@ func (s *play) castFighterSelf(now time.Time, t template, w *attackSkill) error 
 	id := c.ObjectID
 	ms := max(500, int32(float64(w.hit)*300/float64(t.pSpeed)))
 	reuse := int32(float32(w.reuse) * (333 / float32(t.pSpeed)))
+	s.mp -= w.initial
 	s.startReuse(w.id, w.rank, now, reuse)
 	s.ready = now.Add(time.Duration(ms) * time.Millisecond)
 	s.pending = []impact{{at: s.ready.Add(-400 * time.Millisecond), support: func(time.Time) error {
@@ -82,7 +110,12 @@ func (s *play) castFighterSelf(now time.Time, t template, w *attackSkill) error 
 			if s.health <= 0 || s.mp < w.cost {
 				return s.send(packet{0x49}.ints(id))
 			}
+			// Creature.onMagicHitTimer consumes MP before the final HP check.
 			s.mp -= w.cost
+			if s.health <= float64(w.hpCost) {
+				return s.send(packet{0x64}.ints(23, 0), packet{0x49}.ints(id))
+			}
+			s.health -= float64(w.hpCost)
 			if n := s.energy.current(at); w.energySpend > 0 && n >= w.energySpend {
 				s.energy.set(n-w.energySpend, at)
 			}
@@ -95,7 +128,11 @@ func (s *play) castFighterSelf(now time.Time, t template, w *attackSkill) error 
 			} else {
 				s.applyModifier(at, w.buff(at))
 			}
-			return s.send(s.mana(), s.penaltyStatus(), s.effects(at), s.info())
+			status := s.mana()
+			if w.hpCost > 0 {
+				status = s.vitals()
+			}
+			return s.send(status, s.penaltyStatus(), s.effects(at), s.info())
 		}})
 		return s.send(packet{0x76}.ints(id, w.id, w.rank, 1, id))
 	}}}

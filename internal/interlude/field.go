@@ -76,6 +76,7 @@ func (d *npcData) rollRated(level int32, random func() float64, multiplier float
 }
 
 type herbEffect struct {
+	spirit                *spiritSpec
 	pvpPhysical           float64
 	stealable             bool
 	applied               time.Time
