@@ -9,7 +9,7 @@ import (
 )
 
 func (s *play) matchTarget(peer knownPeer) *peerView {
-	if s.seat == nil || s.actor == nil || s.actor.match.Load() != s.seat || peer.actor != s.seat.opponent ||
+	if s.seat == nil || s.seat.deferred != nil || s.actor == nil || s.actor.match.Load() != s.seat || peer.actor != s.seat.opponent ||
 		peer.view == nil || s.target != peer.actor.id || s.peers[s.target].actor != peer.actor {
 		return nil
 	}
@@ -33,7 +33,7 @@ func (s *play) startMatchAttack(now time.Time, peer knownPeer, t template, w *at
 		if (energySkill(w.id) || fighterStrike(w.id)) && !s.canUsePhysical(now, w) {
 			return fail()
 		}
-		if w.power <= 0 && w.id != 95 || w.modifier != nil || w.curse != nil && !fighterStrike(w.id) || w.area > 0 && !energySkill(w.id) || w.heal > 0 || w.cure > 0 || w.id == 42 || w.id == 254 || now.Before(s.skillReuse[w.id]) || s.mp < w.initial+w.cost {
+		if !w.dealsPhysicalDamage() && w.id != 95 && !controlStrike(w.id) || w.modifier != nil || w.curse != nil && !fighterStrike(w.id) || w.area > 0 && !energySkill(w.id) || w.heal > 0 || w.cure > 0 || w.id == 42 || w.id == 254 || now.Before(s.skillReuse[w.id]) || s.mp < w.initial+w.cost {
 			return fail()
 		}
 		reach = w.reach
@@ -121,7 +121,7 @@ func (s *play) startMatchAttack(now time.Time, peer knownPeer, t template, w *at
 			return fail()
 		}
 		select {
-		case v.seat.hits <- matchHit{damage: dmg, animation: anim}:
+		case v.seat.hits <- matchHit{damage: dmg, animation: anim, attempt: s.physicalAttempt(t, w, flags)}:
 			if w != nil {
 				return s.send(packet{0x76}.ints(id, w.id, w.rank, 1, target))
 			}
@@ -138,17 +138,15 @@ func (s *play) matchDamage(now time.Time, t template, v *peerView, w *attackSkil
 	if h, ok := s.boosts[297]; ok && now.Before(h.until) && kind != pvpMagic && h.pvpPhysical > 0 {
 		mult *= h.pvpPhysical
 	}
-	if kind != pvpMagic && (w == nil || w.id != 347) && (t.traits.fire > 0 || w != nil && w.id == 280) {
-		power := t.traits.fire
-		if w != nil && w.id == 280 {
-			power += w.elementPower
-		}
-		mult *= attributeFactor(float64(power - v.traits.fireRes))
+	power := t.traits.power
+	if power[0] == 0 {
+		power[0] = t.traits.fire
+	}
+	attr := v.traits.elementFactor(power, w)
+	if w == nil || w.id != 344 {
+		mult *= attr
 	}
 	if kind == pvpMagic {
-		if w.element == 0 && (t.traits.fire != 0 || v.traits.fireRes != 0) {
-			mult *= attributeFactor(float64(w.elementPower+t.traits.fire-v.traits.fireRes)) / attributeFactor(float64(w.elementPower))
-		}
 		d := 91 * math.Sqrt(t.magic*shot) * float64(w.power) / float64(max(1, v.mDef))
 		fail := int32(math.Round(math.Pow(1.3, float64(v.level-w.magicLevel))))
 		if roll(100) >= 100-fail {
@@ -168,12 +166,16 @@ func (s *play) matchDamage(now time.Time, t template, v *peerView, w *attackSkil
 		return 0, 0x80
 	}
 	def := math.Max(1, v.defence)
-	ignore := w != nil && (fighterStrike(w.id) || w.id == 261 || w.id == 284)
+	ignore := w != nil && (fighterStrike(w.id) && w.focusLimit == 0 && !lethalSkill(w.id) && !bowStrike(w.id) || w.id == 261 || w.id == 284)
 	if !ignore && v.blockRate > 0 && shieldSector(combatDirection(v.point, pos), v.heading, v.blockAngle) {
 		if roll(100) > 90 {
 			return 1, 0x40
 		}
-		if v.blockRate > float64(roll(100)) {
+		rate := v.blockRate
+		if w != nil && bowStrike(w.id) {
+			rate *= 1.3
+		}
+		if rate > float64(roll(100)) {
 			def += float64(v.blockDef)
 		}
 	}
@@ -186,6 +188,9 @@ func (s *play) matchDamage(now time.Time, t template, v *peerView, w *attackSkil
 		return dmg, 0
 	}
 
+	if w != nil && w.id == 344 {
+		return w.blowDamage(t, def, proximity, shot, mult, attr, func(k int) int { return int(roll(int32(k))) }), 0
+	}
 	if w != nil && w.id == 16 {
 		if float64(roll(100)) >= blowRate(w, t.mods.dexAt(t.dex), proximity) {
 			return 0, 0
@@ -195,7 +200,7 @@ func (s *play) matchDamage(now time.Time, t template, v *peerView, w *attackSkil
 			attack *= 1.458
 		}
 		// calcBlowDamage applies the PvP multiplier before the flat critical bonus.
-		d := 77 * (attack + float64(w.power)) / def * proximity * mult
+		d := 77 * (attack + float64(w.power)) / def * proximity * t.blowPosition(proximity) * mult
 		return int32(math.Max(1, d+t.critAdd*6.1*77/def)), 0
 	}
 	attack := t.attack * shot
@@ -205,14 +210,14 @@ func (s *play) matchDamage(now time.Time, t template, v *peerView, w *attackSkil
 		attack += float64(w.power)
 	}
 	d := 76 * attack * proximity / def
-	if w != nil && w.id == 81 && w.physicalCritical(t, int(roll(1000))) {
-		d = d*2*max(1, t.traits.criticalDamage)*s.powerStat(4699, "critDmg", 1) + t.critAdd*77/def
+	if w != nil && fighterStrike(w.id) && w.physicalCrit > 0 && w.physicalCritical(t, int(roll(1000))) {
+		d = d*2*max(1, t.traits.criticalDamage)*t.criticalPosition(proximity)*s.powerStat(4699, "critDmg", 1) + t.critAdd*77/def
 		flags = 0x20
 	}
 	if w == nil {
-		if t.crit > roll(1000) {
+		if t.autoCritical(proximity, roll(1000)) {
 			flags = 0x20
-			d = d*2*max(1, t.traits.criticalDamage) + t.critAdd*77/def
+			d = d*2*max(1, t.traits.criticalDamage)*t.criticalPosition(proximity) + t.critAdd*77/def
 		}
 		d *= rollFactor(t.spread, roll)
 	}

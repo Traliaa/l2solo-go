@@ -126,13 +126,17 @@ func (s *play) finishAreaPoison(n *npc, now time.Time, roll func(int32) int32) [
 		return nil
 	}
 	m.spend(now, w.cost)
+	var counter monsterCounter
+	if w.directPhysical() && w.reach <= 40 {
+		counter = n.counterSource(now)
+	}
 	for _, peer := range m.targets {
 		q := &peer.actor.shields
 		q.mu.Lock()
 		if v := peer.areaView(); v != nil {
 			landed := w.curse != nil && n.acceptDebuff(w, template{traits: v.traits, level: v.level, con: v.con, men: v.men, mDef: v.mDef}, s.game.mods, now, roll)
 			if monsterDotSpecs[w.id].instant != "" {
-				q.pending = append(q.pending, shieldDelivery{hit: &areaImpact{at: now, source: n.id, from: n.location(), data: n.data, spell: w, weakness: n.weakness, until: n.weakUntil, landed: landed, attackDown: n.curses["ALL_ATTACK_DOWN"]}})
+				q.pending = append(q.pending, shieldDelivery{hit: &areaImpact{counter: counter, at: now, source: n.id, from: n.location(), data: n.data, spell: w, weakness: n.weakness, until: n.weakUntil, landed: landed, attackDown: n.curses["ALL_ATTACK_DOWN"]}})
 			} else if landed {
 				q.enqueue(now, shieldDelivery{herbEffect: w.dotEffect(now), from: n.id})
 			}

@@ -9,7 +9,7 @@ import (
 
 func undeadArea(id int32) bool { return id == 97 || id == 107 }
 func hateAura(id int32) bool {
-	return physicalArea(id) || undeadArea(id) || id == 18 || id == 286 || id == 116 || id == 404 || id == 437
+	return id == 368 || physicalArea(id) || undeadArea(id) || id == 18 || id == 286 || id == 116 || id == 404 || id == 437
 }
 
 func (d skillDefinition) bindHate(w *attackSkill, p map[*int32]string) error {
@@ -93,7 +93,7 @@ func (d skillDefinition) bindHate(w *attackSkill, p map[*int32]string) error {
 }
 
 func (s *play) castHateAura(now time.Time, t template, w *attackSkill) error {
-	if t.pSpeed <= 0 || s.mount != 0 || physicalArea(w.id) && !s.canUsePhysical(now, w) {
+	if t.pSpeed <= 0 || s.mount != 0 || (physicalArea(w.id) || w.id == 368) && !s.canUsePhysical(now, w) {
 		return s.send(packet{37})
 	}
 	hit := max(500, int32(float64(w.hit+w.cool)/float64(t.pSpeed)*300))
@@ -101,6 +101,9 @@ func (s *play) castHateAura(now time.Time, t template, w *attackSkill) error {
 	s.startReuse(w.id, w.rank, now, reuse)
 	s.ready = now.Add(time.Duration(hit) * time.Millisecond)
 	s.pending = []impact{{spell: w, launch: true, at: s.ready.Add(-400 * time.Millisecond), checkSight: hit > 550, targets: s.spellTargets(nil, w, now, rand.IntN)}}
+	if w.id == 368 && s.seat != nil {
+		s.pending[0].recipient = s.vengeanceTarget(w)
+	}
 	p, id := position(s.selected), s.selected.ObjectID
 	return s.send(packet{0x48}.ints(id, id, w.id, w.rank, hit, reuse, p.x, p.y, p.z, 0, p.x, p.y, p.z))
 }
@@ -133,18 +136,7 @@ func (s *play) hateImpact(n *npc, w *attackSkill, now time.Time, roll func(int) 
 			n.step = time.Time{}
 		}
 	}
-	if n.castleGuard {
-		k := guardFocus{owner: s.actor}
-		if _, ok := n.threats[k]; !ok {
-			n.guardAggro(k, 0, 1)
-		}
-		n.guardAggro(k, 0, int64(w.hate))
-	} else {
-		if _, ok := n.hate[s.actor]; !ok {
-			n.provoke(s.actor)
-		}
-		n.hate[s.actor] += int64(w.hate)
-	}
+	s.addSkillHate(n, w)
 	n.mu.Unlock()
 	defer s.factionCall(n, s.actor)
 	// GetAgro uses the affected NPC's clanHelpRange, not the player range.
@@ -205,4 +197,20 @@ func (s *play) factionCall(n *npc, attacker *participant) {
 
 func (n *npc) rooted() bool {
 	return n.curses["ROOT_MAGICALLY"].npcCurse != nil || n.curses["ROOT_PHYSICALLY"].npcCurse != nil
+}
+
+// Caller holds n.mu.
+func (s *play) addSkillHate(n *npc, w *attackSkill) {
+	if n.castleGuard {
+		k := guardFocus{owner: s.actor}
+		if _, ok := n.threats[k]; !ok {
+			n.guardAggro(k, 0, 1)
+		}
+		n.guardAggro(k, 0, int64(w.hate))
+	} else {
+		if _, ok := n.hate[s.actor]; !ok {
+			n.provoke(s.actor)
+		}
+		n.hate[s.actor] += int64(w.hate)
+	}
 }

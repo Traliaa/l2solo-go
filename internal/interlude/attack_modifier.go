@@ -32,6 +32,9 @@ func modifierStat(id int32) string {
 	if id == 451 {
 		return "runSpd"
 	}
+	if protection(id) {
+		return "protection"
+	}
 	if seedSpell(id) {
 		return [3]string{"firePower", "waterPower", "windPower"}[id-1285]
 	}

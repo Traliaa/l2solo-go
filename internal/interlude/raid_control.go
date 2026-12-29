@@ -4,7 +4,7 @@ import "time"
 
 func (s *play) controlled(now time.Time, movement bool) bool {
 	for _, h := range s.boosts {
-		if now.Before(h.until) && (h.group == "SLEEP" || h.group == "STUN" || h.group == "PARALYZE" || movement && h.group == "ROOT_MAGICALLY") {
+		if now.Before(h.until) && (h.group == "SLEEP" || h.group == "STUN" || h.group == "PARALYZE" || movement && (h.group == "ROOT_MAGICALLY" || h.id == 368)) {
 			return true
 		}
 	}
@@ -16,24 +16,29 @@ func (s *play) controlPackets(group string) []packet {
 	if group != "ROOT_MAGICALLY" && group != "SLEEP" && group != "STUN" && group != "PARALYZE" {
 		return nil
 	}
-	s.closingOn = nil
+	s.closingOn, s.closingSpell = nil, nil
 	s.shieldWalk = nil
 	s.picking = 0
 	s.approaching = 0
-	c := s.selected
 	out := []packet{s.stopMoving()}
 	if group != "ROOT_MAGICALLY" {
-		if len(s.pending) > 0 {
-			out = append(out, packet{0x49}.ints(c.ObjectID))
-		}
-		s.pending = nil
-		if s.auto != nil {
-			out = append(out, packet{0x2c}.ints(c.ObjectID))
-		}
-		s.auto = nil
-		s.autoNext = time.Time{}
-		s.ready = time.Time{}
+		out = append(out, s.interruptCombat()...)
 	}
+	return out
+}
+func (s *play) interruptCombat() []packet {
+	c := s.selected
+	var out []packet
+	if len(s.pending) > 0 {
+		out = append(out, packet{0x49}.ints(c.ObjectID))
+	}
+	s.pending = nil
+	if s.auto != nil {
+		out = append(out, packet{0x2c}.ints(c.ObjectID))
+	}
+	s.auto = nil
+	s.autoNext = time.Time{}
+	s.ready = time.Time{}
 	return out
 }
 
