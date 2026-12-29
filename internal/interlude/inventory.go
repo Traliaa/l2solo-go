@@ -430,6 +430,9 @@ func (s *play) changeGear(ctx context.Context, b []byte) error {
 	if target != nil && b[0] == 0x14 && target.ItemID >= 8594 && target.ItemID <= 8599 {
 		return s.recoverPenalty(target, s.commandTime())
 	}
+	if target != nil && b[0] == 0x14 && (target.ItemID == 6643 || target.ItemID == 6644) && s.career != nil {
+		return s.feedFarm(target)
+	}
 	if target != nil && b[0] == 0x14 && target.ItemID == 5592 {
 		return s.drinkCP(target, s.commandTime())
 	}

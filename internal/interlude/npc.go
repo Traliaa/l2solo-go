@@ -595,7 +595,7 @@ func (p *gamePack) loadSpawnSet(root string, include func(int32) bool, missing m
 						return fmt.Errorf("invalid dwarf spawn %d", d.ID)
 					}
 				} else if missing != nil {
-					if row.Delay <= 0 || d.Type != "Monster" && d.Type != "Folk" && d.Type != "VillageMaster" && d.Type != "Merchant" {
+					if row.Delay <= 0 || d.Type != "FeedableBeast" && d.Type != "Monster" && d.Type != "Folk" && d.Type != "VillageMaster" && d.Type != "Merchant" {
 						continue
 					}
 				} else if field && !extra && !dutyZone && !trialZone {
@@ -613,7 +613,7 @@ func (p *gamePack) loadSpawnSet(root string, include func(int32) bool, missing m
 				if err := resist.apply(dir, d); err != nil {
 					return fmt.Errorf("NPC %d: %w", d.ID, err)
 				}
-				if d.Type == "Monster" {
+				if d.Type == "FeedableBeast" || d.Type == "Monster" {
 					if !d.validMonster() && missing != nil {
 						// Only scripted CT0 quest mobs with no ordinary XP/SP/drop table.
 						if row.ID < 27000 || row.ID >= 28000 || !d.validateCombat(true) {
@@ -720,7 +720,7 @@ func (n *npc) combatResponder() bool {
 }
 func (d *npcData) hasDots() bool { return len(d.dotSkills[0])+len(d.dotSkills[1]) > 0 }
 func (n *npc) monster() bool {
-	return n.castleTower || n.castleGuard || n.data.Type == "Monster" || n.raid != nil
+	return n.castleTower || n.castleGuard || n.data.Type == "Monster" || n.data.Type == "FeedableBeast" || n.raid != nil
 }
 func (n *npc) info(m *statMods) packet { return n.infoGear(m, [2]int32{}) }
 func (n *npc) infoGear(m *statMods, gear [2]int32) packet {

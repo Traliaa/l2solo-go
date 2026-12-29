@@ -91,7 +91,12 @@ func TestCareerWorld(t *testing.T) {
 			}
 			if key >= 70 {
 				id := key
-				careerSagaPath(t, s, id, give)
+				funds := 100000
+				if extra := p.careers.sagas[id].Item[11]; extra == 6480 || extra == 6482 {
+					funds = 20000000
+				}
+				give(57, funds)
+				careerSagaPath(t, s, id, func() *play { login(); return s })
 				login()
 				if int(s.selected.ClassID) != p.careers.sagas[id].To || s.journal[id] != -1 || s.progress(id).Bag[6622] != 1 {
 					t.Fatal("saga", s.progress(id))
@@ -450,7 +455,7 @@ func careerStrike(t *testing.T, s *play, id int32, lethal bool) {
 	}
 	t.Fatal("no reachable monster", id, s.dutyHand())
 }
-func careerSagaPath(t *testing.T, s *play, id int, give func(int, int)) {
+func careerSagaPath(t *testing.T, s *play, id int, reload func() *play) {
 	q := s.game.careers.sagas[id]
 	talk := func(i int, steps ...string) {
 		t.Helper()
@@ -483,9 +488,17 @@ func careerSagaPath(t *testing.T, s *play, id int, give func(int, int)) {
 	}
 	talk(2, "2-1")
 	talk(1, "1-3")
-	give(q.Item[0], 1)
+	sagaIce(t, s)
 	if q.Item[11] != 0 {
-		give(q.Item[11], 1)
+		if q.Item[11] == 7546 {
+			sagaMeat(t, s)
+		} else {
+			sagaFish(t, s, int32(q.Item[11]))
+		}
+		s = reload()
+		if s.count(int32(q.Item[11])) != 1 {
+			t.Fatal("saga supply lost")
+		}
 	}
 	talk(1, "1-4")
 	talk(2, "2-2")
@@ -497,9 +510,16 @@ func careerSagaPath(t *testing.T, s *play, id int, give func(int, int)) {
 	talk(7, "7-1")
 	careerStrike(t, s, int32(q.Mob[0]), true)
 	talk(7, "7-2")
-	talk(3, "3-5", "3-7")
-	give(q.Item[2], 1)
+	talk(3, "3-5", fmt.Sprintf("3-%d", 6+id%2))
+	sagaStone(t, s, id)
+	s = reload()
+	if s.count(7081) != 1 {
+		t.Fatal("lost stone")
+	}
 	talk(3, "3-8")
+	if s.count(7081) != 0 || s.count(7080) != 0 || q.Item[11] != 0 && s.count(int32(q.Item[11])) != 0 {
+		t.Fatal("unused saga supplies")
+	}
 	talk(8, "8-1")
 	talk(11, "11-9")
 	s.pathDraw = func(n int) int { return n - 1 }

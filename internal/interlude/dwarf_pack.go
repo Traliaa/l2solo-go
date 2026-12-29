@@ -31,6 +31,7 @@ var dwarfQuests = []dwarfQuest{
 	{611, 31378, "Q00611_AllianceWithVarkaSilenos"},
 	{609, 31371, "Q00609_MagicalPowerOfWaterPart1"},
 	{615, 31378, "Q00615_MagicalPowerOfFirePart1"},
+	{631, 31537, "Q00631_DeliciousTopChoiceMeat"},
 	{624, 31521, "Q00624_TheFinestIngredientsPart1"},
 }
 
@@ -77,7 +78,7 @@ func (p *gamePack) loadDwarfQuests(root string) error {
 		}
 	}
 	for _, q := range dwarfQuests {
-		if destinyQuest(q.id) && !d.destiny {
+		if q.id == 631 || destinyQuest(q.id) && !d.destiny {
 			continue
 		}
 		pages := map[string]string{}

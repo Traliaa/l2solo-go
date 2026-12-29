@@ -90,8 +90,9 @@ func dwarfClass(q, c int32) bool {
 		return true
 	}
 	switch q {
-	case 605, 609, 611, 615, 624:
-		return c == 55 || c == 57 || c == 117 || c == 118
+	case 605, 609, 611, 615, 624, 631:
+		// These quests check level and alliance marks, never the player class.
+		return true
 	case 216, 221:
 		return c == 54 || c == 56
 	case 225:
@@ -201,6 +202,15 @@ func (s *play) dwarfKill(n *npc, spoiled bool) error {
 			return err
 		}
 	}
+	if n.data.Type == "FeedableBeast" && n.respawn == 0 {
+		s.game.spirits.claim(n, time.Now())
+		if s.career != nil {
+			s.removeCareerNPC(n)
+		}
+	}
+	if meatChance(n.data.ID) > 0 && s.journal[631] > 0 {
+		return s.runDwarf(&dwarfStep{q: 631, n: n.data.ID, action: "kill"})
+	}
 	if !dwarfHunt(n.data.ID) && !dwarfQuestMonster(n.data.ID) {
 		return nil
 	}
@@ -248,6 +258,8 @@ func (x *dwarfStep) resolve() {
 		x.alliance()
 	case 609, 615:
 		x.wisdom()
+	case 631:
+		x.farmMeat()
 	case 624:
 		x.ingredients()
 	case 216:
@@ -283,6 +295,8 @@ func (x *dwarfStep) cleanup() {
 			remove = id == 7590 || id == 7595 || id == 7596
 		case 246:
 			remove = id >= 7591 && id <= 7594
+		case 631:
+			remove = id == 7546
 		case 605, 611:
 			remove = id == routeFor(x.q).badge
 		case 609, 615:

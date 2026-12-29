@@ -2006,7 +2006,7 @@ func (q *Queries) LockDutyItems(ctx context.Context, characterID int32) ([]Inter
 
 const lockDwarfStock = `-- name: LockDwarfStock :many
 SELECT object_id, character_id, item_id, quantity, equipped_slot, enchant_level FROM interlude_items WHERE character_id=$1 AND equipped_slot=-1
-AND (item_id IN (57,1661,1867,2916,3023,3024,3025,3030,3428,6622,7562,7607,7608)
+AND (item_id IN (57,1661,7546,1867,2916,3023,3024,3025,3030,3428,6622,7562,7607,7608)
  OR item_id BETWEEN 2784 AND 2809 OR item_id BETWEEN 2864 AND 2878
  OR item_id BETWEEN 3119 AND 3139 OR item_id BETWEEN 3238 AND 3275
  OR item_id BETWEEN 7080 AND 7515)

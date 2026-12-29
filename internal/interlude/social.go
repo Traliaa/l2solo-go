@@ -260,6 +260,9 @@ func (s *play) talk(n *npc, page int) error {
 		}
 	}
 	if s.career != nil && page == 0 {
+		if n.data.ID == 31537 && s.game.careers.pages["farm"] != nil {
+			html = s.game.careers.pages["farm"]["31537.html"]
+		}
 		html = s.careerMenu(n, html)
 	}
 	return s.showPage(n, s.enchantLink(n, html))

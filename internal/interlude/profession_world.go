@@ -155,6 +155,33 @@ func (p *gamePack) loadCareers(root, dir string) error {
 	for _, n := range []int32{27214, 27215, 27216, 21646, 21647, 21648, 21649, 21650, 21651} {
 		wanted[n] = true
 	}
+	if p.dwarves != nil {
+		if err := loadPages("farm", filepath.Join(dir, "631")); err != nil {
+			return err
+		}
+		pages := c.pages["farm"]
+		for _, v := range []string{"01", "02", "03", "03a", "04", "05", "06", "07"} {
+			if pages["31537-"+v+".htm"] == "" {
+				return fmt.Errorf("missing Tunatun page %s", v)
+			}
+		}
+		if pages["31537.html"] == "" {
+			return fmt.Errorf("missing Tunatun greeting")
+		}
+		p.dwarves.pages[631] = pages
+		p.dwarves.talks[631] = map[int32]bool{31537: true}
+		wanted[31366] = true
+		wanted[31537] = true
+		for _, base := range []int{21451, 21470, 21489} {
+			wanted[int32(base)] = true
+			for i := 1; i <= 16; i++ {
+				c.summons[base+i] = nil
+			}
+		}
+		for _, item := range []int{6643, 6644, 7546, 4039, 4040, 4041, 4042, 4043, 4044} {
+			items[item] = true
+		}
+	}
 	for id := range c.summons {
 		delete(wanted, int32(id))
 		if c.summons[id] != nil {
