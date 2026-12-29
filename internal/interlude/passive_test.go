@@ -61,10 +61,10 @@ func TestMasteryCastIsolation(t *testing.T) {
 	if c.Attack.cost != 31 || d.Attack.blow != 50 || c.Attack.blow != 60 {
 		t.Fatal("physical skill")
 	}
-	if damage := mortalBlow(c.Attack, 100, 1, 1, 100, 1, false, 59, 10); damage != 123 {
+	if damage := (template{}).mortalBlow(c.Attack, 100, 1, 1, 100, 1, false, 59, 10); damage != 123 {
 		t.Fatal(damage)
 	}
-	if damage := mortalBlow(c.Attack, 100, 1, 1, 100, 1, false, 60, 10); damage != 0 {
+	if damage := (template{}).mortalBlow(c.Attack, 100, 1, 1, 100, 1, false, 60, 10); damage != 0 {
 		t.Fatal(damage)
 	}
 }

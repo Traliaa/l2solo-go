@@ -105,7 +105,7 @@ func (p *gamePack) bindProfessionTraining(root string) error {
 						return err
 					}
 				}
-				if fighterSpirit(d.ID) {
+				if fighterSpirit(d.ID) || protection(d.ID) {
 					if ops[d.ID].ID == 0 {
 						if err := loadSpiritOps(root, lo, ops); err != nil {
 							return err
@@ -169,6 +169,10 @@ func (p *gamePack) bindProfessionTraining(root string) error {
 // Copy the computed trait multipliers into peer views for area attacks.
 // DefenceTrait stores products as Java floats, including Wisdom with War Frenzy.
 type professionTraits struct {
+	resistance, power                       elements
+	debuff                                  int32
+	reactions                               skillReactions
+	mirrorPhys, mirrorMagic                 int32
 	lion, criticalDamage                    float64
 	cancel, fire, fireRes                   int32
 	reflect                                 int32

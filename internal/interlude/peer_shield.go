@@ -60,6 +60,9 @@ func (w *attackSkill) peerShield() bool {
 	if w.modifier == nil {
 		return false
 	}
+	if protection(w.id) {
+		return w.rank == 1 && w.modifier.group == protectionGroup(w.id)
+	}
 	if seedSpell(w.id) {
 		return w.rank == 1 && w.modifier.group == "HOLY_ATTACK"
 	}

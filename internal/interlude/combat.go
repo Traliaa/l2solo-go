@@ -198,7 +198,7 @@ func (s *play) tickWithNPCs(now time.Time, observe func(*play, time.Time) error)
 			}
 			continue
 		}
-		if h.spell != nil && !seedSpell(h.spell.id) && elementalSpell(h.spell.id) {
+		if h.spell != nil && !seedSpell(h.spell.id) && !protection(h.spell.id) && elementalSpell(h.spell.id) {
 			if err := s.elementImpact(h, now, rand.IntN); err != nil {
 				return err
 			}
@@ -505,9 +505,9 @@ func (s *play) strike(now time.Time, n *npc, t template, roll func(int32) int32)
 				d *= 2
 				used = true
 			}
-			if t.crit > roll(1000) {
+			if t.autoCritical(proximity, roll(1000)) {
 				h.flags |= 0x20
-				d = d*2*max(1, t.traits.criticalDamage)*s.powerStat(4699, "critDmg", 1) + t.critAdd*77/def
+				d = d*2*max(1, t.traits.criticalDamage)*t.criticalPosition(proximity)*s.powerStat(4699, "critDmg", 1) + t.critAdd*77/def
 			}
 			// Formulas.calcAttackTraitBonus precedes both spread rolls and the floor.
 			weaponBonus := 1.0

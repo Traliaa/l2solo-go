@@ -4,6 +4,7 @@ package interlude
 import (
 	"errors"
 	"fmt"
+	"l2solo/internal/gamedata"
 	"math"
 	"math/rand/v2"
 	"os"
@@ -57,6 +58,10 @@ type npcData struct {
 		AggroRange int32    `xml:"aggroRange,attr"`
 	} `xml:"ai"`
 	Stats struct {
+		Attribute struct {
+			Kind  string `xml:"type,attr"`
+			Value int32  `xml:"value,attr"`
+		} `xml:"attribute>attack"`
 		Int int32 `xml:"int,attr"`
 		Wit int32 `xml:"wit,attr"`
 		Str int32 `xml:"str,attr"`
@@ -224,13 +229,28 @@ type spawnList struct {
 
 // Npc.getActiveWeaponItem uses the template's right hand, not its visual override.
 // Resolve once per definition without adding NPC equipment to the player's item set.
+func (p *gamePack) recordWeapon(item gamedata.Item) bool {
+	if item.Type != "Weapon" {
+		return false
+	}
+	for _, v := range item.Sets {
+		if v.Key == "weapon_type" {
+			if p.npcWeapons == nil {
+				p.npcWeapons = make(map[int32]string)
+			}
+			p.npcWeapons[item.ID] = v.Value
+			break
+		}
+	}
+	return true
+}
 func (p *gamePack) monsterArmed(root string, id int32) (bool, error) {
 	if id < 1 {
 		return false, nil
 	}
 	if p.catalog != nil {
 		item, ok := p.catalog.Lookup(id)
-		return ok && item.Type == "Weapon", nil
+		return ok && p.recordWeapon(item), nil
 	}
 	batch, err := p.itemBatch(root, id)
 	if err != nil {
@@ -238,7 +258,7 @@ func (p *gamePack) monsterArmed(root string, id int32) (bool, error) {
 	}
 	for _, item := range batch.Items {
 		if item.ID == id {
-			return item.Type == "Weapon", nil
+			return p.recordWeapon(item), nil
 		}
 	}
 	return false, nil

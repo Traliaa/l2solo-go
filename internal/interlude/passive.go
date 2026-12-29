@@ -26,6 +26,7 @@ var passiveLayouts = map[int32]string{
 	316: "=shieldDefAngle", 319: "+runSpd/LIGHT +accCombat/LIGHT",
 	429: "+pDef/HEAVY *sDef", 430: "+pAtk/SWORD,BLUNT,POLE,DUAL,DUALFIST *maxCp",
 	431: "+pAtk/BOW +pAtkRange/BOW", 432: "+pAtk/DAGGER *blowRate",
+	433: "+fireRes +windRes +waterRes +earthRes *mAtk", 434: "+darkRes *mAtk",
 	435: "+pDef/LIGHT *mAtkSpd/LIGHT +pDef/MAGIC *mAtkSpd/MAGIC *magicalMpConsumeRate/MAGIC",
 	436: "*magicalMpConsumeRate", 1297: "+regMp/moving +regMp/standing",
 }
@@ -148,6 +149,7 @@ func (d *skillDefinition) bindPassive(effects []passiveNode) error {
 }
 
 type passiveState struct {
+	shield                                   bool
 	currentHP                                float64
 	weapon                                   string
 	twoHand, lowHP, moving, running, resting bool

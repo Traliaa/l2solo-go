@@ -48,7 +48,7 @@ func TestFighterSpiritPack(t *testing.T) {
 	}
 	skills := map[int32]skillDefinition{}
 	ops := map[int32]spiritXML{}
-	for _, lo := range []int32{0, 100, 200, 400} {
+	for _, lo := range []int32{0, 100, 200, 300, 400} {
 		if err := loadSpiritOps(root, lo, ops); err != nil {
 			t.Fatal(err)
 		}
@@ -76,6 +76,7 @@ func TestFighterSpiritPack(t *testing.T) {
 		}
 		return w.buff(now)
 	}
+	checkFocusEffects(t, buff, now)
 	statsFor := func(id, level int32, kind string, two bool) spiritStats {
 		return template{boosts: map[int32]herbEffect{id: buff(id, level)}, pass: passiveState{weapon: kind, twoHand: two}}.spiritStats()
 	}
