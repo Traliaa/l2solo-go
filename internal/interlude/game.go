@@ -527,6 +527,43 @@ func (s *play) process(ctx context.Context, b []byte) error {
 		if s.actor != nil && s.health <= 0 && b[0] != 0x46 && b[0] != 0x0f {
 			return s.send(packet{37})
 		}
+		if s.actor != nil && s.actor.goods != nil {
+			switch b[0] {
+			case 0x15, 0x44, 0x16, 0x17:
+				return s.tradeButton(b)
+			}
+			// While the offer window is open only the trade protocol and
+			// read-only controls may run. Leave and restart cancel on exit.
+			s.game.mu.Lock()
+			trading := s.actor.deal != nil && s.actor.deal.accepted
+			s.game.mu.Unlock()
+			if trading {
+				switch b[0] {
+				case 0x46, 0x0f, 0x38, 0x30, 0x3f, 0x9d, 0x57, 0x48:
+				default:
+					return s.send(packet{37})
+				}
+			}
+			if s.store != nil {
+				switch b[0] {
+				case 0x76, 0x93, 0x77, 0x94, 0x73, 0x90:
+					return s.storeCommand(b)
+				case 0x1d:
+					if len(b) == 5 && le.Uint32(b[1:]) == 1 {
+						return s.closePrivate()
+					}
+					return s.send(packet{37})
+				case 0x45:
+					if len(b) == 10 && le.Uint32(b[1:]) == 0 {
+						return s.closePrivate()
+					}
+					return s.send(packet{37})
+				case 0x46, 0x0f, 0x38, 0x30, 0x3f, 0x9d, 0x57:
+				default:
+					return s.send(packet{37})
+				}
+			}
+		}
 		if b[0] == 0x45 && len(b) == 10 && le.Uint32(b[1:]) == 37 || b[0] >= 0xb1 && b[0] <= 0xb3 {
 			return s.manage(b)
 		}
@@ -570,6 +607,10 @@ func (s *play) process(ctx context.Context, b []byte) error {
 			return s.send(packet{37})
 		}
 		switch b[0] {
+		case 0x12, 0x59:
+			return s.removeGoods(b)
+		case 0x73, 0x74, 0x76, 0x77, 0x79, 0x90, 0x91, 0x93, 0x94, 0x96:
+			return s.storeCommand(b)
 		case 0x1b, 0x1d, 0x4a:
 			return s.actionButton(b)
 		case 0x57:
@@ -671,6 +712,14 @@ func (s *play) process(ctx context.Context, b []byte) error {
 		case 0x8a, 0x8b, 0x8c, 0x8f:
 			return s.petInventoryRequest(b)
 		case 0x1c, 0x45:
+			if b[0] == 0x45 && len(b) == 10 {
+				switch le.Uint32(b[1:]) {
+				case 10:
+					return s.storeManage(1)
+				case 28:
+					return s.storeManage(3)
+				}
+			}
 			if b[0] == 0x45 && len(b) == 10 && s.career != nil && s.pet.id != 0 {
 				a := &s.career.attack
 				action := le.Uint32(b[1:])

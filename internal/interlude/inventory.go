@@ -19,6 +19,7 @@ import (
 )
 
 type itemDef struct {
+	noTrade, noDestroy, noDrop           bool
 	marketName                           string
 	petSpecies                           string
 	pvp                                  *weaponPvP
@@ -106,7 +107,17 @@ func (items itemBatch) lookup(root string, id int32) (itemDef, error) {
 				if attr.Value != "NONE" {
 					d.grade = attr.Value
 				}
-			case "is_dropable", "is_destroyable", "is_tradable":
+			case "is_dropable", "is_droppable", "is_destroyable", "is_tradable", "is_tradeable":
+				if attr.Value == "false" {
+					switch attr.Key {
+					case "is_dropable", "is_droppable":
+						d.noDrop = true
+					case "is_destroyable":
+						d.noDestroy = true
+					default:
+						d.noTrade = true
+					}
+				}
 				d.petRestricted = d.petRestricted || attr.Value == "false"
 			case "is_sellable":
 				d.noSale = attr.Value == "false"

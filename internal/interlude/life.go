@@ -10,6 +10,7 @@ import (
 const regenPeriod = 3 * time.Second
 
 type life struct {
+	retailState
 	seeds                 seedWindows
 	sparePeers            map[int32]knownPeer
 	companion             siegeCompanion
@@ -159,6 +160,8 @@ func (s *play) info() packet {
 	var store, craft byte
 	if s.stall != nil {
 		store = 5
+	} else if s.store != nil {
+		store = s.store.mode
 	}
 	if s.craftRank() > 0 {
 		craft = 1
@@ -169,6 +172,9 @@ func (s *play) info() packet {
 func (s *play) enter() {
 	t := s.base()
 	s.life = life{actor: &participant{mapBot: s.worldBot || s.localMapBot, id: s.selected.ObjectID, owner: s.user, name: s.selected.Name, profession: s.selected.ClassID}, entered: time.Now(), health: t.hp}
+	if !s.worldBot && !s.localMapBot {
+		s.actor.goods = make(chan goodsRequest)
+	}
 	s.actor.here.Store(&presence{position(s.selected), t.level})
 	s.joinChat()
 	s.mp = int32(t.mp)
@@ -192,6 +198,7 @@ func (s *play) leave() {
 		s.game.visibility.publish(s.actor, nil)
 		s.actor.here.Store(nil)
 		s.game.mu.Lock()
+		s.actor.cancelTrade()
 		s.game.endMatchLocked(s.actor, s.actor.match.Load())
 		s.actor.request = practiceRequest{}
 		s.game.partyGuard.Lock()

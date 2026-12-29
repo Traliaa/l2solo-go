@@ -4,6 +4,7 @@ package interlude
 // Only the owning session writes player state. The public snapshot contains
 // neither account data nor references to mutable inventory or session fields.
 type peerLook struct {
+	store                                            *privateStore
 	clanID, relation, mount                          int32
 	noble                                            byte
 	originalClass                                    int32
@@ -73,6 +74,9 @@ func (s *play) publishPeer() {
 		v.cancelVulnerability = -80
 	}
 	v.cancelVulnerability += t.traits.cancel
+	if s.store != nil && !v.dead {
+		v.store = s.store
+	}
 	if s.stall != nil && !v.dead {
 		v.shop = s.stall
 		v.stock = s.bazaar.stock
@@ -159,6 +163,8 @@ func (v *peerView) info(id int32) packet {
 	stand, store := byte(1), byte(0)
 	if v.shop != nil {
 		stand, store = 0, 5
+	} else if v.store != nil {
+		stand, store = 0, v.store.mode
 	}
 	p = p.bytes(stand, run, 0, dead, 0, mountKind(v.mount), store).zero(2).bytes(v.match).zero(4 + 1 + 2)
 	p = p.ints(v.class, v.cp, v.currentCP).bytes(v.glow).zero(1+4).bytes(v.noble, 0, 0).zero(12)
@@ -189,6 +195,9 @@ func (s *play) selectPeer(peer knownPeer) error {
 		return s.send(packet{37})
 	}
 	if s.target == id {
+		if v.store != nil {
+			return s.viewPrivate(id, v.store)
+		}
 		if v.shop != nil {
 			return s.shopList(id, v)
 		}
@@ -241,6 +250,9 @@ func (s *play) syncPeers() error {
 		fresh := prev.actor != peer.actor || old.generation != v.generation
 		if fresh || old.peerLook != v.peerLook || old.dead != v.dead {
 			out = append(out, v.info(id))
+			if v.store != nil {
+				out = append(out, v.store.sign(id))
+			}
 			if v.shop != nil {
 				out = append(out, packet{0xdb}.ints(id).text(v.title))
 			}

@@ -840,6 +840,20 @@ func (q *Queries) ClearInterludeSlot(ctx context.Context, arg ClearInterludeSlot
 	return result.RowsAffected()
 }
 
+const clearItemBindings = `-- name: ClearItemBindings :exec
+DELETE FROM interlude_shortcuts WHERE character_id=$1 AND kind=1 AND target_id=$2
+`
+
+type ClearItemBindingsParams struct {
+	CharacterID int32 `json:"character_id"`
+	TargetID    int32 `json:"target_id"`
+}
+
+func (q *Queries) ClearItemBindings(ctx context.Context, arg ClearItemBindingsParams) error {
+	_, err := q.db.ExecContext(ctx, clearItemBindings, arg.CharacterID, arg.TargetID)
+	return err
+}
+
 const commitRaidDeath = `-- name: CommitRaidDeath :execrows
 INSERT INTO interlude_raid_timers (boss_id,respawn_ms)
 VALUES ($1,$2)
@@ -2600,6 +2614,40 @@ func (q *Queries) LockKnightQuestItems(ctx context.Context, characterID int32) (
 	return items, nil
 }
 
+const lockMarketBag = `-- name: LockMarketBag :many
+SELECT object_id, character_id, item_id, quantity, equipped_slot, enchant_level FROM interlude_items WHERE character_id=$1 ORDER BY object_id FOR UPDATE
+`
+
+func (q *Queries) LockMarketBag(ctx context.Context, characterID int32) ([]InterludeItem, error) {
+	rows, err := q.db.QueryContext(ctx, lockMarketBag, characterID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []InterludeItem{}
+	for rows.Next() {
+		var i InterludeItem
+		if err := rows.Scan(
+			&i.ObjectID,
+			&i.CharacterID,
+			&i.ItemID,
+			&i.Quantity,
+			&i.EquippedSlot,
+			&i.EnchantLevel,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockMarketPair = `-- name: LockMarketPair :many
 SELECT object_id FROM interlude_characters
 WHERE (object_id=$1 AND owner_name=$2)
@@ -2778,6 +2826,21 @@ func (q *Queries) LockWorkshopRecipe(ctx context.Context, arg LockWorkshopRecipe
 	var recipe_id int32
 	err := row.Scan(&recipe_id)
 	return recipe_id, err
+}
+
+const marketPetControl = `-- name: MarketPetControl :one
+SELECT EXISTS (
+ SELECT control_id FROM interlude_profession_pets WHERE control_id=$1::integer
+ UNION ALL SELECT control_id FROM interlude_dragons WHERE control_id=$1::integer
+ UNION ALL SELECT control_id FROM interlude_sin_eaters WHERE control_id=$1::integer
+)::boolean
+`
+
+func (q *Queries) MarketPetControl(ctx context.Context, objectID int32) (bool, error) {
+	row := q.db.QueryRowContext(ctx, marketPetControl, objectID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const nearby = `-- name: Nearby :many

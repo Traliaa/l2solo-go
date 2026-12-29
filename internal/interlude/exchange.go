@@ -99,6 +99,13 @@ func (s *play) exchange(fn func(context.Context, *storage.Queries) error) error 
 func (s *play) exchangeTx(fn func(context.Context, *storage.Queries, *sql.Tx) error) error {
 	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
 	defer cancel()
+	if err := s.commitExchange(ctx, fn); err != nil {
+		return err
+	}
+	return s.loadBags(ctx)
+}
+
+func (s *play) commitExchange(ctx context.Context, fn func(context.Context, *storage.Queries, *sql.Tx) error) error {
 	tx, err := s.game.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -111,10 +118,7 @@ func (s *play) exchangeTx(fn func(context.Context, *storage.Queries, *sql.Tx) er
 	if err != nil {
 		return err
 	}
-	if err = tx.Commit(); err != nil {
-		return err
-	}
-	return s.loadBags(ctx)
+	return tx.Commit()
 }
 
 func (s *play) exchangeResult(err error) error {

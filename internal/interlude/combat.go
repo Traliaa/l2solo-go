@@ -113,6 +113,9 @@ func (s *play) tick(now time.Time) error {
 	if err := s.tickWithNPCs(now, nil); err != nil {
 		return err
 	}
+	if err := s.marketTick(now); err != nil {
+		return err
+	}
 	return s.serveOrder()
 }
 

@@ -940,6 +940,18 @@ INSERT INTO interlude_shortcuts(character_id,class_slot,position_id,kind,target_
 DELETE FROM interlude_shortcuts s USING interlude_characters c
  WHERE s.character_id=c.object_id AND s.character_id=$1 AND c.owner_name=$2 AND s.class_slot=$3 AND s.position_id=$4;
 
+-- name: LockMarketBag :many
+SELECT * FROM interlude_items WHERE character_id=$1 ORDER BY object_id FOR UPDATE;
+
+-- name: ClearItemBindings :exec
+DELETE FROM interlude_shortcuts WHERE character_id=$1 AND kind=1 AND target_id=$2;
+
+-- name: MarketPetControl :one
+SELECT EXISTS (
+ SELECT control_id FROM interlude_profession_pets WHERE control_id=sqlc.arg(object_id)::integer
+ UNION ALL SELECT control_id FROM interlude_dragons WHERE control_id=sqlc.arg(object_id)::integer
+ UNION ALL SELECT control_id FROM interlude_sin_eaters WHERE control_id=sqlc.arg(object_id)::integer
+)::boolean;
 -- name: RecordBotPrice :exec
 INSERT INTO public.bot_market_prices(actor,kind,product,unit_price,quantity,rate)
 VALUES($1,$2,$3,$4,$5,$6);
