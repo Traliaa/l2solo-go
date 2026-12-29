@@ -1,0 +1,283 @@
+package interlude
+
+import (
+	"fmt"
+	"math"
+	"time"
+)
+
+// Read-only spawn lists shared by all parties in a world. NPC positions,
+// health and hostility are checked again at the time of each decision.
+type courseMap struct {
+	byID     map[int32][]*npc
+	teachers map[int32][]*npc
+	gates    []*npc
+	knight   bool
+}
+
+func (m *courseMap) index(g *Game) {
+	if m.byID != nil {
+		return
+	}
+	m.byID = make(map[int32][]*npc)
+	m.teachers = make(map[int32][]*npc)
+	for _, group := range g.npcs {
+		for _, n := range group {
+			if n == nil || n.data == nil {
+				continue
+			}
+			id := n.data.ID
+			m.byID[id] = append(m.byID[id], n)
+			if n.monster() {
+				continue
+			}
+			if len(g.gates[id]) > 0 && (hasBypass(n.data.pages[0], "npc_%objectId%_showTeleports") || hasBypass(n.data.pages[0], "npc_%objectId%_showTeleports NORMAL")) {
+				m.gates = append(m.gates, n)
+			}
+			if !hasBypass(n.data.pages[0], "npc_%objectId%_SkillList") {
+				continue
+			}
+			for _, class := range g.teachers[id] {
+				m.teachers[class] = append(m.teachers[class], n)
+			}
+		}
+	}
+}
+
+func (m *courseMap) find(s *play, step courseStep, now time.Time) *npc {
+	var best *npc
+	from := position(s.selected)
+	distance := math.Inf(1)
+	consider := func(group []*npc) {
+		for _, n := range group {
+			if n.monster() != (len(step.mobs) > 0) || n.raid != nil || n.castleGuard || n.castleTower || n.dwarfOwner != 0 {
+				continue
+			}
+			d := distance3(from, n.location())
+			if d > distance || d == distance && best != nil && n.id >= best.id {
+				continue
+			}
+			if n.monster() {
+				if n.health(now, 0) <= 0 {
+					continue
+				}
+				n.mu.Lock()
+				enemy := n.enemy()
+				n.mu.Unlock()
+				if enemy != nil && enemy != s.actor {
+					continue
+				}
+			}
+			distance, best = d, n
+		}
+	}
+	switch {
+	case step.lesson.ID != 0:
+		consider(m.teachers[s.selected.ClassID])
+	case step.npc != 0:
+		consider(m.byID[step.npc])
+	default:
+		for _, id := range step.mobs {
+			consider(m.byID[id])
+		}
+	}
+	return best
+}
+
+// A gate is useful only if the total walking distance actually decreases.
+// The ordinary gate menu still verifies destination, price and level.
+func (m *courseMap) gate(s *play, to point, now time.Time) (*npc, int) {
+	from := position(s.selected)
+	best := distance3(from, to) - 1500
+	var gate *npc
+	index := 0
+	if best < 3000 {
+		return nil, 0
+	}
+	level := s.base().level
+	for _, n := range m.gates {
+		approach := distance3(from, n.location())
+		if approach >= best {
+			continue
+		}
+		for i, d := range s.game.gates[n.data.ID] {
+			if !d.allowed(level) || d.cost(level, now) > s.count(57) {
+				continue
+			}
+			dest := point{d.X, d.Y, d.Z}
+			score := approach + distance3(dest, to)
+			if score >= best {
+				continue
+			}
+			if _, ok := s.game.geo.entrySurface(dest); !ok {
+				continue
+			}
+			gate, index, best = n, i, score
+		}
+	}
+	return gate, index
+}
+
+func (m *courseMap) walk(s *play, to point, now time.Time) error {
+	from := position(s.selected)
+	if gate, index := m.gate(s, to, now); gate != nil {
+		to = gate.location()
+		if distance3(from, to) <= 220 && s.visible[gate.id] == gate {
+			cmd := fmt.Sprintf("npc_%d_showTeleports", gate.id)
+			if hasBypass(gate.data.pages[0], "npc_%objectId%_showTeleports NORMAL") {
+				cmd += " NORMAL"
+			}
+			return s.visitCourse(gate, dialog(gate.data.ID, cmd, fmt.Sprintf("npc_%d_teleport NORMAL %d", gate.id, index)), now)
+		}
+	}
+	d := distance2(from, to)
+	if d > 2400 {
+		to.x = from.x + int32(2400*float64(to.x-from.x)/d)
+		to.y = from.y + int32(2400*float64(to.y-from.y)/d)
+		to.z = from.z
+	}
+	return s.process(s.ctx, packet{1}.ints(to.x, to.y, to.z, from.x, from.y, from.z, 1))
+}
+
+type courseTrip struct {
+	actor   *play
+	step    courseStep
+	target  *npc
+	until   time.Time
+	back    bool
+	last    point
+	stalled time.Time
+}
+
+func (t *huntingParty) chooseCourse(now time.Time) *courseTrip {
+	for _, quest := range []bool{true, false} {
+		for i := range t.members {
+			index := (t.turn + i) % len(t.members)
+			s := t.members[index]
+			if !s.partyReady(now) || s.auto != nil || s.closingOn != nil {
+				continue
+			}
+			var step courseStep
+			if quest {
+				step = s.careerStep(t.campus.knight)
+			} else {
+				step.lesson = s.nextLesson()
+			}
+			if step.npc == 0 && step.lesson.ID == 0 && len(step.mobs) == 0 {
+				continue
+			}
+			n := t.campus.find(s, step, now)
+			if n == nil {
+				continue
+			}
+			if step.lesson.ID != 0 {
+				step.commands = []string{fmt.Sprintf("npc_%d_SkillList", n.id)}
+			}
+			t.turn = (index + 1) % len(t.members)
+			return &courseTrip{actor: s, step: step, target: n, until: now.Add(8 * time.Minute)}
+		}
+	}
+	return nil
+}
+
+// One party member owns the current errand. Only that character attacks
+// a quest monster so the normal kill hook can credit its actual finisher.
+func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
+	if t.campus == nil {
+		return false, nil
+	}
+	if t.trip == nil {
+		if now.Before(t.nextCourse) {
+			return false, nil
+		}
+		t.nextCourse = now.Add(10 * time.Second)
+		t.trip = t.chooseCourse(now)
+		if t.trip == nil {
+			return false, nil
+		}
+	}
+	trip := t.trip
+	s := trip.actor
+	if !s.inside || !now.Before(trip.until) {
+		t.trip = nil
+		t.nextCourse = now.Add(time.Minute)
+		return false, nil
+	}
+	if s.knight != nil && len(s.knight.pending) > 0 {
+		return true, nil
+	}
+	if len(s.pending) > 0 || len(s.move.path) > 0 || len(s.move.remaining) > 0 || now.Before(s.ready) {
+		return true, nil
+	}
+	from := position(s.selected)
+	if trip.stalled.IsZero() || distance3(from, trip.last) > 40 || s.auto != nil {
+		trip.last = from
+		trip.stalled = now.Add(20 * time.Second)
+	} else if !now.Before(trip.stalled) {
+		t.trip = nil
+		t.nextCourse = now.Add(time.Minute)
+		return false, nil
+	}
+	if trip.back {
+		if distance3(from, t.home) < 240 {
+			t.trip = nil
+			return false, nil
+		}
+		return true, t.campus.walk(s, t.home, now)
+	}
+	n := trip.target
+	if n.monster() {
+		if n.health(now, 0) <= 0 {
+			if s.auto != nil || s.closingOn != nil {
+				return true, s.action(packet{0x37}.short(0), now)
+			}
+			return true, t.continueCourse(now)
+		}
+		n.mu.Lock()
+		enemy := n.enemy()
+		n.mu.Unlock()
+		if enemy != nil && enemy != s.actor {
+			trip.back = true
+			return true, s.action(packet{0x37}.short(0), now)
+		}
+		if s.auto != nil || s.closingOn != nil {
+			return true, nil
+		}
+		if s.visible[n.id] == n && distance3(from, n.location()) < 900 {
+			if cast, err := s.attackWithSkill(now, n); cast || err != nil {
+				return true, err
+			}
+			return true, s.action(packet{4}.ints(n.id, 0, 0, 0).bytes(0), now)
+		}
+	} else if s.visible[n.id] == n && distance3(from, n.location()) <= 220 && s.game.geo.canSeeTarget(from, n.location()) {
+		prev := s.selected.ClassID
+		if err := s.visitCourse(n, trip.step, now); err != nil {
+			return true, err
+		}
+		if prev != s.selected.ClassID {
+			if err := s.resumeTraining(s.ctx); err != nil {
+				return true, err
+			}
+			s.publishPeer()
+		}
+		return true, t.continueCourse(now)
+	}
+	return true, t.campus.walk(s, n.location(), now)
+}
+
+func (t *huntingParty) continueCourse(now time.Time) error {
+	trip := t.trip
+	s := trip.actor
+	if trip.step.lesson.ID == 0 {
+		step := s.careerStep(t.campus.knight)
+		if n := t.campus.find(s, step, now); n != nil && n != trip.target {
+			trip.target, trip.step = n, step
+			trip.stalled = time.Time{}
+			trip.until = now.Add(8 * time.Minute)
+			return nil
+		}
+	}
+	trip.stalled = time.Time{}
+	trip.back = true
+	return nil
+}

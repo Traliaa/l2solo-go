@@ -148,3 +148,48 @@ func (s State) finish(page int) (State, Reward) {
 	}
 	return s, Reward{}
 }
+
+// Objective chooses three commissions, finishing accepted jobs first.
+// Selection never awards a coin or supplies a random roll.
+func (s State) Objective() (npc int32, pages []int, mobs []int32) {
+	if s.sword {
+		return 0, nil, nil
+	}
+	if !s.started {
+		return Vasper, []int{5, 6, 7, 8}, nil
+	}
+	coins := 0
+	for _, p := range s.tasks {
+		if p.paid {
+			coins++
+		}
+	}
+	switch coins {
+	case 6:
+		return Vasper, nil, nil
+	case 4, 5:
+		return Vasper, []int{13}, nil
+	case 3:
+		return Vasper, []int{14}, nil
+	}
+	for i, p := range s.tasks {
+		if p.accepted {
+			j := jobs[i]
+			if p.trophies >= j.quota {
+				return j.npc, nil, nil
+			}
+			return 0, nil, append([]int32(nil), j.monsters...)
+		}
+	}
+	for i, p := range s.tasks {
+		if p.paid {
+			continue
+		}
+		j := jobs[i]
+		for page := 2; page <= j.accept; page++ {
+			pages = append(pages, page)
+		}
+		return j.npc, pages, nil
+	}
+	return 0, nil, nil
+}

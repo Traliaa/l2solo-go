@@ -127,3 +127,12 @@ func (s State) Advance(e Event) (State, Reward) {
 	next.Stage++
 	return next, Reward{}
 }
+
+// Objective exposes the same step used to validate the next player event.
+func Objective(stage int32) (Kind, int32) {
+	if stage < 0 || int(stage) >= len(steps) {
+		return 0, 0
+	}
+	v := steps[stage]
+	return v.kind, v.npc
+}

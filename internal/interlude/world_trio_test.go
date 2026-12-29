@@ -124,6 +124,13 @@ func TestWorldOneTrio(t *testing.T) {
 	}
 	if os.Getenv("TEST_TRIO_PACK") == "" {
 		if mixed {
+			if os.Getenv("TEST_TRIO_CAREER") == "1" {
+				upgrade, err := os.ReadFile("../../scripts/world_one_careers.sql")
+				must(err)
+				exec(string(upgrade))
+				testCareerHunt(t, g)
+				return
+			}
 			testMixedParty(t, g)
 		}
 		t.Run("client", func(t *testing.T) { testTrioClient(t, g) })

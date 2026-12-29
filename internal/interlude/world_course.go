@@ -1,0 +1,178 @@
+package interlude
+
+import (
+	"fmt"
+	"time"
+
+	q402 "l2solo/internal/interlude/quest402"
+	q404 "l2solo/internal/interlude/quest404"
+)
+
+// A plan contains only inputs to ordinary player commands. Quest state,
+// rolls, item consumption, skill ranks and transfers stay server-owned.
+type courseStep struct {
+	npc      int32
+	commands []string
+	mobs     []int32
+	lesson   skillLearn
+}
+
+func dialog(id int32, commands ...string) courseStep { return courseStep{npc: id, commands: commands} }
+func (s *play) careerStep(knight bool) courseStep {
+	if !s.worldBot || s.game.server.ID != 1 || !s.ownsCharacter() {
+		return courseStep{}
+	}
+	level := s.base().level
+	if level < 19 {
+		return courseStep{}
+	}
+	class := s.selected.ClassID
+	switch {
+	case knight && s.user == "world1_trio_1" && class == 0 && s.knight != nil && s.game.report.KnightQuest:
+		if s.knight.saved.Count(q402.Proof) > 0 {
+			if level >= 20 {
+				return dialog(30066, "Script ElfHumanFighterChange1", "Script ElfHumanFighterChange1 30066-05.htm", "Script ElfHumanFighterChange1 4")
+			}
+			break
+		}
+		id, pages, mobs := s.knight.saved.Objective()
+		if len(mobs) > 0 {
+			return courseStep{mobs: mobs}
+		}
+		step := dialog(id, "Script")
+		for _, page := range pages {
+			step.commands = append(step.commands, fmt.Sprintf("%s%d-%02d.htm", knightScript, id, page))
+		}
+		return step
+	case class == 10 && s.user == "world1_trio_2" && s.game.report.WizardQuest && s.journal[405] == 0:
+		if s.count(q404.Proof) > 0 {
+			if level >= 20 {
+				return dialog(30037, levianScript, levianScript+" 30037-02.htm", levianScript+" 11")
+			}
+			break
+		}
+		kind, id := q404.Objective(s.journal[404])
+		switch kind {
+		case q404.Kill:
+			return courseStep{mobs: []int32{id}}
+		case q404.Talk:
+			return dialog(id, "Script")
+		case q404.Confirm:
+			if id == 30391 {
+				return dialog(id, "Script", wizardScript+"30391-08.htm")
+			}
+			return dialog(id, "Script", wizardScript+"30410-02.htm", wizardScript+"30410-03.htm")
+		}
+	case class == 10 && s.user == "world1_trio_3" && s.game.report.ClericQuest && s.journal[404] == 0:
+		if s.count(markOfFate) > 0 {
+			if level >= 20 {
+				return dialog(30037, levianScript, levianScript+" 30037-05.htm", levianScript+" 15")
+			}
+			break
+		}
+		switch s.journal[405] {
+		case 0:
+			return dialog(30022, "Script", clericAccept)
+		case 1:
+			switch {
+			case s.count(firstLetter+simplonBooks) < 3:
+				return dialog(30253, "Script")
+			case s.count(firstLetter+vivyanBook) == 0:
+				return dialog(30030, "Script")
+			case s.count(firstLetter+motherNecklace) > 0 && s.count(firstLetter+motherPendant) == 0:
+				return courseStep{mobs: []int32{20026, 20029}}
+			default:
+				return dialog(30333, "Script")
+			}
+		case 2, 6:
+			return dialog(30022, "Script")
+		case 3, 5:
+			return dialog(30408, "Script")
+		case 4:
+			return dialog(30017, "Script")
+		}
+	}
+	return courseStep{}
+}
+
+func (s *play) nextLesson() skillLearn {
+	var best skillLearn
+	priority := 100
+	if s.selected.Sp <= 0 || len(s.game.teachers) == 0 {
+		return best
+	}
+	for _, v := range s.available() {
+		if !v.NPC || v.Auto || v.Cost <= 0 || v.Cost > s.selected.Sp || v.Def.disabled || v.Def.ID != v.ID || v.Def.DisplayLevel != v.Level {
+			continue
+		}
+		score := 0
+		switch v.ID {
+		case 1011, 1015, 1218:
+			score = 1
+		case 1016:
+			score = 2
+		case 1177, 3, 16, 29, 56:
+			score = 3
+		case 1040, 1010, 1068:
+			score = 4
+		case 70, 1090, 1147, 141, 142, 244, 249, 250:
+			score = 5
+		default:
+			continue
+		}
+		if s.user == "world1_trio_2" && v.ID == 1177 {
+			score = 0
+		}
+		if score > priority || score == priority && (v.Cost > best.Cost || v.Cost == best.Cost && v.ID >= best.ID) {
+			continue
+		}
+		ready := true
+		for _, b := range v.Books {
+			if b.Count <= 0 || s.count(b.ID) < b.Count {
+				ready = false
+				break
+			}
+		}
+		if ready {
+			best, priority = v, score
+		}
+	}
+	return best
+}
+
+// Re-open the menu on each visit. Never issue an unadvertised bypass.
+func (s *play) visitCourse(n *npc, step courseStep, now time.Time) error {
+	if n == nil || n.data == nil || n.monster() || s.visible[n.id] != n || s.game.geo == nil || !s.game.geo.canSeeTarget(position(s.selected), n.location()) || distance3(position(s.selected), n.location()) > 250 {
+		return nil
+	}
+	if s.target != n.id {
+		if err := s.action(packet{4}.ints(n.id, 0, 0, 0).bytes(0), now); err != nil {
+			return err
+		}
+	}
+	if s.target != n.id {
+		return nil
+	}
+	s.trainer = 0
+	if err := s.talk(n, 0); err != nil {
+		return err
+	}
+	for _, cmd := range step.commands {
+
+		if s.pageSource != n || !hasBypass(s.page, cmd) {
+			return nil
+		}
+		if err := s.process(s.ctx, packet{0x21}.text(cmd)); err != nil {
+			return err
+		}
+		if s.page == beziqueMenu && cmd == "Script" {
+			if err := s.process(s.ctx, packet{0x21}.text("Script")); err != nil {
+				return err
+			}
+		}
+	}
+	if v := step.lesson; v.ID != 0 && s.trainer == n.id {
+		return s.process(s.ctx, packet{0x6c}.ints(v.ID, v.Level, 0))
+	}
+	return nil
+}

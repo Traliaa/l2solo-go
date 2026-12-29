@@ -99,7 +99,11 @@ func (s *play) available() []skillLearn {
 	}
 	var list []skillLearn
 	advanced := s.game.careers != nil && profession.IsAdvanced(int(t.class))
-	for _, v := range t.training {
+	training := t.training
+	if s.worldBot && t.class == 15 {
+		training = slices.Concat(training, s.game.partyRevival)
+	}
+	for _, v := range training {
 		if advanced && (v.Def.ID != v.ID || v.Def.DisplayLevel != v.Level || v.Auto || !v.NPC || v.Cost <= 0) {
 			continue
 		}
@@ -134,6 +138,10 @@ func (s *play) available() []skillLearn {
 			}
 		case 226:
 			if v.Def.Period <= 0 {
+				continue
+			}
+		case 1016:
+			if _, ok := supportRank(v.Def); !ok || !s.worldBot || t.class != 15 || v.Def.ID != 1016 || v.Cost <= 0 || !v.NPC || v.Auto {
 				continue
 			}
 		case 1012, 42, 254, 1092, 1095, 1097, 1100, 1168, 1184, 1206, 16, 56, 58, 70, 77, 91, 1007, 1011, 1015, 1027, 1090, 1147:
@@ -205,7 +213,10 @@ func (s *play) learn(b []byte) error {
 		var gain storage.SpendSPRow
 		before := s.actor.progress.Load()
 		err := s.exchange(func(ctx context.Context, q *storage.Queries) error {
-			if profession.IsAdvanced(int(c.ClassID)) || promotedFighter(c.ClassID) || v.ID == 172 || s.game.gludio != nil && s.game.gludio.bySkill[[2]int32{v.ID, v.Level}] != nil {
+			if s.worldBot && (s.game.experience == nil || v.Required < 1 || int(v.Required) >= len(s.game.experience.ToLevel)) {
+				return errRefused
+			}
+			if s.worldBot || profession.IsAdvanced(int(c.ClassID)) || promotedFighter(c.ClassID) || v.ID == 172 || s.game.gludio != nil && s.game.gludio.bySkill[[2]int32{v.ID, v.Level}] != nil {
 				class, e := q.LockFighterTraining(ctx, storage.LockFighterTrainingParams{OwnerName: s.user, ObjectID: c.ObjectID, MinXp: s.game.experience.ToLevel[v.Required]})
 				if e != nil {
 					return e

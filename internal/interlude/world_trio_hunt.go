@@ -40,6 +40,11 @@ func (t *huntingParty) pulse(now time.Time) error {
 	if err := t.aid(now); err != nil {
 		return err
 	}
+	if t.trip != nil {
+		if busy, err := t.coursePulse(now); busy || err != nil {
+			return err
+		}
+	}
 	if !t.allowed(t.focus, now) {
 		t.focus = nil
 		for _, s := range t.members {
@@ -64,6 +69,9 @@ func (t *huntingParty) pulse(now time.Time) error {
 					return s.process(s.ctx, packet{4}.ints(id, 0, 0, 0).bytes(0))
 				}
 			}
+		}
+		if busy, err := t.coursePulse(now); busy || err != nil {
+			return err
 		}
 		best := 901.
 		bestRank := 0
@@ -98,6 +106,12 @@ func (t *huntingParty) pulse(now time.Time) error {
 		dest := home
 		dest.x += int32(i-1) * 32
 		if distance2(from, dest) < 90 {
+			continue
+		}
+		if t.campus != nil && distance2(from, dest) > 2400 {
+			if err := t.campus.walk(s, dest, now); err != nil {
+				return err
+			}
 			continue
 		}
 		if err := s.process(s.ctx, packet{1}.ints(dest.x, dest.y, dest.z, from.x, from.y, from.z, 1)); err != nil {

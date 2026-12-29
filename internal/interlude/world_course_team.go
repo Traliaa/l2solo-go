@@ -1,0 +1,93 @@
+package interlude
+
+import "slices"
+
+func fieldRole(s *play) int {
+	switch s.selected.ClassID {
+	case 4, 18, 31, 44, 53, 0:
+		return 0
+	case 15, 29, 42:
+		return 2
+	case 10:
+		if s.user == "world1_trio_3" {
+			return 2
+		}
+	case 11:
+		return 1
+	}
+	for _, v := range s.learned {
+		switch v.ID {
+		case 1011, 1015, 1218:
+			return 2
+		}
+	}
+	return 1
+}
+
+// Keep admitted parties intact (including their player invitations).
+// Fill vacancies from the same spawn, preferring missing roles.
+func (t *worldTrio) formTeams(home point, sessions []*play, previous []*huntingParty) {
+	free := make(map[*play]bool, len(sessions))
+	for _, s := range sessions {
+		free[s] = true
+	}
+	start := len(t.parties)
+	for _, p := range previous {
+		if p.home != home {
+			continue
+		}
+		kept := p.members[:0]
+		for _, s := range p.members {
+			if free[s] {
+				kept = append(kept, s)
+				delete(free, s)
+			}
+		}
+		clear(p.members[len(kept):])
+		p.members = kept
+		if len(kept) == 0 {
+			continue
+		}
+		if p.trip != nil && !slices.Contains(kept, p.trip.actor) {
+			p.trip = nil
+		}
+		t.parties = append(t.parties, p)
+	}
+	var pools [3][]*play
+	for _, s := range sessions {
+		if free[s] {
+			r := fieldRole(s)
+			pools[r] = append(pools[r], s)
+		}
+	}
+	left := len(free)
+	for i := start; left > 0; i++ {
+		if i == len(t.parties) {
+			t.parties = append(t.parties, &huntingParty{home: home, campus: &t.campus})
+		}
+		p := t.parties[i]
+		var present [3]bool
+		for _, s := range p.members {
+			present[fieldRole(s)] = true
+		}
+		for len(p.members) < 3 && left > 0 {
+			pick := -1
+			for role, q := range pools {
+				if len(q) == 0 {
+					continue
+				}
+				if !present[role] {
+					pick = role
+					break
+				}
+				if pick < 0 || len(q) > len(pools[pick]) {
+					pick = role
+				}
+			}
+			p.members = append(p.members, pools[pick][0])
+			pools[pick] = pools[pick][1:]
+			present[pick] = true
+			left--
+		}
+	}
+}

@@ -36,6 +36,7 @@ type trioSink struct{ net.Conn }
 func (trioSink) Write(b []byte) (int, error) { return len(b), nil }
 
 type worldTrio struct {
+	campus  courseMap
 	g       *Game
 	conn    *sql.Conn
 	ids     []trioID
@@ -145,8 +146,9 @@ func (t *worldTrio) refresh(ctx context.Context) error {
 		schema, view = "world_2", "public.world_two_population_ready"
 	}
 	if err := t.conn.QueryRowContext(q, `SELECT revision,coalesce(settings->>'BotPopulation.enabled'='true',false),
- coalesce(settings->>'BotPopulation.maxPlayingPopulation','0'),to_regclass($3) IS NOT NULL
- FROM public.bot_profile WHERE server_id=$1 AND current_schema()=$2 AND NOT pg_is_in_recovery()`, t.g.server.ID, schema, view).Scan(&t.rev, &enabled, &raw, &expanded); err != nil {
+ coalesce(settings->>'BotPopulation.maxPlayingPopulation','0'),to_regclass($3) IS NOT NULL,
+ EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('public.world_one_trio_ready') AND attname='profession' AND NOT attisdropped)
+ FROM public.bot_profile WHERE server_id=$1 AND current_schema()=$2 AND NOT pg_is_in_recovery()`, t.g.server.ID, schema, view).Scan(&t.rev, &enabled, &raw, &expanded, &t.campus.knight); err != nil {
 		return err
 	}
 	target, e := strconv.Atoi(raw)
@@ -197,7 +199,16 @@ func (t *worldTrio) refresh(ctx context.Context) error {
 		} else if slot > 3 {
 			prefix = "w1_starter_"
 		}
-		if slot != len(ids)+1 || id.user != prefix+strconv.Itoa(slot) || id.id <= 0 || slot <= count && id != t.ids[slot-1] {
+		if slot > 0 && slot <= count {
+			expected := t.ids[slot-1]
+			if live := t.members[slot-1].selected.ClassID; live != expected.class && t.hasTemplate(slot-1, live) {
+				expected.class = live
+			}
+			if expected != id {
+				return errors.New("changed starter identity")
+			}
+		}
+		if slot != len(ids)+1 || id.user != prefix+strconv.Itoa(slot) || id.id <= 0 {
 			return errors.New("unexpected starter identity")
 		}
 		ids = append(ids, id)
@@ -208,6 +219,7 @@ func (t *worldTrio) refresh(ctx context.Context) error {
 	if len(ids) != next {
 		return errors.New("starter identity unavailable")
 	}
+	copy(t.ids, ids)
 	if next < count {
 		if err = t.trim(next); err != nil {
 			return err
@@ -238,33 +250,35 @@ func (t *worldTrio) refresh(ctx context.Context) error {
 }
 
 type huntingParty struct {
-	members []*play
-	home    point
-	focus   *npc
+	campus     *courseMap
+	trip       *courseTrip
+	turn       int
+	nextCourse time.Time
+	members    []*play
+	home       point
+	focus      *npc
 }
 
 // Keep existing sessions and invitations when other zones grow or shrink.
 func (t *worldTrio) organize() {
-	byClass := map[int32][]*play{}
+	t.campus.index(t.g)
+	byClass := map[point][]*play{}
 	for i, s := range t.members {
 		c := t.ids[i].class
 		// The three protected Cedric identities share a camp even after promotion.
 		if t.g.server.ID == 1 && i < 3 {
 			c = 0
 		}
-		byClass[c] = append(byClass[c], s)
-	}
-	t.parties = nil
-	for c, sessions := range byClass {
 		home := point{-71354, 258267, -3104}
 		if c != 0 {
 			home = t.g.classes[c].points[0]
 		}
-		for len(sessions) > 0 {
-			n := min(3, len(sessions))
-			t.parties = append(t.parties, &huntingParty{members: sessions[:n:n], home: home})
-			sessions = sessions[n:]
-		}
+		byClass[home] = append(byClass[home], s)
+	}
+	previous := t.parties
+	t.parties = nil
+	for home, sessions := range byClass {
+		t.formTeams(home, sessions, previous)
 	}
 }
 
@@ -297,7 +311,7 @@ func (t *worldTrio) hasTemplate(index int, class int32) bool {
 		return false
 	}
 	if t.g.server.ID == 1 && index < 3 {
-		return class == 0 || index > 0 && class == 10 || index == 1 && class == 11 || index == 2 && class == 15
+		return class == 0 || index == 0 && class == 4 && t.campus.knight || index > 0 && class == 10 || index == 1 && class == 11 || index == 2 && class == 15
 	}
 	return class == 0 || len(tpl.points) > 0
 }
@@ -361,6 +375,8 @@ func (t *worldTrio) trim(n int) error {
 	clear(t.members[n:])
 	t.members = t.members[:n]
 	t.ids = t.ids[:n]
-	t.parties = nil
+	if n == 0 {
+		t.parties = nil
+	}
 	return result
 }
