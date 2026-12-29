@@ -44,6 +44,9 @@ func (t *huntingParty) chooseField(now time.Time) {
 	score := math.Inf(1)
 	for l := max(1, level-3); l <= level+1; l++ {
 		for _, n := range t.campus.grounds[l] {
+			if t.response.avoid(n, now) {
+				continue
+			}
 			at := n.location()
 			d := distance3(from, at)
 			cost := d + math.Abs(float64(l-level))*600

@@ -287,20 +287,22 @@ func (t *worldTrio) refresh(ctx context.Context) error {
 }
 
 type huntingParty struct {
-	scene      fieldScene
-	campus     *courseMap
-	trip       *courseTrip
-	turn       int
-	nextCourse time.Time
-	members    []*play
-	home       point
-	origin     point
-	nextField  time.Time
-	nextGear   time.Time
-	fieldLevel int32
-	fieldFrom  point
-	fieldFound bool
-	focus      *npc
+	response, campResponse huntResponse
+	campMob                *npc
+	scene                  fieldScene
+	campus                 *courseMap
+	trip                   *courseTrip
+	turn                   int
+	nextCourse             time.Time
+	members                []*play
+	home                   point
+	origin                 point
+	nextField              time.Time
+	nextGear               time.Time
+	fieldLevel             int32
+	fieldFrom              point
+	fieldFound             bool
+	focus                  *npc
 }
 
 // Keep existing sessions and invitations when other zones grow or shrink.

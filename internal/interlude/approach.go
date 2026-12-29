@@ -88,7 +88,8 @@ func (s *play) attackOrFollow(now time.Time, n *npc, t template, weapon int32, w
 	if s.actor != nil && n != nil && n.monster() && len(s.pending) == 0 && n.health(now, 0) > 0 {
 		from, to := position(s.selected), n.location()
 		limit := s.attackLimit(t, n, w)
-		if distance2(from, to) > limit {
+		// Bots also need a path around cover inside attack range.
+		if distance2(from, to) > limit || s.worldBot && s.game.geo != nil && !s.game.geo.canSeeTarget(from, to) {
 			if err := s.stopAttack(); err != nil {
 				return err
 			}

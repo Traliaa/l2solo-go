@@ -235,7 +235,7 @@ func (t *huntingParty) chooseCourse(now time.Time) *courseTrip {
 		for i := range t.members {
 			index := (t.turn + i) % len(t.members)
 			s := t.members[index]
-			if !s.partyReady(now) || s.auto != nil || s.closingOn != nil {
+			if !s.partyIdle() || s.auto != nil || s.closingOn != nil {
 				continue
 			}
 			var step courseStep
@@ -364,10 +364,13 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 			return true, nil
 		}
 		if s.visible[n.id] == n && distance3(from, n.location()) < 900 {
-			if cast, err := s.attackWithSkill(now, n); cast || err != nil {
-				return true, err
+			err := s.engageMob(n, now)
+			if s.auto == n || s.closingOn == n || len(s.pending) > 0 || now.Before(s.bowReady) {
+				trip.stalled = time.Time{}
+			} else if maxWait := now.Add(3 * time.Second); trip.stalled.After(maxWait) {
+				trip.stalled = maxWait
 			}
-			return true, s.action(packet{4}.ints(n.id, 0, 0, 0).bytes(0), now)
+			return true, err
 		}
 	} else if s.visible[n.id] == n && distance3(from, n.location()) <= 220 && s.game.geo.canSeeTarget(from, n.location()) {
 		actorID := s.selected.ObjectID

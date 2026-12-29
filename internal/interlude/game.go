@@ -497,6 +497,11 @@ func (s *play) commandTime() time.Time {
 }
 
 func (s *play) process(ctx context.Context, b []byte) error {
+	return s.processAt(ctx, b, time.Time{})
+}
+
+// Keep bot actions on the same clock as movement, attack reuse and impacts.
+func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
 	if s.inside {
 		if err := s.syncMatch(); err != nil {
 			return err
@@ -691,7 +696,10 @@ func (s *play) process(ctx context.Context, b []byte) error {
 		case 0x21:
 			return s.bypass(b[1:])
 		case 4, 10, 0x37, 0x2f:
-			return s.action(b, s.commandTime())
+			if at.IsZero() {
+				at = s.commandTime()
+			}
+			return s.action(b, at)
 		case 0x9d:
 			return s.send(s.coolTimes(time.Now()))
 		case 0x46:

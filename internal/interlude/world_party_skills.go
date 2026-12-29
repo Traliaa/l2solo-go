@@ -8,7 +8,13 @@ import (
 // All members belong to the same loop. Guests are observed only through
 // immutable peer views and receive spells via their normal session inbox.
 func (s *play) partyReady(now time.Time) bool {
-	return s.worldBot && s.inside && s.health > 0 && !s.sitting && len(s.pending) == 0 && !now.Before(s.ready) && s.picking == 0 && s.shieldWalk == nil && s.game.geo != nil
+	return s.partyIdle() && !now.Before(s.ready)
+}
+
+// Planning can start during the recovery portion of the last swing.
+// Actual commands still wait for ready in coursePulse and partyReady.
+func (s *play) partyIdle() bool {
+	return s.worldBot && s.inside && s.health > 0 && !s.sitting && len(s.pending) == 0 && s.picking == 0 && s.shieldWalk == nil && s.game.geo != nil
 }
 
 func (s *play) raising() bool {

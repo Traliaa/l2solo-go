@@ -51,10 +51,21 @@ func (t *huntingParty) pulse(now time.Time) error {
 	}
 	if t.trip != nil {
 		if busy, err := t.coursePulse(now); busy || err != nil {
-			return err
+			if err != nil {
+				return err
+			}
+			return t.guardCamp(now)
 		}
 	}
-	if !t.allowed(t.focus, now) {
+	allowed := t.allowed(t.focus, now)
+	blocked := allowed && t.response.stalled(t.focus, t.members, now)
+	if blocked {
+		if err := clearMissedMob(t.members, t.focus); err != nil {
+			return err
+		}
+		t.nextField = time.Time{}
+	}
+	if blocked || !allowed {
 		t.focus = nil
 		for _, s := range t.members {
 			if len(s.pending) > 0 {
@@ -83,7 +94,10 @@ func (t *huntingParty) pulse(now time.Time) error {
 			return err
 		}
 		if busy, err := t.coursePulse(now); busy || err != nil {
-			return err
+			if err != nil {
+				return err
+			}
+			return t.guardCamp(now)
 		}
 		t.chooseField(now)
 		recovering := false
@@ -97,7 +111,7 @@ func (t *huntingParty) pulse(now time.Time) error {
 		bestRank := 0
 		for _, n := range lead.visible {
 			rank := t.priority(n, now)
-			if rank == 0 || recovering && rank == 1 {
+			if rank == 0 || recovering && rank == 1 || t.response.avoid(n, now) {
 				continue
 			}
 			d := distance3(position(lead.selected), n.location())
@@ -105,6 +119,8 @@ func (t *huntingParty) pulse(now time.Time) error {
 				bestRank, best, t.focus = rank, d, n
 			}
 		}
+		t.response.last = t.focus
+		t.response.since = now
 	}
 	home := t.home
 	for i, s := range t.members {
@@ -112,12 +128,7 @@ func (t *huntingParty) pulse(now time.Time) error {
 			continue
 		}
 		if n := t.focus; n != nil && s.visible[n.id] == n {
-			if cast, err := s.attackWithSkill(now, n); err != nil {
-				return err
-			} else if cast {
-				continue
-			}
-			if err := s.process(s.ctx, packet{4}.ints(n.id, 0, 0, 0).bytes(0)); err != nil {
+			if err := s.engageMob(n, now); err != nil {
 				return err
 			}
 			continue
