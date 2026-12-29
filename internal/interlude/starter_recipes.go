@@ -265,6 +265,9 @@ func (s *play) recipeAction(op byte, id int32, scroll *held) error {
 	if err = tx.Commit(); err != nil {
 		return err
 	}
+	if s.worldBot {
+		s.botBook = append([]int32{}, ids...)
+	}
 	if op == 0xaf {
 		s.mp -= r.Cost.MP
 	}

@@ -3,14 +3,19 @@ package interlude
 import (
 	pr "l2solo/internal/interlude/profession"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 )
 
-// One specialization per supported first class. Proofs, quest order,
+// Defaults for older views and the protected trio. Proofs, quest order,
 // masters and accepted actions come from the server's transfer rules.
 var secondChoices = map[int32]int32{4: 5, 11: 12, 15: 16, 19: 20, 22: 23, 32: 33, 35: 36, 45: 46, 56: 57}
 
 func secondParent(class int32) int32 {
+	if parent := int32(pr.Parent(int(class))); secondChoices[parent] != 0 {
+		return parent
+	}
 	for first, second := range secondChoices {
 		if class == second {
 			return first
@@ -19,8 +24,53 @@ func secondParent(class int32) int32 {
 	return 0
 }
 
+func (s *play) specialization(m *courseMap, class int32) int32 {
+	base := secondChoices[class]
+	slot, err := strconv.Atoi(strings.TrimPrefix(s.user, "w1_starter_"))
+	if !m.extended || err != nil || slot < 4 || base == 0 {
+		return base
+	}
+	routes := pr.Routes(int(class))
+	if len(routes) < 2 {
+		return base
+	}
+	wave := (slot - 4) / 5
+	if slot > 18 {
+		wave = 3 + (slot-19)/6
+	}
+	if class != 4 {
+		wave /= 2
+	}
+	var choices []int32
+	for _, r := range routes {
+		id := int32(r.Class)
+		// Shared trials do not distinguish a branch. Honor a unique trial or proof.
+		for i, q := range r.Quests {
+			if s.journal[q] <= 0 && s.count(int32(r.Proofs()[i])) == 0 {
+				continue
+			}
+			matches := 0
+			for _, other := range routes {
+				if slices.Contains(other.Quests[:], q) {
+					matches++
+				}
+			}
+			if matches == 1 {
+				return id
+			}
+		}
+		if s.game.classes[id].class == id {
+			choices = append(choices, id)
+		}
+	}
+	if len(choices) == 0 {
+		return base
+	}
+	return choices[wave%len(choices)]
+}
+
 func (s *play) secondStep(m *courseMap, class, level int32) courseStep {
-	target := secondChoices[class]
+	target := s.specialization(m, class)
 	if target == 0 || s.game.classes[target].class != target {
 		return courseStep{}
 	}
@@ -66,6 +116,13 @@ func (s *play) secondStep(m *courseMap, class, level int32) courseStep {
 				return step
 			}
 			if plan.NPC == 0 {
+				material := q.MissingMaterial(s.progress(id), e, pack.pages[q.Script], proofs[i], available, func(v int) bool {
+					d, ok := s.game.defs[int32(v)]
+					return ok && d.stackable && d.category != 3 && len(m.drops[int32(v)]) > 0
+				})
+				if material > 0 {
+					return s.gather(m, int32(material))
+				}
 				return courseStep{}
 			}
 			step := scriptDialog(int32(plan.NPC), q.Script, plan.Actions)

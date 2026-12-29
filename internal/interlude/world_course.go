@@ -12,6 +12,8 @@ import (
 // A plan contains only inputs to ordinary player commands. Quest state,
 // rolls, item consumption, skill ranks and transfers stay server-owned.
 type courseStep struct {
+	buy      offer
+	list     int32
 	choice   string
 	trial    int
 	npc      int32
@@ -188,6 +190,13 @@ func (s *play) visitCourse(n *npc, step courseStep, now time.Time) error {
 		if s.page == beziqueMenu && cmd == "Script" {
 			if err := s.process(s.ctx, packet{0x21}.text("Script")); err != nil {
 				return err
+			}
+		}
+	}
+	if step.buy.id != 0 && s.merchant == n.id && !s.selling && s.shop == step.list && s.count(step.buy.id) == 0 {
+		for _, v := range s.offers(n) {
+			if v.id == step.buy.id && v.price == step.buy.price && v.price <= s.count(57)/2 && s.candidateScore()(v.id) > 0 {
+				return s.process(s.ctx, packet{0x1f}.ints(step.list, 1, v.id, 1))
 			}
 		}
 	}

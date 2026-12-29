@@ -34,14 +34,14 @@ func testSecondHunt(t *testing.T, g *Game, start int64) {
 	g.mobiles = nil
 	g.teachers = map[int32][]int32{}
 	g.defs[8870] = itemDef{slot: -1, stackable: true}
-	exp := &experienceData{Max: 41, ToLevel: make([]int64, 42)}
+	exp := &experienceData{Max: 53, ToLevel: make([]int64, 54)}
 	copy(exp.ToLevel, g.experience.ToLevel)
 	g.experience = exp
 	c := g.classes[11]
 	c.curve = exp
 	c.pAtk = 50
 	c.pSpeed = 450
-	for i := 21; i <= 41; i++ {
+	for i := 21; i <= 53; i++ {
 		c.gains[i] = levelGain{Level: i, HP: 100, MP: 200}
 		exp.ToLevel[i] = start + int64(i-20)*100
 	}
@@ -174,4 +174,100 @@ func testSecondHunt(t *testing.T, g *Game, start int64) {
 		t.Fatal("lost promotion")
 	}
 	t.Log("level 40, class 12, three proofs consumed, D to C gear persisted")
+	must(w.close())
+	w.campus = courseMap{}
+	sql("DELETE FROM interlude_items WHERE item_id=57 AND character_id=(SELECT actor FROM world_one_starters WHERE slot=4); INSERT INTO interlude_items(character_id,item_id,quantity) SELECT actor,57,1000 FROM world_one_starters WHERE slot=4")
+	g.defs[57] = itemDef{slot: -1, stackable: true}
+	g.defs[6104] = itemDef{slot: 6, grade: "C", price: 200, stats: map[string]int32{"pDef": 45}}
+	g.defs[6105] = itemDef{slot: 6, grade: "C", price: 900, stats: map[string]int32{"pDef": 60}}
+	vendor := spawn(30101, 0, home)
+	vendor.data.Type = "Merchant"
+	vendor.data.pages[0] = "<html><a action=\"bypass -h npc_%objectId%_Buy 89\">Buy</a></html>"
+	g.shops = map[int32]storeList{89: {NPCs: []int32{30101}, Items: []product{{ID: 6104}, {ID: 6105}}}}
+	g.tax = map[int32]int32{vendor.id: 10}
+	for i := int32(0); i < 3; i++ {
+		at := home
+		at.x += i * 1100
+		n := spawn(20301+i, 40+i*4, at)
+		n.data.Reward.XP = 400
+	}
+	must(w.refresh(ctx))
+	s = w.members[3]
+	for _, p := range w.parties {
+		if p.members[0] == s {
+			party = p
+		}
+	}
+	if !w.campus.extended || len(w.campus.vendors) != 2 || party.members[0] != s {
+		t.Fatal("supply admission", len(w.campus.vendors))
+	}
+	for i := 0; i < 500 && s.base().level < 52; i++ {
+		now = now.Add(time.Second)
+		must(party.pulse(now))
+	}
+	for i := 0; i < 15; i++ {
+		now = now.Add(time.Second)
+		must(party.pulse(now))
+	}
+	if s.base().level != 52 || s.count(57) != 780 || equipped(s) != 6103 || s.count(6104) != 1 || s.count(6105) != 0 {
+		t.Fatal("supply", s.base().level, s.count(57), equipped(s), s.count(6104), s.page, position(s.selected), party.home, s.base().maxLoad)
+	}
+	must(w.close())
+	must(w.refresh(ctx))
+	s = w.members[3]
+	if s.base().level != 52 || equipped(s) != 6103 || s.count(57) != 780 || s.count(6104) != 1 {
+		t.Fatal("level 52 re-entry")
+	}
+	t.Log("level 52, purchase with 10% tax, B gear persisted")
+	must(w.close())
+	w.campus = courseMap{}
+	// Isolated fixture for a trained smith. Only the scroll is supplied.
+	sql(fmt.Sprintf("UPDATE interlude_characters SET xp=%d,class_id=57 WHERE object_id=(SELECT actor FROM world_one_starters WHERE slot=8)", exp.ToLevel[40]))
+	sql("INSERT INTO interlude_items(character_id,item_id,quantity) SELECT actor,6201,1 FROM world_one_starters WHERE slot=8; INSERT INTO interlude_training(character_id,skill_id,skill_level) SELECT actor,172,4 FROM world_one_starters WHERE slot=8; UPDATE bot_profile SET settings=jsonb_set(settings,'{BotPopulation.maxPlayingPopulation}','8') WHERE server_id=1")
+	c.class = 57
+	c.training = []skillLearn{{ID: 172, Level: 4, Def: skillDefinition{ID: 172, DisplayID: 172, DisplayLevel: 4}}}
+	g.classes[57] = c
+	g.defs[6201] = itemDef{slot: -1, stackable: true}
+	g.defs[1867] = itemDef{slot: -1, stackable: true}
+	g.defs[6202] = itemDef{slot: 6, grade: "C", stats: map[string]int32{"pDef": 50}}
+	recipe := craftRecipe{ID: 99, Scroll: 6201, Level: 4, Kind: "dwarven", Chance: 100, Materials: []craftItem{{1867, 1}, {1867, 1}}, Output: craftItem{6202, 1}}
+	recipe.Cost.MP = 2
+	g.recipes = map[int32]craftRecipe{99: recipe}
+	g.scrolls = map[int32]int32{6201: 99}
+	g.autoLoot = true
+	quarry := spawn(20400, 40, home)
+	quarry.data.Reward.XP = 10
+	quarry.data.Groups = []dropGroup{{Chance: 100, Items: []dropEntry{{ID: 1867, Min: 2, Max: 2, Chance: 100}}}}
+	must(w.refresh(ctx))
+	s = w.members[7]
+	for _, p := range w.parties {
+		if p.members[0] == s {
+			party = p
+		}
+	}
+	if party.members[0] != s || s.craftRank() != 4 || s.count(1867) != 0 {
+		t.Fatal("smith admission", s.craftRank(), s.count(1867))
+	}
+	now = time.Now()
+	trip := party.chooseCourse(now)
+	if trip == nil || trip.target != quarry {
+		t.Fatal("missing material not targeted", s.production(), s.count(6201), w.campus.drops)
+	}
+	party.trip = trip
+	// Craft cooldown is verified against wall time by recipeAction.
+	for until := now.Add(24 * time.Second); time.Now().Before(until) && equipped(s) != 6202; {
+		must(party.pulse(time.Now()))
+		time.Sleep(100 * time.Millisecond)
+	}
+	if equipped(s) != 6202 || s.count(1867) != 0 || s.count(6201) != 0 || len(s.botBook) != 1 {
+		t.Fatal("craft", equipped(s), s.count(1867), s.count(6201), s.botBook, s.mp, s.base().level, position(s.selected), party.trip)
+	}
+	must(w.close())
+	must(w.refresh(ctx))
+	s = w.members[7]
+	must(s.smithCraft())
+	if equipped(s) != 6202 || len(s.botBook) != 1 || s.botBook[0] != 99 || s.production().ID != 0 {
+		t.Fatal("craft re-entry", s.botBook)
+	}
+	t.Log("Warsmith hunted material, registered scroll and equipped crafted C helmet")
 }

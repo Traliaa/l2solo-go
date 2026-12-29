@@ -10,6 +10,9 @@ import (
 // Read-only spawn lists shared by all parties in a world. NPC positions,
 // health and hostility are checked again at the time of each decision.
 type courseMap struct {
+	extended                                     bool
+	drops                                        map[int32][]int32
+	vendors                                      []vendorItem
 	byID                                         map[int32][]*npc
 	teachers                                     map[int32][]*npc
 	gates                                        []*npc
@@ -21,6 +24,7 @@ func (m *courseMap) index(g *Game) {
 	if m.byID != nil {
 		return
 	}
+	m.drops = make(map[int32][]int32)
 	m.grounds = make(map[int32][]*npc)
 	m.byID = make(map[int32][]*npc)
 	m.teachers = make(map[int32][]*npc)
@@ -33,9 +37,21 @@ func (m *courseMap) index(g *Game) {
 			m.byID[id] = append(m.byID[id], n)
 			if n.monster() {
 				if huntSpawn(n) {
+					if len(m.byID[id]) == 1 {
+						for _, group := range n.data.Groups {
+							for _, item := range group.Items {
+								if group.Chance > 0 && item.Chance > 0 && item.Max > 0 {
+									m.drops[item.ID] = append(m.drops[item.ID], id)
+								}
+							}
+						}
+					}
 					m.grounds[n.data.Level] = append(m.grounds[n.data.Level], n)
 				}
 				continue
+			}
+			if n.data.Type == "Merchant" {
+				m.indexVendor(g, n)
 			}
 			if len(g.gates[id]) > 0 && (hasBypass(n.data.pages[0], "npc_%objectId%_showTeleports") || hasBypass(n.data.pages[0], "npc_%objectId%_showTeleports NORMAL")) {
 				m.gates = append(m.gates, n)
@@ -191,6 +207,9 @@ func (t *huntingParty) chooseCourse(now time.Time) *courseTrip {
 			var step courseStep
 			if quest {
 				step = s.careerStep(t.campus)
+				if step.npc == 0 && len(step.mobs) == 0 {
+					step = s.supplyStep(t.campus, now)
+				}
 			} else {
 				step.lesson = s.nextLesson()
 			}
@@ -200,6 +219,9 @@ func (t *huntingParty) chooseCourse(now time.Time) *courseTrip {
 			n := t.campus.find(s, step, now)
 			if n == nil {
 				continue
+			}
+			if step.buy.id != 0 {
+				step.commands = []string{fmt.Sprintf("npc_%d_Buy %d", n.id, step.list)}
 			}
 			if step.lesson.ID != 0 {
 				step.commands = []string{fmt.Sprintf("npc_%d_SkillList", n.id)}

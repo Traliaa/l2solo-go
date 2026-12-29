@@ -2,6 +2,7 @@ package interlude
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -232,33 +233,33 @@ func (s *play) smithObjective(q, k, lv int32) courseStep {
 	return courseStep{}
 }
 
-// Craft only the two quest recipes. Inventory and SP stay server-owned.
 func (s *play) smithCraft() error {
-	if s.selected.ClassID != 56 || s.game.dwarves == nil {
+	if !s.worldBot || !s.ownsCharacter() || s.craftRank() == 0 || (s.selected.ClassID != 57 && (s.selected.ClassID != 56 || s.game.dwarves == nil)) {
 		return nil
 	}
-	var id int32
-	switch {
-	case s.journal[216] == 6 && s.count(3139) < 7:
-		id = 315
-	case s.journal[221] == 8 && s.count(3030) == 0:
-		id = 314
-	default:
-		return nil
-	}
-	r, ok := s.game.recipes[id]
-	if !ok || s.craftRank() < r.Level || s.mp < r.Cost.MP {
-		return nil
-	}
-	for _, v := range r.Materials {
-		if s.count(v.ID) < v.Count {
-			return nil
-		}
-	}
-	if scroll := s.findItem(r.Scroll); scroll != nil {
-		if err := s.process(s.ctx, packet{0x14}.ints(scroll.ObjectID, 0)); err != nil {
+	if s.botBook == nil {
+		if err := s.process(s.ctx, packet{0xac}.ints(0)); err != nil {
 			return err
 		}
 	}
-	return s.process(s.ctx, packet{0xaf}.ints(id))
+	r := s.production()
+	if r.ID == 0 || r.Level > s.craftRank() || s.mp < r.Cost.MP || s.missing(r) != 0 {
+		return nil
+	}
+	if !slices.Contains(s.botBook, r.ID) {
+		if len(s.botBook) >= s.craftLimit() {
+			return nil
+		}
+		scroll := s.findItem(r.Scroll)
+		if scroll == nil {
+			return nil
+		}
+		if err := s.process(s.ctx, packet{0x14}.ints(scroll.ObjectID, 0)); err != nil {
+			return err
+		}
+		if !slices.Contains(s.botBook, r.ID) {
+			return nil
+		}
+	}
+	return s.process(s.ctx, packet{0xaf}.ints(r.ID))
 }

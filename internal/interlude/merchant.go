@@ -19,8 +19,12 @@ func (s *play) offers(n *npc) []offer {
 		}
 		return out
 	}
-	for _, v := range s.game.shops[s.shop].Items {
-		d, ok := s.game.defs[v.ID]
+	return s.game.buyOffers(n, s.shop)
+}
+func (g *Game) buyOffers(n *npc, list int32) []offer {
+	var out []offer
+	for _, v := range g.shops[list].Items {
+		d, ok := g.defs[v.ID]
 		if !ok || v.Count != nil && *v.Count >= 0 || v.ID == 57 || d.category == 3 || len(d.herb) != 0 {
 			continue
 		}
@@ -31,7 +35,7 @@ func (s *play) offers(n *npc) []offer {
 		if price <= 0 || price < d.price/2 {
 			continue
 		}
-		unit := float64(price) * (1 + float64(s.game.tax[n.id])/100)
+		unit := float64(price) * (1 + float64(g.tax[n.id])/100)
 		if unit > math.MaxInt32 {
 			continue
 		}

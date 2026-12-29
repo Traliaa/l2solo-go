@@ -27,30 +27,6 @@ func (s *play) gearUpgrade() int32 {
 	if len(b) == 0 {
 		return 0
 	}
-	base := s.base()
-	mage := starterFor(s.selected.ClassID) == 10
-	var worn [13]*held
-	for i := range b {
-		if slot := b[i].EquippedSlot; slot >= 0 && slot < 13 {
-			worn[slot] = &b[i]
-		}
-	}
-	score := func(d itemDef) int64 {
-		st := d.stats
-		switch d.slot {
-		case 7:
-			if mage {
-				return int64(st["mAtk"])*4 + int64(st["pAtk"])
-			}
-			return int64(st["pAtk"]) * int64(st["pAtkSpd"]) / 100
-		case 1, 2, 3, 4, 5:
-			return int64(st["mDef"])
-		case 8:
-			return int64(st["sDef"])
-		default:
-			return int64(st["pDef"])
-		}
-	}
 	// The quest evaluator checks the weapon actually worn at the hit.
 	if s.career != nil {
 		for _, id := range s.careerQuests() {
@@ -59,53 +35,19 @@ func (s *play) gearUpgrade() int32 {
 					if v := s.findItem(item); v != nil && v.def.slot == 7 {
 						return v.ObjectID
 					}
-					if worn[7] != nil && worn[7].ItemID == item {
+					if s.dutyHand() == item {
 						return 0
 					}
 				}
 			}
 		}
 	}
+	evaluate := s.gearEvaluator()
 	var best int32
 	var gain int64
 	for i := range b {
 		v := &b[i]
-		d := v.def
-		slot := d.slot
-		if v.EquippedSlot >= 0 || slot < 0 || slot >= 13 || d.category == 3 || d.stackable || d.lure || d.nonCombatRod || d.petRestricted || d.petSpecies != "" || d.potion != nil || !wearableGrade(d.grade, base.level) {
-			continue
-		}
-		if slot == 7 && (d.stats["pAtkSpd"] <= 0 || d.stats["pAtkRange"] <= 0 || d.bow && b.arrowFor(d.grade) == nil) {
-			continue
-		}
-		if slot == 8 && (!d.isShield() || worn[7] != nil && worn[7].def.mask == 16384) {
-			continue
-		}
-		if slot == 11 && worn[10] != nil && worn[10].def.mask == 0x8000 {
-			continue
-		}
-		if (d.mask == 6 || d.mask == 48) && worn[slot] != nil && slot < 12 && worn[slot+1] == nil {
-			slot++
-		}
-		delta := score(d)
-		if prev := worn[slot]; prev != nil {
-			if prev.def.category == 3 {
-				continue
-			}
-			delta -= score(prev.def)
-		} else if slot == 7 {
-			if mage {
-				delta -= int64(base.mAtk)*4 + int64(base.pAtk)
-			} else {
-				delta -= int64(base.pAtk) * int64(base.pSpeed) / 100
-			}
-		}
-		if slot == 10 && d.mask == 0x8000 && worn[11] != nil {
-			delta -= score(worn[11].def)
-		}
-		if slot == 7 && d.mask == 16384 && worn[8] != nil {
-			delta -= score(worn[8].def)
-		}
+		delta := evaluate(v)
 		if delta > gain || delta == gain && gain > 0 && v.ObjectID < best {
 			best, gain = v.ObjectID, delta
 		}
@@ -132,4 +74,71 @@ func (t *huntingParty) upgradeGear(now time.Time) error {
 		}
 	}
 	return nil
+}
+
+func (s *play) gearEvaluator() func(*held) int64 {
+	b := s.bag()
+	base := s.base()
+	mage := starterFor(s.selected.ClassID) == 10
+	var worn [13]*held
+	for i := range b {
+		if slot := b[i].EquippedSlot; slot >= 0 && slot < 13 {
+			worn[slot] = &b[i]
+		}
+	}
+	score := func(d itemDef) int64 {
+		st := d.stats
+		switch d.slot {
+		case 7:
+			if mage {
+				return int64(st["mAtk"])*4 + int64(st["pAtk"])
+			}
+			return int64(st["pAtk"]) * int64(st["pAtkSpd"]) / 100
+		case 1, 2, 3, 4, 5:
+			return int64(st["mDef"])
+		case 8:
+			return int64(st["sDef"])
+		default:
+			return int64(st["pDef"])
+		}
+	}
+	return func(v *held) int64 {
+		d := v.def
+		slot := d.slot
+		if v.EquippedSlot >= 0 || slot < 0 || slot >= 13 || d.category == 3 || d.stackable || d.lure || d.nonCombatRod || d.petRestricted || d.petSpecies != "" || d.potion != nil || !wearableGrade(d.grade, base.level) {
+			return 0
+		}
+		if slot == 7 && (d.stats["pAtkSpd"] <= 0 || d.stats["pAtkRange"] <= 0 || d.bow && b.arrowFor(d.grade) == nil) {
+			return 0
+		}
+		if slot == 8 && (!d.isShield() || worn[7] != nil && worn[7].def.mask == 16384) {
+			return 0
+		}
+		if slot == 11 && worn[10] != nil && worn[10].def.mask == 0x8000 {
+			return 0
+		}
+		if (d.mask == 6 || d.mask == 48) && worn[slot] != nil && slot < 12 && worn[slot+1] == nil {
+			slot++
+		}
+		delta := score(d)
+		if prev := worn[slot]; prev != nil {
+			if prev.def.category == 3 {
+				return 0
+			}
+			delta -= score(prev.def)
+		} else if slot == 7 {
+			if mage {
+				delta -= int64(base.mAtk)*4 + int64(base.pAtk)
+			} else {
+				delta -= int64(base.pAtk) * int64(base.pSpeed) / 100
+			}
+		}
+		if slot == 10 && d.mask == 0x8000 && worn[11] != nil {
+			delta -= score(worn[11].def)
+		}
+		if slot == 7 && d.mask == 16384 && worn[8] != nil {
+			delta -= score(worn[8].def)
+		}
+		return delta
+	}
 }
