@@ -226,6 +226,8 @@ def prepare(patch, out):
         for name in archive.namelist():
             if name.endswith("/model/script/Quest.java"):
                 dest = quest
+            elif name.endswith("/ai/areas/BeastFarm/Tunatun/31537.html"):
+                dest = out / "631" / "31537.html"
             else:
                 hit = re.search(
                     r"/game/data/scripts/(quests|village_master)/([A-Za-z0-9_]+)/([A-Za-z0-9_-]+\.(?:html?|java))$",
@@ -239,7 +241,9 @@ def prepare(patch, out):
                     if not match:
                         continue
                     ident = int(match[1])
-                    if ident not in IDS and not 70 <= ident <= 98:
+                    if ident not in IDS and ident != 631 and not 70 <= ident <= 98:
+                        continue
+                    if ident == 631 and filename.endswith(".java"):
                         continue
                     if filename == script + ".java":
                         dest = src / filename

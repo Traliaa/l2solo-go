@@ -346,8 +346,8 @@ func TestDwarfProfessionsWorld(t *testing.T) {
 			talk(a[0], "0-1")
 			stage(0)
 			exec("UPDATE interlude_characters SET xp=$2 WHERE object_id=$1", p.experience.ToLevel[76])
-			give(1661, 2)
 			login()
+			buySagaKey(t, s, 2)
 			q = 624
 			talk(31521, "31521-02.htm")
 			kill(21319, 50)

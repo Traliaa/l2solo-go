@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"l2solo/internal/interlude/profession"
 	"l2solo/internal/storage"
 )
 
@@ -15,6 +16,12 @@ func (s *play) withTraining(t template) template {
 	}
 	t.skills = slices.Clone(t.skills)
 	for _, d := range s.learned {
+		if d.ID == 328 {
+			t.traits.wisdom = d.Factor
+		}
+		if d.ID == 329 {
+			t.traits.health = d.Factor
+		}
 		if d.ID == 150 {
 			t.maxLoad = int32(float64(t.maxLoad) * d.Bonus)
 		}
@@ -43,6 +50,18 @@ func (s *play) resumeTraining(ctx context.Context) error {
 		training = slices.Concat(training, f.skills)
 	}
 	for _, row := range rows {
+		if r := s.game.fighterRanks[[2]int32{row.SkillID, row.SkillLevel}]; r != nil && s.selected.ClassID >= 88 {
+			for _, v := range training {
+				if v.ID == row.SkillID && v.Level == r.price.Base && v.Def.Attack != nil {
+					d := v.Def
+					d.DisplayLevel = r.price.Rank
+					d.Attack = &r.attack
+					s.learned = append(s.learned, d)
+					break
+				}
+			}
+			continue
+		}
 		if m := s.game.gludio; m != nil && row.SkillLevel >= 101 && s.selected.ClassID >= 88 {
 			if w := m.bySkill[[2]int32{row.SkillID, row.SkillLevel}]; w != nil {
 				for _, v := range training {
@@ -72,7 +91,11 @@ func (s *play) available() []skillLearn {
 		known[v.ID] = v.DisplayLevel
 	}
 	var list []skillLearn
+	advanced := s.game.careers != nil && profession.IsAdvanced(int(t.class))
 	for _, v := range t.training {
+		if advanced && (v.Def.ID != v.ID || v.Def.DisplayLevel != v.Level || v.Auto || !v.NPC || v.Cost <= 0) {
+			continue
+		}
 		if promotedFighter(t.class) && t.class != 4 && t.class != 5 && v.Def.ID == 0 {
 			continue
 		}
@@ -83,7 +106,7 @@ func (s *play) available() []skillLearn {
 				continue
 			}
 		case 147, 153, 217, 232, 318, 322:
-			if !promotedFighter(t.class) || v.Def.ID != v.ID || v.Def.DisplayLevel != v.Level || !v.NPC || v.Auto || v.Cost <= 0 {
+			if !promotedFighter(t.class) && !advanced || v.Def.ID != v.ID || v.Def.DisplayLevel != v.Level || !v.NPC || v.Auto || v.Cost <= 0 {
 				continue
 			}
 		case 1010, 1040, 1068, 1164:
@@ -110,9 +133,22 @@ func (s *play) available() []skillLearn {
 			if v.Def.Attack == nil || v.Cost <= 0 || v.Auto || !v.NPC {
 				continue
 			}
+		case 262, 1218, 1275:
+			if !advanced || v.Def.Attack == nil {
+				continue
+			}
+		case 328, 329:
+			if !advanced || v.Def.Factor <= 0 {
+				continue
+			}
 		case 3, 29, 146, 150, 251, 252, 253, 294, 141, 142, 244, 249, 250, 1001, 1177:
 		default:
-			continue
+			toggle := professionToggle(v.ID) && v.Def.stance != nil
+			spell := (fighterSelf(v.ID) || elementalSpell(v.ID)) && v.Def.Attack != nil
+			firstLesson := spell && firstFighterSkill(t.class, v.ID)
+			if !firstLesson && (!advanced || len(v.Def.passive) == 0 && !toggle && !spell) {
+				continue
+			}
 		}
 		if t.level >= v.Required && known[v.ID]+1 == v.Level {
 			list = append(list, v)
@@ -162,7 +198,7 @@ func (s *play) learn(b []byte) error {
 		var gain storage.SpendSPRow
 		before := s.actor.progress.Load()
 		err := s.exchange(func(ctx context.Context, q *storage.Queries) error {
-			if promotedFighter(c.ClassID) || v.ID == 172 || s.game.gludio != nil && s.game.gludio.bySkill[[2]int32{v.ID, v.Level}] != nil {
+			if profession.IsAdvanced(int(c.ClassID)) || promotedFighter(c.ClassID) || v.ID == 172 || s.game.gludio != nil && s.game.gludio.bySkill[[2]int32{v.ID, v.Level}] != nil {
 				class, e := q.LockFighterTraining(ctx, storage.LockFighterTrainingParams{OwnerName: s.user, ObjectID: c.ObjectID, MinXp: s.game.experience.ToLevel[v.Required]})
 				if e != nil {
 					return e

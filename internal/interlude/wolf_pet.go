@@ -84,7 +84,8 @@ func (s *play) spawnCompanion(t *petTemplate, control int32, now time.Time) erro
 	}
 	s.pet = petView{template: t, id: id, pos: pos}
 	s.petControl = control
-	if s.career != nil {
+	// Servitors have no control item and live only for the duration of the summon.
+	if s.career != nil && !s.pet.servitor() {
 		if err := s.summonStoredPet(); err != nil {
 			s.pet, s.petControl = petView{}, 0
 			return err

@@ -237,3 +237,43 @@ func runBots(ctx context.Context, db *sql.DB) error {
 	}
 	return err
 }
+
+// Runtime data is optional. Only the opt-in local world publishes it.
+func (a *console) botRuntime(ctx context.Context, w http.ResponseWriter) {
+	w.Header().Set("Cache-Control", "no-store")
+	type status struct {
+		World    int    `json:"world"`
+		Revision int64  `json:"revision"`
+		Active   int    `json:"active"`
+		State    string `json:"state"`
+	}
+	result := []status{}
+	var available bool
+	if a.db != nil {
+		if err := a.db.QueryRowContext(ctx, "SELECT to_regclass('public.local_bot_runtime') IS NOT NULL").Scan(&available); err != nil {
+			w.WriteHeader(503)
+			return
+		}
+	}
+	if available {
+		rows, err := a.db.QueryContext(ctx, `SELECT world,revision,active,state FROM public.local_bot_runtime WHERE seen>now()-interval '10 seconds' ORDER BY world`)
+		if err != nil {
+			w.WriteHeader(503)
+			return
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var v status
+			if rows.Scan(&v.World, &v.Revision, &v.Active, &v.State) != nil {
+				w.WriteHeader(503)
+				return
+			}
+			result = append(result, v)
+		}
+		if rows.Err() != nil {
+			w.WriteHeader(503)
+			return
+		}
+	}
+	_ = json.NewEncoder(w).Encode(result)
+}

@@ -11,11 +11,12 @@ import (
 	"time"
 
 	"l2solo/internal/storage"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// The owner loop stops on a failed write. Do not retry an ambiguous commit:
-// the next world loads authoritative balances and inventory from PostgreSQL.
-func pulseTransaction(ctx context.Context, g *Game, timeout time.Duration, write func(*storage.Queries, context.Context) error) error {
+// One transaction attempt. Only the fenced live path can retry lost commits.
+func pulseTransaction(ctx context.Context, g *Game, timeout time.Duration, write func(*sql.Tx, *storage.Queries, context.Context) error) error {
 	if timeout <= 0 {
 		timeout = 3 * time.Second
 	}
@@ -26,10 +27,19 @@ func pulseTransaction(ctx context.Context, g *Game, timeout time.Duration, write
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err = write(g.q.WithTx(tx), ctx); err != nil {
+	if err = write(tx, g.q.WithTx(tx), ctx); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err != nil {
+		// A rejected deferred constraint, serialization failure or deadlock
+		// confirms rollback. A transport failure does not.
+		var pg *pgconn.PgError
+		if errors.As(err, &pg) && (pg.Code == "40001" || pg.Code == "40P01" || pg.Code == "23514") {
+			return err
+		}
+		return errors.Join(errPartyCommit, err)
+	}
+	return nil
 }
 
 func (b *pulseWrites) settleKills(cause error) error {
@@ -50,14 +60,26 @@ func (b *pulseWrites) settleKills(cause error) error {
 // Send all local economic changes in one transaction per pulse. Keep the
 // results private until commit, including drops created by kill settlement.
 func (b *pulseWrites) flush(ctx context.Context, g *Game, timeout time.Duration) error {
+	return b.flushMode(ctx, g, timeout, false)
+}
+func (b *pulseWrites) flushMode(ctx context.Context, g *Game, timeout time.Duration, live bool) error {
 	if len(b.kills)+len(b.potions)+len(b.pickups) == 0 {
 		return nil
 	}
 	defer b.clearPotions()
 	var awards []storage.AwardInterludeBatchRow
-	var pickups []storage.InterludeItem
+	var pickups pickupResult
+	defer pickups.unlock()
 	actors := make(map[int32]*participant)
-	err := pulseTransaction(ctx, g, timeout, func(q *storage.Queries, ctx context.Context) error {
+	var drops []*pile
+	var corpses []*spoilRecord
+	for _, k := range b.kills {
+		if k.corpse != nil {
+			corpses = append(corpses, k.corpse)
+		}
+		drops = append(drops, k.drops...)
+	}
+	allocate := func(tx *sql.Tx, q *storage.Queries, ctx context.Context) error {
 		var err error
 		if awards, err = b.writeRewards(ctx, q, actors); err != nil {
 			return err
@@ -65,11 +87,101 @@ func (b *pulseWrites) flush(ctx context.Context, g *Game, timeout time.Duration)
 		if err = b.writePotions(ctx, q); err != nil {
 			return err
 		}
-		pickups, err = b.writePickups(ctx, q)
-		return err
-	})
+		if pickups.staged {
+			// The previous attempt rolled back. Retain the exact recipients and
+			// cursor decisions, but collect fresh database-generated object IDs.
+			var coins pickupResult
+			pickups.coins, err = b.writePickups(ctx, tx, q, g, &coins)
+			if err != nil {
+				return err
+			}
+			pickups.changes = nil
+			if len(pickups.journal.Goods) > 0 {
+				raw, e := json.Marshal(pickups.journal.Owners)
+				if e != nil {
+					return e
+				}
+				if e = coins.lockOwners(ctx, tx, raw, len(pickups.journal.Owners)); e != nil {
+					return e
+				}
+				return pickups.applyGoods(ctx, tx, pickups.journal.Goods)
+			}
+			return nil
+		}
+		pickups.coins, err = b.writePickups(ctx, tx, q, g, &pickups)
+		if err != nil {
+			return err
+		}
+		if err = pickups.writeGoods(ctx, tx, g); err != nil {
+			return err
+		}
+		return nil
+	}
+	write := func(tx *sql.Tx, q *storage.Queries, ctx context.Context) error {
+		if err := allocate(tx, q, ctx); err != nil {
+			return err
+		}
+		if !pickups.staged {
+			for _, p := range b.pickups {
+				if p.drop.saved && !pickups.refused[p.drop] {
+					pickups.journal.Ground = append(pickups.journal.Ground, p.drop.token)
+				}
+			}
+		}
+		if err := pickups.journal.consumeGround(ctx, tx); err != nil {
+			return err
+		}
+		if err := saveCorpses(ctx, q, corpses); err != nil {
+			return err
+		}
+		return saveKillDrops(ctx, q, drops)
+	}
+	var err error
+	if live {
+		err = livePulse(ctx, g, timeout, &pickups, write)
+	} else {
+		err = pulseTransaction(ctx, g, timeout, func(tx *sql.Tx, q *storage.Queries, ctx context.Context) error {
+			if e := write(tx, q, ctx); e != nil {
+				return e
+			}
+			return pickups.stageLoot(ctx, g.db, tx)
+		})
+	}
+	if !live && pickups.staged && errors.Is(err, errPartyCommit) {
+		// Only this isolated single PostgreSQL instance owns the transaction.
+		// Read its outcome once without replaying any award.
+		probe, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+		var outcome string
+		probeErr := g.db.QueryRowContext(probe, "SELECT pg_xact_status($1::text::xid8)", pickups.xid).Scan(&outcome)
+		cancel()
+		if probeErr == nil {
+			switch outcome {
+			case "committed":
+				err = nil
+			case "aborted":
+				// The caller stops the world on a lost acknowledgement.
+				// Releasing into that disappearing world would lose the pile.
+				err = errors.Join(err, errors.New("pickup aborted, durable replay pending"))
+			}
+		} else {
+			err = errors.Join(err, probeErr)
+		}
+	}
+	if !live && err != nil && pickups.staged && !errors.Is(err, errPartyCommit) {
+		// Only re-expose a confirmed rollback after cancelling its recovery
+		// record. A concurrent recovery may already have completed it.
+		if e := pickups.cancelLoot(ctx, g.db); e != nil {
+			err = errors.Join(err, errPartyCommit, e)
+		}
+	}
 	if err != nil {
-		b.finishPickups(g, nil)
+		if errors.Is(err, errPartyCommit) {
+			// Never re-offer a pile after an ambiguous commit. The loop stops
+			// and inventory is reloaded from PostgreSQL on the next entry.
+			b.retireClaims(g, pickups.refused)
+		} else {
+			b.finishPickups(g, nil)
+		}
 		return b.settleKills(err)
 	}
 	for _, r := range awards {
@@ -83,7 +195,7 @@ func (b *pulseWrites) flush(ctx context.Context, g *Game, timeout time.Duration)
 			result = errors.Join(result, e)
 		}
 	}
-	b.finishPickups(g, pickups)
+	b.finishPickups(g, &pickups)
 	return result
 }
 func (b *pulseWrites) writeRewards(ctx context.Context, q *storage.Queries, actors map[int32]*participant) ([]storage.AwardInterludeBatchRow, error) {

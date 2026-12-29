@@ -133,6 +133,14 @@ func (g *Game) Host(parent context.Context, loginAddr net.Addr, ready func()) er
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
+	if groups != nil {
+		if err := g.prepareLocalLoot(ctx); err != nil {
+			return err
+		}
+	}
+	if err := g.restoreVisible(ctx); err != nil {
+		return err
+	}
 	ready()
 	if groups == nil {
 		return accept(ctx, g.ln, "game", limit, g.handle)

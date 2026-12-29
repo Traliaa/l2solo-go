@@ -1,0 +1,167 @@
+package interlude
+
+import (
+	"fmt"
+	"l2solo/internal/gamedata"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+type rankChange struct {
+	Name string `xml:"name,attr"`
+	Key  string `xml:",chardata"`
+}
+type rankEffect struct {
+	Name     string `xml:"name,attr"`
+	Power    string `xml:"power"`
+	Critical string `xml:"criticalChance"`
+	Ignore   bool   `xml:"ignoreShieldDefence"`
+}
+type strikeRank struct {
+	price  summonSpec
+	attack attackSkill
+}
+type rankPrice struct {
+	ID       int32 `xml:"id,attr"`
+	Rank     int32 `xml:"level,attr"`
+	Previous int32 `xml:"minSkillLevel,attr"`
+	Base     int32 `xml:"baseLevel,attr"`
+	SP       int32 `xml:"sp,attr"`
+	XP       int64 `xml:"exp,attr"`
+	R76      int32 `xml:"rate76,attr"`
+	R77      int32 `xml:"rate77,attr"`
+	R78      int32 `xml:"rate78,attr"`
+	R79      int32 `xml:"rate79,attr"`
+	R80      int32 `xml:"rate80,attr"`
+}
+
+func (p *gamePack) loadStrikeRanks(root string, batches map[int32]map[int32]skillDefinition) error {
+	raw, err := os.ReadFile(filepath.Join(root, "extra", "EnchantSkillTreeData.xml.json"))
+	if err != nil {
+		return err
+	}
+	var catalog struct {
+		Rows []rankPrice `xml:"skill"`
+	}
+	if err = gamedata.DecodeDefinition(raw, &catalog); err != nil {
+		return err
+	}
+	ranks := map[[2]int32]*strikeRank{}
+	for _, row := range catalog.Rows {
+		id := row.ID
+		if !fighterStrike(id) && (!energySkill(id) || id == 8 || id == 50) {
+			continue
+		}
+		d := batches[id/100*100][id]
+		key := [2]int32{id, row.Rank}
+		if ranks[key] != nil || d.ID != id || d.Ranks != strconv.Itoa(int(row.Base)) || row.Base <= 0 || row.SP <= 0 || row.XP <= 0 {
+			return fmt.Errorf("invalid fighter price %v base %d/%s", key, row.Base, d.Ranks)
+		}
+		a, err := d.resolveAttack(row.Base)
+		if err != nil {
+			return err
+		}
+		price := summonSpec{ID: id, Rank: row.Rank, Base: row.Base, Previous: row.Previous, SP: row.SP, XP: row.XP, Rates: [5]int32{row.R76, row.R77, row.R78, row.R79, row.R80}}
+		for _, r := range price.Rates {
+			if r < 0 || r > 100 {
+				return fmt.Errorf("invalid fighter rate %v", key)
+			}
+		}
+		if err = d.applyRank(a, price); err != nil {
+			return err
+		}
+		ranks[key] = &strikeRank{price: price, attack: *a}
+	}
+	if len(ranks) != 16*60 {
+		return fmt.Errorf("incomplete fighter enchantments: %d", len(ranks))
+	}
+	p.fighterRanks = ranks
+	return nil
+}
+
+// Start from the final ordinary rank. Only fields listed on the selected
+// route change. Fatal Strike's Cost route also increases power.
+func (d skillDefinition) applyRank(a *attackSkill, price summonSpec) error {
+	bad := fmt.Errorf("invalid fighter enchantment %d/%d", d.ID, price.Rank)
+	start, changes := int32(101), d.EnchantPower
+	if price.Rank >= 141 {
+		start, changes = 141, d.EnchantCost
+	}
+	index := price.Rank - start
+	previous := price.Rank - 1
+	if index == 0 {
+		previous = price.Base
+		// CT0 0.1.27 EnchantSkillTreeData uses exact equality, including
+		// Hurricane Assault Cost: minSkillLevel 7, baseLevel 40.
+		if d.ID == 284 && start == 141 {
+			previous = 7
+		}
+	}
+	if index < 0 || index >= 30 || price.Previous != previous {
+		return bad
+	}
+	if energySkill(d.ID) && start == 101 {
+		if len(d.EnchantEffects) != 1 {
+			return bad
+		}
+		e := d.EnchantEffects[0]
+		if e.Name != "EnergyDamage" || e.Critical != "15" || e.Ignore != (d.ID == 261 || d.ID == 284) {
+			return bad
+		}
+		changes = append([]rankChange{{Name: "power", Key: e.Power}}, changes...)
+	}
+	var power, cost, magic, activation, hp bool
+	for _, c := range changes {
+		var value int32
+		for _, tbl := range d.Tables {
+			if tbl.Name != c.Key {
+				continue
+			}
+			values := strings.Fields(tbl.Values)
+			if len(values) != 30 {
+				return bad
+			}
+			v, err := strconv.ParseInt(values[index], 10, 32)
+			if err != nil || v <= 0 {
+				return bad
+			}
+			value = int32(v)
+			break
+		}
+		if value == 0 {
+			return bad
+		}
+		switch c.Name {
+		case "activateRate":
+			a.activation, activation = value, true
+		case "power":
+			a.power, power = value, true
+		case "hpConsume":
+			a.hpCost, hp = value, true
+		case "mpConsume":
+			a.cost, cost = value, true
+		case "magicLevel", "magicLvl":
+			a.magicLevel, magic = value, true
+		default:
+			return bad
+		}
+	}
+	if !magic || hp != (start == 141 && d.ID == 81) || cost != (start == 141 && d.ID != 81) {
+		return bad
+	}
+	if d.ID == 95 {
+		if power || activation != (start == 101) {
+			return bad
+		}
+	} else if stunStrike(d.ID) {
+		if len(d.EnchantEffects) != 2 || d.EnchantEffects[0].Name != "PhysicalDamage" || d.EnchantEffects[1].Name != "Stun" || activation != (start == 101) || power != (start == 141) {
+			return bad
+		}
+	} else if activation || power != (start == 101 || d.ID == 190) {
+		return bad
+	}
+	a.rank = price.Rank
+	return nil
+}

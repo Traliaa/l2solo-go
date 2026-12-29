@@ -20,13 +20,11 @@ func TestCareerWorld(t *testing.T) {
 	t.Setenv("TEST_QUEST404_DB", "host="+socket+" user=postgres dbname=postgres sslmode=disable")
 	t.Setenv("CT0_REQUIRE_JSON", "1")
 	t.Setenv("CT0_PROFESSIONS_DIR", os.Getenv("LW_TRIAL_FIXTURES"))
-	t.Setenv("CT0_ADVANCED_DIR", os.Getenv("TEST_ADVANCED_DIR"))
+	t.Setenv("CT0_ADVANCED_DIR", "")
 	t.Setenv("CT0_QUEST212_DIR", os.Getenv("TEST_QUEST212_PAGES"))
 	t.Setenv("CT0_QUEST402_DIR", os.Getenv("TEST_QUEST402_PAGES"))
-	p, err := loadGamePack(os.Getenv("TEST_CT0_0127"), "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	p := professionListenerPack(t)
+	t.Run("training", func(t *testing.T) { checkProfessionTraining(t, p) })
 	t.Run("partyWorld", func(t *testing.T) { checkPartyWorld(t, p) })
 	t.Run("petBattle", func(t *testing.T) { checkPetBattle(t, p) })
 	t.Run("petCare", func(t *testing.T) { checkPetCare(t, p) })
@@ -93,7 +91,12 @@ func TestCareerWorld(t *testing.T) {
 			}
 			if key >= 70 {
 				id := key
-				careerSagaPath(t, s, id, give)
+				funds := 100000
+				if extra := p.careers.sagas[id].Item[11]; extra == 6480 || extra == 6482 {
+					funds = 20000000
+				}
+				give(57, funds)
+				careerSagaPath(t, s, id, func() *play { login(); return s })
 				login()
 				if int(s.selected.ClassID) != p.careers.sagas[id].To || s.journal[id] != -1 || s.progress(id).Bag[6622] != 1 {
 					t.Fatal("saga", s.progress(id))
@@ -151,6 +154,9 @@ func TestCareerWorld(t *testing.T) {
 						}
 						must(s.process(ctx, packet{0x21}.text(cmd)))
 					case "onKill", "onAttack":
+						if id == 227 && npcID == 27129 && kind == "onKill" {
+							checkScriptFight(t, s, 27129, 30732)
+						}
 						careerStrike(t, s, npcID, kind == "onKill")
 						if index > 98 && npcID == 27102 && kind == "onAttack" {
 							// Shared pack, separate Games. Respawn the opponent after each partial route.
@@ -229,6 +235,9 @@ func TestCareerWorld(t *testing.T) {
 						}
 					default:
 						t.Fatal(line)
+					}
+					if id == 227 && npcID == 27129 && kind == "onKill" && len(s.career.fights) != 0 {
+						t.Fatal("fight retained after death")
 					}
 					if id == 229 && npcID == 27101 && kind == "onAttack" || id == 232 && action == "30643-02.htm" {
 						k := careerTimer{id, "f_orc_despawn"}
@@ -446,7 +455,7 @@ func careerStrike(t *testing.T, s *play, id int32, lethal bool) {
 	}
 	t.Fatal("no reachable monster", id, s.dutyHand())
 }
-func careerSagaPath(t *testing.T, s *play, id int, give func(int, int)) {
+func careerSagaPath(t *testing.T, s *play, id int, reload func() *play) {
 	q := s.game.careers.sagas[id]
 	talk := func(i int, steps ...string) {
 		t.Helper()
@@ -479,9 +488,17 @@ func careerSagaPath(t *testing.T, s *play, id int, give func(int, int)) {
 	}
 	talk(2, "2-1")
 	talk(1, "1-3")
-	give(q.Item[0], 1)
+	sagaIce(t, s)
 	if q.Item[11] != 0 {
-		give(q.Item[11], 1)
+		if q.Item[11] == 7546 {
+			sagaMeat(t, s)
+		} else {
+			sagaFish(t, s, int32(q.Item[11]))
+		}
+		s = reload()
+		if s.count(int32(q.Item[11])) != 1 {
+			t.Fatal("saga supply lost")
+		}
 	}
 	talk(1, "1-4")
 	talk(2, "2-2")
@@ -493,9 +510,16 @@ func careerSagaPath(t *testing.T, s *play, id int, give func(int, int)) {
 	talk(7, "7-1")
 	careerStrike(t, s, int32(q.Mob[0]), true)
 	talk(7, "7-2")
-	talk(3, "3-5", "3-7")
-	give(q.Item[2], 1)
+	talk(3, "3-5", fmt.Sprintf("3-%d", 6+id%2))
+	sagaStone(t, s, id)
+	s = reload()
+	if s.count(7081) != 1 {
+		t.Fatal("lost stone")
+	}
 	talk(3, "3-8")
+	if s.count(7081) != 0 || s.count(7080) != 0 || q.Item[11] != 0 && s.count(int32(q.Item[11])) != 0 {
+		t.Fatal("unused saga supplies")
+	}
 	talk(8, "8-1")
 	talk(11, "11-9")
 	s.pathDraw = func(n int) int { return n - 1 }
@@ -505,6 +529,7 @@ func careerSagaPath(t *testing.T, s *play, id int, give func(int, int)) {
 	careerStrike(t, s, int32(q.Mob[1]), true)
 	talk(9, "9-1")
 	talk(10, "10-1")
+	checkScriptFight(t, s, int32(q.Mob[2]), int32(q.NPC[4]))
 	for range 15 {
 		careerStrike(t, s, int32(q.Mob[2]), false)
 	}

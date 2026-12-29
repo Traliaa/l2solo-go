@@ -1,0 +1,366 @@
+package interlude
+
+import (
+	"fmt"
+	"slices"
+	"testing"
+	"time"
+)
+
+func checkStrike(t *testing.T, d skillDefinition) {
+	t.Helper()
+	a := spellFixture(t, d, 2)
+	now := time.Now()
+	for _, n := range a.visible {
+		n.data.Stats.Defence.Physical = 100
+	}
+	castShield(t, a, now)
+	if len(a.pending) != 0 {
+		t.Fatal("unarmed", d.ID)
+	}
+	equipTestWeapon(a, itemDef{weaponType: d.Attack.weapons[0], stats: map[string]int32{"pAtk": 50, "pAtkSpd": 325}})
+	if d.ID == 81 {
+		a.health = 399
+		castShield(t, a, now)
+		if len(a.pending) > 0 || a.health != 399 {
+			t.Fatal("HP threshold")
+		}
+		a.health = 600
+	}
+	castShield(t, a, now)
+	for range 2 {
+		if len(a.pending) != 1 {
+			t.Fatal("no strike", d.ID)
+		}
+		h := a.pending[0]
+		a.pending = nil
+		if err := a.elementImpact(h, h.at, func(k int) int {
+			if k == 100 {
+				return 0
+			}
+			return k / 2
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if d.ID == 81 && (a.health != 201 || a.controlled(a.ready, false)) {
+		t.Fatal("Punch of Doom", a.health)
+	}
+	if stunStrike(d.ID) && a.visible[29].curses["STUN"].npcCurse == nil {
+		t.Fatal("missing stun", d.ID)
+	}
+	if d.ID == 95 {
+		if a.visible[29].hp != 10000 || a.visible[29].curseFactor("SPEED_DOWN") != .7 {
+			t.Fatal("cripple")
+		}
+		return
+	}
+	if a.visible[29].hp >= 10000 || a.visible[30].hp != 10000 || a.mp != 500-d.Attack.cost {
+		t.Fatal("strike", d.ID, a.mp, a.visible[29].hp)
+	}
+}
+
+func checkRankTraining(t *testing.T, s *play, teacher, skill int32) {
+	t.Helper()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	open := func(menu string) {
+		careerVisit(t, s, teacher)
+		must(s.process(s.ctx, packet{0x21}.text(fmt.Sprintf("npc_%d_%s", s.pageSource.id, menu))))
+		if s.trainer != s.pageSource.id {
+			t.Fatal("trainer", menu)
+		}
+	}
+	open("SkillList")
+	for rank := int32(1); rank <= 37; rank++ {
+		must(s.process(s.ctx, packet{0x6c}.ints(skill, rank, 0)))
+		if !slices.ContainsFunc(s.learned, func(d skillDefinition) bool { return d.ID == skill && d.DisplayLevel == rank }) {
+			t.Fatal("learn rank", skill, rank)
+		}
+	}
+	open("EnchantSkillList")
+	req := func(op uint16, rank int32) packet { return packet{0xd0}.short(op).ints(skill, rank) }
+	apply := func(rank int32, roll int) {
+		must(s.process(s.ctx, req(6, rank)))
+		if s.summonQuote == nil || s.summonQuote.Rank != rank {
+			t.Fatal("quote", rank)
+		}
+		must(s.enchantRequest(req(7, rank), func(int) int { return roll }))
+		must(s.process(s.ctx, req(7, rank)))
+	}
+	xp, sp := s.selected.Xp, s.selected.Sp
+	must(s.process(s.ctx, req(6, 102)))
+	if s.summonQuote != nil {
+		t.Fatal("skipped rank")
+	}
+	apply(101, 96)
+	if s.count(6622) != 1 || s.selected.Xp != xp-3060000 || s.selected.Sp != sp-306000 || !slices.ContainsFunc(s.learned, func(d skillDefinition) bool { return d.ID == skill && d.Attack.power == 2151 && d.DisplayLevel == 101 }) {
+		t.Fatal("power", skill)
+	}
+	must(s.process(s.ctx, req(6, 141)))
+	if s.summonQuote != nil {
+		t.Fatal("route switch")
+	}
+	apply(102, 99)
+	if s.count(6622) != 1 || s.selected.Xp != xp-3060000 || s.selected.Sp != sp-306000 || !slices.ContainsFunc(s.learned, func(d skillDefinition) bool { return d.ID == skill && d.DisplayLevel == 37 }) {
+		t.Fatal("reset", skill)
+	}
+	apply(141, 0)
+	if s.count(6622) != 0 || s.selected.Xp != xp-6120000 || s.selected.Sp != sp-612000 {
+		t.Fatal("cost", skill)
+	}
+}
+
+func TestEnergyDuel(t *testing.T) {
+	for _, cancel := range []bool{false, true} {
+		w := &attackSkill{id: 6, rank: 1, energyMin: 2, energySpend: 2, weapons: []string{"DUAL"}, power: 200, reach: 40, escape: 400, hit: 1200, reuse: 3000, cost: 12, physicalCrit: 15}
+		a, b := shieldPair(t, skillDefinition{ID: 6, DisplayID: 6, DisplayLevel: 1, Attack: w}, 16)
+		equipTestWeapon(a, itemDef{weaponType: "DUAL", stats: map[string]int32{"pAtk": 50, "pAtkSpd": 325}})
+		a.mp = 80
+		now := time.Now()
+		a.energy.set(4, now)
+		castShield(t, a, now)
+		if len(a.pending) != 0 {
+			t.Fatal("not paired")
+		}
+		stop, err := a.game.BeginPvP(1, 2, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(stop)
+		for _, s := range []*play{a, b} {
+			if err = s.syncMatch(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		syncPlayers(t, a, b, a)
+		b.matchCP = 50000
+		a.energy.set(1, now)
+		castShield(t, a, now)
+		if len(a.pending) != 0 {
+			t.Fatal("missing charges")
+		}
+		a.energy.set(4, now)
+		a.shots.loaded[1] = 100
+		castShield(t, a, now)
+		if len(a.pending) != 1 || a.mp != 80 {
+			t.Fatal("start", len(a.pending), a.mp, a.health, a.target)
+		}
+		if cancel {
+			stop()
+		}
+		for len(a.pending) > 0 {
+			h := a.pending[0]
+			a.pending = a.pending[1:]
+			if err = h.support(h.at); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if cancel {
+			if a.energy.level != 4 || a.mp != 80 || a.shots.loaded[1] == 0 || len(b.seat.hits) != 0 {
+				t.Fatal("stale hit")
+			}
+			continue
+		}
+		if a.energy.level != 2 || a.mp != 68 || a.shots.loaded[1] != 0 || len(b.seat.hits) != 1 {
+			t.Fatal("payment", a.mp, a.energy)
+		}
+		if err = b.matchTick(); err != nil || b.matchCP == 50000 {
+			t.Fatal("CP", err)
+		}
+		dmg, _ := a.matchDamage(now, template{attack: 50}, &peerView{defence: 77}, w, pvpPhysical, 2, 1.25, func(k int32) int32 { return k / 2 })
+		if dmg != 750 {
+			t.Fatal("pvp boost", dmg)
+		}
+	}
+}
+
+// Use the trainer's actual learned ranks and inventory. Only the opponent
+// and the weapon fixture are synthetic. Stone transactions reload the bag.
+func checkDuelTraining(t *testing.T, a *play) {
+	t.Helper()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	other := *a.selected
+	other.ObjectID++
+	other.Name = "Opponent"
+	other.PosX += 12
+	b := &play{ctx: a.ctx, inside: true, game: a.game, selected: &other, stream: &stream{Conn: &packetSink{}}}
+	b.enter()
+	defer b.leave()
+	syncPlayers(t, b, a, b)
+	stop, err := a.game.BeginPvP(a.actor.id, b.actor.id, false)
+	must(err)
+	defer stop()
+	must(a.syncMatch())
+	must(b.syncMatch())
+	syncPlayers(t, a, b, a)
+	clickPlayer(t, a, b.actor.id)
+	now := time.Now().Add(-30 * time.Minute)
+	for _, d := range a.learned {
+		w := d.Attack
+		if w == nil || w.power == 0 && w.id != 95 || !fighterStrike(d.ID) && !energySkill(d.ID) {
+			continue
+		}
+		now = now.Add(time.Minute)
+		bag := a.bag()
+		for i := range bag {
+			if bag[i].EquippedSlot == 7 {
+				bag[i].EquippedSlot = -1
+			}
+		}
+		test := held{def: itemDef{weaponType: w.weapons[0], stats: map[string]int32{"pAtk": 50, "pAtkSpd": 325}}}
+		test.EquippedSlot = 7
+		a.bags[a.actor.id] = append(bag, test)
+		a.mp = 2000
+		a.health = 3000
+		charges := max(1, w.energyMin)
+		a.energy.set(charges, now)
+		b.matchCP = 1000000
+		before := a.count(5589)
+		cast := packet{0x2f}.ints(d.ID, 0).bytes(0)
+		must(a.action(cast, now))
+		must(a.action(cast, now))
+		for range 2 {
+			if len(a.pending) != 1 || a.pending[0].support == nil {
+				t.Fatal("duel phase", d.ID, a.target, len(a.pending), a.count(5589))
+			}
+			h := a.pending[0]
+			a.pending = nil
+			must(h.support(h.at))
+		}
+		if len(b.seat.hits) != 1 || a.energy.level != charges-w.energySpend || a.health != 3000-float64(w.hpCost) || a.mp != 2000-w.cost || before-a.count(5589) != w.consumeCount {
+			t.Fatal("duel price", d.ID, a.energy.level, a.mp, before, a.count(5589))
+		}
+		must(b.matchTickAt(a.ready))
+		if (b.matchCP >= 1000000) != (w.id == 95) {
+			t.Fatal("missed opponent", d.ID)
+		}
+	}
+	stop()
+	must(a.syncMatch())
+	a.energy.expire(time.Now())
+	must(a.loadBags(a.ctx))
+}
+func TestDuelStun(t *testing.T) {
+	a, b := peerPair(t)
+	a.publishPeer()
+	b.publishPeer()
+	stop, err := a.game.BeginPvP(1, 2, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	if err = b.syncMatch(); err != nil {
+		t.Fatal(err)
+	}
+	w := &attackSkill{id: 281, rank: 1, magicLevel: 40, activation: 50, levelBonus: 1, trait: "SHOCK", curse: &npcCurse{group: "STUN", priority: 1, life: 9 * time.Second, con: true}}
+	v := &peerView{level: 40, con: 40}
+	if !w.affectsPeer(v, 24) || w.affectsPeer(v, 25) {
+		t.Fatal("chance cap")
+	}
+	v.traits.shock = 1.8
+	if w.affectsPeer(v, 9) || !w.affectsPeer(v, 8) {
+		t.Fatal("shock resistance")
+	}
+	now := time.Now()
+	b.pending = []impact{{at: now.Add(time.Second)}}
+	b.seat.hits <- matchHit{damage: 2, animation: packet{5}, debuff: w}
+	if err = b.matchTickAt(now); err != nil || len(b.pending) != 0 || !b.controlled(now, false) || b.controlled(now.Add(9*time.Second), false) || a.controlled(now, false) {
+		t.Fatal("stun delivery", err)
+	}
+}
+
+func checkFighterSelf(t *testing.T, d skillDefinition) {
+	t.Helper()
+	a := spellFixture(t, d, 1)
+	now := time.Now()
+	if d.Attack.energySpend > 0 {
+		castShield(t, a, now)
+		if len(a.pending) > 0 {
+			t.Fatal("no charge", d.ID)
+		}
+		a.energy.set(3, now)
+	}
+	if d.ID == 451 {
+		castShield(t, a, now)
+		if len(a.pending) > 0 {
+			t.Fatal("no dual")
+		}
+	}
+	if d.ID == 461 {
+		a.boosts = map[int32]herbEffect{1: {group: "ROOT_MAGICALLY", priority: 3, until: now.Add(time.Minute)}, 2: {group: "SPEED_DOWN", priority: 1, until: now.Add(time.Minute)}, 3: {group: "ROOT_PHYSICALLY", priority: 4, until: now.Add(time.Minute)}}
+	}
+	equipTestWeapon(a, itemDef{weaponType: "DUAL", stats: map[string]int32{"pAtk": 50, "pAtkSpd": 325}})
+	before, _, _ := a.attributes()
+	castShield(t, a, now)
+	for range 2 {
+		if len(a.pending) != 1 || a.pending[0].support == nil {
+			t.Fatal("self cast", d.ID, before.pass.weapon)
+		}
+		h := a.pending[0]
+		a.pending = nil
+		if err := h.support(h.at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if a.mp != 500-d.Attack.cost || d.Attack.energySpend > 0 && a.energy.level != 3-d.Attack.energySpend {
+		t.Fatal("self payment", d.ID)
+	}
+	after, _, _ := a.attributes()
+	switch d.ID {
+	case 461:
+		if _, ok := a.boosts[1]; ok || a.boosts[3].priority != 4 || (a.boosts[2].priority > 0) != (d.DisplayLevel == 1) {
+			t.Fatal("dispel", a.boosts)
+		}
+		return
+	case 451:
+		if after.run-before.run != []int32{0, 40, 66}[d.DisplayLevel] {
+			t.Fatal("speed", before.run, after.run)
+		}
+	case 78:
+		if after.attack <= before.attack {
+			t.Fatal("war cry", before.attack, after.attack)
+		}
+	case 297:
+		if after.pSpeed <= before.pSpeed || a.boosts[297].pvpPhysical != []float64{0, 1.05, 1.1}[d.DisplayLevel] {
+			t.Fatal("dualist spirit")
+		}
+		equipTestWeapon(a, itemDef{weaponType: "SWORD", stats: map[string]int32{"pAtk": 50, "pAtkSpd": 325}})
+		sword, _, _ := a.attributes()
+		if sword.pSpeed != before.pSpeed {
+			t.Fatal("sword haste")
+		}
+	}
+	a.expireBoosts(a.ready.Add(d.Attack.modifier.duration))
+	if a.boosts[d.ID].id != 0 {
+		t.Fatal("expired self buff", d.ID)
+	}
+}
+
+func TestFighterDamageBoundary(t *testing.T) {
+	a, _ := peerPair(t)
+	now := time.Now()
+	v := &peerView{defence: 76, heading: 32768, point: point{x: 50}, blockAngle: 360, blockRate: 100, blockDef: 100}
+	stats := template{attack: 50}
+	punch := &attackSkill{id: 81, physicalCrit: 25, power: 100}
+	hit := func(roll int32) int32 {
+		dmg, _ := a.matchDamage(now, stats, v, punch, pvpPhysical, 1, 1, func(k int32) int32 { return min(k-1, roll) })
+		return dmg
+	}
+	if hit(249) != 300 || hit(250) != 150 {
+		t.Fatal("punch critical threshold", hit(249), hit(250))
+	}
+	a.boosts = map[int32]herbEffect{297: {until: now.Add(time.Minute), pvpPhysical: 1.10}}
+	if hit(250) != 165 {
+		t.Fatal("duelist multiplier", hit(250))
+	}
+}

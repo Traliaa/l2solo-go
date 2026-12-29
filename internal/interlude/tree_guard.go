@@ -2,6 +2,7 @@ package interlude
 
 import (
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"time"
 )
@@ -19,7 +20,7 @@ func (p *gamePack) addTreeGuards(d *npcData) error {
 		if len(groups) != 1 || len(groups[0].Members) != 1 || groups[0].Members[0].ID != d.ID || groups[0].Members[0].Count != 3 {
 			return errors.New("invalid tree guardians")
 		}
-		for _, delta := range []xy{{60, 0}, {-60, 40}, {0, -60}} {
+		for i, delta := range []xy{{60, 0}, {-60, 40}, {0, -60}} {
 			where := tree.point
 			where.x += delta.X
 			where.y += delta.Y
@@ -29,7 +30,7 @@ func (p *gamePack) addTreeGuards(d *npcData) error {
 				where = tree.point
 			}
 			hp := int32(float64(float32(d.Stats.HP.Value)) * p.mods.conAt(d.Stats.Con))
-			guard := &npc{id: 0x20000000 + int32(p.report.NPCs), point: where, data: d, hp: hp, maxHP: hp, respawn: 220 * time.Second}
+			guard := &npc{spawnSlot: fmt.Sprintf("guard/%s/%d", tree.spoilSlot(), i), id: 0x20000000 + int32(p.report.NPCs), point: where, data: d, hp: hp, maxHP: hp, respawn: 220 * time.Second}
 			p.wing.guards[tree] = append(p.wing.guards[tree], guard)
 			p.mobiles = append(p.mobiles, guard)
 			key := cellID(where)

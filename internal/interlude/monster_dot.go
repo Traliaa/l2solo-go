@@ -79,6 +79,7 @@ func (s *play) tickDots(now time.Time) bool {
 
 // Launch and impact are serialized under npc.mu.
 type monsterMagic struct {
+	capacity     float64
 	spell        *attackSkill
 	cooldowns    map[int32]time.Time
 	resolved     time.Time
@@ -121,7 +122,7 @@ func (s *play) beginMonsterCast(n *npc, now time.Time, roll func(int32) int32, p
 	if !n.data.hasDots() || n.running || n.victim != nil || s.game.geo == nil {
 		return nil
 	}
-	if _, fleeing := n.curses["TURN_FLEE"]; fleeing {
+	if _, fleeing := n.curses["TURN_FLEE"]; fleeing || n.fleeOnce != nil {
 		return nil
 	}
 	from, to := n.location(), position(s.selected)
@@ -137,6 +138,9 @@ func (s *play) beginMonsterCast(n *npc, now time.Time, roll func(int32) int32, p
 		w := list[0]
 		if len(list) > 1 {
 			w = list[roll(int32(len(list)))]
+		}
+		if n.curses["SILENCE_ALL"].npcCurse != nil || monsterDotSpecs[w.id].magic && n.curses["SILENCE"].npcCurse != nil {
+			continue
 		}
 		if w.reach > 0 && distance3(from, to) >= float64(w.reach) || n.magic != nil && now.Before(n.magic.cooldowns[w.id]) {
 			continue
@@ -169,13 +173,14 @@ func (s *play) startMonsterCast(n *npc, w *attackSkill, now time.Time, from, to 
 		}
 	}
 	m.spend(now, w.initial)
-	speed := max(1, int32(333*factor(&mods.wit, stats.Wit)))
+	speed := max(1, int32(333*factor(&mods.wit, stats.Wit)*n.curseFactor("vortexCast")))
 	cast := max(550, int32(float64(w.hit+w.cool)/float64(speed)*333))
-	reuse := int32(float32(w.reuse) * (333 / float32(speed)))
+	delay := int32(float64(w.reuse) * n.curseFactor("REUSE_DELAY_UP"))
+	reuse := int32(float32(delay) * (333 / float32(speed)))
 	if w.physicalDot() {
 		speed = max(1, int32(math.Round(float64(stats.Attack.Speed)*mods.dexAt(stats.Dex)*n.curseFactor("ATTACK_TIME_UP"))))
 		cast = max(500, int32(float64(w.hit+w.cool)/float64(speed)*300))
-		reuse = int32(float64(w.reuse) * (333 / float64(speed)))
+		reuse = int32(float64(delay) * (333 / float64(speed)))
 	}
 	if w.id == 5117 || w.id == 5118 {
 		cast = w.hit + w.cool
@@ -206,6 +211,9 @@ func (s *play) startMonsterCast(n *npc, w *attackSkill, now time.Time, from, to 
 }
 
 func (w *attackSkill) monsterChance(d *npcData, mods *statMods, t template) float64 {
+	return w.monsterChanceWithPower(d, mods, t, 1)
+}
+func (w *attackSkill) monsterChanceWithPower(d *npcData, mods *statMods, t template, power float64) float64 {
 	if w.activation > 99 {
 		return 100
 	}
@@ -213,7 +221,7 @@ func (w *attackSkill) monsterChance(d *npcData, mods *statMods, t template) floa
 	if monsterDotSpecs[w.id].property == "MEN" {
 		stat = t.men
 	}
-	base := float64((w.magicLevel-t.level+3)*w.levelBonus + w.activation + 30 - stat)
+	base := float64((w.magicLevel-t.level+3)*w.levelBonus+w.activation+30-stat) * t.professionResistance(w.trait)
 	if w.physicalDot() {
 		return max(0, min(25, base*1.01))
 	}
@@ -222,8 +230,8 @@ func (w *attackSkill) monsterChance(d *npcData, mods *statMods, t template) floa
 	}
 
 	magic := math.Trunc(d.Stats.Attack.Magic) * math.Pow(factor(&mods.intel, d.Stats.Int), 2) * math.Pow(float64(d.Level+89)/100, 2)
-	// Neutral elemental and trait factors, CT0 0.1.27 Player.ini bounds.
-	return max(0, min(25, base*math.Sqrt(magic)*11/float64(t.mDef)*1.01))
+	// Neutral elemental factor, CT0 0.1.27 Player.ini bounds.
+	return max(0, min(25, base*math.Sqrt(magic*power)*11/float64(t.mDef)*1.01))
 }
 
 // Creature.onMagicLaunchedTimer uses the integer collision radius and
@@ -255,6 +263,9 @@ func (s *play) finishMonsterDot(n *npc, now time.Time, roll func(int32) int32) [
 	m.target = nil
 	stats := n.data.Stats
 	m.recover(now, n.data.maxMonsterMP(s.game.mods), stats.HP.MPRegen)
+	if m.mp < float64(w.cost) {
+		return out
+	}
 	m.spend(now, w.cost)
 	t, _, _ := s.attributes()
 	if w.curse == nil {
@@ -265,7 +276,7 @@ func (s *play) finishMonsterDot(n *npc, now time.Time, roll func(int32) int32) [
 	}
 	// Skill.applyEffects decides the continuous part first. Instant effects
 	// run independently and may kill the recipient before the DoT is installed.
-	landed := w.activation > 99 || float64(roll(100)) < w.monsterChance(n.data, s.game.mods, t)
+	landed := n.acceptDebuff(w, t, s.game.mods, now, roll)
 	if w.power > 0 && !w.directPhysical() {
 		out = append(out, s.raidMagicHit(n, t, now, roll)...)
 	} else if w.power > 0 {

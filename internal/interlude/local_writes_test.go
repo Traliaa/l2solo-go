@@ -3,9 +3,14 @@
 package interlude
 
 import (
+	"database/sql"
 	"encoding/json"
+	"os"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 )
 
 // Use a fresh cluster: the test commits both mixed inventory changes and XP.
@@ -182,6 +187,38 @@ func TestBotWorldWrites(t *testing.T) {
 		t.Fatal("lost or duplicated adena")
 	}
 	t.Log("wrong owner rolled back, three piles collected once")
+	// Exercise the non-batched game path with both possible COMMIT outcomes.
+	cfg, err := pgx.ParseConfig(os.Getenv("TEST_BOT_WRITES_DB"))
+	must(err)
+	n := &npc{data: &npcData{Type: "Monster", Level: 1}, point: position(dd.selected), hp: 10, maxHP: 10, respawn: time.Hour}
+	n.data.Reward.XP, n.data.Reward.SP = 100, 10
+	n.data.Groups = []dropGroup{{Chance: 100, Items: []dropEntry{{ID: 57, Min: 7, Max: 7, Chance: 100}}}}
+	for _, abort := range []bool{true, false} {
+		masked := sql.OpenDB(lostReply{Connector: stdlib.GetConnector(*cfg), abort: abort})
+		g.db = masked
+		err = dd.land(n, now, 10)
+		g.db = db
+		must(masked.Close())
+		if abort {
+			if err == nil || n.hp != 10 || n.resolving || len(g.ground.items) != 0 {
+				t.Fatal("uncommitted drops")
+			}
+			balance(dd, 300, 30)
+			continue
+		}
+		must(err)
+		must(dd.land(n, now, 10))
+		balance(dd, 400, 40)
+		if n.hp != 0 || len(g.ground.items) != 1 {
+			t.Fatal("lost kill")
+		}
+	}
+	rows, err := g.q.LoadVisibleLoot(ctx)
+	must(err)
+	if len(rows) != 1 {
+		t.Fatal("snapshot count", len(rows))
+	}
+	t.Log("synchronous kill lost reply, rollback and committed retry verified")
 }
 
 func TestExpiredLocalAdena(t *testing.T) {

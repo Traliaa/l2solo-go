@@ -10,6 +10,9 @@ import (
 )
 
 type npcCurse struct {
+	blocksTrait  bool
+	resist       [6]float64
+	vortex       *vortexEffect
 	group        string
 	priority     int32
 	life, period time.Duration
@@ -76,9 +79,11 @@ func (d skillDefinition) resolveCurse(w *attackSkill) error {
 	return err
 }
 func (w *attackSkill) curseChance(d *npcData, mods *statMods, magic, shot float64) float64 {
-	def := math.Trunc(d.Stats.Defence.Magic) * factor(&mods.men, d.Stats.Men) * float64(d.Level+89) / 100
-	if def <= 0 {
-		return 0
+	return w.elementChance(d, mods, magic, shot, 1)
+}
+func (w *attackSkill) elementChance(d *npcData, mods *statMods, magic, shot, attribute float64) float64 {
+	if w.id == 1289 || w.id == 1291 {
+		return 100
 	}
 	stat := d.Stats.Men
 	if w.curse.con {
@@ -87,12 +92,19 @@ func (w *attackSkill) curseChance(d *npcData, mods *statMods, magic, shot float6
 	if shot != 4 {
 		shot = 1
 	}
-	chance := float64((w.magicLevel-d.Level+3)*w.levelBonus+w.activation+30-stat) * math.Sqrt(magic*shot) * 11 / def
+	chance := float64((w.magicLevel-d.Level+3)*w.levelBonus + w.activation + 30 - stat)
+	if !w.physicalDot() && !hateAura(w.id) && !fighterStrike(w.id) {
+		def := math.Trunc(d.Stats.Defence.Magic) * factor(&mods.men, d.Stats.Men) * float64(d.Level+89) / 100
+		if def <= 0 {
+			return 0
+		}
+		chance = chance * math.Sqrt(magic*shot) * 11 / def
+	}
 	// CT0 DefenceTrait 4045. Apply the multiplier before the skill chance clamp.
-	if w.id == 1092 || w.id == 1097 {
+	if stunStrike(w.id) || w.id == 361 || w.id == 48 || w.id == 452 || w.id == 107 || w.id == 404 || w.id == 437 || w.id == 1247 || w.id == 1092 || w.id == 1097 || w.id == 1072 || w.id == 1208 || w.id == 1246 || w.id == 1272 {
 		for _, r := range d.SkillList {
 			if r.ID == 4045 {
-				if w.id == 1092 {
+				if w.id == 437 || w.id == 1092 || w.id == 1246 || w.id == 1272 {
 					return 0
 				}
 				chance *= .1
@@ -100,7 +112,11 @@ func (w *attackSkill) curseChance(d *npcData, mods *statMods, magic, shot float6
 			}
 		}
 	}
-	return max(10, min(90, chance*1.01))
+	// Player.ini bounds for 0.1.27. Keep the existing starter skills independent.
+	if elementalSpell(w.id) || w.reflectable {
+		return max(0, min(25, chance*attribute*1.01))
+	}
+	return max(10, min(90, chance*attribute*1.01))
 }
 func (s *play) curseHit(n *npc, h impact, now time.Time) error {
 	w := h.spell
@@ -142,8 +158,20 @@ func (n *npc) provoke(a *participant) {
 	}
 	n.hate[a]++
 }
+func fearDestination(p, src point, geo *region) point {
+	radians := math.Atan2(float64(p.y-src.y), float64(p.x-src.x))
+	return geo.getValidLocation(p, point{int32(float64(p.x) + 500*math.Cos(radians)), int32(float64(p.y) + 500*math.Sin(radians)), p.z}, geoPolicy{})
+}
 func (n *npc) setCurse(now time.Time, m *npcCurse, src point, geo *region) {
-	if old, ok := n.curses[m.group]; ok && now.Before(old.until) && old.priority > m.priority {
+	if m.blocksTrait && (m.group == "ROOT_PHYSICALLY" || m.group == "ROOT_MAGICALLY") {
+		if now.Before(n.curses["ROOT_PHYSICALLY"].until) || now.Before(n.curses["ROOT_MAGICALLY"].until) {
+			return
+		}
+		n.running = false
+		n.travel = 0
+		n.step = now
+	}
+	if old, ok := n.curses[m.group]; ok && now.Before(old.until) && (old.blocksTrait || old.priority > m.priority) {
 		return
 	}
 	if n.curses == nil {
@@ -151,9 +179,8 @@ func (n *npc) setCurse(now time.Time, m *npcCurse, src point, geo *region) {
 	}
 	v := appliedCurse{npcCurse: m, until: now.Add(m.life), next: now.Add(m.period)}
 	if m.group == "TURN_FLEE" {
-		p := n.location()
-		radians := math.Atan2(float64(p.y-src.y), float64(p.x-src.x))
-		v.away = geo.getValidLocation(p, point{int32(float64(p.x) + 500*math.Cos(radians)), int32(float64(p.y) + 500*math.Sin(radians)), p.z}, geoPolicy{})
+		n.fleeOnce = nil
+		v.away = fearDestination(n.location(), src, geo)
 		n.step = now
 		n.travel = 0
 	}
@@ -162,8 +189,11 @@ func (n *npc) setCurse(now time.Time, m *npcCurse, src point, geo *region) {
 
 // All observers share the same next tick under npc.mu. Periodic damage is nonlethal.
 func (n *npc) tickCurses(now time.Time) {
+	if n.magic != nil && len(n.curses) > 0 {
+		n.tickVortexMana(now)
+	}
 	for key, v := range n.curses {
-		if v.period > 0 && !now.Before(v.next) {
+		if v.vortex == nil && v.group != "DOT_MP" && v.period > 0 && !now.Before(v.next) {
 			for !now.Before(v.next) && v.next.Before(v.until) {
 				amount := min(n.hp-1, int32(v.value*float64(float32(v.period.Milliseconds())/1000)))
 				if amount > 0 {
@@ -175,6 +205,9 @@ func (n *npc) tickCurses(now time.Time) {
 			n.curses[key] = v
 		}
 		if !now.Before(v.until) {
+			if key == "HP_REGEN_DOWN" {
+				n.regenerate(now)
+			}
 			delete(n.curses, key)
 			if key == "SLEEP" || key == "TURN_FLEE" {
 				n.step = time.Time{}
@@ -184,8 +217,47 @@ func (n *npc) tickCurses(now time.Time) {
 	}
 }
 func (n *npc) curseFactor(group string) float64 {
-	if v, ok := n.curses[group]; ok {
-		return v.value
+	factor := 1.0
+	if _, ok := n.curses["ULTIMATE_DEBUFF"]; ok {
+		switch group {
+		case "SPEED_DOWN":
+			factor = .8
+		case "PA_DOWN":
+			factor = .9
+		case "ATTACK_TIME_UP", "critRate", "critDmg":
+			factor = .7
+		}
 	}
-	return 1
+	if v, ok := n.curses["ALL_SPEED_DOWN"]; ok {
+		switch group {
+		case "SPEED_DOWN":
+			factor *= .9
+		case "ATTACK_TIME_UP", "vortexCast":
+			factor *= v.value
+		}
+	}
+	if v, ok := n.curses["ALL_ATTACK_DOWN"]; ok && (group == "PA_DOWN" || group == "MA_DOWN") {
+		factor *= v.value
+	}
+	if v, ok := n.curses[group]; ok {
+		factor *= v.value
+	}
+	if group == "SPEED_DOWN" {
+		if c, ok := n.curses["SPEED_UP"]; ok {
+			factor *= c.value
+		}
+	}
+	for _, v := range n.curses {
+		if x := v.vortex; x != nil {
+			switch group {
+			case "SPEED_DOWN":
+				factor *= x.run
+			case "ATTACK_TIME_UP":
+				factor *= x.attack
+			case "vortexCast":
+				factor *= x.cast
+			}
+		}
+	}
+	return factor
 }

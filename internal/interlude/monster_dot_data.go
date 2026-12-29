@@ -133,6 +133,8 @@ func (p *gamePack) readMonsterDots(root string) error {
 				if index[key] != nil {
 					return fmt.Errorf("duplicate monster skill %d", d.ID)
 				}
+				w.trait = d.Trait
+				w.reflectable = d.Debuff == "true" && d.Activation != "" && d.Activation != "-1"
 				index[key] = w
 			}
 		}

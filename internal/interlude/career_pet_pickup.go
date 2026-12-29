@@ -33,7 +33,7 @@ func (s *play) petPickup(now time.Time) error {
 	g := &s.game.ground
 	g.Lock()
 	roster := s.actor.roster()
-	if g.items[v.id] != v || v.claimed || now.Sub(v.at) >= v.duration || v.owner != 0 && v.owner != s.actor.id && !roster.contains(v.owner) && v.protected(now) {
+	if g.items[v.id] != v || v.claimed || v.saving || (v.token != "" && !v.saved) || now.Sub(v.at) >= v.duration || v.owner != 0 && v.owner != s.actor.id && !roster.contains(v.owner) && v.protected(now) {
 		g.Unlock()
 		return fail()
 	}
@@ -43,6 +43,11 @@ func (s *play) petPickup(now time.Time) error {
 		return s.partyPickup(r, v, s.pet.id)
 	}
 	err := s.changePetTx(func(ctx context.Context, tx *sql.Tx, r *petRow) error {
+		if v.saved {
+			if err := consumeVisible(ctx, s.game.q.WithTx(tx), v.token, v.item, v.count); err != nil {
+				return err
+			}
+		}
 		q := db.New(tx)
 		b, err := s.game.readPetBag(ctx, q, r.ControlID)
 		if err != nil {

@@ -5,7 +5,7 @@
  const worldURL=location.origin==='https://l2-admin.etk3.xyz'?'https://l2-world.etk3.xyz/':'/world/'
  if(location.hash==='#observer')location.replace(worldURL)
  const sprite=new URL('./world-icons.svg',import.meta.url).href
- let page=$state((['players','gm','settings'].includes(location.hash.slice(1))?location.hash.slice(1):'home'))
+ let page=$state((['players','gm','bots','settings'].includes(location.hash.slice(1))?location.hash.slice(1):'home'))
  let account=$state(''),gmServer=$state(0),gmCharacter=$state(0)
  let edited=$state(false)
  function leave(){return !edited||confirm(t('Отменить несохранённые изменения?','Discard unsaved changes?'))}
@@ -49,7 +49,7 @@ type State = {
   ['portal','globe',t('Сайт для игроков','Player website')],
   ['world','map',t('Обзор мира','World observer')],
   ['players','users',t('Игроки и серверы','Players and servers')],
-  ...(data?.admin?[['gm','shield',t('Права GM','GM access')],['settings','settings',t('Настройки сервера','Server settings')]]:[])
+  ...(data?.admin?[['gm','shield',t('Права GM','GM access')],['bots','robot',t('Боты','Bots')],['settings','settings',t('Настройки сервера','Server settings')]]:[])
  ])
  async function logout(){
    if(!leave())return
@@ -149,7 +149,9 @@ type State = {
     <button class="primary">{t('Войти через Keycloak →','Sign in with Keycloak →')}</button>
    </form>
   {:else if data && c}
-   {#if page==='settings' && data.admin}
+   {#if page==='bots' && data.admin}
+    <Settings {en} bots bind:edited/>
+   {:else if page==='settings' && data.admin}
     <Settings {en} bind:edited/>
    {:else if page==='players'}
     <Directory admin={data.admin} {en} manage={(name,server,id)=>{account=name;gmServer=server;gmCharacter=id;openPage('gm')}}/>

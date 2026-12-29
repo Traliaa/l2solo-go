@@ -136,8 +136,16 @@ func (g *Game) effectCatalog() map[[2]int32]herbEffect {
 		index := make(map[[2]int32]herbEffect)
 		add := func(d *skillDefinition) {
 			key := [2]int32{d.ID, d.DisplayLevel}
+			if d.ID == 427 && d.Attack != nil {
+				for rank := int32(1); rank <= 3; rank++ {
+					index[[2]int32{5105, rank}] = forceBuff(rank)
+				}
+			}
 			if _, ok := index[key]; !ok {
 				index[key] = herbEffect{}
+			}
+			if w := d.Attack; w != nil && fighterStrike(w.id) && w.curse != nil {
+				index[key] = w.dotEffect(time.Time{})
 			}
 			if w := d.Attack; w != nil && w.modifier != nil {
 				h := w.buff(time.Time{})
@@ -164,6 +172,12 @@ func (g *Game) effectCatalog() map[[2]int32]herbEffect {
 				if h.duration > 0 && h.stat != "HealPercent" && h.stat != "ManaHealPercent" {
 					index[[2]int32{h.id, h.level}] = h
 				}
+			}
+		}
+		for key, r := range g.fighterRanks {
+			index[key] = herbEffect{}
+			if r.attack.curse != nil {
+				index[key] = r.attack.dotEffect(time.Time{})
 			}
 		}
 		for key, w := range g.dots {

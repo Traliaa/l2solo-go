@@ -225,7 +225,7 @@ func (s *play) powerHit(n *npc, w *companionPower, x companionStats, now time.Ti
 	k := guardFocus{s.actor, s.pet.id}
 	n.tickCurses(now)
 	level := float64(n.data.Level+89) / 100
-	def := n.curseFactor("DEBUFF_NIGHTSHADE")
+	def := n.curseFactor("DEBUFF_NIGHTSHADE") * n.stunDefenceLocked(now)
 	var damage int32
 	switch w.ID {
 	case 4137, 4138, 4139, 4260, 4261, 4712, 5139, 5142:
@@ -285,16 +285,25 @@ func (s *play) powerHit(n *npc, w *companionPower, x companionStats, now time.Ti
 	}
 	return dealt
 }
-func (n *npc) shadeDefence(now time.Time) float64 {
-	if !n.castleGuard {
-		return 1
-	}
+func (n *npc) stunDefence(now time.Time) float64 {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if v, ok := n.curses["DEBUFF_NIGHTSHADE"]; ok && now.Before(v.until) {
+	return n.stunDefenceLocked(now)
+}
+func (n *npc) stunDefenceLocked(now time.Time) float64 {
+	if v, ok := n.curses["STUN"]; ok && now.Before(v.until) && v.value > 0 {
 		return v.value
 	}
 	return 1
+}
+func (n *npc) shadeDefence(now time.Time) float64 {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	def := n.stunDefenceLocked(now)
+	if v, ok := n.curses["DEBUFF_NIGHTSHADE"]; n.castleGuard && ok && now.Before(v.until) {
+		def *= v.value
+	}
+	return def
 }
 func (w *companionPower) effect(now time.Time) herbEffect {
 	h := herbEffect{id: w.ID, level: w.Rank, group: w.Group, priority: w.AbnormalLevel, duration: time.Duration(w.AbnormalTime) * time.Second}

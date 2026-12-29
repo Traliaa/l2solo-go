@@ -47,7 +47,7 @@ type SocialReason struct {
 }
 type relationRow struct {
 	Feelings
-	At, AbandonedAt                           int64
+	At, AbandonedAt, LastInvite               int64
 	Reasons                                   []SocialReason
 	Counts                                    map[string]int64
 	Last                                      map[string]int64
@@ -147,6 +147,9 @@ func updateRelation(old relationRow, e Interaction) relationRow {
 		r.Last = map[string]int64{}
 	}
 	r.Counts[e.Type]++
+	if e.Type == "invite_attempt" {
+		r.LastInvite = max(r.LastInvite, e.At)
+	}
 	if limitedSocial(e.Type) {
 		r.Last[e.Type] = e.At
 	}
@@ -263,7 +266,7 @@ func LoadSocialMemory(owner int64, raw []byte) (*SocialMemory, error) {
 	}
 	var total int64
 	for id, r := range d.Players {
-		if r.AbandonedAt < 0 || r.AbandonedAt > r.At || r.Grudge < 0 || r.Gratitude < 0 || r.FastAt < 0 || r.FastSpan <= 0 || (r.GameAt != nil && *r.GameAt < 0) || len(r.Reasons) == 0 || r.Reasons[0].At != r.At {
+		if r.LastInvite < 0 || r.LastInvite > r.At || r.AbandonedAt < 0 || r.AbandonedAt > r.At || r.Grudge < 0 || r.Gratitude < 0 || r.FastAt < 0 || r.FastSpan <= 0 || (r.GameAt != nil && *r.GameAt < 0) || len(r.Reasons) == 0 || r.Reasons[0].At != r.At {
 			return nil, bad
 		}
 		if id <= 0 || id == owner || r.At < 0 || r.Counts == nil || r.Last == nil || len(r.Reasons) > 3 ||
@@ -296,11 +299,11 @@ func LoadSocialMemory(owner int64, raw []byte) (*SocialMemory, error) {
 
 type SocialSnapshot struct {
 	Feelings
-	Bot, Player, Revision, AbandonedAt int64
-	Ready, Known                       bool
-	Grudge, Gratitude, Irritation      float64
-	Counts                             map[string]int64
-	Reasons                            []SocialReason
+	Bot, Player, Revision, AbandonedAt, LastInvite int64
+	Ready, Known                                   bool
+	Grudge, Gratitude, Irritation                  float64
+	Counts                                         map[string]int64
+	Reasons                                        []SocialReason
 }
 
 func (m *SocialMemory) Snapshot(owner, player int64, now time.Time, played *float64) SocialSnapshot {
@@ -323,6 +326,7 @@ func (m *SocialMemory) Snapshot(owner, player int64, now time.Time, played *floa
 	s.Known = true
 	s.Feelings = r.Feelings
 	s.AbandonedAt = r.AbandonedAt
+	s.LastInvite = r.LastInvite
 	s.Grudge, s.Gratitude, s.Irritation = r.Grudge, r.Gratitude, r.Fast
 	s.Counts = maps.Clone(r.Counts)
 	s.Reasons = slices.Clone(r.Reasons)

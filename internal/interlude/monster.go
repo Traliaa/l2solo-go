@@ -3,6 +3,7 @@
 package interlude
 
 import (
+	"errors"
 	"l2solo/internal/storage"
 	"math"
 	"math/rand/v2"
@@ -15,6 +16,9 @@ type homeLeg struct {
 }
 
 type battle struct {
+	scriptedHate            int64
+	fleeOnce                *point
+	corpseToken             string
 	attackTimeout           time.Time
 	threats                 map[guardFocus]guardThreat
 	passiveUntil            time.Time
@@ -70,6 +74,17 @@ func (n *npc) location() point {
 func (n *npc) regenerate(now time.Time) {
 	if n.resolving || n.hp <= 0 || n.hp >= n.maxHP || n.data == nil || n.regen.IsZero() || now.Before(n.regen) {
 		return
+	}
+	// Block only the ticks inside the active Seal of Scourge window.
+	if c, ok := n.curses["HP_REGEN_DOWN"]; ok && n.regen.Before(c.until) {
+		end := now
+		if !now.Before(c.until) {
+			end = c.until.Add(-time.Nanosecond)
+		}
+		n.regen = n.regen.Add((end.Sub(n.regen)/regenPeriod + 1) * regenPeriod)
+		if now.Before(n.regen) {
+			return
+		}
 	}
 	ticks := now.Sub(n.regen)/regenPeriod + 1
 	v := n.fraction + float64(ticks)*max(1, n.data.Stats.HP.Regen)
@@ -199,7 +214,11 @@ func (s *play) landCombined(n *npc, now time.Time, damage int32, overHit bool, a
 		n.rights.hit(now, s.actor.looters.Load())
 	}
 	n.damage[s.actor] += int64(damage)
-	n.hate[threat] += int64(damage) * 100 / int64(n.data.Level+7)
+	delta := int64(damage) * 100 / int64(n.data.Level+7)
+	if _, known := n.hate[threat]; !known && n.raid == nil {
+		delta++
+	}
+	n.hate[threat] += delta
 	if n.regen.IsZero() {
 		n.regen = now.Add(regenPeriod)
 	}
@@ -213,6 +232,8 @@ func (s *play) landCombined(n *npc, now time.Time, damage int32, overHit bool, a
 		n.mu.Unlock()
 		if n.raid != nil {
 			n.raid.assist(n, threat)
+		} else {
+			s.factionCall(n, threat)
 		}
 		if fairyTree(n.data.ID) {
 			s.protectTree(n, now, false)
@@ -233,6 +254,7 @@ func (s *play) landCombined(n *npc, now time.Time, damage int32, overHit bool, a
 	rates := s.game.rates.current()
 	s.game.partyGuard.RLock()
 	shares, owner := n.splitRated(finisher, damage-n.hp, rates)
+	hunt := sharedHunt(n, shares)
 	s.game.partyGuard.RUnlock()
 	var death *storage.CommitRaidDeathParams
 	if n.raid != nil && n.raid.boss == n {
@@ -246,10 +268,35 @@ func (s *play) landCombined(n *npc, now time.Time, damage int32, overHit bool, a
 			break
 		}
 	}
+	killerLevel := s.base().level
+	level := killerLevel
+	if owner == 0 {
+		owner = s.actor.id
+	} else {
+		for _, r := range shares {
+			if r.a.id == owner {
+				level = r.level
+				break
+			}
+		}
+	}
+	if n.raid != nil && n.raid.boss == n {
+		owner = n.rights.owner(now)
+	}
+	corpse := n.planSpoil(killerLevel, now, death)
 	n.resolving = true
 	n.mu.Unlock()
+	drops := planDrops(n, owner, now, level, &s.game.gamePack, rates)
+	tutorialDrop := (n.data.ID == 18342 || n.data.ID == 20001) && s.quest.Stage == 2 && s.itemObject(6353) == 0
+	if tutorialDrop {
+		drops = append(drops, planPile(n, s.selected.ObjectID, now, 6353, 1, &s.game.gamePack))
+	}
 	firstKill := (n.data.ID == 18342 || n.data.ID == 20001) && s.quest.Stage == 1
 	settle := func(err error) error {
+		// Fail closed until world recovery if the database cannot resolve a commit.
+		if errors.Is(err, errKillUnknown) {
+			return err
+		}
 		n.mu.Lock()
 		n.resolving = false
 		if err != nil {
@@ -261,7 +308,7 @@ func (s *play) landCombined(n *npc, now time.Time, damage int32, overHit bool, a
 				}
 			}
 			n.damage[s.actor] -= int64(damage)
-			n.hate[threat] -= int64(damage) * 100 / int64(n.data.Level+7)
+			n.hate[threat] -= delta
 			if n.damage[s.actor] == 0 {
 				delete(n.damage, s.actor)
 				if n.hate[threat] == 0 {
@@ -274,7 +321,10 @@ func (s *play) landCombined(n *npc, now time.Time, damage int32, overHit bool, a
 		n.homePath, n.homeLegs = nil, nil
 		n.hp = 0
 		spoiledByKiller := n.spoil != nil && n.spoil.owner == s.actor.id
-		if n.spoil != nil {
+		if corpse != nil {
+			n.corpseToken = corpse.Token
+			n.spoil = &spoilClaim{owner: corpse.Owner, loot: corpse.Loot}
+		} else if n.spoil != nil {
 			n.rollSpoil(s.base().level, rand.Float64, rand.Int32N)
 		}
 		if death != nil {
@@ -284,28 +334,17 @@ func (s *play) landCombined(n *npc, now time.Time, damage int32, overHit bool, a
 		} else if n.respawn > 0 {
 			n.revive = now.Add(n.respawn)
 		}
-		lootOwner := n.rights.owner(now)
 		n.mu.Unlock()
+		s.factionCall(n, threat)
+		s.game.ground.publish(drops)
+		if hunt != nil {
+			hunt()
+		}
 		s.game.catchSpeech(n, 1, "")
 		if fairyTree(n.data.ID) {
 			s.protectTree(n, now, true)
 		}
 		s.game.catchSpeech(n, 2, "")
-		level := s.base().level
-		if owner == 0 {
-			owner = s.actor.id
-		} else {
-			for _, r := range shares {
-				if r.a.id == owner {
-					level = r.level
-					break
-				}
-			}
-		}
-		if n.raid != nil && n.raid.boss == n {
-			owner = lootOwner
-		}
-		s.game.ground.drop(n, owner, now, level, &s.game.gamePack, rates)
 		if overHit {
 			if e := s.send(packet{0x64}.ints(361, 0)); e != nil {
 				return e
@@ -427,18 +466,18 @@ func (s *play) landCombined(n *npc, now time.Time, damage int32, overHit bool, a
 				return err
 			}
 		}
-		return s.tutorialKill(n, now)
+		return s.tutorialKill(n, tutorialDrop)
 	}
 	// Tutorial progress and its XP must stay in the same transaction.
 	if s.career == nil && !hasPet && death == nil && s.writes != nil && !firstKill && len(shares) > 0 {
-		s.writes.kills = append(s.writes.kills, pendingKill{n, shares, settle})
+		s.writes.kills = append(s.writes.kills, pendingKill{n, shares, settle, drops, corpse})
 		return nil
 	}
-	return settle(s.award(shares, firstKill, death))
+	return settle(s.awardKill(shares, firstKill, death, drops, corpse))
 }
 func (n *npc) enemy() *participant {
 	var enemy *participant
-	var highest int64
+	highest := n.scriptedHate
 	for a, v := range n.hate {
 		if a.here.Load() == nil {
 			delete(n.hate, a)
@@ -511,7 +550,7 @@ func (s *play) respondWithRoll(n *npc, now time.Time, roll func(int32) int32) er
 			}
 			return nil
 		}
-		if (!n.mobileHire || n.curses["ROOT_MAGICALLY"].npcCurse != nil || absDelta(n.location().z, position(s.selected).z) >= 170) && distance3(n.location(), position(s.selected)) > float64(n.data.Stats.Attack.Reach)+n.data.Radius.Value+s.base().radius[s.selected.Sex] {
+		if (!n.mobileHire || n.rooted() || absDelta(n.location().z, position(s.selected).z) >= 170) && distance3(n.location(), position(s.selected)) > float64(n.data.Stats.Attack.Reach)+n.data.Radius.Value+s.base().radius[s.selected.Sex] {
 			n.mu.Unlock()
 			return nil
 		}
@@ -522,7 +561,7 @@ func (s *play) respondWithRoll(n *npc, now time.Time, roll func(int32) int32) er
 	}
 	n.tickCurses(now)
 	_, stun := n.curses["STUN"]
-	if _, sleep := n.curses["SLEEP"]; sleep || stun {
+	if _, sleep := n.curses["SLEEP"]; sleep || stun || n.curses["PARALYZE"].npcCurse != nil {
 		n.running = false
 		if n.magic != nil {
 			n.magic.target = nil
@@ -548,7 +587,7 @@ func (s *play) respondWithRoll(n *npc, now time.Time, roll func(int32) int32) er
 	if n.raid != nil && enemy != nil {
 		enemy = n.reconsiderRaid(enemy, now, roll)
 	}
-	if !n.castleGuard && len(n.hate) == 0 {
+	if !n.castleGuard && len(n.hate) == 0 && n.scriptedHate == 0 {
 		if n.magic != nil {
 			n.magic.target = nil
 		}
@@ -606,10 +645,17 @@ func (s *play) respondWithRoll(n *npc, now time.Time, roll func(int32) int32) er
 			return err
 		}
 	} else if dmg > 0 {
-		// PlayerStatus.reduceHp reports the full hit before clamping HP.
-		out = append(out, packet{0x64}.ints(36, 2, 0).text(n.data.Name).ints(1, dmg))
 		alive := s.health > 0
+		reflected := s.riposteHit(n, dmg)
 		out = append(out, s.damageFrom(n, float64(dmg), now, roll)...)
+		if reflected > 0 {
+			if err := s.land(n, now, reflected); err != nil {
+				return err
+			}
+			if n.health(now, 0) == 0 {
+				msg, block = nil, nil
+			}
+		}
 		if alive && s.health == 0 {
 			if err := s.duelLoss(n, now); err != nil {
 				return err
@@ -639,7 +685,7 @@ func (s *play) counterWithRoll(n *npc, now time.Time, roll func(int32) int32) (p
 }
 func (s *play) counterTarget(n *npc, now time.Time, roll func(int32) int32, pet *participant) (packet, packet) {
 	c := s.selected
-	p, from := position(c), n.location()
+	p := position(c)
 	t, _, _ := s.attributes()
 	targetID := c.ObjectID
 	victim, heading, radius := s.actor, c.Heading, t.radius[c.Sex]
@@ -651,15 +697,42 @@ func (s *play) counterTarget(n *npc, now time.Time, roll func(int32) int32, pet 
 		t.defence = s.petStats(now).defence
 		t.evasion = accuracy(w.npc.Stats.Dex, level, 0)
 	}
+	return s.swingAt(n, now, roll, meleeTarget{targetID, heading, p, radius, victim, t, pet == nil})
+}
+
+type meleeTarget struct {
+	id, heading int32
+	pos         point
+	radius      float64
+	victim      *participant
+	stats       template
+	block       bool
+}
+
+func (s *play) swingAt(n *npc, now time.Time, roll func(int32) int32, target meleeTarget) (packet, packet) {
+	from, p := n.location(), target.pos
+	radius, victim, heading, targetID, t := target.radius, target.victim, target.heading, target.id, target.stats
 	d := n.data.Stats
 	a := d.Attack
 	dex := s.game.mods.dexAt(d.Dex)
-	if fear, ok := n.curses["TURN_FLEE"]; ok {
+	if fear, ok := n.curses["TURN_FLEE"]; ok || n.fleeOnce != nil {
+		if !ok {
+			fear.away = *n.fleeOnce
+			if d.Run.Speed <= 0 || n.rooted() {
+				n.fleeOnce = nil
+				return nil, nil
+			}
+		}
 		if now.Sub(n.step) >= 100*time.Millisecond {
 			path := s.game.geo.segment(from, fear.away)
 			n.travel += now.Sub(n.step).Seconds() * float64(d.Run.Speed) * dex * n.curseFactor("SPEED_DOWN")
 			n.step = now
 			i := min(len(path)-1, int(n.travel))
+			if !ok && i >= len(path)-1 {
+				n.fleeOnce = nil
+				n.running = false
+				n.step = time.Time{}
+			}
 			n.travel -= math.Trunc(n.travel)
 			if i > 0 {
 				to := path[i]
@@ -672,6 +745,11 @@ func (s *play) counterTarget(n *npc, now time.Time, roll func(int32) int32, pet 
 	}
 	reach := float64(a.Reach) + radius + n.data.Radius.Value
 	if distance3(from, p) > reach {
+		if n.rooted() {
+			n.running = false
+			n.step = now
+			return nil, nil
+		}
 		if n.step.IsZero() {
 			n.running = false
 			n.step = now
@@ -721,14 +799,14 @@ func (s *play) counterTarget(n *npc, now time.Time, roll func(int32) int32, pet 
 	mod, bonus := s.game.bonus.condition(from, &npc{point: p, heading: heading}, gameMinutes(s.game.reference, now) < 360)
 	flags := byte(0)
 	var block packet
-	if hitRate(accuracy(d.Dex, n.data.Level, a.Hit), t.evasion, mod) < int(roll(1000)) {
+	if hitRate(accuracy(d.Dex, n.data.Level, a.Hit-n.accuracyPenalty()), t.evasion, mod) < int(roll(1000)) {
 		flags = 128
 	} else {
 		var shield shieldResult
-		if pet == nil {
+		if target.block {
 			shield = s.bag().blockMelee(p, heading, from, t, roll)
 		}
-		if int32(math.Round(float64(a.Critical)*dex*10)) > roll(1000) {
+		if int32(math.Round(float64(a.Critical)*dex*10*n.curseFactor("critRate"))) > roll(1000) {
 			flags |= 32
 		}
 		if shield.perfect {
@@ -743,7 +821,7 @@ func (s *play) counterTarget(n *npc, now time.Time, roll func(int32) int32, pet 
 			power := math.Trunc(a.Power) * factor(&s.game.mods.str, d.Str) * float64(n.data.Level+89) / 100
 			damage := 76 * n.attackPower(power, now) * bonus / math.Max(1, t.defence+float64(shield.defence))
 			if flags&32 != 0 {
-				damage *= 2
+				damage *= 2 * n.curseFactor("critDmg")
 			}
 			// CT0 0.1.27 Creature.getRandomDamageMultiplier. An armed NPC
 			// has no inventory stat functions, so unmodified RANDOM_DAMAGE is

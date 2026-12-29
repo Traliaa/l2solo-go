@@ -11,7 +11,7 @@ import (
 	"l2solo/internal/gamedata"
 )
 
-const maximumPlayerLevel = 80 // PlayerConfig default, exclusive
+const maximumPlayerLevel = 81 // PlayerConfig increments MaximumPlayerLevel (80) before applying the exclusive cap.
 
 type experienceData struct {
 	Max, PetMax int
@@ -64,6 +64,8 @@ func loadExperience(root string) (*experienceData, error) {
 }
 
 type PackReport struct {
+	ProfessionTrials         int  `json:",omitempty"`
+	ProfessionSagas          int  `json:",omitempty"`
 	AdvancedTrials           bool `json:",omitempty"`
 	PaladinTrials            bool `json:",omitempty"`
 	DutyQuest                bool `json:",omitempty"`
@@ -102,6 +104,7 @@ type PackReport struct {
 type npcBatchReader func(string) ([]*npcData, error)
 
 type gamePack struct {
+	fighterRanks     map[[2]int32]*strikeRank
 	relic            *npc
 	headquarters     *npcData
 	gludio           *castleMap
@@ -411,11 +414,18 @@ func buildGamePack(root, dir string, catalog *gamedata.Catalog) (gamePack, error
 			return p, err
 		}
 	}
+	// Gludio binds summon lessons to existing classes. Build inherited trees first.
+	professions := os.Getenv("CT0_PROFESSIONS_DIR")
+	if professions != "" {
+		if err = p.loadProfessionTrees(root); err != nil {
+			return p, err
+		}
+	}
 	if err = p.loadDwarfQuests(root); err != nil {
 		return p, err
 	}
-	if dir := os.Getenv("CT0_PROFESSIONS_DIR"); dir != "" {
-		if err = p.loadCareers(root, dir); err != nil {
+	if professions != "" {
+		if err = p.loadCareers(root, professions); err != nil {
 			return p, err
 		}
 	}

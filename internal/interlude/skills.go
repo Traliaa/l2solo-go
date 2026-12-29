@@ -32,6 +32,24 @@ func (s skillLearn) initial() bool {
 }
 
 type skillDefinition struct {
+	EnchantPower    []rankChange `xml:"enchant1"`
+	EnchantCost     []rankChange `xml:"enchant2"`
+	EnchantEffects  []rankEffect `xml:"enchant1effects>effect"`
+	EffectPoints    string       `xml:"effectPoint"`
+	BlockedOlympiad string       `xml:"blockedInOlympiad"`
+	ChannelID       string       `xml:"channelingSkillId"`
+	ChannelCost     string       `xml:"mpPerChanneling"`
+	ChannelPeriod   string       `xml:"channelingTickInterval"`
+	ChannelDelay    string       `xml:"channelingTickInitialDelay"`
+	StaticReuse     string       `xml:"staticReuse"`
+	ChannelEffects  []struct {
+		Name string `xml:"name,attr"`
+	} `xml:"channelingEffects>effect"`
+	HPConsume    string `xml:"hpConsume"`
+	Reagent      string `xml:"itemConsumeId"`
+	ReagentCount string `xml:"itemConsumeCount"`
+	passive      []passiveOp
+	Trait        string `xml:"trait"`
 	disabled     bool
 	Wake         string `xml:"removedOnDamage"`
 	ElementPower string `xml:"elementPower"`
@@ -53,13 +71,40 @@ type skillDefinition struct {
 	ArmorCasting, ArmorSpeed, ArmorRegen float64 `xml:"-"`
 	RawMagic                             string  `xml:"magicLevel"`
 	RawPower                             string  `xml:"power"`
+	Element                              string  `xml:"element"`
+	AffectLimit                          string  `xml:"affectLimit"`
 	AreaRange                            string  `xml:"affectRange"`
 	RawRange                             string  `xml:"castRange"`
 	RawCool                              string  `xml:"coolTime"`
 	RawEffectRange                       string  `xml:"effectRange"`
+	BaseCritRate                         string  `xml:"baseCritRate"`
+	IgnoreShield                         string  `xml:"ignoreShld"`
 	OverHit                              string  `xml:"overHit"`
 	NextAttack                           string  `xml:"nextActionAttack"`
+	ChargeConsume                        string  `xml:"chargeConsume"`
 	Conditions                           struct {
+		And struct {
+			Using struct {
+				Kind string `xml:"kind,attr"`
+			} `xml:"using"`
+			Player struct {
+				Charges string `xml:"Charges,attr"`
+			} `xml:"player"`
+		} `xml:"and"`
+		Not struct {
+			Player struct {
+				Charges string `xml:"Charges,attr"`
+			} `xml:"player"`
+		} `xml:"not"`
+		Target struct {
+			Race string `xml:"race,attr"`
+		} `xml:"target"`
+		Player struct {
+			Charges string `xml:"Charges,attr"`
+			Seed    string `xml:"elementSeed,attr"`
+			Seeds   string `xml:"elementSeeds,attr"`
+			Active  string `xml:"active_effect_id_lvl,attr"`
+		} `xml:"player"`
 		Using struct {
 			Kind string `xml:"kind,attr"`
 		} `xml:"using"`
@@ -78,14 +123,28 @@ type skillDefinition struct {
 		Values string `xml:",chardata"`
 	} `xml:"table"`
 	Effects []struct {
-		Dispel string `xml:"dispel"`
-		Slot   string `xml:"slot"`
-		Rate   string `xml:"rate"`
-		Max    string `xml:"max"`
-		Name   string `xml:"name,attr"`
-		Ticks  int    `xml:"ticks,attr"`
-		Power  string `xml:"power"`
-		Add    struct {
+		FieldNPC       string `xml:"npcId"`
+		FieldCount     string `xml:"npcCount"`
+		Element        string `xml:"element"`
+		ResistShock    string `xml:"SHOCK"`
+		ResistParalyze string `xml:"PARALYZE"`
+		ResistHold     string `xml:"HOLD"`
+		ResistSleep    string `xml:"SLEEP"`
+		ResistMental   string `xml:"DERANGEMENT"`
+		ResistPoison   string `xml:"POISON"`
+		ResistBleed    string `xml:"BLEED"`
+		Dispel         string `xml:"dispel"`
+		Slot           string `xml:"slot"`
+		Rate           string `xml:"rate"`
+		Max            string `xml:"max"`
+		Name           string `xml:"name,attr"`
+		Ticks          int    `xml:"ticks,attr"`
+		FearTime       string `xml:"time"`
+		Chance         string `xml:"chance"`
+		Charge         string `xml:"charge"`
+		EnergyCrit     string `xml:"criticalChance"`
+		Power          string `xml:"power"`
+		Add            struct {
 			Stat   string `xml:"stat,attr"`
 			Nested string `xml:"value"`
 			Using  struct {
@@ -268,6 +327,18 @@ func (t template) skillList() packet {
 }
 
 type attackSkill struct {
+	hate                                                                        int32
+	field                                                                       *fieldSpec
+	dispelSlots                                                                 []string
+	pulse                                                                       int32
+	aura                                                                        bool
+	hpCost, physicalCrit, cancelRate                                            int32
+	minTargets, extraTargets                                                    int
+	element                                                                     int32
+	reflectable                                                                 bool
+	healShotCost                                                                int32
+	trait                                                                       string
+	energyMin, energySpend, energyMax                                           int32
 	consumeID, consumeCount                                                     int32
 	elementPower                                                                int32
 	area                                                                        int32
@@ -285,7 +356,67 @@ func (d skillDefinition) resolveAttack(rank int32) (*attackSkill, error) {
 	w := &attackSkill{id: d.ID, rank: rank}
 	params := map[*int32]string{&w.magicLevel: d.RawMagic, &w.power: d.RawPower, &w.cost: d.RawCost, &w.reach: d.RawRange, &w.hit: d.RawHit, &w.reuse: d.RawDelay}
 	effect := "MagicalDamage"
-	if d.ID == 42 || d.ID == 254 {
+	if fighterSelf(d.ID) {
+		effect = "Buff"
+		if d.ID == 461 {
+			effect = "DispelBySlot"
+		}
+		if err := d.bindFighterSelf(w, params); err != nil {
+			return nil, err
+		}
+	} else if fighterStrike(d.ID) {
+		effect = "PhysicalDamage"
+		if d.ID == 95 {
+			effect = "Debuff"
+		}
+		if err := d.bindStrike(w, params); err != nil {
+			return nil, err
+		}
+	} else if energySkill(d.ID) {
+		if err := d.bindEnergy(w, params); err != nil {
+			return nil, err
+		}
+	} else if hateAura(d.ID) {
+		if err := d.bindHate(w, params); err != nil {
+			return nil, err
+		}
+	} else if fieldMagic(d.ID) {
+		effect = "SummonNpc"
+		if err := d.bindField(w, params); err != nil {
+			return nil, err
+		}
+	} else if channelMagic(d.ID) {
+		if err := d.bindChannel(w, params); err != nil {
+			return nil, err
+		}
+	} else if seedSpell(d.ID) {
+		if err := d.bindSeed(w, params); err != nil {
+			return nil, err
+		}
+	} else if spec, ok := professionOffense[d.ID]; ok {
+		if err := d.bindOffense(w, spec, params); err != nil {
+			return nil, err
+		}
+		if w.id == 1399 {
+			effect = "MagicalDamageMp"
+		}
+		if w.drain > 0 {
+			effect = "HpDrain"
+		}
+	} else if elementalSpell(d.ID) {
+		if err := d.bindElement(w); err != nil {
+			return nil, err
+		}
+		params[&w.initial] = d.RawInitial
+		params[&w.escape] = d.RawEffectRange
+		params[&w.elementPower] = d.ElementPower
+		if !isVortex(d.ID) {
+			params[&w.area] = d.AreaRange
+		} else {
+			params[&w.activation] = d.Activation
+			params[&w.levelBonus] = d.LevelBonus
+		}
+	} else if d.ID == 42 || d.ID == 254 {
 		delete(params, &w.power)
 		params[&w.escape] = d.RawEffectRange
 		effect = "Spoil"
@@ -356,7 +487,9 @@ func (d skillDefinition) resolveAttack(rank int32) (*attackSkill, error) {
 			return nil, err
 		}
 		delete(params, &w.power)
-		params[&w.initial] = d.RawInitial
+		if d.ID != 262 || d.RawInitial != "" {
+			params[&w.initial] = d.RawInitial
+		}
 		if w.selfOnly() {
 			delete(params, &w.reach)
 		} else {
@@ -372,6 +505,9 @@ func (d skillDefinition) resolveAttack(rank int32) (*attackSkill, error) {
 		if err != nil || w.drain > 1 {
 			return nil, fmt.Errorf("invalid drain %d", d.ID)
 		}
+		params[&w.initial] = d.RawInitial
+		params[&w.escape] = d.RawEffectRange
+	} else if d.ID == 1275 {
 		params[&w.initial] = d.RawInitial
 		params[&w.escape] = d.RawEffectRange
 	} else if d.ID == 1177 {
@@ -398,7 +534,7 @@ func (d skillDefinition) resolveAttack(rank int32) (*attackSkill, error) {
 	if w.id == 42 && (len(d.Effects) != 2 || d.Effects[1].Name != "ConsumeBody") {
 		return nil, fmt.Errorf("invalid sweeper")
 	}
-	if w.curse == nil && (len(d.Effects) == 0 || d.Effects[0].Name != effect || w.id != 42 && len(d.Effects) != 1) {
+	if !energySkill(w.id) && !hateAura(w.id) && !areaInstant(w.id) && w.id != 1417 && !channelMagic(w.id) && !seedSpell(w.id) && w.curse == nil && (len(d.Effects) == 0 || d.Effects[0].Name != effect || w.id != 42 && len(d.Effects) != 1) {
 		return nil, fmt.Errorf("invalid effect for skill %d", d.ID)
 	}
 	for dst, key := range params {
@@ -414,10 +550,16 @@ func (d skillDefinition) resolveAttack(rank int32) (*attackSkill, error) {
 			break
 		}
 		n, err := strconv.ParseInt(key, 10, 32)
-		if err != nil || n <= 0 {
+		if dst == &w.hate {
+			n = -n
+		}
+		if err != nil || n <= 0 || n > 2147483647 {
 			return nil, fmt.Errorf("invalid skill %d parameter %q", d.ID, key)
 		}
 		*dst = int32(n)
+	}
+	if w.heal > 0 {
+		w.healShotCost = w.cost
 	}
 	return w, nil
 }
@@ -426,7 +568,19 @@ func (d skillDefinition) resolveAttack(rank int32) (*attackSkill, error) {
 // table references and must not be interpreted as literals.
 func (d *skillDefinition) resolve() error {
 	switch d.ID {
-	case 288, 318, 322:
+	case 328, 329:
+		if d.Mode != "P" || d.TargetKind != "SELF" || d.DisplayLevel != 1 || d.Ranks != "1" || len(d.Effects) != 1 || d.Effects[0].Name != "DefenceTrait" {
+			return errors.New("invalid profession passive")
+		}
+		e := d.Effects[0]
+		values := [5]string{e.ResistHold, e.ResistSleep, e.ResistMental, e.ResistPoison, e.ResistBleed}
+		if d.ID == 328 && values != [5]string{"20", "20", "20", "", ""} || d.ID == 329 && values != [5]string{"", "", "", "20", "20"} {
+			return errors.New("unexpected profession traits")
+		}
+		d.Factor = float64(float32(1.2))
+		return nil
+	}
+	if d.ID == 318 || d.ID == 322 || professionToggle(d.ID) {
 		return d.resolveStance()
 	}
 	if err := d.resolveBlock(); err != nil {

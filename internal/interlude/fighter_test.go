@@ -194,6 +194,7 @@ func TestFighterMasteryConditions(t *testing.T) {
 			var chest held
 			chest.EquippedSlot = 10
 			chest.def.heavy = heavy
+			chest.def.mask = 0x8000
 			b = append(b, chest)
 			base := template{level: 20, mods: &statMods{}}
 			before, _, _ := b.attributes(base)

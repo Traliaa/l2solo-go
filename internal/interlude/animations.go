@@ -14,6 +14,7 @@ import (
 const animationLimit = 4096
 
 type animation struct {
+	other      *npc
 	player     *participant
 	mob        *npc
 	generation uint64
@@ -115,12 +116,27 @@ func (s *play) stopAnimations() {
 
 // msg is the finished immutable Attack payload. Never share encrypted bytes.
 func (s *play) observeAttack(n *npc, a, b point, msg packet) {
+	s.queueAttack(n, nil, a, b, msg)
+}
+func (s *play) queueAttack(n, other *npc, a, b point, msg packet) {
 	if n == nil || s.actor == nil || len(msg) == 0 || msg[0] != 5 {
 		return
 	}
 	v := s.actor.view.Load()
-	if v == nil || v.dead {
+	if other == nil && (v == nil || v.dead) {
 		return
+	}
+	// An isolated hunter can travel well beyond the compact arena sectors.
+	// Use only occupied peer sectors, once per sector. The receiver still
+	// verifies both endpoints and the session generation at delivery.
+	var audience map[combatview.Sector]struct{}
+	if s.writes != nil && s.writes.solo != nil {
+		audience = make(map[combatview.Sector]struct{})
+		for _, peer := range s.nearbyPeers() {
+			if peer.view != nil {
+				audience[sectorAt(peer.view.point)] = struct{}{}
+			}
+		}
 	}
 	h := &s.game.animations
 	h.mu.Lock()
@@ -128,12 +144,22 @@ func (s *play) observeAttack(n *npc, a, b point, msg packet) {
 	if len(h.groups) == 0 {
 		return
 	}
-	e := &animation{s.actor, n, v.generation, time.Now(), msg}
-	combatview.Visit(sectorAt(a), sectorAt(b), func(key combatview.Sector) {
+	e := &animation{player: s.actor, mob: n, other: other, at: time.Now(), msg: msg}
+	if other == nil {
+		e.generation = v.generation
+	}
+	add := func(key combatview.Sector) {
 		if l := h.groups[key]; l != nil {
 			l.add(e)
 		}
-	})
+	}
+	if audience != nil {
+		for key := range audience {
+			add(key)
+		}
+		return
+	}
+	combatview.Visit(sectorAt(a), sectorAt(b), add)
 }
 
 type animationBuffer struct {
@@ -183,19 +209,25 @@ func (s *play) flushAnimations() error {
 		if hp, known := s.hp[e.mob.id]; known && hp == 0 {
 			continue
 		}
-		peer := s.peers[e.player.id]
-		if peer.actor != e.player || peer.view == nil || peer.view.generation != e.generation || peer.view.dead {
-			continue
-		}
-		current := e.player.view.Load()
-		if current == nil || current.generation != e.generation || current.dead {
-			continue
-		}
-		// Attack may reference the owner's temporary pet in either direction.
-		if len(e.msg) >= 9 && e.msg[0] == 5 {
-			src, dst := int32(le.Uint32(e.msg[1:])), int32(le.Uint32(e.msg[5:]))
-			if !visiblePetEndpoint(src, peer.view, current) || !visiblePetEndpoint(dst, peer.view, current) {
+		if e.other != nil {
+			if s.visible[e.other.id] != e.other {
 				continue
+			}
+		} else {
+			peer := s.peers[e.player.id]
+			if peer.actor != e.player || peer.view == nil || peer.view.generation != e.generation || peer.view.dead {
+				continue
+			}
+			current := e.player.view.Load()
+			if current == nil || current.generation != e.generation || current.dead {
+				continue
+			}
+			// Attack may reference the owner's temporary pet in either direction.
+			if len(e.msg) >= 9 && e.msg[0] == 5 {
+				src, dst := int32(le.Uint32(e.msg[1:])), int32(le.Uint32(e.msg[5:]))
+				if !visiblePetEndpoint(src, peer.view, current) || !visiblePetEndpoint(dst, peer.view, current) {
+					continue
+				}
 			}
 		}
 		buf = le.AppendUint16(buf, uint16(len(e.msg)+2))

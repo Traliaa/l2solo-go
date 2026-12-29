@@ -23,6 +23,7 @@ type careerPack struct {
 }
 
 type career struct {
+	fights  map[*npc]scriptFight
 	revival wolfRevival
 	pet     duelPet
 	attack  duelAttack
@@ -46,10 +47,10 @@ type careerDeadline struct {
 }
 
 func (p *gamePack) loadCareers(root, dir string) error {
-	if p.advanced == nil || p.catalog == nil || p.report.JSONFiles == 0 {
-		return fmt.Errorf("profession lab requires advanced JSON pack")
+	if !p.report.PaladinTrials || !p.report.WizardQuest || p.catalog == nil || p.report.JSONFiles == 0 {
+		return fmt.Errorf("professions require JSON, item catalog, Wizard and Paladin trials")
 	}
-	if err := p.loadProfessionTrees(root); err != nil {
+	if err := p.bindProfessionTraining(root); err != nil {
 		return err
 	}
 	c := &careerPack{nil, map[int]*pr.Rules{}, map[int]pr.Saga{}, map[int]string{}, map[string]map[string]string{}, map[int]*npcData{}, dir}
@@ -154,6 +155,33 @@ func (p *gamePack) loadCareers(root, dir string) error {
 	for _, n := range []int32{27214, 27215, 27216, 21646, 21647, 21648, 21649, 21650, 21651} {
 		wanted[n] = true
 	}
+	if p.dwarves != nil {
+		if err := loadPages("farm", filepath.Join(dir, "631")); err != nil {
+			return err
+		}
+		pages := c.pages["farm"]
+		for _, v := range []string{"01", "02", "03", "03a", "04", "05", "06", "07"} {
+			if pages["31537-"+v+".htm"] == "" {
+				return fmt.Errorf("missing Tunatun page %s", v)
+			}
+		}
+		if pages["31537.html"] == "" {
+			return fmt.Errorf("missing Tunatun greeting")
+		}
+		p.dwarves.pages[631] = pages
+		p.dwarves.talks[631] = map[int32]bool{31537: true}
+		wanted[31366] = true
+		wanted[31537] = true
+		for _, base := range []int{21451, 21470, 21489} {
+			wanted[int32(base)] = true
+			for i := 1; i <= 16; i++ {
+				c.summons[base+i] = nil
+			}
+		}
+		for _, item := range []int{6643, 6644, 7546, 4039, 4040, 4041, 4042, 4043, 4044} {
+			items[item] = true
+		}
+	}
 	for id := range c.summons {
 		delete(wanted, int32(id))
 		if c.summons[id] != nil {
@@ -190,8 +218,20 @@ func (p *gamePack) loadCareers(root, dir string) error {
 	if err := p.appendProfessionSpawns(root, wanted); err != nil {
 		return err
 	}
+	elements, err := readElementalTable(root)
+	if err != nil {
+		return err
+	}
+	for _, d := range c.summons {
+		if err := elements.bind(d); err != nil {
+			return err
+		}
+	}
 	for _, cell := range p.npcs {
 		for _, n := range cell {
+			if err := elements.bind(n.data); err != nil {
+				return err
+			}
 			delete(wanted, n.data.ID)
 		}
 	}
@@ -238,6 +278,8 @@ func (p *gamePack) loadCareers(root, dir string) error {
 	if err := p.loadWolfScroll(root); err != nil {
 		return err
 	}
+	p.report.ProfessionTrials = len(c.rules)
+	p.report.ProfessionSagas = len(c.sagas)
 	p.careers = c
 	return nil
 }

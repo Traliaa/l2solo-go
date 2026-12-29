@@ -46,7 +46,7 @@ func (s *play) guardMagic(n *npc, now time.Time, roll func(int32) int32) (bool, 
 				return true, nil
 			}
 			if other.hp > 0 && distance3(from, other.location()) <= float64(w.escape) && s.game.geo.canSeeTarget(from, other.location()) {
-				other.hp = min(other.maxHP, other.hp+int32(guardHeal(n, w, s.game.mods)))
+				other.hp = min(other.maxHP, other.hp+int32(other.receivedHeal(now, guardHeal(n, w, s.game.mods))))
 			}
 			if other != n {
 				other.mu.Unlock()
@@ -80,7 +80,7 @@ func (s *play) guardMagic(n *npc, now time.Time, roll func(int32) int32) (bool, 
 			return true, append(out, s.npcMagicHit(n, w, t, now, roll)...)
 		}
 	}
-	if now.Before(c.reuse) || now.Before(n.ready) || n.victim != nil || n.petBlow != 0 || c.pool.mp < float64(w.cost) {
+	if n.curses["SILENCE_ALL"].npcCurse != nil || now.Before(c.reuse) || now.Before(n.ready) || n.victim != nil || n.petBlow != 0 || c.pool.mp < float64(w.cost) {
 		return false, nil
 	}
 	var friend *npc
@@ -144,7 +144,7 @@ func (s *play) guardMagic(n *npc, now time.Time, roll func(int32) int32) (bool, 
 	}
 	n.attackTimeout = now.Add(30 * time.Second)
 	c.pool.spend(now, w.cost)
-	speed := max(1, int32(333*factor(&s.game.mods.wit, n.data.Stats.Wit)))
+	speed := max(1, int32(333*factor(&s.game.mods.wit, n.data.Stats.Wit)*n.curseFactor("vortexCast")))
 	cast, reuse := max(550, w.hit*333/speed), w.reuse*333/speed
 	c.finish = now.Add(time.Duration(cast) * time.Millisecond)
 	c.reuse = now.Add(time.Duration(reuse) * time.Millisecond)
@@ -160,7 +160,7 @@ func (n *npc) cancelGuardCast() {
 }
 func guardHeal(n *npc, w *attackSkill, mods *statMods) float64 {
 	d := n.data
-	magic := math.Trunc(d.Stats.Attack.Magic) * math.Pow(factor(&mods.intel, d.Stats.Int)*float64(d.Level+89)/100, 2)
+	magic := n.curseFactor("MA_DOWN") * math.Trunc(d.Stats.Attack.Magic) * math.Pow(factor(&mods.intel, d.Stats.Int)*float64(d.Level+89)/100, 2)
 	return w.heal + math.Sqrt(2*magic)
 }
 
@@ -199,7 +199,7 @@ func (s *play) flameTargets(from, center point, radius float64) map[*participant
 func (s *play) flamePetDamage(n *npc, w *attackSkill, roll func(int32) int32, now time.Time) int32 {
 	d := n.data
 	pet := s.pet.template.npc
-	magic := math.Trunc(d.Stats.Attack.Magic) * math.Pow(factor(&s.game.mods.intel, d.Stats.Int)*float64(d.Level+89)/100, 2)
+	magic := n.curseFactor("MA_DOWN") * math.Trunc(d.Stats.Attack.Magic) * math.Pow(factor(&s.game.mods.intel, d.Stats.Int)*float64(d.Level+89)/100, 2)
 	def := s.companionStats(now).mDef
 	raw := 91 * math.Sqrt(magic) * float64(w.power) / max(1, def)
 	if float64(roll(100)) >= 100-math.Round(math.Pow(1.3, float64(pet.Level-w.magicLevel))) {

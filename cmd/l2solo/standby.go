@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
+	"l2solo/internal/worlddb"
 )
 
 var errHandedOff = errors.New("management passed to standby")
@@ -102,6 +103,7 @@ func runStandby() error {
 	if err != nil {
 		return errors.New("invalid standby database config")
 	}
+	cfg = worlddb.Writer(cfg)
 	cfg.Password = config.Password
 	cfg.ConnectTimeout = 3 * time.Second
 	db := stdlib.OpenDB(*cfg)

@@ -34,6 +34,7 @@ func localNPCSource() (npcBatchReader, int, error) {
 				return nil, fmt.Errorf("NPC %d absent from JSON", d.ID)
 			}
 			d.Name, d.Title, d.Type, d.Display, d.Level = n.Name, n.Title, n.Type, n.Display, n.Level
+			d.Race = n.Race
 			d.AI.Aggressive = n.AI.Aggressive
 			d.AI.AggroRange = n.AI.AggroRange
 			d.Radius.Value, d.Height.Value = n.Radius.Value, n.Height.Value

@@ -11,7 +11,9 @@ func starterAttack(id int32) bool {
 	}
 	return restorative(id) || hostileMagic(id)
 }
-func restorative(id int32) bool { return id == 58 || id == 1011 || id == 1015 || id == 1027 }
+func restorative(id int32) bool {
+	return id == 262 || id == 1218 || id == 58 || id == 1011 || id == 1015 || id == 1027
+}
 func (w *attackSkill) selfOnly() bool {
 	switch w.id {
 	case 58, 77, 91, 1007, 1027:
@@ -29,14 +31,14 @@ func blowRate(w *attackSkill, dex, pos float64) float64 {
 	}
 	return w.blow * dex * side
 }
-func mortalBlow(w *attackSkill, attack, dex, pos, def, spread float64, charged bool, roll int) int32 {
+func mortalBlow(w *attackSkill, attack, dex, pos, def, spread float64, charged bool, roll int, critAdd float64) int32 {
 	if def <= 0 || float64(roll) >= blowRate(w, dex, pos) {
 		return 0
 	}
 	if charged {
 		attack *= 1.458
 	}
-	return int32(max(1, 77*(float64(w.power)+attack)/def*pos*spread))
+	return int32(max(1, (77*(float64(w.power)+attack)/def*pos+critAdd*6.1*77/def)*spread))
 }
 
 func (q *shieldInbox) takeHealing() (float64, int32) {
@@ -53,8 +55,11 @@ func (w *attackSkill) restoration(magic, shot float64) float64 {
 	if shot == 4 {
 		mul = 4
 	}
-	if shot > 1 && w.id != 58 {
-		bonus = float64(w.cost)
+	if shot > 1 && w.id != 58 && w.id != 262 {
+		bonus = float64(w.healShotCost)
+		if w.healShotCost == 0 {
+			bonus = float64(w.cost)
+		}
 		if shot == 4 {
 			bonus *= 2.4
 		}
@@ -76,6 +81,12 @@ func (s *play) finishRestoration(h impact) error {
 	target := id
 	if a := h.recipient.actor; a != nil {
 		a.shields.mu.Lock()
+		if s.writes != nil && s.writes.solo != nil {
+			if r := s.actor.roster(); r == nil || a.roster() != r {
+				a.shields.mu.Unlock()
+				return cancel()
+			}
+		}
 		if s.shieldView(h.recipient, w) == nil {
 			a.shields.mu.Unlock()
 			return cancel()

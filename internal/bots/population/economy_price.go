@@ -105,3 +105,13 @@ func (v Valuation) decide(n, npc, money, roll float64) string {
 	}
 	return "keep"
 }
+
+// SpotIncomeBias applies the neutral understanding default from C4
+// SpotEconomics and TendencyRoll. Only forecasts, never actual rewards.
+func SpotIncomeBias(actor, spot int32, kills int, halfLife float64) float64 {
+	if halfLife <= 0 {
+		return 1
+	}
+	spread := .03 + .25*(1-.3)*math.Exp2(-float64(max(0, kills))/halfLife)
+	return 1 + spread*(2*priceRoll(fmt.Sprintf("spot-income:%d:%d", actor, spot))-1)
+}
