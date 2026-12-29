@@ -62,11 +62,12 @@ func TestPartyCallEligibility(t *testing.T) {
 	if !b.acceptsCall(c, now) {
 		t.Fatal("eligible")
 	}
-	b.lastOffenseUntil = now.Add(15 * time.Second)
-	if b.acceptsCall(c, now) || !b.acceptsCall(c, b.lastOffenseUntil.Add(time.Second)) {
+	b.actor.markOffense(now)
+	b.actor.markOffense(now.Add(-time.Minute))
+	if b.acceptsCall(c, now) || !b.acceptsCall(c, now.Add(16*time.Second)) {
 		t.Fatal("combat")
 	}
-	b.lastOffenseUntil = time.Time{}
+	now = now.Add(16 * time.Second)
 	b.actor.party.Store(nil)
 	if b.acceptsCall(c, now) {
 		t.Fatal("left")

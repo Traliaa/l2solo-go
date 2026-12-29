@@ -19,7 +19,6 @@ type life struct {
 	companion             siegeCompanion
 	nextPosting           int32
 	postings              map[int32]hiredGuard
-	lastOffenseUntil      time.Time
 	woundedUntil          time.Time
 	swamp                 bool
 	trapNext              time.Time

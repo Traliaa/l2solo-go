@@ -473,7 +473,7 @@ func autoPhysicalDamage(d float64) int32 {
 
 func (s *play) strike(now time.Time, n *npc, t template, roll func(int32) int32) error {
 	p := position(s.selected)
-	s.lastOffenseUntil = now.Add(15 * time.Second)
+	s.actor.markOffense(now)
 	period := 500000 / max(1, t.pSpeed)
 	s.ready = now.Add(time.Duration(period) * time.Millisecond)
 	mod, proximity := s.game.bonus.condition(p, n, gameMinutes(s.game.reference, now) < 360)

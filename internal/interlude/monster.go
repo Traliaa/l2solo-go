@@ -131,7 +131,7 @@ func (s *play) landResolved(n *npc, now time.Time, damage int32, overHit bool, a
 		}
 	}
 	if damage > 0 {
-		s.lastOffenseUntil = now.Add(15 * time.Second)
+		s.actor.markOffense(now)
 	}
 	if n.castleTower {
 		if f := s.battlefield; f != nil && !f.retired.Load() && s.actor != nil && f.castle.Attackers[s.actor.clan.id] && s.inSiege(f) && absDelta(position(s.selected).z, n.z) < 100 && s.game.geo != nil && s.game.geo.canSeeTarget(position(s.selected), n.point) {

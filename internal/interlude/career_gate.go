@@ -114,6 +114,17 @@ func (s *play) callParty() {
 		q.mu.Unlock()
 	}
 }
+func (a *participant) markOffense(now time.Time) {
+	if a == nil {
+		return
+	}
+	until := now.Add(15 * time.Second).UnixNano()
+	for old := a.offenseUntil.Load(); old < until; old = a.offenseUntil.Load() {
+		if a.offenseUntil.CompareAndSwap(old, until) {
+			return
+		}
+	}
+}
 func (s *play) acceptsCall(c *partyCall, now time.Time) bool {
-	return c.roster != nil && c.source != s.actor && c.source.roster() == c.roster && s.actor.roster() == c.roster && s.health > 0 && s.stall == nil && !s.managing && s.seat == nil && s.actor.match.Load() == nil && !s.controlled(now, true) && s.auto == nil && !now.Before(s.woundedUntil) && !now.Before(s.lastOffenseUntil) && s.game.callZones.permits(position(s.selected), false) && s.game.callZones.permits(c.at, true)
+	return c.roster != nil && c.source != s.actor && c.source.roster() == c.roster && s.actor.roster() == c.roster && s.health > 0 && s.stall == nil && !s.managing && s.seat == nil && s.actor.match.Load() == nil && !s.controlled(now, true) && s.auto == nil && !now.Before(s.woundedUntil) && now.UnixNano() >= s.actor.offenseUntil.Load() && s.game.callZones.permits(position(s.selected), false) && s.game.callZones.permits(c.at, true)
 }
