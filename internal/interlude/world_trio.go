@@ -36,6 +36,8 @@ type trioSink struct{ net.Conn }
 func (trioSink) Write(b []byte) (int, error) { return len(b), nil }
 
 type worldTrio struct {
+	listeners  map[int32]time.Time
+	scenes     scenePolicy
 	nextMarket time.Time
 	marketTurn int
 	campus     courseMap
@@ -122,6 +124,7 @@ func (t *worldTrio) run(ctx context.Context) error {
 				if err = party.pulse(now); err != nil {
 					return err
 				}
+				party.converse(now, t.scenes, t.listeners)
 			}
 		}
 	}
@@ -145,6 +148,7 @@ func (t *worldTrio) refresh(ctx context.Context) error {
 	defer cancel()
 	var enabled, expanded bool
 	var raw string
+	var scenes []byte
 	schema, view := "public", "public.world_one_population_ready"
 	second := t.g.server.ID == 2
 	if second {
@@ -158,9 +162,25 @@ func (t *worldTrio) refresh(ctx context.Context) error {
  EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('public.world_one_population_ready') AND attname='career_version' AND NOT attisdropped),
  EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('public.world_one_population_ready') AND attname='extended_paths' AND NOT attisdropped),
  EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('public.world_one_trio_ready') AND attname='third_paths' AND NOT attisdropped),
- EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('public.world_one_population_ready') AND attname='third_paths' AND NOT attisdropped)
- FROM public.bot_profile WHERE server_id=$1 AND current_schema()=$2 AND NOT pg_is_in_recovery()`, t.g.server.ID, schema, view).Scan(&t.rev, &enabled, &raw, &expanded, &t.campus.knight, &t.campus.racial, &t.campus.trioSecond, &t.campus.populationSecond, &t.campus.extended, &t.campus.trioThird, &t.campus.populationThird); err != nil {
+ EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('public.world_one_population_ready') AND attname='third_paths' AND NOT attisdropped),
+ jsonb_strip_nulls(jsonb_build_object(
+ 'ambientScenesEnabled',settings->>'BotPopulation.ambientScenesEnabled',
+ 'speechLanguage',settings->>'BotPopulation.speechLanguage',
+ 'ambientSceneCooldownMs',settings->>'BotPopulation.ambientSceneCooldownMs',
+ 'ambientPairCooldownMs',settings->>'BotPopulation.ambientPairCooldownMs',
+ 'ambientSceneTtlMs',settings->>'BotPopulation.ambientSceneTtlMs'))
+ FROM public.bot_profile WHERE server_id=$1 AND current_schema()=$2 AND NOT pg_is_in_recovery()`, t.g.server.ID, schema, view).Scan(&t.rev, &enabled, &raw, &expanded, &t.campus.knight, &t.campus.racial, &t.campus.trioSecond, &t.campus.populationSecond, &t.campus.extended, &t.campus.trioThird, &t.campus.populationThird, &scenes); err != nil {
 		return err
+	}
+	t.scenes = readScenePolicy(scenes)
+	if t.listeners == nil {
+		t.listeners = make(map[int32]time.Time)
+	}
+	now := time.Now()
+	for id, until := range t.listeners {
+		if !now.Before(until) {
+			delete(t.listeners, id)
+		}
 	}
 	target, e := strconv.Atoi(raw)
 	if !enabled || e != nil || target < 0 || target > 3000 || !expanded && (second || target != 3) {
@@ -261,6 +281,7 @@ func (t *worldTrio) refresh(ctx context.Context) error {
 }
 
 type huntingParty struct {
+	scene      fieldScene
 	campus     *courseMap
 	trip       *courseTrip
 	turn       int

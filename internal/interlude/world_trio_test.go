@@ -181,6 +181,11 @@ func TestWorldOneTrio(t *testing.T) {
 	wait(0)
 	exec(enabled)
 	wait(3)
+	if os.Getenv("TEST_TRIO_PACK") == "" {
+		exec(`UPDATE bot_profile SET revision=revision+1,settings=settings||'{"BotPopulation.ambientScenesEnabled":"true","BotPopulation.speechLanguage":"ru"}'::jsonb WHERE server_id=1`)
+		wait(3)
+		checkAmbientChat(t, player)
+	}
 	testHunterDialogue(t, g, player, exec)
 	must(player.process(ctx, packet{0x38}.text("AldenVale, пати").ints(0)))
 	until := time.Now().Add(4 * time.Second)
