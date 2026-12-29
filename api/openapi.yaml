@@ -349,7 +349,8 @@ paths:
                     world: {type: integer}
                     revision: {type: integer, format: int64}
                     active: {type: integer, minimum: 0}
-                    trio: {type: boolean, description: One reserved party in world one}
+                    trio: {type: boolean, description: World one has protected service identities}
+                    population: {type: boolean, description: Live population resizing is available in world one (0 to 3000)}
                     state: {type: string, enum: ['off', waiting, running]}
         '401': {description: Session required}
         '403': {description: Administrator required}

@@ -113,6 +113,18 @@ func (a *console) bots(ctx context.Context, w http.ResponseWriter, r *http.Reque
 		invalid(w, k)
 		return
 	}
+	const population = "BotPopulation.maxPlayingPopulation"
+	if id == 1 && a.db != nil {
+		var expanded bool
+		if err := a.db.QueryRowContext(ctx, `SELECT to_regclass('public.world_one_population_ready') IS NOT NULL`).Scan(&expanded); err != nil {
+			w.WriteHeader(503)
+			return
+		}
+		if limit, _ := strconv.Atoi(c.Values[population]); expanded && limit > 3000 {
+			invalid(w, population)
+			return
+		}
+	}
 	url := c.Values["AI.apiUrl"]
 	if c.Clear || v["AI.apiUrl"] != url {
 		row.Credential = []byte{}
@@ -242,11 +254,12 @@ func runBots(ctx context.Context, db *sql.DB) error {
 func (a *console) botRuntime(ctx context.Context, w http.ResponseWriter) {
 	w.Header().Set("Cache-Control", "no-store")
 	type status struct {
-		World    int    `json:"world"`
-		Trio     bool   `json:"trio,omitempty"`
-		Revision int64  `json:"revision"`
-		Active   int    `json:"active"`
-		State    string `json:"state"`
+		World      int    `json:"world"`
+		Population bool   `json:"population,omitempty"`
+		Trio       bool   `json:"trio,omitempty"`
+		Revision   int64  `json:"revision"`
+		Active     int    `json:"active"`
+		State      string `json:"state"`
 	}
 	result := []status{}
 	var available bool
@@ -257,7 +270,7 @@ func (a *console) botRuntime(ctx context.Context, w http.ResponseWriter) {
 		}
 	}
 	if available {
-		rows, err := a.db.QueryContext(ctx, `SELECT world,revision,active,state,to_regclass('public.world_one_trio_ready') IS NOT NULL FROM public.local_bot_runtime WHERE seen>now()-interval '10 seconds' ORDER BY world`)
+		rows, err := a.db.QueryContext(ctx, `SELECT world,revision,active,state,to_regclass('public.world_one_trio_ready') IS NOT NULL,to_regclass('public.world_one_population_ready') IS NOT NULL FROM public.local_bot_runtime WHERE seen>now()-interval '10 seconds' ORDER BY world`)
 		if err != nil {
 			w.WriteHeader(503)
 			return
@@ -265,7 +278,7 @@ func (a *console) botRuntime(ctx context.Context, w http.ResponseWriter) {
 		defer func() { _ = rows.Close() }()
 		for rows.Next() {
 			var v status
-			if rows.Scan(&v.World, &v.Revision, &v.Active, &v.State, &v.Trio) != nil {
+			if rows.Scan(&v.World, &v.Revision, &v.Active, &v.State, &v.Trio, &v.Population) != nil {
 				w.WriteHeader(503)
 				return
 			}

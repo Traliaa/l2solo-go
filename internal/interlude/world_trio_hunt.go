@@ -1,14 +1,13 @@
 package interlude
 
 import (
-	"errors"
 	"strings"
 	"time"
 )
 
 // Run the ordinary session tick, including visibility, signed-off rewards,
 // party distribution and persisted drops. No synthetic combat or inventory.
-func (t *worldTrio) pulse(now time.Time) error {
+func (t *huntingParty) pulse(now time.Time) error {
 	for _, s := range t.members {
 		s.advance(now)
 		if len(s.move.path) == 0 && len(s.move.remaining) > 0 {
@@ -28,13 +27,12 @@ func (t *worldTrio) pulse(now time.Time) error {
 		}
 	}
 	lead := t.members[0]
-	group := lead.actor.roster()
-	if group == nil || len(group.members) < 3 || len(group.members) > 4 {
-		return errors.New("trio party lost")
+	if !t.assemble(now) {
+		return nil
 	}
 	for _, s := range t.members {
-		if s.actor.roster() != group || s.actor.match.Load() != nil {
-			return errors.New("trio party changed")
+		if s.actor.match.Load() != nil {
+			return nil
 		}
 	}
 	if !t.allowed(t.focus, now) {
@@ -70,7 +68,7 @@ func (t *worldTrio) pulse(now time.Time) error {
 			}
 		}
 	}
-	home := point{-71354, 258267, -3104}
+	home := t.home
 	for i, s := range t.members {
 		if s.auto != nil || s.closingOn != nil || len(s.pending) > 0 || len(s.move.path) > 0 || now.Before(s.ready) {
 			continue
@@ -94,23 +92,24 @@ func (t *worldTrio) pulse(now time.Time) error {
 	return nil
 }
 
-func (t *worldTrio) allowed(n *npc, now time.Time) bool {
+func (t *huntingParty) allowed(n *npc, now time.Time) bool {
 	if n == nil || n.data == nil || n.data.Type != "Monster" || n.raid != nil || n.castleGuard || n.castleTower || n.dwarfOwner != 0 {
 		return false
 	}
 	lead := t.members[0]
-	if lead.visible[n.id] != n || n.data.Level > lead.base().level+2 || distance2(n.location(), point{-71354, 258267, -3104}) > 900 || n.health(now, 0) <= 0 {
+	if lead.visible[n.id] != n || n.data.Level > lead.base().level+2 || distance2(n.location(), t.home) > 900 || n.health(now, 0) <= 0 {
 		return false
 	}
 	n.mu.Lock()
 	enemy := n.enemy()
 	n.mu.Unlock()
-	return enemy == nil || enemy.roster() == lead.actor.roster()
+	group := lead.actor.roster()
+	return enemy == nil || enemy == lead.actor || group != nil && enemy.roster() == group
 }
 
 // A player asks in normal chat and still has to accept the server invitation.
 func (s *play) trioInvite(msg packet) {
-	if s.user != "world1_trio_1" || len(msg) < 9 || msg[0] != 0x4a || le.Uint32(msg[5:]) != 0 || s.health <= 0 {
+	if !s.worldBot || len(msg) < 9 || msg[0] != 0x4a || le.Uint32(msg[5:]) != 0 || s.health <= 0 {
 		return
 	}
 	name, rest := readText(msg[9:], 32)
@@ -123,7 +122,7 @@ func (s *play) trioInvite(msg packet) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	r := s.actor.roster()
-	if r == nil || len(r.members) != 3 || r.members[0] != s.actor {
+	if r != nil && (len(r.members) >= 4 || r.members[0] != s.actor) {
 		return
 	}
 	for a := range g.chat {

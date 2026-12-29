@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -166,6 +167,82 @@ func TestWorldOneTrio(t *testing.T) {
 	t.Log("guest joined")
 	if err := (&worldTrio{g: g}).run(ctx); err == nil {
 		t.Fatal("second owner")
+	}
+	if os.Getenv("TEST_TRIO_PACK") != "" {
+		upgrade, e := os.ReadFile("../../scripts/world_one_population.sql")
+		must(e)
+		exec(string(upgrade))
+		exec(`BEGIN; SET LOCAL ROLE l2solo_game; SELECT * FROM public.world_one_population_ready; ROLLBACK;`)
+		var permitted bool
+		must(db.QueryRowContext(ctx, `SELECT has_function_privilege('l2solo_game','public.ensure_world_one_starters(integer,integer)','EXECUTE') AND NOT has_function_privilege('l2solo_web','public.ensure_world_one_starters(integer,integer)','EXECUTE')`).Scan(&permitted))
+		if !permitted {
+			t.Fatal("starter allocation permissions")
+		}
+		resize := func(n int) {
+			t.Helper()
+			_, e := db.ExecContext(ctx, `UPDATE bot_profile SET revision=revision+1,settings=jsonb_set(settings,'{BotPopulation.maxPlayingPopulation}',to_jsonb($1::text)) WHERE server_id=1`, strconv.Itoa(n))
+			must(e)
+			deadline := time.Now().Add(20 * time.Second)
+			for time.Now().Before(deadline) {
+				select {
+				case e := <-done:
+					t.Fatalf("population stopped %v", e)
+				case <-time.After(100 * time.Millisecond):
+				}
+				var active int
+				must(db.QueryRowContext(ctx, `SELECT coalesce((SELECT active FROM local_bot_runtime r JOIN bot_profile p ON r.world=p.server_id AND p.revision=r.revision WHERE r.world=1),-1)`).Scan(&active))
+				if active == n {
+					t.Log("online", n)
+					return
+				}
+			}
+			t.Fatal("resize timeout", n)
+		}
+		resize(18)
+		if r := player.actor.roster(); r == nil || len(r.members) != 4 {
+			t.Fatal("guest disconnected")
+		}
+		g.mu.Lock()
+		groups := map[*partyRoster]int{}
+		for a := range g.chat {
+			groups[a.roster()]++
+		}
+		g.mu.Unlock()
+		if len(groups) != 6 || groups[nil] > 0 {
+			t.Fatal("expected six parties", groups)
+		}
+		for _, n := range groups {
+			if n != 3 && n != 4 {
+				t.Fatal("incomplete party")
+			}
+		}
+		for _, q := range []string{"UPDATE player_accounts SET disabled=false WHERE username='w1_starter_4'", "SELECT ensure_world_one_starters(1,2)", "SELECT ensure_world_one_starters(19,20)"} {
+			if _, e = db.ExecContext(ctx, q); e == nil {
+				t.Fatal("invalid allocation or unblock accepted")
+			}
+		}
+		deadline := time.Now().Add(75 * time.Second)
+		for {
+			select {
+			case e := <-done:
+				t.Fatalf("population stopped %v", e)
+			case <-time.After(time.Second):
+			}
+			var zones, earned int
+			must(db.QueryRowContext(ctx, `SELECT count(DISTINCT starter),count(*) FILTER(WHERE xp>0) FROM world_one_population_ready r JOIN interlude_characters c ON c.object_id=r.actor`).Scan(&zones, &earned))
+			if zones == 6 && earned == 18 {
+				t.Log("all 18 earned XP in six zones")
+				break
+			}
+			if time.Until(deadline) < time.Second {
+				var missing string
+				must(db.QueryRowContext(ctx, `SELECT string_agg(r.name||':'||r.starter,',') FROM world_one_population_ready r JOIN interlude_characters c ON c.object_id=r.actor WHERE xp=0`).Scan(&missing))
+				t.Fatal("missing XP", missing)
+			}
+		}
+		for _, n := range []int{7, 2, 1, 0, 19, 18, 3} {
+			resize(n)
+		}
 	}
 	exec(`UPDATE bot_profile SET revision=revision+1,settings='{"BotPopulation.enabled":"false","BotPopulation.maxPlayingPopulation":"3"}' WHERE server_id=1`)
 	wait(0)

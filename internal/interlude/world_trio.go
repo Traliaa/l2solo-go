@@ -5,14 +5,14 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net"
 	"os"
+	"strconv"
 	"time"
 )
 
-// An operator must provision the three identities separately. A restored
+// An operator must provision the service identities separately. A restored
 // test profile or an enabled secondary world must never suffice for entry.
 func (g *Game) trioEnabled() bool {
 	return g.server.ID == 1 && g.db != nil && g.geo != nil && os.Getenv("L2SOLO_WORLD_ONE_TRIO") == "1"
@@ -20,7 +20,7 @@ func (g *Game) trioEnabled() bool {
 
 type trioID struct {
 	user, name string
-	id         int32
+	id, class  int32
 }
 type trioSink struct{ net.Conn }
 
@@ -29,9 +29,9 @@ func (trioSink) Write(b []byte) (int, error) { return len(b), nil }
 type worldTrio struct {
 	g       *Game
 	conn    *sql.Conn
-	ids     [3]trioID
+	ids     []trioID
+	parties []*huntingParty
 	members []*play
-	focus   *npc
 	rev     int64
 }
 
@@ -95,8 +95,8 @@ func (t *worldTrio) run(ctx context.Context) error {
 				return err
 			}
 		case now := <-tick.C:
-			if len(t.members) > 0 {
-				if err = t.pulse(now); err != nil {
+			for _, party := range t.parties {
+				if err = party.pulse(now); err != nil {
 					return err
 				}
 			}
@@ -120,70 +120,163 @@ func (t *worldTrio) report(ctx context.Context, state string) error {
 func (t *worldTrio) refresh(ctx context.Context) error {
 	q, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	var enabled bool
-	if err := t.conn.QueryRowContext(q, `SELECT revision,coalesce(settings->>'BotPopulation.enabled'='true' AND settings->>'BotPopulation.maxPlayingPopulation'='3',false) FROM public.bot_profile WHERE server_id=1 AND current_schema()='public' AND NOT pg_is_in_recovery()`).Scan(&t.rev, &enabled); err != nil {
+	var enabled, expanded bool
+	var raw string
+	if err := t.conn.QueryRowContext(q, `SELECT revision,coalesce(settings->>'BotPopulation.enabled'='true',false),
+ coalesce(settings->>'BotPopulation.maxPlayingPopulation','0'),to_regclass('public.world_one_population_ready') IS NOT NULL
+ FROM public.bot_profile WHERE server_id=1 AND current_schema()='public' AND NOT pg_is_in_recovery()`).Scan(&t.rev, &enabled, &raw, &expanded); err != nil {
 		return err
 	}
-	if !enabled {
+	target, e := strconv.Atoi(raw)
+	if !enabled || e != nil || target < 0 || target > 3000 || !expanded && target != 3 {
+		target = 0
+	}
+	if target == 0 {
 		if err := t.close(); err != nil {
 			return err
 		}
 		return t.report(ctx, "off")
 	}
-	rows, err := t.conn.QueryContext(q, `SELECT slot,username,actor,name FROM public.world_one_trio_ready ORDER BY slot`)
+	count := len(t.members)
+	next := min(target, count+18)
+	query := `SELECT slot,username,actor,name,0 FROM public.world_one_trio_ready WHERE slot<=$1 ORDER BY slot`
+	if expanded {
+		if next > count && next > 3 {
+			if _, err := t.conn.ExecContext(q, `SELECT public.ensure_world_one_starters($1,$2)`, max(4, count+1), next); err != nil {
+				slog.Warn("starter allocation deferred", "first", count+1, "last", next, "error", err)
+				next = count
+			}
+		}
+		query = `SELECT slot,username,actor,name,starter FROM public.world_one_population_ready WHERE slot<=$1 ORDER BY slot`
+	}
+	rows, err := t.conn.QueryContext(q, query, next)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = rows.Close() }()
-	var ids [3]trioID
-	count := 0
+	ids := make([]trioID, 0, next)
 	for rows.Next() {
 		var slot int
 		var id trioID
-		if err = rows.Scan(&slot, &id.user, &id.id, &id.name); err != nil {
+		if err = rows.Scan(&slot, &id.user, &id.id, &id.name, &id.class); err != nil {
 			return err
 		}
-		if count >= 3 || slot != count+1 || id.user != fmt.Sprintf("world1_trio_%d", slot) || id.id <= 0 {
-			return errors.New("unexpected trio identity")
+		prefix := "world1_trio_"
+		if slot > 3 {
+			prefix = "w1_starter_"
 		}
-		ids[count] = id
-		count++
+		if slot != len(ids)+1 || id.user != prefix+strconv.Itoa(slot) || id.id <= 0 || slot <= count && id != t.ids[slot-1] {
+			return errors.New("unexpected starter identity")
+		}
+		ids = append(ids, id)
 	}
 	if err = rows.Err(); err != nil {
 		return err
 	}
-	if count != 3 || len(t.members) > 0 && ids != t.ids {
-		return errors.New("trio roster unavailable or changed")
+	if len(ids) != next {
+		return errors.New("starter identity unavailable")
 	}
-	if len(t.members) == 0 {
-		t.ids = ids
-		if err = t.open(ctx); err != nil {
+	if next < count {
+		if err = t.trim(next); err != nil {
 			return err
 		}
+	}
+	if next > count {
+		if err = t.open(ctx, ids); err != nil {
+			if len(t.members) > count {
+				if saveErr := t.trim(count); saveErr != nil {
+					return errors.Join(err, saveErr)
+				}
+				t.organize()
+			}
+			slog.Warn("starter admission deferred", "first", count+1, "error", err)
+			return t.report(ctx, "waiting")
+		}
+	}
+	if next != count {
+		t.organize()
+		for _, p := range t.parties {
+			p.assemble(time.Now())
+		}
+	}
+	if next < target {
+		return t.report(ctx, "waiting")
 	}
 	return t.report(ctx, "running")
 }
 
-func (t *worldTrio) open(ctx context.Context) error {
+type huntingParty struct {
+	members []*play
+	home    point
+	focus   *npc
+}
+
+// Keep existing sessions and invitations when other zones grow or shrink.
+func (t *worldTrio) organize() {
+	byClass := map[int32][]*play{}
+	for i, s := range t.members {
+		c := t.ids[i].class
+		byClass[c] = append(byClass[c], s)
+	}
+	t.parties = nil
+	for c, sessions := range byClass {
+		home := point{-71354, 258267, -3104}
+		if c != 0 {
+			home = t.g.classes[c].points[0]
+		}
+		for len(sessions) > 0 {
+			n := min(3, len(sessions))
+			t.parties = append(t.parties, &huntingParty{members: sessions[:n:n], home: home})
+			sessions = sessions[n:]
+		}
+	}
+}
+
+// Use the same invitation and acceptance checks as normal players. Pending
+// invitations are retried on subsequent ticks without disconnecting the party.
+func (t *huntingParty) assemble(now time.Time) bool {
+	lead := t.members[0].actor
+	g := t.members[0].game
+	for _, s := range t.members[1:] {
+		a := s.actor
+		if r := a.roster(); r != nil && r == lead.roster() {
+			continue
+		}
+		if a.pendingInvite.Load() || lead.pendingInvite.Load() {
+			return false
+		}
+		g.mu.Lock()
+		ok := g.partyRequestLocked(lead, packet{0x29}.text(a.name).ints(3), now) && a.invite != nil && a.invite.leader == lead && g.partyRequestLocked(a, packet{0x2a}.ints(1), now)
+		g.mu.Unlock()
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func (t *worldTrio) open(ctx context.Context, ids []trioID) error {
+	start := len(t.members)
 	g := t.g
 	g.mu.Lock()
-	for _, id := range t.ids {
+	for _, id := range ids[start:] {
 		if _, pending := g.pending[id.user]; pending || g.active[id.user] {
 			g.mu.Unlock()
 			return errors.New("trio account busy")
 		}
 	}
-	for _, id := range t.ids {
+	for _, id := range ids[start:] {
 		g.active[id.user] = true
 		t.members = append(t.members, &play{ctx: ctx, game: g, user: id.user, worldBot: true, stream: &stream{Conn: trioSink{}}})
 	}
 	g.mu.Unlock()
-	for i, s := range t.members {
+	t.ids = ids
+	for i, s := range t.members[start:] {
 		if err := s.list(ctx); err != nil {
 			return err
 		}
-		id := t.ids[i]
-		if len(s.chars) != 1 || s.chars[0].ObjectID != id.id || s.chars[0].OwnerName != id.user || s.chars[0].Name != id.name || s.chars[0].ClassID != 0 {
+		id := t.ids[start+i]
+		if len(s.chars) != 1 || s.chars[0].ObjectID != id.id || s.chars[0].OwnerName != id.user || s.chars[0].Name != id.name || s.chars[0].ClassID != id.class || id.class != 0 && len(g.classes[id.class].points) == 0 {
 			return errors.New("trio character mismatch")
 		}
 		for _, msg := range []packet{packet{13}.ints(0), {3}} {
@@ -196,22 +289,13 @@ func (t *worldTrio) open(ctx context.Context) error {
 		}
 		s.publishPeer()
 	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	lead := t.members[0].actor
-	for _, s := range t.members[1:] {
-		a := s.actor
-		now := time.Now()
-		if !g.partyRequestLocked(lead, packet{0x29}.text(a.name).ints(3), now) || a.invite == nil || a.invite.leader != lead || !g.partyRequestLocked(a, packet{0x2a}.ints(1), now) || a.roster() == nil || a.roster() != lead.roster() {
-			return errors.New("trio party unavailable")
-		}
-	}
 	return nil
 }
 
-func (t *worldTrio) close() error {
+func (t *worldTrio) close() error { return t.trim(0) }
+func (t *worldTrio) trim(n int) error {
 	var result error
-	for _, s := range t.members {
+	for _, s := range t.members[n:] {
 		if s.selected != nil && s.inside {
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(s.ctx), 3*time.Second)
 			result = errors.Join(result, s.saveSkillState(ctx, time.Now()))
@@ -223,11 +307,13 @@ func (t *worldTrio) close() error {
 		}
 	}
 	t.g.mu.Lock()
-	for _, s := range t.members {
+	for _, s := range t.members[n:] {
 		delete(t.g.active, s.user)
 	}
 	t.g.mu.Unlock()
-	t.members = nil
-	t.focus = nil
+	clear(t.members[n:])
+	t.members = t.members[:n]
+	t.ids = t.ids[:n]
+	t.parties = nil
 	return result
 }
