@@ -25,7 +25,7 @@ account.onclose = () => {
 }
 const error = new URLSearchParams(location.search).get('login')
 if (error) {
-  el('message').textContent = ({offline:'Регистрация временно недоступна. Попробуйте позже.',verify:'Подтвердите почту в Keycloak и войдите снова.'})[error] || 'Вход не выполнен. Попробуйте ещё раз.'
+  el('message').textContent = ({offline:'Регистрация временно недоступна. Попробуйте позже.'})[error] || 'Вход не выполнен. Попробуйте ещё раз.'
   history.replaceState(null, '', '/#account')
 }
 locationChanged()

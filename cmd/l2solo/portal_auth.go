@@ -38,7 +38,6 @@ func (p *publicPortal) authRoutes(mux *http.ServeMux) {
 			http.Redirect(w, r, "/?login=offline", http.StatusSeeOther)
 			return
 		}
-		cfg.Scopes = []string{"openid", "email"}
 		a.lookup(r, flowName, true)
 		f := ticket{expires: time.Now().Add(15 * time.Minute), state: rand.Text(), nonce: rand.Text(), verifier: oauth2.GenerateVerifier()}
 		if !a.issue(w, flowName, f) {
@@ -109,13 +108,6 @@ func (p *publicPortal) callback(w http.ResponseWriter, r *http.Request) {
 	id, err := provider.VerifierContext(ctx, &oidc.Config{ClientID: a.client}).Verify(ctx, raw)
 	if err != nil || id.Nonce != f.nonce || id.Subject == "" || len(id.Subject) > 255 {
 		fail()
-		return
-	}
-	var claims struct {
-		Verified bool `json:"email_verified"`
-	}
-	if id.Claims(&claims) != nil || !claims.Verified {
-		http.Redirect(w, r, "/?login=verify", http.StatusSeeOther)
 		return
 	}
 	a.lookup(r, playerCookie, true)

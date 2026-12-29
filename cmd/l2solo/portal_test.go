@@ -42,6 +42,9 @@ func TestPublicSurface(t *testing.T) {
 		if w.Code != code {
 			t.Errorf("%s got %d", path, w.Code)
 		}
+		if path == "/" && (strings.Contains(w.Body.String(), "подтвердите почту") || !strings.Contains(w.Body.String(), "без почты")) {
+			t.Fatal("incorrect login instructions")
+		}
 		if path == "/api/worlds" && (strings.Contains(w.Body.String(), "cells") || !strings.Contains(w.Body.String(), `"npcs":34`)) {
 			t.Fatal(w.Body.String())
 		}

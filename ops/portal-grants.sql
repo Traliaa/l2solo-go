@@ -1,4 +1,5 @@
 -- Run after migration 059 for a dedicated role, never as the panel role.
+GRANT CONNECT ON DATABASE l2solo TO l2solo_portal;
 GRANT USAGE ON SCHEMA public TO l2solo_portal;
 GRANT SELECT (id,name,address,port,online,chronicle,wanted,command_revision,runtime_state,reported_at)
  ON public.game_servers TO l2solo_portal;
