@@ -24,6 +24,7 @@ type peerView struct {
 	maxLoad                       int32
 	partyAttackUp, partyDefenceUp bool
 	forceEnd                      int64
+	forceID                       int32
 	leaderTarget                  *npc // Private AI observation, never serialized.
 	monsterTarget                 *npc
 	partyMP, partyMax             int32
@@ -64,7 +65,8 @@ func (s *play) publishPeer() {
 			run: t.run, walk: t.walk, swimRun: t.swimRun, swimWalk: t.swimWalk, pSpeed: t.pSpeed, mSpeed: t.mSpeed, cp: int32(t.cp),
 			speed: t.mods.dexAt(t.dex), attackSpeed: t.atkSpeedRatio, radius: t.radius[c.Sex], height: t.height[c.Sex], walking: s.walking}}
 	if len(s.pending) > 0 {
-		if ch := s.pending[0].channel; ch != nil && ch.paid && ch.w.id == 427 {
+		if ch := s.pending[0].channel; ch != nil && ch.paid && partyForce(ch.w.id) {
+			v.forceID = ch.w.id
 			v.forceEnd = ch.end.UnixNano()
 		}
 	}

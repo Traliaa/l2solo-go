@@ -610,6 +610,7 @@ func (b bag) attributes(t template) (template, int32, int32) {
 	var hit float64
 	var shieldEvasion int32
 	var full, chest, legs, robe, light, heavy bool
+	var hood, shirt, gaiters bool
 	baseSpeed := t.pSpeed
 	var load int32
 	weapon := int32(20)
@@ -633,15 +634,18 @@ func (b bag) attributes(t template) (template, int32, int32) {
 			t.pAtk, t.mAtk, t.pSpeed, t.crit = stats["pAtk"], stats["mAtk"], stats["pAtkSpd"], stats["critRate"]
 		case 8:
 			if i.def.isShield() {
+				t.pass.shield = true
 				shieldEvasion = stats["rEvas"]
 			}
 		case 6:
+			hood = i.ItemID == 2413
 			t.pDef += stats["pDef"] - t.head
 		case 9:
 			t.pDef += stats["pDef"] - t.gloves
 		case 12:
 			t.pDef += stats["pDef"] - t.feet
 		case 10:
+			shirt = i.ItemID == 354
 			chest = true
 			full = i.def.mask == 0x8000
 			t.magicArmor = i.def.robe
@@ -652,6 +656,7 @@ func (b bag) attributes(t template) (template, int32, int32) {
 				t.pDef -= t.legs
 			}
 		case 11:
+			gaiters = i.ItemID == 381
 			legs = true
 			robe, light, heavy = i.def.robe, i.def.light, i.def.heavy
 			t.pDef += stats["pDef"] - t.legs
@@ -677,6 +682,7 @@ func (b bag) attributes(t template) (template, int32, int32) {
 			t.critAdd = bonus.power
 		}
 	}
+	t.chainMail = hood && shirt && gaiters
 	t.calculate(hit, baseSpeed)
 	if set := b.armorBonus(); set != nil {
 		t.setRegen = set.regen

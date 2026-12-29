@@ -201,7 +201,7 @@ func (s *play) tickWithNPCs(now time.Time, observe func(*play, time.Time) error)
 			}
 			continue
 		}
-		if h.spell != nil && !seedSpell(h.spell.id) && elementalSpell(h.spell.id) {
+		if h.spell != nil && !seedSpell(h.spell.id) && !protection(h.spell.id) && elementalSpell(h.spell.id) {
 			if err := s.elementImpact(h, now, rand.IntN); err != nil {
 				return err
 			}
@@ -508,9 +508,9 @@ func (s *play) strike(now time.Time, n *npc, t template, roll func(int32) int32)
 				d *= 2
 				used = true
 			}
-			if t.crit > roll(1000) {
+			if t.autoCritical(proximity, roll(1000)) {
 				h.flags |= 0x20
-				d = d*2*max(1, t.traits.criticalDamage)*s.powerStat(4699, "critDmg", 1) + t.critAdd*77/def
+				d = d*2*max(1, t.traits.criticalDamage)*t.criticalPosition(proximity)*s.powerStat(4699, "critDmg", 1) + t.critAdd*77/def
 			}
 			// Formulas.calcAttackTraitBonus precedes both spread rolls and the floor.
 			weaponBonus := 1.0
@@ -577,7 +577,10 @@ func (s *play) castPoint(now time.Time, n *npc, t template, w *attackSkill, arme
 	if channelMagic(w.id) {
 		return s.beginChannel(now, w, center)
 	}
-	hit, mult := s.magicCharge(int32(float64(w.hit+w.cool) * 333 / float64(t.mSpeed)))
+	hit, mult := w.hit+w.cool, 1.0
+	if !battleSymbol(w.id) {
+		hit, mult = s.magicCharge(int32(float64(hit) * 333 / float64(t.mSpeed)))
+	}
 	reuse := int32(float32(w.reuse) * 333 / float32(t.mSpeed))
 	reuse = int32(float64(reuse) * s.powerStat(4703, "mReuse", 1))
 	if w.field != nil {
@@ -733,14 +736,20 @@ func (s *play) skillAction(b []byte, now time.Time, center *point) error {
 						return fail()
 					}
 					from := position(c)
-					if d.ID == 427 {
+					if partyForce(d.ID) {
 						if r := s.actor.party.Load(); r == nil || len(r.members) < 2 {
 							return fail()
 						}
 						center = &from
 					} else {
 						force := s.boosts[5105]
-						if center == nil || force.level < forceRequired(d.ID) || !now.Before(force.until) || distance3(from, *center) > float64(w.reach) || !s.game.geo.canSeeTarget(from, *center) {
+						if battleSymbol(d.ID) {
+							force = s.boosts[5104]
+						}
+						if selfSymbol(d.ID) {
+							center = &from
+						}
+						if center == nil || force.level < forceRequired(d.ID) || !now.Before(force.until) || !selfSymbol(d.ID) && (distance3(from, *center) > float64(w.reach) || !s.game.geo.canSeeTarget(from, *center)) {
 							return fail()
 						}
 					}

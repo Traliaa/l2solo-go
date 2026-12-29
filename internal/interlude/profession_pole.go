@@ -75,6 +75,21 @@ func (d skillDefinition) bindPole(w *attackSkill, p map[*int32]string) error {
 func (s *play) areaStrike(n *npc, t template, w *attackSkill, now time.Time, charged bool, roll func(int) int) error {
 	_, pos := s.game.bonus.condition(position(s.selected), n, gameMinutes(s.game.reference, now) < 360)
 	def := n.activeFactor("PD_UP", now) * n.shadeDefence(now) * math.Trunc(n.data.Stats.Defence.Physical) * float64(n.data.Level+89) / 100
+	attr := 1.0
+	if lethalSkill(w.id) {
+		element, power := t.traits.power.attack(w)
+		if element < 0 && t.traits.fire > 0 {
+			element, power = 0, t.traits.fire
+		}
+		attr = n.elementBonus(&attackSkill{element: element, elementPower: power}, now)
+		if w.id == 344 {
+			shot := 1.0
+			if charged {
+				shot = 2
+			}
+			return s.landLethal(n, w, now, w.blowDamage(t, def, pos, shot, 1, attr, roll), attr, roll)
+		}
+	}
 	attack := t.attack
 	if charged {
 		attack *= 2
@@ -85,15 +100,18 @@ func (s *play) areaStrike(n *npc, t template, w *attackSkill, now time.Time, cha
 	}
 	damage := 76 * (attack + float64(w.power)) * pos / def
 	if w.physicalCrit > 0 && w.physicalCritical(t, roll(1000)) {
-		damage = damage*2*max(1, t.traits.criticalDamage)*s.powerStat(4699, "critDmg", 1) + t.critAdd*77/def
+		damage = damage*2*max(1, t.traits.criticalDamage)*t.criticalPosition(pos)*s.powerStat(4699, "critDmg", 1) + t.critAdd*77/def
 	}
 	damage *= rollFactor(t.spread, draw)
 	damage *= rollFactor(t.spread, draw)
 	if damage > 0 && damage < 1 {
 		damage = 1
 	}
-	if w.id == 24 || w.id == 407 && s.bag().hasBow() {
+	if bowStrike(w.id) || w.id == 24 || w.id == 407 && s.bag().hasBow() {
 		damage *= n.bowMultiplier(now)
+	}
+	if w.id == 343 {
+		return s.landLethal(n, w, now, int32(damage*attr), attr, roll)
 	}
 	if w.id == 347 || w.id == 280 || t.traits.fire > 0 {
 		damage *= s.spellAttribute(n, w, now)
