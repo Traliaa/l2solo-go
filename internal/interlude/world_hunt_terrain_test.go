@@ -42,6 +42,12 @@ func TestHuntStairs(t *testing.T) {
 	if step, ok := w.waypoint(r, from, to, time.Now()); !ok || step != path[0] {
 		t.Fatal("walk", step)
 	}
+	if _, ok := w.waypoint(r, from, to, time.Now()); ok {
+		t.Fatal("retry before movement")
+	}
+	if _, ok := w.waypoint(r, path[0], to, time.Now()); !ok {
+		t.Fatal("paused at stair landing")
+	}
 	s, n := responseFighter(t, r, to)
 	s.selected.PosZ = from.z
 	now := time.Now()

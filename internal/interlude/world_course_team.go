@@ -36,6 +36,7 @@ func (t *worldTrio) formTeams(home point, sessions []*play, previous []*huntingP
 		if p.origin != home {
 			continue
 		}
+		previousSize := len(p.members)
 		kept := p.members[:0]
 		for _, s := range p.members {
 			if free[s] {
@@ -45,6 +46,9 @@ func (t *worldTrio) formTeams(home point, sessions []*play, previous []*huntingP
 		}
 		clear(p.members[len(kept):])
 		p.members = kept
+		if len(kept) != previousSize {
+			p.resetMarch()
+		}
 		if len(kept) == 0 {
 			continue
 		}
@@ -84,6 +88,7 @@ func (t *worldTrio) formTeams(home point, sessions []*play, previous []*huntingP
 					pick = role
 				}
 			}
+			p.resetMarch()
 			p.members = append(p.members, pools[pick][0])
 			pools[pick] = pools[pick][1:]
 			present[pick] = true

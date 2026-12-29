@@ -179,6 +179,9 @@ func (t *huntingParty) pulse(now time.Time) error {
 		}
 	}
 	home := t.home
+	if err := t.matchPace(now); err != nil {
+		return err
+	}
 	hold := t.march(now)
 	for i, s := range t.members {
 		if s.auto != nil || s.closingOn != nil || len(s.pending) > 0 || now.Before(s.ready) {
@@ -229,7 +232,9 @@ func (t *huntingParty) pulse(now time.Time) error {
 		if s == lead && now.Before(t.regroupUntil) {
 			continue
 		}
-		dest.x += int32(i-1) * 32
+		if dest == home {
+			dest = t.fieldSlot(i, dest)
+		}
 		if distance3(from, dest) < 90 && absDelta(from.z, dest.z) <= 64 {
 			continue
 		}

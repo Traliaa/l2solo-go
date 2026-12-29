@@ -13,6 +13,7 @@ type life struct {
 	gmPending   *gmProposal
 	reviveOffer bool
 	visualLevel int32
+	paceWalk    bool
 	huntWatch   huntWatch
 	hero        bool
 	arenaStatus string

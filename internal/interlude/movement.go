@@ -184,6 +184,7 @@ func (s *play) nextSegment(now time.Time) packet {
 		return nil
 	}
 	from := position(s.selected)
+	rerouted := false
 	for len(s.move.remaining) > 0 {
 		dest := s.move.remaining[0]
 		s.move.remaining = s.move.remaining[1:]
@@ -198,6 +199,26 @@ func (s *play) nextSegment(now time.Time) packet {
 			if s.writes != nil {
 				s.writes.segment = path
 			}
+		}
+		if s.worldBot && s.mount != 12621 && len(path) > 0 && !s.game.geo.huntSegmentOK(path) {
+			// A clipped corner can pass the cell-centre trace, then round into a wall.
+			// Retry once through cell centres, never skip an obstructed waypoint.
+			if !rerouted {
+				rerouted = true
+				goal := dest
+				rest := s.move.remaining
+				if s.closingOn != nil {
+					goal = s.closingOn.location()
+				} else if len(rest) > 0 {
+					goal = rest[len(rest)-1]
+				}
+				if via := s.game.geo.huntTurns(from, goal); len(via) > 0 {
+					s.move.remaining = via
+					continue
+				}
+			}
+			s.move.remaining = nil
+			return nil
 		}
 		if len(path) == 0 || s.castleBlocks(path) {
 			continue

@@ -10,22 +10,28 @@ import (
 // path search every tick for every member standing at the same obstacle.
 type huntWalk struct {
 	goal, from point
+	via        point
+	routed     bool
 	retry      time.Time
 	attempts   int
 }
 
 func (w *huntWalk) waypoint(geo *region, from, goal point, now time.Time) (point, bool) {
-	if distance3(goal, w.goal) > 240 || distance3(from, w.from) > 120 {
+	// Arrival at a short stair or corner is progress, even inside the
+	// retry radius for rejected clicks.
+	if w.routed && from == w.via || distance3(goal, w.goal) > 240 || distance3(from, w.from) > 120 {
 		*w = huntWalk{goal: goal, from: from}
 	}
 	if now.Before(w.retry) {
 		return point{}, false
 	}
+	w.routed = false
 	w.retry = now.Add(2 * time.Second)
 	w.attempts++
 	d := distance2(from, goal)
 	if d <= 2400 && absDelta(from.z, goal.z) > 64 && !geo.canMoveToTarget(from, goal, geoPolicy{}) {
 		if path := geo.huntPath(from, goal); len(path) > 0 {
+			w.via, w.routed = path[0], path[0] != from
 			return path[0], true
 		}
 	}

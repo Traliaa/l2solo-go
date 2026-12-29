@@ -73,6 +73,9 @@ func testTenHunts(t *testing.T, g *Game, home point, spawn func(int32, point) *n
 			p.members[2].walking = true
 		}
 	}
+	var switches, waitTicks int
+	var maxLocalWait time.Duration
+	var maxWait time.Duration
 	var spread float64
 	var peakAt time.Duration
 	var split int
@@ -111,12 +114,24 @@ func testTenHunts(t *testing.T, g *Game, home point, spawn func(int32, point) *n
 				t.Fatal("team size", i)
 			}
 			// Count only new assignments to an idle, in-range fighter with clear sight.
+			var modes [3]bool
 			var free [3]bool
 			for j, s := range p.members {
+				modes[j] = s.walking
 				free[j] = s.partyReady(now) && !s.controlled(now, false) && s.auto == nil && s.closingOn == nil && len(s.move.path) == 0 && len(s.move.remaining) == 0 && !now.Before(s.bowReady)
 			}
 			must(w.hunt(p, now))
+			if !p.formation.pullSince.IsZero() {
+				waitTicks++
+				maxWait = max(maxWait, now.Sub(p.formation.pullSince))
+				if distance3(position(p.members[0].selected), p.home) <= 240 && !p.scattered() {
+					maxLocalWait = max(maxLocalWait, now.Sub(p.formation.pullSince))
+				}
+			}
 			for j, s := range p.members {
+				if modes[j] != s.walking {
+					switches++
+				}
 				n := p.focus
 				if !free[j] || n == nil || s.huntWatch.target == n || s.visible[n.id] != n {
 					continue
@@ -180,6 +195,10 @@ func testTenHunts(t *testing.T, g *Game, home point, spawn func(int32, point) *n
 		}
 	}
 	if ridge {
+		t.Log("ridge mode switches", switches, "pull wait ticks", waitTicks, "max observed wait", maxWait, "near field", maxLocalWait)
+		if switches == 0 {
+			t.Error("no pace adaptation")
+		}
 		t.Logf("ridge climbed=%d spread=%.1f split_ticks=%d peak_at=%v", len(climbed), spread, split, peakAt)
 		// Count every separated follower on every tick, not just snapshots.
 		if split > 200 {
@@ -200,4 +219,62 @@ func testTenHunts(t *testing.T, g *Game, home point, spawn func(int32, point) *n
 	if stats.lostLive != 0 || stats.lost != stats.lostDead+stats.lostLive || ready == 0 || quick*100 < 95*ready || contested != 0 || gap > 30*time.Second || stats.longest > 2*time.Second || stats.started == 0 || ticks < 540 {
 		t.Fatal("unstable hunt")
 	}
+	if ridge {
+		testHuntRejoin(t, &w)
+	}
+}
+
+// Exercise a real departure and readmission after the timed sample.
+func testHuntRejoin(t *testing.T, w *worldTrio) {
+	ctx := t.Context()
+	set := func(size string) {
+		t.Helper()
+		_, err := w.g.db.ExecContext(ctx, "UPDATE bot_profile SET revision=revision+1,settings=jsonb_set(settings,'{BotPopulation.maxPlayingPopulation}',to_jsonb($1::text)) WHERE server_id=1", size)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = w.refresh(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gone := w.members[29]
+	id := gone.selected.ObjectID
+	var team *huntingParty
+	for _, p := range w.parties {
+		for _, s := range p.members {
+			if s == gone {
+				team = p
+			}
+		}
+	}
+	if team == nil {
+		t.Fatal("missing party")
+	}
+	set("29")
+	if len(w.members) != 29 || len(team.members) != 2 || len(w.parties) != 10 || !team.formation.pullSince.IsZero() || !team.regroupUntil.IsZero() {
+		t.Fatal("stale roster after departure")
+	}
+	for _, s := range team.members {
+		if r := s.actor.roster(); r == nil || len(r.members) != 2 {
+			t.Fatal("wrong reduced roster")
+		}
+	}
+	now := time.Now()
+	for range 5 {
+		now = now.Add(200 * time.Millisecond)
+		w.beginHunts()
+		if err := w.hunt(team, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set("30")
+	if len(w.members) != 30 || len(team.members) != 3 || len(w.parties) != 10 || w.members[29] == gone || w.members[29].selected.ObjectID != id {
+		t.Fatal("failed to restore member")
+	}
+	for _, s := range team.members {
+		if r := s.actor.roster(); r == nil || len(r.members) != 3 || r != w.members[29].actor.roster() {
+			t.Fatal("wrong restored roster")
+		}
+	}
+	t.Log("ridge roster 3 -> 2 -> 3, same character")
 }

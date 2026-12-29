@@ -25,12 +25,12 @@ func TestHuntPullReadiness(t *testing.T) {
 	if !p.waitForPull(n, 1, now) || p.waitForPull(n, 2, now) || p.waitForPull(n, 3, now) {
 		t.Fatal("rescue delayed")
 	}
-	if !p.waitForPull(n, 1, now) || p.waitForPull(n, 1, now.Add(1200*time.Millisecond)) {
+	if !p.waitForPull(n, 1, now) || p.waitForPull(n, 1, now.Add(600*time.Millisecond)) {
 		t.Fatal("unbounded wait")
 	}
 	mate.selected.PosX = spawnX + 500
 	mate.move.path = []point{at}
-	if !p.waitForPull(n, 1, now) || !p.waitForPull(n, 1, now.Add(3*time.Second)) || p.waitForPull(n, 1, now.Add(9*time.Second)) {
+	if !p.waitForPull(n, 1, now) || !p.waitForPull(n, 1, now.Add(3*time.Second)) || p.waitForPull(n, 1, now.Add(5*time.Second)) {
 		t.Fatal("travel wait not bounded")
 	}
 	mate.move.path = nil

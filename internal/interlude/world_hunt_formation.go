@@ -30,18 +30,20 @@ func (p *huntingParty) waitForPull(n *npc, rank int, now time.Time) bool {
 			ready = false
 		}
 	}
-	if ready && far-near <= 100 && (!travelling || far <= 320) {
+	// A compact team can start its approach as soon as the last corner
+	// is clear, without walking all the way to the field centre.
+	if ready && far-near <= 100 && (!travelling || far <= 320 || p.clearApproach(at)) {
 		f.pullSince = time.Time{}
 		return false
 	}
 	if f.pullSince.IsZero() {
 		f.pullSince = now
 	}
-	limit := 1200 * time.Millisecond
+	limit := 600 * time.Millisecond
 	// Let the rear clear the approach before a long pull splits the group.
 	// This longer grace applies only while a member is still travelling.
 	if travelling && far > 320 {
-		limit = 9 * time.Second
+		limit = 5 * time.Second
 	}
 	if now.Sub(f.pullSince) < limit {
 		return true
@@ -79,4 +81,14 @@ func (p *huntingParty) march(now time.Time) float64 {
 		return far - 55
 	}
 	return 0
+}
+
+// Do not carry a missing member's wait or a previous leader's empty
+// field survey into the new roster. Leave the active fight intact.
+func (p *huntingParty) resetMarch() {
+	p.formation = huntFormation{}
+	p.regroupUntil = time.Time{}
+	p.waitingParty = false
+	p.survey = fieldSurvey{}
+	p.nextField = time.Time{}
 }

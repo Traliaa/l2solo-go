@@ -2,7 +2,7 @@ package interlude
 
 // A staircase may return to the same horizontal cell at another height.
 // Use exact layers only for bot detours, leaving normal CT0 searches alone.
-func (r *region) huntPath(from, to point) []point {
+func (r *region) huntTurns(from, to point) []point {
 	start, ok := r.nearest(from)
 	if !ok {
 		return nil
@@ -17,7 +17,28 @@ func (r *region) huntPath(from, to point) []point {
 	if goal == nil {
 		return nil
 	}
-	path := r.postFilter(from, turns(goal), true)
+	return turns(goal)
+}
+
+// Use the same rounded points as advance, not just the line between cell centres.
+func (r *region) huntSegmentOK(path []point) bool {
+	prev := path[0]
+	for _, pt := range path[1:] {
+		x, y := pt.x>>4, pt.y>>4
+		if x == prev.x>>4 && y == prev.y>>4 && pt.z == prev.z {
+			continue
+		}
+		v, ok := r.nearest(point{pt.x, pt.y, prev.z})
+		if !ok || v.mask == 0 || v.z-prev.z > maxStep || absDelta(v.z, pt.z) > maxStep || !r.cross(prev.x>>4, prev.y>>4, prev.z, x, y) {
+			return false
+		}
+		prev = pt
+	}
+	return true
+}
+
+func (r *region) huntPath(from, to point) []point {
+	path := r.postFilter(from, r.huntTurns(from, to), true)
 	prev := from
 	for _, p := range path {
 		if !r.canMoveToTarget(prev, p, geoPolicy{}) {
