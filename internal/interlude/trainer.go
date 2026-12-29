@@ -46,6 +46,13 @@ func (s *play) resumeTraining(ctx context.Context) error {
 	}
 	s.learned = nil
 	training := s.game.classes[s.selected.ClassID].training
+	if s.worldBot && s.selected.ClassID == 15 {
+		for _, lesson := range s.game.partyRevival {
+			if s.base().level >= lesson.Required {
+				training = append(training[:len(training):len(training)], lesson)
+			}
+		}
+	}
 	if f := s.anglingData(); f != nil {
 		training = slices.Concat(training, f.skills)
 	}

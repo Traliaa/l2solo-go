@@ -62,7 +62,15 @@ func TestWorldOneTrio(t *testing.T) {
 	must(e)
 	must(setup.Close())
 	exec("UPDATE interlude_characters SET name='AldenValeX' WHERE owner_name='world1_trio_11'")
-	exec(string(install))
+	mixed := os.Getenv("TEST_TRIO_MIXED") == "1"
+	if mixed {
+		if os.Getenv("TEST_TRIO_PACK") != "" {
+			t.Fatal("mixed test uses fixture classes")
+		}
+		exec("SET l2solo.mixed_cedric='on';" + string(install))
+	} else {
+		exec(string(install))
+	}
 	exec(`BEGIN; SET LOCAL ROLE l2solo_game;
  SELECT * FROM public.world_one_trio_ready;
  SELECT revision,settings FROM public.bot_profile WHERE server_id=1;
@@ -115,7 +123,13 @@ func TestWorldOneTrio(t *testing.T) {
 		t.Fatal("first world refused")
 	}
 	if os.Getenv("TEST_TRIO_PACK") == "" {
+		if mixed {
+			testMixedParty(t, g)
+		}
 		t.Run("client", func(t *testing.T) { testTrioClient(t, g) })
+		if mixed {
+			return
+		}
 		if t.Failed() {
 			return
 		}

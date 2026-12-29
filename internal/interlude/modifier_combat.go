@@ -83,7 +83,7 @@ func (s *play) castAt(now time.Time, n *npc, t template, w *attackSkill, peer kn
 	if id != c.ObjectID {
 		c.Heading = combatHeading(position(c), to)
 	}
-	return s.send(packet{0x48}.ints(c.ObjectID, id, w.id, w.rank, hit, reuse, c.PosX, c.PosY, c.PosZ, 0, to.x, to.y, to.z), s.mana())
+	return s.send(s.partyMagic(packet{0x48}.ints(c.ObjectID, id, w.id, w.rank, hit, reuse, c.PosX, c.PosY, c.PosZ, 0, to.x, to.y, to.z)), s.mana())
 }
 
 func (s *play) modifierImpact(now time.Time, h impact, roll int) error {

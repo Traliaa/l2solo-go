@@ -1,0 +1,181 @@
+package interlude
+
+import (
+	"encoding/json"
+	"encoding/xml"
+	"testing"
+	"time"
+)
+
+// Only in a disposable test DB. No experience, class or skill grants in the AI.
+func mixedTemplates(g *Game, f template) {
+	g.teachers = map[int32][]int32{}
+	for _, id := range []int32{11, 15} {
+		c := f
+		c.class = id
+		c.magic = 30
+		c.mp = 250
+		add := func(d skillDefinition) {
+			c.training = append(c.training, skillLearn{ID: d.ID, Level: d.DisplayLevel, Required: 1, Def: d})
+		}
+		if id == 11 {
+			add(skillDefinition{ID: 1177, DisplayLevel: 1, Attack: &attackSkill{id: 1177, rank: 1, magicLevel: 1, power: 4, hit: 900, reach: 600, cost: 8, initial: 2, reuse: 1800}})
+		} else {
+			add(shieldSkill(1040))
+			add(skillDefinition{ID: 1011, DisplayLevel: 1, Attack: &attackSkill{id: 1011, rank: 1, heal: 40, cost: 8, initial: 2, hit: 900, reach: 600, escape: 900, reuse: 1800}})
+			add(skillDefinition{ID: 1016, DisplayLevel: 1, Cost: 59, Hit: 1200, Delay: 120000, RawRange: "400"})
+		}
+		g.classes[id] = c
+		g.kits[id] = json.RawMessage("[]")
+	}
+}
+
+func testMixedParty(t *testing.T, base *Game) {
+	ctx := t.Context()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec := func(sql string) { t.Helper(); _, err := base.db.ExecContext(ctx, sql); must(err) }
+	var count int
+	must(base.db.QueryRowContext(ctx, "SELECT count(*) FROM world_one_trio_ready r JOIN interlude_characters c ON r.actor=c.object_id WHERE c.class_id=10").Scan(&count))
+	if count != 2 {
+		t.Fatal("expected two new mystics", count)
+	}
+	exec(`UPDATE interlude_characters SET class_id=11 WHERE name='CorinVale'`)
+	must(base.db.QueryRowContext(ctx, "SELECT count(*) FROM world_one_trio_ready").Scan(&count))
+	if count != 2 {
+		t.Fatal("wrong profession accepted")
+	}
+	exec(`UPDATE interlude_characters SET class_id=15 WHERE name='CorinVale';
+ UPDATE interlude_characters SET class_id=11 WHERE name='BrinaVale';
+ INSERT INTO interlude_bags(character_id) SELECT actor FROM world_one_trio_ready;
+ INSERT INTO interlude_training(character_id,skill_id,skill_level)
+ SELECT actor,id,1 FROM world_one_trio_ready CROSS JOIN unnest(ARRAY[1011,1016,1040,1177]) AS id
+ WHERE slot=2 AND id=1177 OR slot=3 AND id<>1177;
+ UPDATE bot_profile SET revision=revision+1,settings='{"BotPopulation.enabled":"true","BotPopulation.maxPlayingPopulation":"3"}' WHERE server_id=1`)
+	g := &Game{db: base.db, q: base.q, reference: base.reference, active: map[string]bool{}, pending: map[string]pass{}}
+	g.server.ID = 1
+	g.geo, g.mods, g.classes = base.geo, base.mods, fixtureRoster()
+	g.classes[0] = base.classes[0]
+	g.kits = map[int32]json.RawMessage{0: json.RawMessage("[]")}
+	mixedTemplates(g, g.classes[0])
+	conn, err := g.db.Conn(ctx)
+	must(err)
+	defer func() { _ = conn.Close() }()
+	w := worldTrio{g: g, conn: conn}
+	must(w.refresh(ctx))
+	defer func() { must(w.close()) }()
+	if len(w.parties) != 1 || len(w.members) != 3 {
+		t.Fatal("split party", len(w.parties), len(w.members))
+	}
+	lead, h := w.members[0], w.members[2]
+	if len(h.learned) != 3 {
+		t.Fatal("missing training", len(h.learned))
+	}
+	now := time.Now().Add(-10 * time.Second)
+	pulse := func() { t.Helper(); now = now.Add(200 * time.Millisecond); must(w.parties[0].pulse(now)) }
+	lead.health = 20
+	for range 9 {
+		pulse()
+	}
+	if lead.health < 60 || h.mp >= 250 {
+		t.Fatal("heal", lead.health, h.mp)
+	}
+	t.Log("healed", lead.health, h.mp)
+	for range 18 {
+		pulse()
+	}
+	if lead.boosts[1040].id != 1040 {
+		t.Fatal("missing shield")
+	}
+	t.Log("shield active")
+	lead.health = 0
+	lead.actor.here.Store(nil)
+	lead.publishPeer()
+
+	before := h.mp
+	for range 8 {
+		pulse()
+	}
+	if lead.health < 70 || lead.actor.here.Load() == nil || h.mp > before-59 || !h.skillReuse[1016].After(now) {
+		t.Fatal("resurrection", lead.health, h.mp, before, h.skillReuse[1016])
+	}
+	t.Log("revived", lead.health, h.mp)
+	must(w.close())
+	must(w.refresh(ctx))
+	if len(w.members) != 3 || !w.members[2].skillReuse[1016].After(time.Now()) || w.members[0].boosts[1040].id != 1040 {
+		t.Fatal("lost reuse or buff on reconnect")
+	}
+	t.Log("Shield and resurrection reuse restored")
+}
+
+// The guest is not a member of the bot loop. Only the guest tick applies HP.
+func TestWorldPartyGuestHeal(t *testing.T) {
+	for _, mode := range []string{"heal", "left", "oom", "cooldown", "disabled"} {
+		t.Run(mode, func(t *testing.T) {
+			d := skillDefinition{ID: 1011, DisplayLevel: 1, Attack: &attackSkill{id: 1011, rank: 1, heal: 40, cost: 8, initial: 2, hit: 900, reach: 600, escape: 900, reuse: 1800}}
+			healer, guest := shieldPair(t, d, 32)
+			healer.worldBot = true
+			healer.actor.mapBot = true
+			group := &partyRoster{members: []*participant{healer.actor, guest.actor}}
+			healer.actor.party.Store(group)
+			guest.actor.party.Store(group)
+			defer func() { healer.actor.party.Store(nil); guest.actor.party.Store(nil) }()
+			guest.health = 25
+			guest.publishPeer()
+			now := time.Now()
+			switch mode {
+			case "oom":
+				healer.mp = 9
+			case "cooldown":
+				healer.startReuse(1011, 1, now, 1000)
+			case "disabled":
+				healer.learned[0].disabled = true
+			}
+			p := huntingParty{members: []*play{healer}}
+			if err := p.aid(now); err != nil {
+				t.Fatal(err)
+			}
+			if mode != "heal" && mode != "left" {
+				if len(healer.pending) != 0 {
+					t.Fatal("invalid cast")
+				}
+				return
+			}
+			if len(healer.pending) != 1 || healer.target != guest.actor.id {
+				t.Fatal("wrong recipient")
+			}
+			if mode == "left" {
+				guest.actor.party.Store(nil)
+			}
+			tickShield(t, healer, healer.ready)
+			if guest.health != 25 {
+				t.Fatal("changed remote session")
+			}
+			tickShield(t, guest, healer.ready)
+			if (guest.health > 25) != (mode == "heal") {
+				t.Fatal("guest HP", guest.health)
+			}
+		})
+	}
+}
+func TestWorldPartyRevivalRank(t *testing.T) {
+	var d skillDefinition
+	err := xml.Unmarshal([]byte(`<skill id="1016" levels="2"><operateType>A1</operateType><targetType>CORPSE_PLAYER</targetType><table name="#cost">59 70</table><mpConsume>#cost</mpConsume><mpInitialConsume>4</mpInitialConsume><castRange>400</castRange><hitTime>6000</hitTime><reuseDelay>120000</reuseDelay><effects><effect name="Resurrection"><power>20</power></effect></effects></skill>`), &d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := d.revivalRank(2); !ok || got.Cost != 70 || got.Initial != 4 || got.Bonus != 20 || got.DisplayLevel != 2 {
+		t.Fatal("unresolved rank")
+	}
+	if _, ok := d.revivalRank(3); ok {
+		t.Fatal("invented rank")
+	}
+	d.Reagent = "123"
+	if _, ok := d.revivalRank(1); ok {
+		t.Fatal("unpaid reagent")
+	}
+}

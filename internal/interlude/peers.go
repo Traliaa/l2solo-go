@@ -19,28 +19,29 @@ type peerLook struct {
 	walking                                          bool
 }
 type peerView struct {
-	forceEnd              int64
-	leaderTarget          *npc // Private AI observation, never serialized.
-	monsterTarget         *npc
-	partyMP, partyMax     int32
-	bowGuard              bool
-	cancelVulnerability   int32
-	traits                professionTraits
-	blockRate             float64
-	blockAngle, blockDef  int32
-	seat                  *matchSeat
-	defence               float64
-	evasion, currentCP    int32
-	shopMP, shopMax       int32
-	companion             *participant
-	mp, maxMP             int32
-	petControl            int32
-	wolf                  *wolfBody
-	petDead               bool
-	petGear               [2]int32
-	pet                   petView
-	generation            uint64
-	level, con, men, mDef int32
+	partyAttackUp, partyDefenceUp bool
+	forceEnd                      int64
+	leaderTarget                  *npc // Private AI observation, never serialized.
+	monsterTarget                 *npc
+	partyMP, partyMax             int32
+	bowGuard                      bool
+	cancelVulnerability           int32
+	traits                        professionTraits
+	blockRate                     float64
+	blockAngle, blockDef          int32
+	seat                          *matchSeat
+	defence                       float64
+	evasion, currentCP            int32
+	shopMP, shopMax               int32
+	companion                     *participant
+	mp, maxMP                     int32
+	petControl                    int32
+	wolf                          *wolfBody
+	petDead                       bool
+	petGear                       [2]int32
+	pet                           petView
+	generation                    uint64
+	level, con, men, mDef         int32
 	peerLook
 	point
 	heading, hp, maxHP, target int32
@@ -110,6 +111,14 @@ func (s *play) publishPeer() {
 		if n := s.writes.solo.target; n != nil && n.id == s.target && s.visible[s.target] == n {
 			v.monsterTarget = n
 			v.target = n.id
+		}
+	}
+	for _, effect := range s.boosts {
+		switch effect.group {
+		case "PA_UP":
+			v.partyAttackUp = true
+		case "PD_UP":
+			v.partyDefenceUp = true
 		}
 	}
 	if old := s.actor.view.Load(); old != nil {
@@ -201,7 +210,7 @@ func (s *play) syncPeers() error {
 	for id, prev := range s.peers {
 		peer := next[id]
 		gone := peer.actor != prev.actor || peer.view.generation != prev.view.generation
-		if s.target == id && (gone || s.health <= 0 || !peer.view.selectable(position(c))) {
+		if s.target == id && (gone || s.health <= 0 || !peer.view.selectable(position(c)) && !s.raising()) {
 			s.target = 0
 			out = append(out, peerPacket(0x2a, c.ObjectID, c.PosX, c.PosY, c.PosZ, 0))
 		}

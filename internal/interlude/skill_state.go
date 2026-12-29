@@ -153,6 +153,9 @@ func (g *Game) effectCatalog() map[[2]int32]herbEffect {
 				index[[2]int32{h.id, h.level}] = h
 			}
 		}
+		for i := range g.partyRevival {
+			add(&g.partyRevival[i].Def)
+		}
 		for i := range g.nobleSkills {
 			add(&g.nobleSkills[i])
 		}

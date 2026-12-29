@@ -114,6 +114,9 @@ func (p *gamePack) mysticTemplate(root, name string, class int32) (*template, er
 	w.points = nil
 	w.curve = p.experience
 	// Resolved definitions are immutable. Copy the lists and book requirements.
+	if class == 15 {
+		p.bindPartyRevival(root, tree.Skills)
+	}
 	w.skills = slices.Clone(parent.skills)
 	w.unlocks = slices.Clone(parent.unlocks)
 	w.training = slices.Clone(parent.training)

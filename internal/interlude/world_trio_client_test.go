@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"os"
 	"testing"
 	"time"
 
@@ -31,10 +32,15 @@ func testTrioClient(t *testing.T, base *Game) {
 	f.mods = g.mods
 	f.pAtk, f.pDef, f.pSpeed = 50, 50, 450
 	g.classes[0] = f
+	mixed := os.Getenv("TEST_TRIO_MIXED") == "1"
+	if mixed {
+		mixedTemplates(g, f)
+	}
 	g.defs = itemDefs{57: {slot: -1, stackable: true}}
 	site := point{-71054, 258267, -3104}
 	n := &npc{id: 810000, point: site, hp: 350, maxHP: 350, respawn: 3 * time.Second, data: &npcData{Type: "Monster", Level: 1}}
 	n.data.Stats.Defence.Physical = 50
+	n.data.Stats.Defence.Magic = 50
 	a := &n.data.Stats.Attack
 	a.Power, a.Speed, a.Reach = 4, 500, 90
 	n.data.Reward.XP, n.data.Reward.SP = 1000, 100
@@ -127,8 +133,8 @@ func testTrioClient(t *testing.T, base *Game) {
 		t.Fatal("wrong roster")
 	}
 	must(client.send(packet{0x38}.text("AldenVale, статус").ints(3)))
-	var replied, hit bool
-	for !replied || !hit {
+	var replied, hit, magic bool
+	for !replied || !hit || mixed && !magic {
 		p := read()
 		switch p[0] {
 		case 0x4a:
@@ -137,6 +143,11 @@ func testTrioClient(t *testing.T, base *Game) {
 				text, _ := readText(rest, 105)
 				t.Log(text)
 				replied = text != ""
+			}
+		case 0x48:
+			if len(p) >= 17 && ids[int32(le.Uint32(p[1:]))] == "BrinaVale" && int32(le.Uint32(p[5:])) == n.id && le.Uint32(p[9:]) == 1177 {
+				magic = true
+				t.Log("guest observed Wind Strike")
 			}
 		case 5:
 			hit = hit || ids[int32(le.Uint32(p[1:]))] != "" && int32(le.Uint32(p[5:])) == n.id

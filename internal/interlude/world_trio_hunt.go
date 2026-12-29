@@ -22,9 +22,6 @@ func (t *huntingParty) pulse(now time.Time) error {
 		if err := s.syncPeers(); err != nil {
 			return err
 		}
-		if s.health <= 0 {
-			return s.process(s.ctx, packet{0x6d}.ints(0))
-		}
 	}
 	lead := t.members[0]
 	if !t.assemble(now) {
@@ -35,9 +32,20 @@ func (t *huntingParty) pulse(now time.Time) error {
 			return nil
 		}
 	}
+	for _, s := range t.members {
+		if s.health <= 0 {
+			return t.recoverMember(now, s)
+		}
+	}
+	if err := t.aid(now); err != nil {
+		return err
+	}
 	if !t.allowed(t.focus, now) {
 		t.focus = nil
 		for _, s := range t.members {
+			if len(s.pending) > 0 {
+				return nil
+			}
 			if s.auto != nil || s.closingOn != nil {
 				if err := s.process(s.ctx, packet{0x37}.short(0)); err != nil {
 					return err
@@ -46,7 +54,7 @@ func (t *huntingParty) pulse(now time.Time) error {
 			if s.picking != 0 {
 				return nil
 			}
-			if len(s.pending) > 0 || s.health < .4*s.base().hp {
+			if s.health < .4*s.base().hp {
 				return nil
 			}
 		}
@@ -76,6 +84,11 @@ func (t *huntingParty) pulse(now time.Time) error {
 			continue
 		}
 		if n := t.focus; n != nil && s.visible[n.id] == n {
+			if cast, err := s.attackWithSkill(now, n); err != nil {
+				return err
+			} else if cast {
+				continue
+			}
 			if err := s.process(s.ctx, packet{4}.ints(n.id, 0, 0, 0).bytes(0)); err != nil {
 				return err
 			}

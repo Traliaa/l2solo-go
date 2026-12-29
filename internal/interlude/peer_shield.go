@@ -83,6 +83,11 @@ func (s *play) shieldView(peer knownPeer, w *attackSkill) *peerView {
 		!w.peerShield() || s.game.geo == nil {
 		return nil
 	}
+	if s.worldBot {
+		if r := s.actor.roster(); r == nil || peer.actor.roster() != r {
+			return nil
+		}
+	}
 	v := peer.actor.view.Load()
 	if !v.selectable(position(s.selected)) || v.generation != peer.view.generation {
 		return nil

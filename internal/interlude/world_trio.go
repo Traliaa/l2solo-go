@@ -161,7 +161,7 @@ func (t *worldTrio) refresh(ctx context.Context) error {
 	}
 	count := len(t.members)
 	next := min(target, count+18)
-	query := `SELECT slot,username,actor,name,0 FROM public.world_one_trio_ready WHERE slot<=$1 ORDER BY slot`
+	query := `SELECT r.slot,r.username,r.actor,r.name,c.class_id FROM public.world_one_trio_ready r JOIN public.interlude_characters c ON c.object_id=r.actor WHERE r.slot<=$1 ORDER BY r.slot`
 	if second {
 		if next > count {
 			if _, err := t.conn.ExecContext(q, `SELECT public.ensure_world_two_starters($1,$2)`, count+1, next); err != nil {
@@ -177,7 +177,7 @@ func (t *worldTrio) refresh(ctx context.Context) error {
 				next = count
 			}
 		}
-		query = `SELECT slot,username,actor,name,starter FROM public.world_one_population_ready WHERE slot<=$1 ORDER BY slot`
+		query = `SELECT r.slot,r.username,r.actor,r.name,CASE WHEN r.slot<=3 THEN c.class_id ELSE r.starter END FROM public.world_one_population_ready r JOIN public.interlude_characters c ON c.object_id=r.actor WHERE r.slot<=$1 ORDER BY r.slot`
 	}
 	rows, err := t.conn.QueryContext(q, query, next)
 	if err != nil {
@@ -248,6 +248,10 @@ func (t *worldTrio) organize() {
 	byClass := map[int32][]*play{}
 	for i, s := range t.members {
 		c := t.ids[i].class
+		// The three protected Cedric identities share a camp even after promotion.
+		if t.g.server.ID == 1 && i < 3 {
+			c = 0
+		}
 		byClass[c] = append(byClass[c], s)
 	}
 	t.parties = nil
@@ -287,6 +291,17 @@ func (t *huntingParty) assemble(now time.Time) bool {
 	return true
 }
 
+func (t *worldTrio) hasTemplate(index int, class int32) bool {
+	tpl, ok := t.g.classes[class]
+	if !ok {
+		return false
+	}
+	if t.g.server.ID == 1 && index < 3 {
+		return class == 0 || index > 0 && class == 10 || index == 1 && class == 11 || index == 2 && class == 15
+	}
+	return class == 0 || len(tpl.points) > 0
+}
+
 func (t *worldTrio) open(ctx context.Context, ids []trioID) error {
 	start := len(t.members)
 	g := t.g
@@ -308,7 +323,7 @@ func (t *worldTrio) open(ctx context.Context, ids []trioID) error {
 			return err
 		}
 		id := t.ids[start+i]
-		if len(s.chars) != 1 || s.chars[0].ObjectID != id.id || s.chars[0].OwnerName != id.user || s.chars[0].Name != id.name || s.chars[0].ClassID != id.class || id.class != 0 && len(g.classes[id.class].points) == 0 {
+		if len(s.chars) != 1 || s.chars[0].ObjectID != id.id || s.chars[0].OwnerName != id.user || s.chars[0].Name != id.name || s.chars[0].ClassID != id.class || !t.hasTemplate(i+start, id.class) {
 			return errors.New("trio character mismatch")
 		}
 		for _, msg := range []packet{packet{13}.ints(0), {3}} {

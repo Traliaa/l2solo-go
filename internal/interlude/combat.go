@@ -621,7 +621,7 @@ func (s *play) castPoint(now time.Time, n *npc, t template, w *attackSkill, arme
 	c := s.selected
 	loc := n.location()
 	c.Heading = combatHeading(position(c), loc)
-	return s.send(packet{0x48}.ints(c.ObjectID, n.id, w.id, w.rank, hit, reuse, c.PosX, c.PosY, c.PosZ, 0, loc.x, loc.y, loc.z), s.mana())
+	return s.send(s.partyMagic(packet{0x48}.ints(c.ObjectID, n.id, w.id, w.rank, hit, reuse, c.PosX, c.PosY, c.PosZ, 0, loc.x, loc.y, loc.z)), s.mana())
 }
 func (s *play) action(b []byte, now time.Time) error { return s.skillAction(b, now, nil) }
 func (s *play) skillAction(b []byte, now time.Time, center *point) error {
