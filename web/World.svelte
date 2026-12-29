@@ -9,7 +9,7 @@
  const sprite=new URL('./world-icons.svg',import.meta.url).href
  let en=$state(localStorage.getItem('world.lang')==='en')
  const t=(ru:string,eng:string)=>en?eng:ru
- const media=(name:string)=>api+'/world/api/media?file='+name
+ const media=(name:string)=>'/world/api/media?file='+name
  const glyph=['history','map','users','trophy','search','skull']
  let mapOffline=$state(false)
  let preview=$state(''),logo=$state(''),towns=$state.raw<{name:string,x:number,y:number}[]>([])
@@ -23,7 +23,7 @@
  let theme=$state(localStorage.getItem('world.theme')??'light')
  $effect(()=>{document.documentElement.dataset.theme=theme;document.documentElement.lang=en?'en':'ru';localStorage.setItem('world.lang',en?'en':'ru');localStorage.setItem('world.theme',theme)})
 
- const api=location.origin==='https://l2-world.etk3.xyz'?'https://l2-admin.etk3.xyz':''
+ const guest=location.origin==='https://l2-world.etk3.xyz'
  type Hero={name:string,profession:string,level:number,skills:number,equipped:number,xp:number,sp:number}
  type Odds={javaChance?:string,group?:number,groupChance?:string,baseChance?:string}
  const decimal=(n:string|number)=>Number(n).toLocaleString(en?'en-US':'ru-RU',{maximumFractionDigits:12})
@@ -96,7 +96,7 @@
  let hasGroups=$derived(!!entry?.loot?.drop?.some(r=>r.javaChance!==undefined)||!!extra?.sources?.some(r=>r.javaChance!==undefined))
  let itemStats=$derived(kind==='items'?entry?.stats??extra?.stats:undefined)
  let catalog=$derived(page==='database'||page==='raids')
- let stats=$state<{online:number,ground:number,regions:number,at:string,cells:{npcs:number,alive:number}[]}>()
+ let stats=$state<{online:number,bots?:number,ground:number,regions:number,at:string,cells:{npcs:number,alive:number}[]}>()
  let compare=$state(false)
  let itemBase=$derived('#database/items'+(compare?'/interlude':''))
  let overview=$derived(page==='database'&&kind==='items'&&!section&&!q.trim())
@@ -116,9 +116,9 @@
  }
  onMount(()=>{route();window.addEventListener('hashchange',route);return ()=>window.removeEventListener('hashchange',route)})
  async function read(path:string,signal:AbortSignal){
- const r=await fetch(api+'/world/api/'+path,{credentials:'include',signal:AbortSignal.any([signal,AbortSignal.timeout(path.startsWith('media?')?35000:8500)]),cache:'no-store'})
+ const r=await fetch('/world/api/'+path,{credentials:guest?'omit':'same-origin',signal:AbortSignal.any([signal,AbortSignal.timeout(path.startsWith('media?')?35000:8500)]),cache:'no-store'})
  if(signal.aborted)throw Error()
- if(r.status===401){signedOut=true;throw Error()}
+ if(!guest&&r.status===401){signedOut=true;throw Error()}
  if(!r.ok)throw Error()
  return r.json()
  }
@@ -183,7 +183,7 @@
   const stop=new AbortController(),s=stop.signal
   read('media?file=places.json',s).then(r=>towns=r.towns).catch(()=>{})
   read('media?file=overview.json',s).then(r=>preview='data:image/webp;base64,'+r).catch(()=>{})
-  fetch(media('logo.png'),{credentials:'include',signal:s}).then(r=>r.ok?r.blob():Promise.reject()).then(b=>{if(!s.aborted)logo=URL.createObjectURL(b)}).catch(()=>{})
+  fetch(media('logo.png'),{credentials:guest?'omit':'same-origin',signal:s}).then(r=>r.ok?r.blob():Promise.reject()).then(b=>{if(!s.aborted)logo=URL.createObjectURL(b)}).catch(()=>{})
   return ()=>{stop.abort();if(logo)URL.revokeObjectURL(logo)}
  })
  $effect(()=>{
@@ -239,7 +239,7 @@
   <select id="theme" bind:value={theme}><option value="light">{t('Светлое','Light')}</option><option value="dark">{t('Тёмное','Dark')}</option></select>
   <label for="language">{t('Язык','Language')}</label>
   <select id="language" bind:value={en}><option value={false}>Русский</option><option value={true}>English</option></select>
-  <span><a href="https://l2-admin.etk3.xyz/">{t('Панель сервера','Server console')} ↗</a></span>
+  <span>{#if guest}<a href="https://l2.etk3.xyz/">{t('Сайт игроков','Player website')} ↗</a>{:else}<a href="/">{t('Панель сервера','Server console')} ↗</a>{/if}</span>
  </div>
 </aside>
 <header class="app-header">
@@ -268,11 +268,11 @@
 <main>
  {#if signedOut}
   <h1>World Observer</h1><p>{t('Для просмотра мира войдите через Keycloak.','Sign in to explore the world.')}</p>
-  <a class="signin" href={api+'/auth/login?next='+(api?'world':'world-local')}>{t('Войти через Keycloak','Sign in with Keycloak')} →</a>
+  <a class="signin" href="/auth/login?next=world-local">{t('Войти через Keycloak','Sign in with Keycloak')} →</a>
  {:else if highFive}
   <HighFive {en} {read} {categories} {label}/>
  {:else}
-  {#if failure}<p role="alert">{failure} <button onclick={()=>{failure='';retry++}}>{t('Повторить','Retry')}</button> {#if api}<a href={api+'/world/'+location.hash}>{t('Открыть через домен панели','Open via console')} ↗</a>{/if}</p>{/if}
+  {#if failure}<p role="alert">{failure} <button onclick={()=>{failure='';retry++}}>{t('Повторить','Retry')}</button></p>{/if}
   {#if !meta}{#if !failure}<p>{t('Подключение к серверу…','Connecting…')}</p>{/if}
   {:else if !catalog&&!liveID}
    {#if directoryError}<p role="alert">{t('Список серверов недоступен','Server list unavailable')} <button onclick={()=>retry++}>{t('Повторить','Retry')}</button></p>
@@ -287,7 +287,7 @@
    <p>{t('Игроки, города и события вашего мира.','Discover the people, places and stories in your world.')}</p>
    {#if stats}
     <section class="summary">
-     {#each [[t('Игроки онлайн','Online players'),stats.online],['NPC',stats.cells.reduce((n,c)=>n+c.npcs,0)],[t('Живые монстры','Live monsters'),stats.cells.reduce((n,c)=>n+c.alive,0)],[t('Добыча на земле','Ground drops'),stats.ground]] as pair}
+     {#each [[t('Игроки онлайн','Online players'),stats.online],[t('Боты','Bots'),stats.bots??0],['NPC',stats.cells.reduce((n,c)=>n+c.npcs,0)],[t('Живые монстры','Live monsters'),stats.cells.reduce((n,c)=>n+c.alive,0)],[t('Добыча на земле','Ground drops'),stats.ground]] as pair}
       <article>{pair[0]}<strong>{fmt(Number(pair[1]))}</strong><span>{t('Снимок','Snapshot')} · {new Date(stats.at).toLocaleTimeString()}</span></article>
      {/each}
     </section>

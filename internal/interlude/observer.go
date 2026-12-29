@@ -11,6 +11,7 @@ type WorldCell struct {
 	X       int32 `json:"x"`
 	Y       int32 `json:"y"`
 	Players int   `json:"players"`
+	Bots    int   `json:"bots,omitempty"`
 	NPCs    int   `json:"npcs"`
 	Alive   int   `json:"alive"`
 	Dead    int   `json:"dead"`
@@ -22,6 +23,7 @@ type WorldSnapshot struct {
 	Server            int32       `json:"server"`
 	Minutes           int32       `json:"minutes"`
 	Online            int         `json:"online"`
+	Bots              int         `json:"bots"`
 	Regions           int         `json:"regions"`
 	Ground            int         `json:"ground"`
 	Rates             [4]float64  `json:"rates"`
@@ -43,10 +45,18 @@ func (g *Game) Observe() WorldSnapshot {
 		return counts[k]
 	}
 	g.mu.Lock()
-	out.Online = len(g.chat)
 	for a := range g.chat {
+		if a.mapBot {
+			out.Bots++
+		} else {
+			out.Online++
+		}
 		if pos := a.here.Load(); pos != nil {
-			cell(pos.point).Players++
+			if a.mapBot {
+				cell(pos.point).Bots++
+			} else {
+				cell(pos.point).Players++
+			}
 		}
 	}
 	g.mu.Unlock()

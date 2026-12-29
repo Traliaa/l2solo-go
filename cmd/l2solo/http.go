@@ -55,7 +55,47 @@ func (a *console) handler(login *auth) http.Handler {
 	world := http.NewServeMux()
 	world.HandleFunc("GET /{$}", siteIndex)
 	world.HandleFunc("GET /world/{$}", siteIndex)
-	world.Handle("GET /assets/", http.FileServerFS(files))
+	assets := http.FileServerFS(files)
+	world.HandleFunc("GET /assets/{asset}", func(w http.ResponseWriter, r *http.Request) {
+		name := r.PathValue("asset")
+		if strings.Contains(name, "/") || (!strings.HasPrefix(name, "world-") && !strings.HasPrefix(name, "disclose-version-")) {
+			http.NotFound(w, r)
+			return
+		}
+		assets.ServeHTTP(w, r)
+	})
+	// Public reads never share the panel's session middleware or rate budget.
+	guestLimit := rate.NewLimiter(100, 160)
+	slots := make(chan struct{}, 16)
+	guest := func(w http.ResponseWriter, r *http.Request) {
+		if len(r.URL.RawQuery) > 2048 {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		switch r.URL.Path {
+		case "/world/api/actors", "/world/api/snapshot", "/world/api/heroes":
+			// Never fall back to the legacy single-world target for guests.
+			if r.URL.Query().Get("server_id") == "" {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+		}
+		if !guestLimit.Allow() {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		select {
+		case slots <- struct{}{}:
+			defer func() { <-slots }()
+		default:
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		siteProxy(w, r)
+	}
+	for _, name := range []string{"servers", "snapshot", "actors", "heroes", "meta", "catalog", "media", "hf5"} {
+		world.HandleFunc("GET /world/api/"+name, guest)
+	}
 	mux.Handle("GET /", http.FileServerFS(files))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
@@ -175,16 +215,9 @@ func (a *console) handler(login *auth) http.Handler {
 		}
 		if login.origin == panelOrigin {
 			if "https://"+r.Host == worldOrigin {
-				w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' blob: data:; connect-src 'self' "+panelOrigin+"; frame-ancestors 'none'; object-src 'none'; base-uri 'none'")
+				w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' blob: data:; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'")
 				world.ServeHTTP(w, r)
 				return
-			}
-			if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/world/api/") {
-				w.Header().Add("Vary", "Origin")
-				if r.Header.Get("Origin") == worldOrigin {
-					w.Header().Set("Access-Control-Allow-Origin", worldOrigin)
-					w.Header().Set("Access-Control-Allow-Credentials", "true")
-				}
 			}
 		}
 		if r.URL.Path != "/healthz" && r.URL.Path != "/readyz" && !strings.HasSuffix(login.origin, "://"+r.Host) {

@@ -76,7 +76,7 @@ article,.popup{padding:20px;background:var(--surface);border:1px solid var(--lin
 .popup input{grid-column:1/-1}
 .signin{display:inline-block}
 .summary,.overview,.columns{display:grid;gap:18px;margin:22px 0}
-.summary{grid-template-columns:repeat(4,1fr)}
+.summary{grid-template-columns:repeat(5,minmax(0,1fr))}
 .summary article{color:var(--muted)}
 .summary strong{display:block;color:var(--text);font-size:32px;letter-spacing:-.04em;margin:12px 0 7px}
 .summary span{font-size:11px;color:var(--faint)}

@@ -174,7 +174,7 @@ func (w *localWorld) enterMember(ctx context.Context, p *botParty, user, role st
 	}
 	g.active[user] = true
 	g.mu.Unlock()
-	s := &play{ctx: ctx, game: g, user: user, stream: &stream{Conn: botSink{}}}
+	s := &play{ctx: ctx, game: g, user: user, localMapBot: true, stream: &stream{Conn: botSink{}}}
 	w.owned = append(w.owned, s)
 	if err := s.list(ctx); err != nil {
 		return err
