@@ -28,7 +28,11 @@ func (g *Game) Atlas() Atlas {
 	g.mu.Lock()
 	for a := range g.chat {
 		if pos := a.here.Load(); pos != nil {
-			out.Actors = append(out.Actors, MapActor{ID: a.id, Kind: "player", Name: a.name, Template: a.profession, Level: pos.level, X: pos.x, Y: pos.y, Z: pos.z})
+			kind := "player"
+			if a.mapBot {
+				kind = "bot"
+			}
+			out.Actors = append(out.Actors, MapActor{ID: a.id, Kind: kind, Name: a.name, Template: a.profession, Level: pos.level, X: pos.x, Y: pos.y, Z: pos.z})
 		}
 	}
 	g.mu.Unlock()

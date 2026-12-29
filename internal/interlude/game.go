@@ -422,17 +422,18 @@ type play struct {
 	target       int32
 	bags         map[int32]bag
 	*stream
-	game     *Game
-	worldBot bool
-	dir      *login.Directory
-	user     string
-	id       int32
-	checked  time.Time
-	chars    []storage.InterludeCharacter
-	selected *storage.InterludeCharacter
-	inside   bool
-	move     motion
-	walking  bool
+	game        *Game
+	worldBot    bool
+	localMapBot bool // Local simulation only. Does not grant world bot gameplay privileges.
+	dir         *login.Directory
+	user        string
+	id          int32
+	checked     time.Time
+	chars       []storage.InterludeCharacter
+	selected    *storage.InterludeCharacter
+	inside      bool
+	move        motion
+	walking     bool
 }
 
 func (s *play) check(ctx context.Context) error {

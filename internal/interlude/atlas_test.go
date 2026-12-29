@@ -62,3 +62,37 @@ func TestAtlasPack(t *testing.T) {
 		t.Fatal(len(seen))
 	}
 }
+
+func TestAtlasWorldBot(t *testing.T) {
+	g := &Game{reference: time.Now()}
+	if !g.rates.apply([]byte(`{"General.expRate":"1"}`)) {
+		t.Fatal("rates")
+	}
+	g.server.ID = 2
+	bot := &participant{id: 11, owner: "private-service-user", name: "Ranger", mapBot: true}
+	human := &participant{id: 12, owner: "private-owner", name: "Bot123"}
+	bot.here.Store(&presence{point{100, 101, 102}, 7})
+	human.here.Store(&presence{point{100, 101, 102}, 8})
+	g.chat = map[*participant]chan packet{bot: nil, human: nil}
+	a := g.Atlas()
+	if len(a.Actors) != 2 || a.Server != 2 {
+		t.Fatal(a)
+	}
+	for _, v := range a.Actors {
+		if v.Kind != map[int32]string{11: "bot", 12: "player"}[v.ID] || v.Y != 101 {
+			t.Fatal(v)
+		}
+	}
+	b, err := json.Marshal(a)
+	if err != nil || strings.Contains(string(b), "private-") {
+		t.Fatal(string(b), err)
+	}
+	s := g.Observe()
+	if s.Bots != 1 || s.Online != 1 || len(s.Cells) != 1 || s.Cells[0].Bots != 1 || s.Cells[0].Players != 1 {
+		t.Fatal(s)
+	}
+	delete(g.chat, bot)
+	if g.Observe().Bots != 0 || len(g.Atlas().Actors) != 1 {
+		t.Fatal("stale bot")
+	}
+}

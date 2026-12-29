@@ -167,7 +167,7 @@ func (s *play) info() packet {
 }
 func (s *play) enter() {
 	t := s.base()
-	s.life = life{actor: &participant{id: s.selected.ObjectID, owner: s.user, name: s.selected.Name, profession: s.selected.ClassID}, entered: time.Now(), health: t.hp}
+	s.life = life{actor: &participant{mapBot: s.worldBot || s.localMapBot, id: s.selected.ObjectID, owner: s.user, name: s.selected.Name, profession: s.selected.ClassID}, entered: time.Now(), health: t.hp}
 	s.actor.here.Store(&presence{position(s.selected), t.level})
 	s.joinChat()
 	s.mp = int32(t.mp)

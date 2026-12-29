@@ -27,6 +27,7 @@ type presence struct {
 	level int32
 }
 type participant struct {
+	mapBot bool // Immutable after entry, independent of character and account names.
 	localSocial
 	indexed    bool // Written and read only by the owning session.
 	cellSlot   int  // guarded by peerIndex.mu

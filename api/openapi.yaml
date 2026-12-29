@@ -7,7 +7,8 @@ components:
     ObserverServer:
       in: query
       name: server_id
-      description: Interlude world from /world/api/servers. Omission preserves legacy routing.
+      required: true
+      description: Interlude world from /world/api/servers.
       schema: {type: integer, minimum: 1, maximum: 255}
     ProfileServer:
       in: query
@@ -370,8 +371,10 @@ paths:
         '429': {description: Limit reached or circuit open}
         '502': {description: No valid provider response}
   /world/api/hf5:
+    servers: [{url: "https://l2-world.etk3.xyz"}]
     get:
-      summary: Shared High Five catalog for signed-in viewers
+      security: []
+      summary: Shared High Five catalog for guests
       description: Without parameters returns counts. Set kind for 30 rows per page or kind and id for one XML definition. No world selection.
       parameters:
         - {in: query, name: kind, schema: {type: string, enum: [items, npcs, raids, skills, recipes, classes, sets, pets, transformations, doors, options]}}
@@ -381,13 +384,14 @@ paths:
       responses:
         '200': {description: Category totals or matching rows or a single definition}
         '400': {description: Invalid or repeated parameters}
-        '401': {description: Sign in required}
         '404': {description: Unknown ID or page beyond results}
         '429': {description: Rate limit}
         '503': {description: High Five catalog unavailable}
   /world/api/servers:
+    servers: [{url: "https://l2-world.etk3.xyz"}]
     get:
-      summary: Interlude worlds visible to signed-in viewers
+      security: []
+      summary: Interlude worlds visible to guests
       responses:
         '200':
           description: Worlds ordered by ID, including stopped worlds
@@ -402,12 +406,13 @@ paths:
                     id: {type: integer, minimum: 1, maximum: 255}
                     name: {type: string}
                     online: {type: boolean}
-        '401': {description: Sign in required}
         '429': {description: Rate limit}
         '503': {description: Directory unavailable}
   /world/api/actors:
+    servers: [{url: "https://l2-world.etk3.xyz"}]
     get:
-      summary: Current in-world character names, NPCs and monsters for signed-in viewers
+      security: []
+      summary: Current in-world character names, NPCs and monsters for guests
       parameters:
         - {$ref: '#/components/parameters/ObserverServer'}
       responses:
@@ -429,7 +434,7 @@ paths:
                       properties:
                         id: {type: integer}
                         name: {type: string}
-                        kind: {type: string, enum: [player, npc, mob, dead]}
+                        kind: {type: string, enum: [player, bot, npc, mob, dead]}
                         level: {type: integer}
                         x: {type: integer}
                         y: {type: integer}
@@ -441,32 +446,35 @@ paths:
                         revive: {type: integer, format: int64, description: Unix milliseconds}
         '400': {description: Invalid query}
         '404': {description: Unknown Interlude world}
-        '401': {description: Sign in required}
         '429': {description: Rate limit}
         '503': {description: Stale or unavailable frame}
   /world/api/media:
+    servers: [{url: "https://l2-world.etk3.xyz"}]
     get:
-      summary: Private map, skill or item data
+      security: []
+      summary: World map, skill or item data
       parameters:
         - {in: query, name: file, required: true, schema: {type: string}}
       responses:
         '200': {description: JSON or PNG or JPEG}
         '400': {description: Invalid name}
-        '401': {description: Sign in required}
         '404': {description: Missing file}
         '429': {description: Rate limit}
         '503': {description: Observer unavailable}
   /world/api/meta:
+    servers: [{url: "https://l2-world.etk3.xyz"}]
     get:
+      security: []
       summary: Catalog counts by category
       responses:
         '200': {description: JSON result}
         '400': {description: Invalid query}
-        '401': {description: Sign in required}
         '429': {description: Rate limit}
         '503': {description: Observer unavailable}
   /world/api/snapshot:
+    servers: [{url: "https://l2-world.etk3.xyz"}]
     get:
+      security: []
       summary: Current sector counts from the game
       parameters:
         - {$ref: '#/components/parameters/ObserverServer'}
@@ -474,11 +482,12 @@ paths:
         '200': {description: JSON result}
         '400': {description: Invalid query}
         '404': {description: Unknown Interlude world}
-        '401': {description: Sign in required}
         '429': {description: Rate limit}
         '503': {description: Observer unavailable}
   /world/api/heroes:
+    servers: [{url: "https://l2-world.etk3.xyz"}]
     get:
+      security: []
       summary: Up to 100 characters ordered by XP
       parameters:
         - {$ref: '#/components/parameters/ObserverServer'}
@@ -487,11 +496,12 @@ paths:
         '200': {description: JSON result}
         '400': {description: Invalid query}
         '404': {description: Unknown Interlude world}
-        '401': {description: Sign in required}
         '429': {description: Rate limit}
         '503': {description: Observer unavailable}
   /world/api/catalog:
+    servers: [{url: "https://l2-world.etk3.xyz"}]
     get:
+      security: []
       summary: Page of 30 indexed records
       parameters:
         - {in: query, name: category, description: Item section or counts by section and grade, schema: {type: string, enum: [groups, weapons, armor, jewelry, consumables, recipes, materials, quest, other]}}
@@ -503,7 +513,6 @@ paths:
       responses:
         '200': {description: JSON result}
         '400': {description: Invalid query}
-        '401': {description: Sign in required}
         '429': {description: Rate limit}
         '503': {description: Observer unavailable}
   /observer/api/snapshot:

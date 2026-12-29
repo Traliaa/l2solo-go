@@ -7,8 +7,10 @@
  const t=(ru:string,eng:string)=>en?eng:ru
  const names:Record<string,string>={'Aden Castle Town':'Аден','Giran Castle Town':'Гиран','Gludio Castle Town':'Глудио','Gludin Castle Town':'Глудин','Dion Castle Town':'Дион','Heine Town':'Хейн','Hunters Village':'Деревня охотников','Oren Castle Town':'Орен','Goddard Town':'Годдард','Rune Town':'Руна','Elven Town':'Деревня эльфов','Darkelven Town':'Деревня тёмных эльфов','Dwarven Town':'Деревня гномов','Orc Town':'Деревня орков','Town of Schuttgart':'Шутгарт','Talking Island Town':'Говорящий остров'}
  const town=(name:string)=>en?name:names[name]??name
- const colors:Record<string,string>={player:'#62ecc0',npc:'#87b8ff',mob:'#ff9767',dead:'#b3a5cc'}
- let types=$derived<Record<string,string>>({player:t('Игроки','Players'),npc:'NPC',mob:t('Монстры','Monsters'),dead:t('До возрождения','Respawning')})
+ const colors:Record<string,string>={player:'#62ecc0',bot:'#ffda56',npc:'#87b8ff',mob:'#ff9767',dead:'#b3a5cc'}
+ let types=$derived<Record<string,string>>({player:t('Игроки','Players'),bot:t('Боты','Bots'),npc:'NPC',mob:t('Монстры','Monsters'),dead:t('До возрождения','Respawning')})
+ const character=(a:Actor)=>a.kind==='player'||a.kind==='bot'
+ const priority=(a:Actor)=>a.kind==='bot'?2:a.kind==='player'?1:0
  let actors=$state.raw<Actor[]>([]),stamp=$state(''),base=$state(''),layer=$state('tiles'),tiles=$state.raw<Record<string,string>>({}),labels=$state(true)
  let paper=$derived(layer==='paper')
  let active=$state(Object.keys(colors)),term=$state(''),chosen=$state(-1),follow=$state(false),cluster=$state<number[]>([])
@@ -25,7 +27,7 @@
    const {x,y}=screen(a)
    if(x<0||x>width||y<0||y>height)continue
    const step=zoom>25?24:44
-   const key=(a.id===chosen||a.kind==='player')?'id'+a.id:Math.floor(x/step)+':'+Math.floor(y/step)
+   const key=(a.id===chosen||character(a))?'id'+a.id:Math.floor(x/step)+':'+Math.floor(y/step)
    let g=bins.get(key)
    if(!g){g={x:0,y:0,items:[]};bins.set(key,g)}
    g.items.push(a);g.x+=(x-g.x)/g.items.length;g.y+=(y-g.y)/g.items.length
@@ -33,7 +35,7 @@
   // Merge near neighbours on opposite sides of a grid boundary.
   const groups:Group[]=[]
   for(const g of [...bins.values()].sort((a,b)=>Number(b.items[0].id===chosen)-Number(a.items[0].id===chosen))){
-   const near=groups.find(p=>Math.hypot(p.x-g.x,p.y-g.y)<34)
+   const near=groups.find(p=>(p.items[0].kind==='bot')===(g.items[0].kind==='bot')&&Math.hypot(p.x-g.x,p.y-g.y)<34)
    if(near)near.items.push(...g.items)
    else groups.push(g)
   }
@@ -42,6 +44,16 @@
  function center(p:Point){cx=p.x;cy=p.y}
  function reset(){zoom=Math.min(width/360448,height/524288)/Math.min(width/215000,height/245000);cx=49152;cy=0;follow=false;cluster=[]}
  function focus(a:Actor){center(a);zoom=Math.max(zoom,a.kind==='mob'?95:36);chosen=a.id;follow=false;cluster=[]}
+ function locateBots(){
+  const bots=actors.filter(a=>a.kind==='bot')
+  if(!bots.length)return
+  active=['bot'];term='';cluster=[];size=30;follow=false;chosen=-1
+  const xs=bots.map(a=>a.x),ys=bots.map(a=>a.y)
+  const left=Math.min(...xs),right=Math.max(...xs),top=Math.min(...ys),bottom=Math.max(...ys)
+  center({x:(left+right)/2,y:(top+bottom)/2})
+  const fit=Math.min(width*.75/Math.max(1,right-left),height*.75/Math.max(1,bottom-top))
+  zoom=Math.max(.3,Math.min(120,fit/Math.max(.0001,Math.min(width/215000,height/245000))))
+ }
  function select(g:Group){
   if(g.items.length===1){focus(g.items[0]);return}
   cx+=(g.x-width/2)/scale;cy+=(g.y-height/2)/scale;zoom=Math.min(180,zoom*2.7)
@@ -82,7 +94,7 @@
    if(!Object.keys(tiles).length)read('media?file=tiles.json',ctrl.signal).then(v=>{if(!ctrl.signal.aborted)tiles=v}).catch(()=>{if(!ctrl.signal.aborted)base='error'})
    return ()=>ctrl.abort()
   }
-  fetch(media(paper?'atlas.png':'relief.jpg'),{credentials:'include',signal:AbortSignal.any([ctrl.signal,AbortSignal.timeout(35000)])}).then(r=>{if(!r.ok)throw Error();return r.blob()}).then(b=>{if(!ctrl.signal.aborted)base=url=URL.createObjectURL(b)}).catch(()=>{if(!ctrl.signal.aborted)base='error'})
+  fetch(media(paper?'atlas.png':'relief.jpg'),{credentials:location.origin==='https://l2-world.etk3.xyz'?'omit':'same-origin',signal:AbortSignal.any([ctrl.signal,AbortSignal.timeout(35000)])}).then(r=>{if(!r.ok)throw Error();return r.blob()}).then(b=>{if(!ctrl.signal.aborted)base=url=URL.createObjectURL(b)}).catch(()=>{if(!ctrl.signal.aborted)base='error'})
   return ()=>{ctrl.abort();if(url)URL.revokeObjectURL(url)}
  })
  onMount(()=>{
@@ -92,7 +104,8 @@
    try{
     const v=await read('actors?server_id='+server,ctrl.signal)
     if(ctrl.signal.aborted)return
-    actors=v.actors.sort((a:Actor,b:Actor)=>Number(b.kind==='player')-Number(a.kind==='player')||a.name.localeCompare(b.name)||a.id-b.id)
+    if(v.server!==server)throw Error()
+    actors=v.actors.sort((a:Actor,b:Actor)=>priority(b)-priority(a)||a.name.localeCompare(b.name)||a.id-b.id)
     stamp=new Date(v.at).toLocaleTimeString();failed=false
     if(!actors.some(a=>a.id===chosen)){chosen=-1;follow=false}
    }catch{if(!ctrl.signal.aborted){actors=[];chosen=-1;cluster=[];follow=false;stamp='';failed=true}}
@@ -116,7 +129,8 @@
     <option value="-1">{t('Перейти в город','Go to town')}</option>
     {#each towns as p,i}<option value={i}>{town(p.name)}</option>{/each}
    </select>
-   <button onclick={reset}>{t('Весь мир','Whole world')}</button>
+   <button onclick={()=>{reset();active=Object.keys(colors);chosen=-1;term=''}}>{t('Весь мир','Whole world')}</button>
+   <button onclick={locateBots} disabled={!actors.some(a=>a.kind==='bot')}>{t('Найти ботов','Locate bots')}</button>
    <button aria-pressed={labels} onclick={()=>labels=!labels}>{t('Города','Places')}</button>
    <select aria-label={t('Слой','Layer')} bind:value={layer}><option value="tiles">L2Solo</option><option value="terrain">{t('Рельеф C6','C6 terrain')}</option><option value="paper">{t('Атлас C6','C6 atlas')}</option></select>
   </div>
@@ -138,7 +152,7 @@
    {/each}{/if}
    {#each groups as g}
     {@const first=g.items[0]}
-    <button class="pin" class:multi={g.items.length>1} class:chosen={g.items.some(a=>a.id===chosen)} style:left={g.x+'px'} style:top={g.y+'px'} style:background={colors[first.kind]} title={first.name+' · '+g.items.length} aria-label={g.items.length>1?t('Группа ','Group ')+g.items.length:first.name+' #'+first.id} onclick={()=>select(g)}>{g.items.length>1?g.items.length:''}</button>
+    <button class="pin" class:bot={first.kind==='bot'} class:multi={g.items.length>1} class:chosen={g.items.some(a=>a.id===chosen)} style:left={g.x+'px'} style:top={g.y+'px'} style:background={colors[first.kind]} title={types[first.kind]+' · '+first.name+' · '+g.items.length} aria-label={g.items.length>1?t('Группа ','Group ')+g.items.length:first.name+' #'+first.id} onclick={()=>select(g)}>{g.items.length>1?g.items.length:''}</button>
    {/each}
    <div class="zoom"><button aria-label={t('Приблизить','Zoom in')} onclick={()=>magnify(1.7)}>+</button><button aria-label={t('Отдалить','Zoom out')} onclick={()=>magnify(1/1.7)}>−</button></div>
    <span class="stamp">{failed?t('Нет связи с сервером','Server unavailable'):t('Снимок','Snapshot')} {stamp}</span>
@@ -149,14 +163,14 @@
    <article class="card">
     <button class="close" aria-label={t('Закрыть','Close')} onclick={()=>{chosen=-1;follow=false}}>×</button>
     <small>{t('Выбранный объект','Selection')} · #{selected.id}</small>
-    <h2>{selected.name}</h2>
-    <p>{selected.kind==='player'?classes[selected.template??0]??selected.template:selected.role} · {t('Ур.','Lv.')} {selected.level}</p>
+    <h2>{selected.name}{#if selected.kind==='bot'} <span>· {t('Бот','Bot')}</span>{/if}</h2>
+    <p>{character(selected)?classes[selected.template??0]??selected.template:selected.role} · {t('Ур.','Lv.')} {selected.level}</p>
     {#if selected.maxHP}<progress value={selected.hp??0} max={selected.maxHP}></progress>{selected.hp??0} / {selected.maxHP} HP{/if}
     {#if selected.revive}<p>{t('Возрождение','Respawn')} {new Date(selected.revive).toLocaleTimeString()}</p>{/if}
     <p class="coords">X {selected.x}　Y {selected.y}　Z {selected.z}</p>
     <div class="filters">
      <button aria-pressed={follow} onclick={()=>follow=!follow}>{t('Следить','Follow')}</button>
-     {#if selected.kind!=='player'}<button onclick={()=>jump('npcs',String(selected?.template))}>{t('Справочник','Database')} ↗</button>{/if}
+     {#if !character(selected)}<button onclick={()=>jump('npcs',String(selected?.template))}>{t('Справочник','Database')} ↗</button>{/if}
     </div>
    </article>
   {:else}
@@ -168,7 +182,7 @@
    <strong>{cluster.length?t('В группе','Cluster'):t('Объекты','Actors')} · {listed.length}</strong>
    {#if cluster.length}<button onclick={()=>cluster=[]}>{t('Все','All')}</button>{/if}
    {#each listed.slice(0,size) as a (a.id)}
-    <button class="actor" class:current={a.id===chosen} onclick={()=>focus(a)}><i style:background={colors[a.kind]}></i><span><b>{a.name}</b><br/>{a.role??t('Игрок','Player')} · {t('ур.','Lv.')} {a.level}</span><em>#{a.id}</em></button>
+    <button class="actor" class:current={a.id===chosen} onclick={()=>focus(a)}><i style:background={colors[a.kind]}></i><span><b>{a.name}</b><br/>{a.kind==='bot'?t('Бот','Bot'):a.role??t('Игрок','Player')} · {t('ур.','Lv.')} {a.level}</span><em>#{a.id}</em></button>
    {:else}<p>{t('Нет объектов по фильтру','No results')}</p>{/each}
    {#if listed.length>size}<button onclick={()=>size+=30}>{t('Показать ещё','Load more')}</button>{/if}
   </article>
@@ -185,6 +199,7 @@ i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;b
 .stage img,.town{position:absolute;pointer-events:none}
 .town{font-weight:700;color:white;font-size:11px;text-shadow:0 1px 3px #000,0 0 4px #000;white-space:nowrap;transform:translate(-50%,17px);z-index:2}
 .pin{position:absolute;transform:translate(-50%,-50%);border:2px solid #152e34;box-shadow:0 0 0 2px #ffffff90;border-radius:50%;width:15px;height:15px;padding:0;color:#112630;font-size:11px;font-weight:800}
+.pin.bot{z-index:2;width:20px;height:20px;box-shadow:0 0 0 2px #fff3bd,0 0 12px 4px #ffc22195}
 .pin.multi{width:32px;height:32px}
 .pin:hover,.pin.chosen{box-shadow:0 0 0 4px #fff;z-index:3}
 .zoom,.stamp,.notice{position:absolute;z-index:4;border-radius:7px;overflow:hidden;box-shadow:var(--shadow)}

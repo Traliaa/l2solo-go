@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -148,7 +149,7 @@ func TestWorldHost(t *testing.T) {
 		{worldOrigin + "/", "", 200, false},
 		{worldOrigin + "/api/settings", "", 404, false},
 		{worldOrigin + "/auth/login", "", 404, false},
-		{panelOrigin + "/world/api/meta", worldOrigin, 401, true},
+		{panelOrigin + "/world/api/meta", worldOrigin, 401, false},
 		{panelOrigin + "/world/api/meta", worldOrigin + ".invalid", 401, false},
 		{panelOrigin + "/api/status", worldOrigin, 401, false},
 	} {
@@ -196,5 +197,47 @@ func TestWorldSiteComparison(t *testing.T) {
 		if w.Code != status {
 			t.Fatal(query, w.Code)
 		}
+	}
+}
+
+func TestGuestObserverIsolation(t *testing.T) {
+	login := testAuth()
+	login.origin = panelOrigin
+	h := (&console{}).handler(login)
+	original, images := siteClient, mediaClient
+	t.Cleanup(func() { siteClient, mediaClient = original, images })
+	calls := 0
+	siteClient = &http.Client{Transport: observerTransport(func(req *http.Request) (*http.Response, error) {
+		calls++
+		if req.Method != "GET" || req.URL.Host != "observer" || len(req.Header) != 0 || req.Body != nil {
+			t.Fatalf("unexpected upstream %s %s headers=%v", req.Method, req.URL, req.Header)
+		}
+		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("[]"))}, nil
+	})}
+	mediaClient = siteClient
+	check := func(method, path string, want int) {
+		t.Helper()
+		req := httptest.NewRequest(method, worldOrigin+path, nil)
+		req.Header.Set("Authorization", "Bearer fixture")
+		req.Header.Set("Cookie", "test=secret")
+		req.Header.Set("Origin", panelOrigin)
+		res := httptest.NewRecorder()
+		h.ServeHTTP(res, req)
+		if res.Code != want || res.Header().Get("Set-Cookie") != "" || res.Header().Get("Access-Control-Allow-Credentials") != "" || strings.Contains(res.Header().Get("Content-Security-Policy"), panelOrigin) {
+			t.Fatalf("%s %s status=%d headers=%v", method, path, res.Code, res.Header())
+		}
+	}
+	for _, path := range []string{"servers", "snapshot?server_id=2", "actors?server_id=1", "heroes?server_id=2", "meta", "catalog?kind=npcs&page=1", "media?file=atlas.png", "hf5"} {
+		check("GET", "/world/api/"+path, 200)
+		check("POST", "/world/api/"+path, 405)
+	}
+	for _, path := range []string{"/api/directory", "/api/directory/control", "/api/status", "/api/settings", "/api/bots", "/metrics", "/auth/login", "/world/api/control", "/world/api/presence", "/assets/index-test.js", "/assets/", "/observer/api/snapshot"} {
+		check("GET", path, 404)
+	}
+	for _, name := range []string{"actors", "snapshot", "heroes"} {
+		check("GET", "/world/api/"+name, 400)
+	}
+	if calls != 8 {
+		t.Fatal(calls)
 	}
 }
