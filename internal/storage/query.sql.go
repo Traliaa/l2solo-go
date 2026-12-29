@@ -1048,6 +1048,28 @@ func (q *Queries) DecayPet(ctx context.Context, arg DecayPetParams) (int64, erro
 	return column_1, err
 }
 
+const deleteShortcut = `-- name: DeleteShortcut :exec
+DELETE FROM interlude_shortcuts s USING interlude_characters c
+ WHERE s.character_id=c.object_id AND s.character_id=$1 AND c.owner_name=$2 AND s.class_slot=$3 AND s.position_id=$4
+`
+
+type DeleteShortcutParams struct {
+	CharacterID int32  `json:"character_id"`
+	OwnerName   string `json:"owner_name"`
+	ClassSlot   int32  `json:"class_slot"`
+	PositionID  int32  `json:"position_id"`
+}
+
+func (q *Queries) DeleteShortcut(ctx context.Context, arg DeleteShortcutParams) error {
+	_, err := q.db.ExecContext(ctx, deleteShortcut,
+		arg.CharacterID,
+		arg.OwnerName,
+		arg.ClassSlot,
+		arg.PositionID,
+	)
+	return err
+}
+
 const directoryAccess = `-- name: DirectoryAccess :one
 SELECT EXISTS (SELECT 1 FROM player_accounts
  WHERE username=$1 AND revision=$2 AND NOT disabled) AS allowed
@@ -2048,6 +2070,47 @@ func (q *Queries) ListServers(ctx context.Context) ([]ListServersRow, error) {
 			&i.CommandRevision,
 			&i.State,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listShortcuts = `-- name: ListShortcuts :many
+SELECT s.position_id,s.kind,s.target_id FROM interlude_shortcuts s
+ JOIN interlude_characters c ON c.object_id=s.character_id
+ WHERE s.character_id=$1 AND c.owner_name=$2 AND s.class_slot=$3 ORDER BY s.position_id
+`
+
+type ListShortcutsParams struct {
+	CharacterID int32  `json:"character_id"`
+	OwnerName   string `json:"owner_name"`
+	ClassSlot   int32  `json:"class_slot"`
+}
+
+type ListShortcutsRow struct {
+	PositionID int32 `json:"position_id"`
+	Kind       int32 `json:"kind"`
+	TargetID   int32 `json:"target_id"`
+}
+
+func (q *Queries) ListShortcuts(ctx context.Context, arg ListShortcutsParams) ([]ListShortcutsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listShortcuts, arg.CharacterID, arg.OwnerName, arg.ClassSlot)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListShortcutsRow{}
+	for rows.Next() {
+		var i ListShortcutsRow
+		if err := rows.Scan(&i.PositionID, &i.Kind, &i.TargetID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -3603,6 +3666,37 @@ func (q *Queries) SetGludioDefences(ctx context.Context, arg SetGludioDefencesPa
 	var castle int32
 	err := row.Scan(&castle)
 	return castle, err
+}
+
+const setShortcut = `-- name: SetShortcut :execrows
+INSERT INTO interlude_shortcuts(character_id,class_slot,position_id,kind,target_id)
+ SELECT c.object_id,$1::integer,$2::integer,$3::integer,$4::integer
+ FROM interlude_characters c WHERE c.object_id=$5 AND c.owner_name=$6
+ ON CONFLICT(character_id,class_slot,position_id) DO UPDATE SET kind=excluded.kind,target_id=excluded.target_id
+`
+
+type SetShortcutParams struct {
+	ClassSlot   int32  `json:"class_slot"`
+	PositionID  int32  `json:"position_id"`
+	Kind        int32  `json:"kind"`
+	TargetID    int32  `json:"target_id"`
+	CharacterID int32  `json:"character_id"`
+	OwnerName   string `json:"owner_name"`
+}
+
+func (q *Queries) SetShortcut(ctx context.Context, arg SetShortcutParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setShortcut,
+		arg.ClassSlot,
+		arg.PositionID,
+		arg.Kind,
+		arg.TargetID,
+		arg.CharacterID,
+		arg.OwnerName,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const siegeClans = `-- name: SiegeClans :many

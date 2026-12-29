@@ -293,7 +293,7 @@ type unlock struct {
 	skill skillDefinition
 }
 
-func (t template) skillList() packet {
+func (t template) shownSkills() []skillDefinition {
 	if t.level > 1 {
 		known := map[int32]int{}
 		t.skills = append([]skillDefinition(nil), t.skills...)
@@ -311,6 +311,10 @@ func (t template) skillList() packet {
 			}
 		}
 	}
+	return t.skills
+}
+func (t template) skillList() packet {
+	t.skills = t.shownSkills()
 	p := packet{0x58}.ints(int32(len(t.skills)))
 	for _, s := range t.skills {
 		var passive int32

@@ -1,6 +1,7 @@
 package interlude
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net"
@@ -101,6 +102,18 @@ func testTrioClient(t *testing.T, base *Game) {
 	wait(0x15)
 	must(client.send(packet{3}))
 	wait(4)
+	empty := packet{0x45}.ints(0)
+	if p := wait(0x45); !bytes.Equal(p, empty) {
+		t.Fatalf("initial shortcuts %x", p)
+	}
+	must(client.send(packet{0x33}.ints(3, 12, 0, 0)))
+	if p := wait(0x44); !bytes.Equal(p, packet{0x44}.ints(3, 12, 0, 1)) {
+		t.Fatalf("registered shortcut %x", p)
+	}
+	must(client.send(packet{0x35}.ints(12)))
+	if p := wait(0x45); !bytes.Equal(p, empty) {
+		t.Fatalf("deleted shortcut %x", p)
+	}
 	_, err = g.db.ExecContext(ctx, `UPDATE bot_profile SET revision=revision+1,settings='{"BotPopulation.enabled":"true","BotPopulation.maxPlayingPopulation":"3"}' WHERE server_id=1`)
 	must(err)
 	stopped := make(chan error, 1)

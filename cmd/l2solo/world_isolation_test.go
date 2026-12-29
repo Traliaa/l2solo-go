@@ -54,7 +54,22 @@ func testWorldIsolation(t *testing.T, db *sql.DB, dsn string) {
 		if err != nil || len(chars) != 1 {
 			t.Fatal(chars, err)
 		}
+		key := storage.ListShortcutsParams{CharacterID: chars[0].ObjectID, OwnerName: "alice"}
+		if saved, err := q.ListShortcuts(ctx, key); err != nil || len(saved) != 0 {
+			t.Fatal(saved, err)
+		}
+		if n, err := q.SetShortcut(ctx, storage.SetShortcutParams{CharacterID: key.CharacterID, OwnerName: "arrival", Kind: 3}); err != nil || n != 0 {
+			t.Fatal(n, err)
+		}
 		if id == 3 {
+			if n, err := q.SetShortcut(ctx, storage.SetShortcutParams{CharacterID: key.CharacterID, OwnerName: key.OwnerName, Kind: 3}); err != nil || n != 1 {
+				t.Fatal(n, err)
+			}
+			defer func() {
+				if err := q.DeleteShortcut(ctx, storage.DeleteShortcutParams{CharacterID: key.CharacterID, OwnerName: key.OwnerName}); err != nil {
+					t.Error(err)
+				}
+			}()
 			if err := q.InitInterludeBag(ctx, storage.InitInterludeBagParams{ObjectID: chars[0].ObjectID, OwnerName: "alice", Kit: []byte(`[{"item_id":1,"quantity":1,"equipped_slot":7}]`)}); err != nil {
 				t.Fatal(err)
 			}

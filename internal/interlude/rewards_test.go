@@ -315,6 +315,7 @@ func TestRewardPostgres(t *testing.T) {
 	if stacks != 1 {
 		t.Fatal(stacks)
 	}
+	checkShortcuts(t, s)
 	checkLootDB(t, s, now)
 	checkAutoLoot(t, s, n, now.Add(time.Minute))
 }

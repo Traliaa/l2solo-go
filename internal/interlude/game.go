@@ -550,6 +550,8 @@ func (s *play) process(ctx context.Context, b []byte) error {
 			return s.send(packet{37})
 		}
 		switch b[0] {
+		case 0x33, 0x35:
+			return s.shortcutRequest(ctx, b)
 		case 0x3c:
 			if len(b) != 1 {
 				return errPacket
@@ -788,8 +790,13 @@ func (s *play) process(ctx context.Context, b []byte) error {
 		if err != nil {
 			return err
 		}
+		shortcuts, err := s.shortcutInit(ctx)
+		if err != nil {
+			slog.Warn("shortcut load failed", "character", s.selected.ObjectID, "server", s.game.server.ID)
+			shortcuts = packet{0x45}.ints(0)
+		}
 		slog.Info("Interlude EnterWorld", "object_id", s.selected.ObjectID)
-		out := []packet{s.info(), s.bag().list(0), packet{0x45}.ints(0), s.base().skillList(), s.journal.list(), location(*s.selected)}
+		out := []packet{s.info(), s.bag().list(0), shortcuts, s.base().skillList(), s.journal.list(), location(*s.selected)}
 		if s.actor.clan.id != 0 {
 			roster, e := s.rosterPacket()
 			if e != nil {

@@ -255,6 +255,14 @@ type InterludeRecipe struct {
 	RecipeID    int32 `json:"recipe_id"`
 }
 
+type InterludeShortcut struct {
+	CharacterID int32 `json:"character_id"`
+	ClassSlot   int32 `json:"class_slot"`
+	PositionID  int32 `json:"position_id"`
+	Kind        int32 `json:"kind"`
+	TargetID    int32 `json:"target_id"`
+}
+
 type InterludeSinEater struct {
 	ControlID    int32 `json:"control_id"`
 	InitialLevel int32 `json:"initial_level"`

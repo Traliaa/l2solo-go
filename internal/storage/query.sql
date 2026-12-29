@@ -917,3 +917,18 @@ SELECT (has_table_privilege('interlude_profession_vars','SELECT')
  AND has_column_privilege('interlude_profession_pet_skills','until_ms','UPDATE')
  AND has_column_privilege('interlude_profession_pet_items','quantity','UPDATE')
  AND has_column_privilege('interlude_characters','class_id','UPDATE'))::boolean AS ready;
+
+-- name: ListShortcuts :many
+SELECT s.position_id,s.kind,s.target_id FROM interlude_shortcuts s
+ JOIN interlude_characters c ON c.object_id=s.character_id
+ WHERE s.character_id=$1 AND c.owner_name=$2 AND s.class_slot=$3 ORDER BY s.position_id;
+
+-- name: SetShortcut :execrows
+INSERT INTO interlude_shortcuts(character_id,class_slot,position_id,kind,target_id)
+ SELECT c.object_id,sqlc.arg(class_slot)::integer,sqlc.arg(position_id)::integer,sqlc.arg(kind)::integer,sqlc.arg(target_id)::integer
+ FROM interlude_characters c WHERE c.object_id=sqlc.arg(character_id) AND c.owner_name=sqlc.arg(owner_name)
+ ON CONFLICT(character_id,class_slot,position_id) DO UPDATE SET kind=excluded.kind,target_id=excluded.target_id;
+
+-- name: DeleteShortcut :exec
+DELETE FROM interlude_shortcuts s USING interlude_characters c
+ WHERE s.character_id=c.object_id AND s.character_id=$1 AND c.owner_name=$2 AND s.class_slot=$3 AND s.position_id=$4;
