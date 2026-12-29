@@ -153,7 +153,7 @@
  const liveKeys=['BotPopulation.enabled','BotPopulation.maxPlayingPopulation']
  const visible=(f:Field)=>bots?f.tab==='BotPopulation':active.has(f.id)
  const section=(f:Field)=>bots?(liveKeys.includes(f.id)?'Controls':'Profile'):f.tab
- type Runtime={world:number,revision:number,state:string,active:number}
+ type Runtime={world:number,revision:number,state:string,active:number,trio?:boolean}
  let runtime=$state<Runtime[]>([]),offline=$state(false),loaded=$state(false)
  async function poll(){
   try{
@@ -178,6 +178,7 @@
  function reset(){results={};v={...p?.values};key='';clear=false;error='';notice='';bad=''}
  let servers=$state<Server[]>([])
  let selected=$state(0)
+ const trio=$derived(runtime.some(w=>w.world===selected&&w.trio))
  const target=(id:number)=>'?server_id='+id
  let pending=$state<Server>()
  function requestLoad(id:number){
@@ -291,23 +292,27 @@
  <header><strong>{t('Игровые сессии','Game sessions')}</strong><small>{t('Профиль','Profile')} #{p.revision}</small></header>
  {#if offline}<p role="alert">{t('Статус мира недоступен','World status unavailable')}</p>
  {:else if !loaded}<p>…</p>
- {:else if !runtime.some(world=>world.world===selected)}<p>{t('Нет связи с управляемым миром. Можно сохранить профиль. Запуск ботов требует подключённого локального мира.','No managed world connected. You can save the profile. Starting bots requires a connected local world.')}</p>
+ {:else if !runtime.some(world=>world.world===selected)}<p>{t('Нет связи с управляемым миром. Можно сохранить профиль. Запуск требует подключения мира.','No managed world connected. You can save the profile. Starting bots requires a connected world.')}</p>
  {:else}
  {#each runtime.filter(item=>item.world===selected) as world (world.world)}
  <div class="role">
  <span>{t('Мир','World')} #{world.world}
  <em>{world.state==='running'?t('В игре','In game'):world.state==='off'?t('Остановлены','Stopped'):t('Ожидание подходящих персонажей','Waiting for compatible characters')}</em></span>
- <strong>{world.active} / 12</strong>
+ <strong>{world.active} / {world.trio?3:12}</strong>
  <small>{world.revision===p.revision?'#'+world.revision:world.revision<p.revision?t('Применяется…','Applying…'):t('Обновите профиль','Reload profile')}</small>
  </div>
  {/each}
  {/if}
  </article>
+ {#if trio}
+ <p class="hint">{t('Остров Говорящих. Для запуска включите ботов и укажите лимит 3. Любой другой лимит останавливает группу. Остальные настройки профиля доступны только на локальном стенде.','Talking Island. Enable bots and set the limit to 3 to start. Any other limit stops the party. Other profile settings apply only in the local sandbox.')}</p>
+ {:else}
  {#if tab==='Controls'||search.trim()}
  <p class="hint">{t('Сохраните изменения, чтобы применить их в выбранном локальном мире. Боты выходят на охоту тройками, до четырёх групп на мир. Лимит меньше трёх останавливает группы. При смене числа групп боты перезаходят в игру.','Save to apply to the selected local world. Bots hunt in groups of three, up to four groups per world. A limit below three stops the groups. Changing the group count reconnects the bots.')}</p>
  {/if}
  {#if tab==='Profile'||search.trim()}
  <p class="hint">{t('Изменения применяются между тактами. Набор из резерва не разрывает действующие группы. Первая тройка входит целиком даже при меньшем лимите на проход.','Changes apply between ticks. Reserve settings preserve existing groups. The first trio enters together even below a three-bot scan limit.')}</p>
+ {/if}
  {/if}
  {/if}
  {#if rows.some(f=>f.id===endpoint)}
@@ -337,7 +342,7 @@
  <h3>{category(section(f))}{#if section(f)!=='Controls'}　/　{en?f.group:groups[f.group]}{/if}</h3>
  {/if}
  <label data-setting={f.id} class:bad={bad===f.id} class:dirty={v[f.id]!==p.values[f.id]}>
- <span>{title(f)}<em>{#if f.id==='BotPopulation.maxPlayingPopulation'}{t('План для локального мира','Local target')} · {v['BotPopulation.enabled']==='true'?Math.min(4,Math.max(0,Math.floor(Number(v[f.id]) / 3)||0))*3:0} / 12{:else}{bots?botHelp(f):en?f.description:f.ru}{/if}</em></span>
+ <span>{title(f)}<em>{#if f.id==='BotPopulation.maxPlayingPopulation'}{#if trio}{t('Одна группа из трёх персонажей','One party of three')}{:else}{t('План для локального мира','Local target')} · {v['BotPopulation.enabled']==='true'?Math.min(4,Math.max(0,Math.floor(Number(v[f.id]) / 3)||0))*3:0} / 12{/if}{:else}{bots?botHelp(f):en?f.description:f.ru}{/if}</em></span>
  {#if f.type==='boolean'}
  <input type="checkbox" checked={v[f.id]==='true'} onchange={e=>set(f.id,String(e.currentTarget.checked))}/>
   {:else if f.id==='BotPopulation.maxPlayingPopulation'}

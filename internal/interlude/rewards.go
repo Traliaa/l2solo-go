@@ -320,7 +320,7 @@ func (s *play) syncLoot(now time.Time) error {
 		return nil
 	}
 	g := &s.game.ground
-	if s.dir != nil {
+	if s.dir != nil || s.worldBot {
 		if err := s.saveVisible(now); err != nil {
 			return err
 		}
@@ -333,7 +333,7 @@ func (s *play) syncLoot(now time.Time) error {
 			delete(g.items, id)
 			continue
 		}
-		if s.dir != nil && !v.saved && s.game.defs[v.item].herb == nil {
+		if (s.dir != nil || s.worldBot) && !v.saved && s.game.defs[v.item].herb == nil {
 			continue
 		}
 		k := cellID(v.point)
@@ -371,7 +371,7 @@ func (s *play) pick(id int32, now time.Time) error {
 	g.Lock()
 	v := g.items[id]
 	roster := s.actor.roster()
-	if v == nil || v.claimed || v.saving || (v.token != "" && !v.saved) || (s.dir != nil && (s.seen[id] != v || !v.saved && s.game.defs[v.item].herb == nil)) || now.Sub(v.at) >= v.duration || v.owner != 0 && v.owner != c.ObjectID && !roster.contains(v.owner) && v.protected(now) || !s.withinPickupRange(v.point) {
+	if v == nil || v.claimed || v.saving || (v.token != "" && !v.saved) || ((s.dir != nil || s.worldBot) && (s.seen[id] != v || !v.saved && s.game.defs[v.item].herb == nil)) || now.Sub(v.at) >= v.duration || v.owner != 0 && v.owner != c.ObjectID && !roster.contains(v.owner) && v.protected(now) || !s.withinPickupRange(v.point) {
 		g.Unlock()
 		return s.send(packet{0x25})
 	}
@@ -404,7 +404,7 @@ func (s *play) pick(id int32, now time.Time) error {
 		if i >= 0 {
 			p.StackID = b[i].ObjectID
 		}
-		if s.dir == nil && !v.saved {
+		if s.dir == nil && !s.worldBot && !v.saved {
 			row, err = p.write(ctx, s.game.q)
 		} else {
 			row, reserved, err = s.game.reserveAndDeliver(ctx, p, v.token)

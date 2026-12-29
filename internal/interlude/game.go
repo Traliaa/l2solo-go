@@ -423,6 +423,7 @@ type play struct {
 	bags         map[int32]bag
 	*stream
 	game     *Game
+	worldBot bool
 	dir      *login.Directory
 	user     string
 	id       int32
@@ -454,7 +455,7 @@ func (s *play) list(ctx context.Context) error {
 		return err
 	}
 	s.chars = chars
-	if s.dir != nil && s.game.kits != nil {
+	if (s.dir != nil || s.worldBot) && s.game.kits != nil {
 		if err := s.game.resumeSolo(q, s.user); err != nil {
 			return err
 		}

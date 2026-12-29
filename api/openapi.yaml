@@ -333,7 +333,7 @@ paths:
         '409': {description: Stale revision}
   /api/bots/runtime:
     get:
-      summary: List managed local worlds reporting within the last ten seconds
+      summary: List managed worlds reporting within the last ten seconds
       responses:
         '200':
           description: Recent session counts, empty if no managed world is connected
@@ -348,6 +348,7 @@ paths:
                     world: {type: integer}
                     revision: {type: integer, format: int64}
                     active: {type: integer, minimum: 0}
+                    trio: {type: boolean, description: One reserved party in world one}
                     state: {type: string, enum: ['off', waiting, running]}
         '401': {description: Session required}
         '403': {description: Administrator required}

@@ -37,6 +37,7 @@ initdb -D "$dir/db" -U solo --pwfile="$dir/pass" -A scram-sha-256 -E UTF8 --loca
 pg_ctl -D "$dir/db" -o "-k $dir -h 127.0.0.1 -p $port" -l "$dir/log" start
 dsn="postgres://solo:$(cat "$dir/pass")@127.0.0.1:$port/postgres?sslmode=disable"
 case "${1:-}" in
+    trio) TEST_TRIO_DB="$dsn" go test -race -v -count=1 -run "^TestWorldOneTrio$" ./internal/interlude; exit 0 ;;
     managed) export TEST_MANAGED_DB="$dsn"; scenario=TestManagedBots ;;
     panel) TEST_DATABASE_URL="$dsn" go test -race -v -count=1 -run '^TestPostgres$' ./cmd/l2solo; exit 0 ;;
     spoil-guards) export TEST_SPOIL_GUARDS_DB="$dsn"; scenario=TestSpoilGuards ;;

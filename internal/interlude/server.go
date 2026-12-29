@@ -141,6 +141,11 @@ func (g *Game) Host(parent context.Context, loginAddr net.Addr, ready func()) er
 	if err := g.restoreVisible(ctx); err != nil {
 		return err
 	}
+	if groups == nil && g.trioEnabled() {
+		done := make(chan struct{})
+		go func() { defer close(done); g.runTrio(ctx) }()
+		defer func() { cancel(); <-done }()
+	}
 	ready()
 	if groups == nil {
 		return accept(ctx, g.ln, "game", limit, g.handle)

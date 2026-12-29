@@ -238,11 +238,12 @@ func runBots(ctx context.Context, db *sql.DB) error {
 	return err
 }
 
-// Runtime data is optional. Only the opt-in local world publishes it.
+// Runtime data is optional. Only opt-in worlds publish it.
 func (a *console) botRuntime(ctx context.Context, w http.ResponseWriter) {
 	w.Header().Set("Cache-Control", "no-store")
 	type status struct {
 		World    int    `json:"world"`
+		Trio     bool   `json:"trio,omitempty"`
 		Revision int64  `json:"revision"`
 		Active   int    `json:"active"`
 		State    string `json:"state"`
@@ -256,7 +257,7 @@ func (a *console) botRuntime(ctx context.Context, w http.ResponseWriter) {
 		}
 	}
 	if available {
-		rows, err := a.db.QueryContext(ctx, `SELECT world,revision,active,state FROM public.local_bot_runtime WHERE seen>now()-interval '10 seconds' ORDER BY world`)
+		rows, err := a.db.QueryContext(ctx, `SELECT world,revision,active,state,to_regclass('public.world_one_trio_ready') IS NOT NULL FROM public.local_bot_runtime WHERE seen>now()-interval '10 seconds' ORDER BY world`)
 		if err != nil {
 			w.WriteHeader(503)
 			return
@@ -264,7 +265,7 @@ func (a *console) botRuntime(ctx context.Context, w http.ResponseWriter) {
 		defer func() { _ = rows.Close() }()
 		for rows.Next() {
 			var v status
-			if rows.Scan(&v.World, &v.Revision, &v.Active, &v.State) != nil {
+			if rows.Scan(&v.World, &v.Revision, &v.Active, &v.State, &v.Trio) != nil {
 				w.WriteHeader(503)
 				return
 			}
