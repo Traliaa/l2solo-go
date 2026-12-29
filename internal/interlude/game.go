@@ -26,6 +26,7 @@ type pass struct {
 }
 
 type Game struct {
+	dialogue      chan botQuestion
 	stopPetDecay  func()
 	siege         castleClock
 	gmPractice    bool

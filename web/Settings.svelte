@@ -125,8 +125,8 @@
   "playerWarehouseSlots": "Ячейки склада"
 })
  const words=(s:string)=>s.replace(/([a-z])([A-Z])/g,'$1 $2').replace(/^./,x=>x.toUpperCase())
- const title=(f:Field)=>{if(f.id==='BotPopulation.enabled')return t('Включить ботов','Enable bots');const k=f.id.split('.')[1];return (!en&&labels[k])||f.label||words(k)}
- const active=new Set(['General.expRate','General.spRate','General.adenaRate','General.dropChanceRate','AI.apiUrl','AI.model','AI.partyRouterModel','AI.npcModel','AI.temperature','AI.reasoningEffort','AI.strictSchema','AI.maxConcurrentRequests','AI.timeoutMs','AI.requestsPerMinute','AI.maxTokens'])
+ const title=(f:Field)=>{if(f.id==='AI.enabled')return t('Ответы ботов в чате','Bot chat replies');if(f.id==='BotPopulation.enabled')return t('Включить ботов','Enable bots');const k=f.id.split('.')[1];return (!en&&labels[k])||f.label||words(k)}
+ const active=new Set(['AI.enabled','General.expRate','General.spRate','General.adenaRate','General.dropChanceRate','AI.apiUrl','AI.model','AI.partyRouterModel','AI.npcModel','AI.temperature','AI.reasoningEffort','AI.strictSchema','AI.maxConcurrentRequests','AI.timeoutMs','AI.requestsPerMinute','AI.maxTokens'])
  const options:Values={off:'Отключено',low:'Низкая',medium:'Средняя',high:'Высокая'}
  const category=(id:string)=>id==='Controls'?t('Управление','Controls'):id==='Profile'?t('Профиль L2Solo','L2Solo profile'):en?(id==='Quick'?'Quick setup':words(id)):names[id]
  let p=$state<Profile>(),v=$state<Values>({}),tab=$state(''),search=$state(''),key=$state(''),clear=$state(false),busy=$state(false),error=$state(''),notice=$state(''),bad=$state('')
@@ -336,7 +336,7 @@
  <p class="hint">{t('Сервер читает сохранённые множители каждые 5 секунд. Они действуют со следующего убийства после обновления. Значение 1 сохраняет обычную награду. Диапазон от 0.01 до 10000.','Kill rates refresh every 5 seconds. Use 1 for normal rewards. Range 0.01 to 10000.')}</p>
  {/if}
  {#if rows.some(f=>f.tab==='AI')}
- <p class="hint">{t('Настройки используются при проверке моделей в панели. Чат в игре к моделям не подключён.','Settings apply to panel probes. In-game chat is not connected to the models.')}</p>
+ <p class="hint">{t('Выберите «Ollama · 501», включите ответы ботов и сохраните профиль этого мира. В общем чате обратитесь к боту по имени через запятую. В группе вопрос без имени получает лидер. Охота продолжается при недоступности модели.','Select Ollama · 501, enable bot chat and save this world’s profile. Address a bot by name followed by a comma in local chat. The leader answers party questions. Hunting continues offline.')}</p>
  {/if}
  <datalist id="home-models">{#each profiles as name}<option value={name}></option>{/each}</datalist>
  <article>
