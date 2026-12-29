@@ -274,6 +274,11 @@ type PlayerAccount struct {
 	Revision     int64     `json:"revision"`
 }
 
+type PlayerIdentity struct {
+	Subject  string `json:"subject"`
+	Username string `json:"username"`
+}
+
 type PlayerSession struct {
 	Username        string         `json:"username"`
 	Digest          []byte         `json:"digest"`

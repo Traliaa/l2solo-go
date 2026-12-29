@@ -15,7 +15,11 @@ func (a *console) download(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	path := filepath.Join(a.releaseDir, name)
+	serveArchive(w, r, a.releaseDir, name)
+}
+
+func serveArchive(w http.ResponseWriter, r *http.Request, dir, name string) {
+	path := filepath.Join(dir, name)
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
 		http.NotFound(w, r)
@@ -39,7 +43,7 @@ func (a *console) download(w http.ResponseWriter, r *http.Request) {
 	// The panel's 12 s write deadline is too short for the full client.
 	if r.Method == http.MethodGet {
 		timeout := 2 * time.Minute
-		if name == "Interlude-C6.zip" {
+		if name == "Interlude-C6.zip" || name == "HighFive-5.zip" {
 			timeout = 2 * time.Hour
 		}
 		if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout)); err != nil {

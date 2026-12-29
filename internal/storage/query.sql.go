@@ -1903,6 +1903,24 @@ func (q *Queries) LeaveWorld(ctx context.Context, digest []byte) error {
 	return err
 }
 
+const linkPortalPlayer = `-- name: LinkPortalPlayer :execrows
+INSERT INTO public.player_identities(subject,username) VALUES ($1,$2)
+ON CONFLICT DO NOTHING
+`
+
+type LinkPortalPlayerParams struct {
+	Subject  string `json:"subject"`
+	Username string `json:"username"`
+}
+
+func (q *Queries) LinkPortalPlayer(ctx context.Context, arg LinkPortalPlayerParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, linkPortalPlayer, arg.Subject, arg.Username)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const listInterludeItems = `-- name: ListInterludeItems :many
 SELECT i.object_id, i.character_id, i.item_id, i.quantity, i.equipped_slot, i.enchant_level FROM interlude_items i JOIN interlude_characters c ON c.object_id=i.character_id
 WHERE c.owner_name=$1 ORDER BY i.object_id
@@ -2804,6 +2822,17 @@ func (q *Queries) PickInterludeAdenaBatch(ctx context.Context, entries json.RawM
 		return nil, err
 	}
 	return items, nil
+}
+
+const portalPlayer = `-- name: PortalPlayer :one
+SELECT username FROM public.player_identities WHERE subject=$1
+`
+
+func (q *Queries) PortalPlayer(ctx context.Context, subject string) (string, error) {
+	row := q.db.QueryRowContext(ctx, portalPlayer, subject)
+	var username string
+	err := row.Scan(&username)
+	return username, err
 }
 
 const promoteFighter = `-- name: PromoteFighter :execrows

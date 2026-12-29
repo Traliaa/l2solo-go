@@ -64,6 +64,15 @@ func (s *Service) Register(ctx context.Context, user string, password []byte) er
 }
 
 func (s *Service) RegisterBy(ctx context.Context, user string, password []byte, actor string) error {
+	return s.register(ctx, s.q, user, password, actor)
+}
+
+// RegisterIn lets a caller link a new account within the same transaction.
+func (s *Service) RegisterIn(ctx context.Context, tx *sql.Tx, user string, password []byte, actor string) error {
+	return s.register(ctx, s.q.WithTx(tx), user, password, actor)
+}
+
+func (s *Service) register(ctx context.Context, q *storage.Queries, user string, password []byte, actor string) error {
 	if err := s.acquire(ctx, user, password); err != nil {
 		return err
 	}
@@ -72,7 +81,7 @@ func (s *Service) RegisterBy(ctx context.Context, user string, password []byte, 
 	if err != nil {
 		return err
 	}
-	n, err := s.q.CreatePlayer(ctx, storage.CreatePlayerParams{Actor: actor, Username: strings.ToLower(user), PasswordHash: string(hash)})
+	n, err := q.CreatePlayer(ctx, storage.CreatePlayerParams{Actor: actor, Username: strings.ToLower(user), PasswordHash: string(hash)})
 	if err != nil {
 		return err
 	}

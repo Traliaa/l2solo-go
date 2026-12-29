@@ -1,0 +1,16 @@
+{
+ "realm":"l2-players","loginTheme":"l2solo","enabled":true,"displayName":"L2Solo · Игровой профиль",
+ "registrationAllowed":true,"registrationEmailAsUsername":true,
+ "verifyEmail":true,"resetPasswordAllowed":true,"rememberMe":false,
+ "duplicateEmailsAllowed":false,"bruteForceProtected":true,
+ "sslRequired":"external","internationalizationEnabled":true,
+ "supportedLocales":["ru","en"],"defaultLocale":"ru",
+ "passwordPolicy":"length(12) and notEmail and notUsername",
+ "clients":[{
+  "clientId":"l2-portal","name":"L2Solo","enabled":true,"protocol":"openid-connect",
+  "publicClient":true,"standardFlowEnabled":true,"implicitFlowEnabled":false,
+  "directAccessGrantsEnabled":false,"serviceAccountsEnabled":false,
+  "redirectUris":["https://l2.etk3.xyz/auth/callback"],
+  "attributes":{"pkce.code.challenge.method":"S256"}
+ }]
+}

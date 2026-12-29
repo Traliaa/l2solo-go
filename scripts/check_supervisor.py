@@ -1,10 +1,11 @@
-"""Crash the supervisor three times in an isolated process group and disposable PostgreSQL."""
+"""Exercise supervisor crashes and database lock contention on disposable PostgreSQL."""
 import json
 import os
 from pathlib import Path
 import re
 import signal
 import socket
+import struct
 import subprocess as sp
 import tempfile
 import time
@@ -34,9 +35,10 @@ def verify(root, env):
     env.update(LOGIN_STATUS_LISTEN=status, LOGIN_LISTEN=f"127.0.0.1:{login}", GAME_LISTEN=f"127.0.0.1:{first}",
                L2_RUNTIME_DIR=str(root), DATABASE_URL=f"host={root} dbname=postgres sslmode=disable")
 
+    psql = ["psql", "-XAt", "-h", str(root), "-d", "postgres", "-v", "ON_ERROR_STOP=1"]
+
     def query(stmt):
-        return sp.check_output(["psql", "-XAt", "-h", str(root), "-d", "postgres",
-                                "-v", "ON_ERROR_STOP=1", "-c", stmt], env=env, text=True, timeout=5).strip()
+        return sp.check_output([*psql, "-c", stmt], env=env, text=True, timeout=5).strip()
 
     def pids(event):
         return [int(pid) for pid in re.findall(event + r" pid=(\d+)", logs.read_text())]
@@ -62,10 +64,14 @@ def verify(root, env):
 
         try:
             wait(lambda: states() == "online,online" and pids("login started"))
-            with urlopen(f"http://{status}/", timeout=3) as response:
-                expected = f"Solo · Interlude\nLogin Server · TCP {login}\nGame Server · ONLINE · character preview\n"
-                if response.read().decode() != expected:
-                    raise RuntimeError("incompatible status with two worlds")
+            def check_status():
+                with urlopen(f"http://{status}/", timeout=3) as response:
+                    expected = f"Solo · Interlude\nLogin Server · TCP {login}\nGame Server · ONLINE · character preview\n"
+                    if response.read().decode() != expected:
+                        raise RuntimeError("incompatible status with two worlds")
+
+            check_status()
+
             def observe(server, game_port):
                 for route in ("snapshot", "actors", "heroes"):
                     with urlopen(f"http://127.0.0.1:{18100 + game_port - 7777}/{route}", timeout=4) as response:
@@ -103,6 +109,55 @@ def verify(root, env):
                         pass
                     print(f"supervisor {active} -> {spare}, workers {sorted(original)}")
             wait(lambda: len(pids("supervisor standby armed")) >= 3)
+            # Force an actual command timeout, then hold the old owner's lock
+            # beyond the former three-attempt limit without blocking world reads.
+            spare = pids("supervisor standby armed")[-1]
+            with (sp.Popen(psql, env=env, stdin=sp.PIPE, text=True, stdout=sp.DEVNULL) as blocker,
+                  socket.create_connection(("127.0.0.1", first), timeout=3) as game1,
+                  socket.create_connection(("127.0.0.1", second), timeout=3) as game2,
+                  socket.create_connection(("127.0.0.1", login), timeout=3) as auth):
+                if len(auth.recv(194, socket.MSG_WAITALL)) != 194:
+                    raise RuntimeError("login handshake failed")
+                send(spare, signal.SIGSTOP)
+                try:
+                    lock_count = ("SELECT count(*) FROM pg_locks WHERE locktype='advisory' "
+                                  "AND classid=751006 AND objid=2106 AND granted")
+                    if query(lock_count) != "1":
+                        raise RuntimeError("expected one active manager")
+                    blocker.stdin.write("BEGIN; LOCK TABLE game_servers IN ACCESS EXCLUSIVE MODE;\n")
+                    blocker.stdin.flush()
+                    wait(lambda: query(lock_count) == "0", timeout=12)
+                    blocker.stdin.write("COMMIT; SELECT pg_advisory_lock(751006,2106);\n")
+                    blocker.stdin.flush()
+                    wait(lambda: query(lock_count) == "1", timeout=5)
+                finally:
+                    send(spare, signal.SIGCONT)
+                wait(lambda: "supervisor takeover delayed" in logs.read_text())
+                time.sleep(7)
+                handshake()
+                observe(1, first)
+                observe(2, second)
+                if len(pids("supervisor active")) != 3:
+                    raise RuntimeError("takeover before management lock release")
+                blocker.stdin.close()
+                blocker.wait(timeout=5)
+                wait(lambda: len(pids(r"worker attached server=\d+")) >= 12, timeout=15)
+                adopted = set(pids(r"worker attached server=\d+")[-3:])
+                if pids("supervisor active")[-1] != spare or adopted != original:
+                    raise RuntimeError("worker replacement after lock contention")
+                for game in (game1, game2):
+                    game.sendall(struct.pack("<HBI", 7, 0, 746))
+                    if game.recv(4, socket.MSG_WAITALL) != struct.pack("<HBB", 25, 0, 1):
+                        raise RuntimeError("game connection lost during lock contention")
+                auth.settimeout(.2)
+                try:
+                    auth.recv(1)
+                    raise RuntimeError("login connection lost during lock contention")
+                except socket.timeout:
+                    pass
+            wait(lambda: len(pids("supervisor standby armed")) >= 4 and states() == "online,online")
+            check_status()
+            print(f"database lock released, supervisor {spare} adopted {sorted(original)}")
             spare = pids("supervisor standby armed")[-1]
             send(spare, signal.SIGSTOP)
             try:

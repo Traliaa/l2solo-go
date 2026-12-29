@@ -828,3 +828,10 @@ SELECT code, name, subtype, source, properties, definition
 FROM hf5_catalog.entries
 WHERE kind=sqlc.arg(section)::text AND code=sqlc.arg(id)::int
  AND (NOT sqlc.arg(raids)::boolean OR subtype IN ('L2RaidBoss','L2GrandBoss'));
+
+-- name: PortalPlayer :one
+SELECT username FROM public.player_identities WHERE subject=$1;
+
+-- name: LinkPortalPlayer :execrows
+INSERT INTO public.player_identities(subject,username) VALUES ($1,$2)
+ON CONFLICT DO NOTHING;

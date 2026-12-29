@@ -23,7 +23,7 @@ type target struct {
 }
 
 var checks = []target{
-	{"l2_game_status", "Check the L2Solo login service, database ping and configured game listener. Does not report player counts.", "https://l2.etk3.xyz/", true},
+	{"l2_game_status", "Check the L2Solo login service, database ping and configured game listener. Does not report player counts.", "https://l2.etk3.xyz/status", true},
 	{"l2_panel_health", "Check whether the L2Solo web panel is alive.", "https://l2-admin.etk3.xyz/healthz", false},
 	{"l2_panel_ready", "Check L2Solo panel readiness including its database query.", "https://l2-admin.etk3.xyz/readyz", false},
 }

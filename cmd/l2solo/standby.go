@@ -108,17 +108,26 @@ func runStandby() error {
 	db.SetMaxOpenConns(8)
 	defer func() { _ = db.Close() }()
 	slog.Warn("supervisor lost, acquiring management lock", "pid", os.Getpid())
-	for attempt := 0; ctx.Err() == nil; attempt++ {
-		err = runInterlude(ctx, db, cfg)
-		if err == nil || errors.Is(err, errHandedOff) || (attempt >= 2 && errors.Is(err, errManagerActive)) {
-			return nil
+	retryTakeover(ctx, func() error { return runInterlude(ctx, db, cfg) })
+	return nil
+}
+
+// The previous session's advisory lock can outlive the supervisor. Only
+// PostgreSQL decides when this standby may adopt the running workers.
+func retryTakeover(ctx context.Context, acquire func() error) {
+	for attempt := 1; ctx.Err() == nil; attempt++ {
+		err := acquire()
+		if err == nil || errors.Is(err, errHandedOff) || ctx.Err() != nil {
+			return
 		}
-		slog.Warn("supervisor takeover delayed", "error", err)
+		// Keep recovery fast but limit repeated warnings during long outages.
+		if (attempt-1)%30 == 0 {
+			slog.Warn("supervisor takeover delayed", "attempt", attempt, "lock_busy", errors.Is(err, errManagerActive), "error", err)
+		}
 		select {
 		case <-ctx.Done():
-			return nil
+			return
 		case <-time.After(2 * time.Second):
 		}
 	}
-	return nil
 }

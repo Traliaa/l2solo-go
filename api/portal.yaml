@@ -1,0 +1,79 @@
+openapi: 3.0.3
+info: {title: L2Solo Player Portal, version: 1.0.0}
+servers: [{url: 'https://l2.etk3.xyz'}]
+paths:
+  /api/worlds:
+    get:
+      summary: Public aggregate Interlude snapshots
+      responses:
+        '200':
+          description: Snapshot is null when the worker cannot supply fresh data.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id: {type: integer}
+                    name: {type: string}
+                    snapshot:
+                      type: object
+                      nullable: true
+                      properties:
+                        at: {type: string, format: date-time}
+                        minutes: {type: integer}
+                        players: {type: integer}
+                        npcs: {type: integer}
+                        alive: {type: integer}
+                        dead: {type: integer}
+                        ground: {type: integer}
+        '503': {description: Directory unavailable}
+  /api/releases:
+    get:
+      responses:
+        '200': {description: Boolean availability by ZIP filename}
+  /download/{name}:
+    get:
+      parameters: [{name: name, in: path, required: true, schema: {type: string}}]
+      responses:
+        '200': {description: Launcher ZIP or published client ZIP or corresponding .sha256 file}
+        '206': {description: Single byte range}
+        '404': {description: Unknown or unpublished release}
+        '416': {description: Invalid range}
+  /api/me:
+    get:
+      responses:
+        '200': {description: Empty object for guests or signedIn and linked username for players}
+        '503': {description: Storage unavailable}
+  /api/register:
+    post:
+      security: [{player: []}]
+      parameters: [{name: Origin, in: header, required: true, schema: {type: string}}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              additionalProperties: false
+              properties:
+                username: {type: string, pattern: '^[a-zA-Z0-9_]{3,14}$'}
+                password: {type: string, format: password, pattern: '^[!-~]{8,16}$'}
+      responses:
+        '201': {description: Created and linked}
+        '400': {description: Invalid credentials format}
+        '401': {description: Verified player session required}
+        '403': {description: Invalid origin}
+        '409': {description: Login taken or profile already linked}
+        '429': {description: Rate limited}
+        '503': {description: Storage unavailable}
+  /api/logout:
+    post:
+      responses:
+        '204': {description: Portal session removed}
+        '403': {description: Invalid origin}
+components:
+  securitySchemes:
+    player: {type: apiKey, in: cookie, name: solo_player}

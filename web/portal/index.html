@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>L2Solo · Interlude и High Five</title>
+<meta name="description" content="Игровой портал L2Solo. Создайте профиль, скачайте лаунчер и посмотрите, что происходит в мирах Interlude.">
+<link rel="icon" href="/aden.svg"><link rel="stylesheet" href="/portal.css"><script defer src="/portal.js"></script>
+</head>
+<body>
+<header><nav class="wrap"><a class="brand" href="/"><svg viewBox="0 0 42 46" aria-hidden="true"><path d="M21 1 36 24 21 45 6 24Z M21 8V38 M13 16 21 30 29 16 M4 9 2 21 21 40 40 21 38 9"/></svg>L2Solo</a>
+<div class="links"><a href="/#downloads">Скачать игру</a><a href="/observer">Обзор мира</a></div>
+<a id="profile" class="outline" href="#account">Регистрация</a></nav></header>
+<main id="home">
+<section class="hero"><div class="wrap">
+<p class="eyebrow"><span>◆</span> Lineage II &nbsp; / &nbsp; L2Solo</p>
+<h1>Возвращение<br>в <em>Аден</em></h1>
+<p class="lead">Выберите хроники, создайте игровой аккаунт<br class="wide"> и отправляйтесь в свой мир.</p>
+<div class="actions"><a class="gold" href="#account" id="start">Создать аккаунт <span>→</span></a><a class="live" href="/observer"><i></i> Обзор мира</a></div>
+</div></section>
+<div class="wrap">
+<section id="downloads">
+<div class="caption"><h2>Скачать игру</h2><span></span><small>Windows 10 / 11 · x64</small></div>
+<div class="cards">
+<article class="il"><div class="crest">VI</div><small>Хроники 06</small><h3>Interlude</h3>
+<p id="ilInfo">Проверяем доступность клиента…</p>
+<div class="actions"><a data-file="Solo-Interlude.zip" class="download">Лаунчер Windows <b>↓</b></a><a data-file="Interlude-Mac.zip" hidden>macOS ↓</a></div>
+<a class="extra" data-file="Solo746-Windows.zip" hidden>Для установленного клиента · Solo746 ↓</a></article>
+<article class="hf"><div class="crest">V</div><small>The Chaotic Throne</small><h3>High Five</h3>
+<p id="hfInfo">Подготовка к запуску игрового мира.</p>
+<div class="actions"><a data-file="Solo-HighFive.zip" class="download">Лаунчер Windows <b>↓</b></a></div>
+</article></div>
+<details><summary>Как установить и войти в игру?</summary><ol><li>Создайте профиль и подтвердите почту. В профиле задайте отдельный логин и пароль для игры.</li><li>Распакуйте ZIP лаунчера в отдельную папку, откройте программу и подтвердите скачивание клиента. Для каждой версии нужна своя папка. Если клиент ещё готовится, дождитесь публикации.</li><li>В игре введите игровой логин и пароль, затем выберите сервер. Персонажи и инвентарь у каждого мира свои.</li></ol></details>
+</section>
+<section id="observer"><div class="caption"><h2>Обзор мира</h2><span></span><small><a href="/observer">World Observer ↗</a></small></div>
+<div id="worlds" aria-label="Серверы Interlude"></div>
+<div class="report"><div class="line"><strong id="realm">Interlude</strong><small id="fresh">Загружаем сводку…</small></div>
+<div id="stats"></div><p id="empty" hidden></p></div>
+</section>
+<footer>L2Solo <a href="/">Наверх ↑</a></footer>
+</div>
+</main>
+<dialog id="account" aria-labelledby="heading"><button id="close" aria-label="Закрыть">×</button>
+<small>L2Solo &nbsp; / &nbsp; Профиль игрока</small><h2 id="heading">Создать аккаунт</h2>
+<p id="message" role="status"></p>
+<div id="guest" hidden><p>Подтвердите почту в Keycloak, затем выберите логин и пароль для игры. Один игровой аккаунт подходит для всех миров.</p>
+<a class="gold" href="/auth/login?register=1">Зарегистрироваться <span>→</span></a><a class="center" href="/auth/login">У меня есть профиль</a></div>
+<form id="signup" method="post" action="/api/register" hidden>
+<label>Игровой логин<input required name="username" autocomplete="username" minlength="3" maxlength="14" pattern="[A-Za-z0-9_]{3,14}"></label>
+<p>3–14 символов, латинские буквы, цифры и _</p>
+<label>Игровой пароль<input required type="password" name="password" autocomplete="new-password" minlength="8" maxlength="16" pattern="[!-~]{8,16}"></label>
+<p>8–16 латинских букв, цифр или знаков без пробелов. Используйте отдельный пароль для игры.</p>
+<label>Повторите пароль<input required type="password" name="repeat" autocomplete="new-password" maxlength="16"></label>
+<button class="gold">Создать игровой аккаунт <span>→</span></button></form>
+<div id="ready" hidden><p>Ваш игровой логин</p><strong id="username"></strong><p>Используйте его в клиенте. Персонажа можно создать после выбора сервера.</p><a class="gold" href="/#downloads">Скачать игру <span>↓</span></a></div>
+<button id="logout" hidden>Выйти из портала</button>
+</dialog>
+</body></html>

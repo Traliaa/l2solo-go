@@ -1,0 +1,9 @@
+body#keycloak-bg,body.login-pf,body,.pf-v5-c-login {
+ background:linear-gradient(90deg,#051619e8,#06171955),#07191c url(../aden.svg) 68% center/cover fixed;
+}
+#kc-header-wrapper {color:#ffe0a2;font:normal 26px Georgia,serif;letter-spacing:1px;text-align:center;text-transform:none;text-shadow:0 2px 6px #04191b}
+.pf-v5-c-login__main {border-top:4px solid #d5ac6d;box-shadow:0 18px 68px #06141c80}
+#kc-page-title {font:normal 30px Georgia,serif;color:#193e41}
+.pf-v5-c-login a {color:#176063}
+.pf-v5-c-button.pf-m-primary {background:#164b4b;color:white;border:1px solid #224444}
+.pf-v5-c-button.pf-m-primary:hover{background:#236562}
