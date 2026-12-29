@@ -60,13 +60,15 @@ func (t *worldTrio) pulse(now time.Time) error {
 			}
 		}
 		best := 901.
+		bestRank := 0
 		for _, n := range lead.visible {
-			if !t.allowed(n, now) {
+			rank := t.priority(n, now)
+			if rank == 0 {
 				continue
 			}
 			d := distance3(position(lead.selected), n.location())
-			if d < best {
-				best, t.focus = d, n
+			if d <= 900 && (t.focus == nil || rank > bestRank || rank == bestRank && (d < best || d == best && n.id < t.focus.id)) {
+				bestRank, best, t.focus = rank, d, n
 			}
 		}
 	}
@@ -94,28 +96,51 @@ func (t *worldTrio) pulse(now time.Time) error {
 	return nil
 }
 
-func (t *worldTrio) allowed(n *npc, now time.Time) bool {
+func (t *worldTrio) allowed(n *npc, now time.Time) bool { return t.priority(n, now) > 0 }
+
+// When choosing a new fight, protect the guest first, then the trio.
+// Never pull a monster fighting another party.
+func (t *worldTrio) priority(n *npc, now time.Time) int {
 	if n == nil || n.data == nil || n.data.Type != "Monster" || n.raid != nil || n.castleGuard || n.castleTower || n.dwarfOwner != 0 {
-		return false
+		return 0
 	}
 	lead := t.members[0]
 	if lead.visible[n.id] != n || n.data.Level > lead.base().level+2 || distance2(n.location(), point{-71354, 258267, -3104}) > 900 || n.health(now, 0) <= 0 {
-		return false
+		return 0
 	}
 	n.mu.Lock()
 	enemy := n.enemy()
 	n.mu.Unlock()
-	return enemy == nil || enemy.roster() == lead.actor.roster()
+	return t.threatRank(enemy)
+}
+
+func (t *worldTrio) threatRank(enemy *participant) int {
+	lead := t.members[0]
+	if enemy == nil {
+		return 1
+	}
+	r := lead.actor.roster()
+	if r == nil || enemy.roster() != r {
+		return 0
+	}
+	for _, s := range t.members {
+		if enemy == s.actor {
+			return 2
+		}
+	}
+	return 3
 }
 
 // A player asks in normal chat and still has to accept the server invitation.
-func (s *play) trioInvite(msg packet) {
-	if s.user != "world1_trio_1" || len(msg) < 9 || msg[0] != 0x4a || le.Uint32(msg[5:]) != 0 || s.health <= 0 {
+func (s *play) trioChat(msg packet) {
+	if s.user != "world1_trio_1" || len(msg) < 9 || msg[0] != 0x4a || s.health <= 0 {
 		return
 	}
 	name, rest := readText(msg[9:], 32)
 	text, tail := readText(rest, 105)
-	if tail == nil || len(tail) != 0 || !strings.EqualFold(strings.TrimSpace(text), s.selected.Name+", пати") {
+	channel := le.Uint32(msg[5:])
+	status := channel == 3 && strings.EqualFold(strings.TrimSpace(text), s.selected.Name+", статус")
+	if tail == nil || len(tail) != 0 || !status && (channel != 0 || !strings.EqualFold(strings.TrimSpace(text), s.selected.Name+", пати")) {
 		return
 	}
 	id := int32(le.Uint32(msg[1:]))
@@ -123,7 +148,31 @@ func (s *play) trioInvite(msg packet) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	r := s.actor.roster()
-	if r == nil || len(r.members) != 3 || r.members[0] != s.actor {
+	if r == nil || len(r.members) == 0 || r.members[0] != s.actor {
+		return
+	}
+	if status {
+		now := time.Now()
+		if now.Before(s.trioReplyAfter) {
+			return
+		}
+		for _, a := range r.members {
+			if a.id == id && a.name == name && a != s.actor {
+				reply := "Ищем цель у Седрика."
+				if s.auto != nil || s.closingOn != nil || len(s.pending) > 0 {
+					reply = "В бою у Седрика."
+				} else if s.health < .4*s.base().hp {
+					reply = "Восстанавливаю здоровье у Седрика."
+				}
+				if g.partySend(a, packet{0x4a}.ints(s.actor.id, 3).text(s.selected.Name).text(reply)) {
+					s.trioReplyAfter = now.Add(3 * time.Second)
+				}
+				return
+			}
+		}
+		return
+	}
+	if len(r.members) != 3 {
 		return
 	}
 	for a := range g.chat {

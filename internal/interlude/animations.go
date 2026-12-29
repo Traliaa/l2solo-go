@@ -130,9 +130,13 @@ func (s *play) queueAttack(n, other *npc, a, b point, msg packet) {
 	// Use only occupied peer sectors, once per sector. The receiver still
 	// verifies both endpoints and the session generation at delivery.
 	var audience map[combatview.Sector]struct{}
-	if s.writes != nil && s.writes.solo != nil {
+	if s.worldBot || s.writes != nil && s.writes.solo != nil {
 		audience = make(map[combatview.Sector]struct{})
-		for _, peer := range s.nearbyPeers() {
+		peers := s.peers
+		if !s.worldBot {
+			peers = s.nearbyPeers()
+		}
+		for _, peer := range peers {
 			if peer.view != nil {
 				audience[sectorAt(peer.view.point)] = struct{}{}
 			}

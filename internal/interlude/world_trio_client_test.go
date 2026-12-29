@@ -1,0 +1,194 @@
+package interlude
+
+import (
+	"context"
+	"encoding/json"
+	"net"
+	"testing"
+	"time"
+
+	"l2solo/internal/login"
+	"l2solo/internal/storage"
+)
+
+// Exercise the normal game connection with a disposable directory identity.
+// No client installation, production accounts or external listener required.
+func testTrioClient(t *testing.T, base *Game) {
+	ctx, cancel := context.WithTimeout(t.Context(), 35*time.Second)
+	defer cancel()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	g := &Game{db: base.db, q: base.q, reference: base.reference, active: map[string]bool{}, pending: map[string]pass{}}
+	g.geo = base.geo
+	g.kits = map[int32]json.RawMessage{0: json.RawMessage("[]")}
+	g.mods = &statMods{}
+	g.classes = fixtureRoster()
+	f := base.classes[0]
+	f.mods = g.mods
+	f.pAtk, f.pDef, f.pSpeed = 50, 50, 450
+	g.classes[0] = f
+	g.defs = itemDefs{57: {slot: -1, stackable: true}}
+	site := point{-71054, 258267, -3104}
+	n := &npc{id: 810000, point: site, hp: 350, maxHP: 350, respawn: 3 * time.Second, data: &npcData{Type: "Monster", Level: 1}}
+	n.data.Stats.Defence.Physical = 50
+	a := &n.data.Stats.Attack
+	a.Power, a.Speed, a.Reach = 4, 500, 90
+	n.data.Reward.XP, n.data.Reward.SP = 1000, 100
+	n.data.Groups = []dropGroup{{Chance: 100, Items: []dropEntry{{ID: 57, Min: 7, Max: 7, Chance: 100}}}}
+	g.npcs = cells{cellID(site): {n}}
+	g.mobiles = []*npc{n}
+	const user = "world1_trio_11"
+	ident := storage.DirectoryAccessParams{Username: user}
+	must(g.db.QueryRowContext(ctx, "SELECT revision FROM player_accounts WHERE username=$1", user).Scan(&ident.Revision))
+	dir, err := login.ResumeDirectory(ctx, g.db, ident)
+	must(err)
+	rows, err := dir.Servers(ctx)
+	must(err)
+	g.server = rows[0]
+	var key [8]byte
+	ticket := g.Issue(user, dir, key[:])
+	if len(ticket) != 9 || ticket[0] != 7 {
+		t.Fatal("missing ticket")
+	}
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	must(err)
+	defer func() { _ = ln.Close() }()
+	c, err := net.DialTimeout("tcp4", ln.Addr().String(), time.Second)
+	must(err)
+	defer func() { _ = c.Close() }()
+	server, err := ln.Accept()
+	must(err)
+	done := make(chan error, 1)
+	go func() { err := g.handle(ctx, server, &connectionTrace{}); _ = server.Close(); done <- err }()
+	defer func() {
+		_ = c.Close()
+		if e := <-done; e != nil {
+			t.Error("connection", e)
+		}
+	}()
+	client := stream{Conn: c}
+	must(c.SetDeadline(time.Now().Add(30 * time.Second)))
+	read := func() packet { t.Helper(); b, e := client.read(); must(e); return b }
+	wait := func(op byte) packet {
+		t.Helper()
+		for {
+			p := read()
+			if p[0] == op {
+				return p
+			}
+		}
+	}
+	must(client.send(packet{0}.ints(746)))
+	hello := wait(0)
+	k := gameKey{8: 0xc8, 0x27, 0x93, 0x01, 0xa1, 0x6c, 0x31, 0x97}
+	copy(k[:8], hello[2:10])
+	client.in, client.out = k, k
+	auth := append(packet{8}.text(user), ticket[5:]...)
+	auth = append(auth, ticket[1:5]...)
+	must(client.send(append(auth, key[:]...)))
+	wait(0x13)
+	must(client.send(packet{13}.ints(0)))
+	wait(0x15)
+	must(client.send(packet{3}))
+	wait(4)
+	_, err = g.db.ExecContext(ctx, `UPDATE bot_profile SET revision=revision+1,settings='{"BotPopulation.enabled":"true","BotPopulation.maxPlayingPopulation":"3"}' WHERE server_id=1`)
+	must(err)
+	stopped := make(chan error, 1)
+	go func() { stopped <- (&worldTrio{g: g}).run(ctx) }()
+	defer func() {
+		cancel()
+		if e := <-stopped; e != nil {
+			t.Error("trio", e)
+		}
+	}()
+	ids := map[int32]string{}
+	for len(ids) < 3 {
+		p := wait(3)
+		name, _ := readText(p[21:], 32)
+		ids[int32(le.Uint32(p[17:]))] = name
+	}
+	t.Log("visible", ids)
+	snapshot := g.Observe()
+	if snapshot.Online != 1 || snapshot.Bots != 3 {
+		t.Fatal("observer counts", snapshot.Online, snapshot.Bots)
+	}
+	t.Log("observer", snapshot.Online, snapshot.Bots)
+	must(client.send(packet{0x38}.text("AldenVale, пати").ints(0)))
+	invite := wait(0x39)
+	if name, _ := readText(invite[1:], 32); name != "AldenVale" {
+		t.Fatal("wrong inviter", name)
+	}
+	must(client.send(packet{0x2a}.ints(1)))
+	if p := wait(0x4e); le.Uint32(p[9:]) != 3 {
+		t.Fatal("wrong roster")
+	}
+	must(client.send(packet{0x38}.text("AldenVale, статус").ints(3)))
+	var replied, hit bool
+	for !replied || !hit {
+		p := read()
+		switch p[0] {
+		case 0x4a:
+			if ids[int32(le.Uint32(p[1:]))] == "AldenVale" && le.Uint32(p[5:]) == 3 {
+				_, rest := readText(p[9:], 32)
+				text, _ := readText(rest, 105)
+				t.Log(text)
+				replied = text != ""
+			}
+		case 5:
+			hit = hit || ids[int32(le.Uint32(p[1:]))] != "" && int32(le.Uint32(p[5:])) == n.id
+		}
+	}
+	t.Log("attack observed")
+	var previous int64
+	for {
+		chars, err := g.q.InterludeCharacters(ctx, user)
+		must(err)
+		var adena int
+		must(g.db.QueryRowContext(ctx, "SELECT COALESCE(sum(quantity),0) FROM interlude_items WHERE item_id=57").Scan(&adena))
+		if previous == 0 && adena == 7 && chars[0].Xp > 0 {
+			previous = chars[0].Xp
+		}
+		if previous > 0 && chars[0].Xp > previous && chars[0].Sp > 0 && adena == 14 {
+			t.Log("collected adena", adena)
+			t.Log("guest rewards", chars[0].Xp, chars[0].Sp)
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	must(client.send(packet{0x2b}))
+	wait(0x50)
+	must(client.send(packet{0x38}.text("AldenVale, пати").ints(0)))
+	wait(0x39)
+	must(client.send(packet{0x2a}.ints(0)))
+	t.Log("left and declined repeat invitation")
+	must(client.send(packet{9}))
+	wait(0x7e)
+}
+
+func TestTrioThreatRank(t *testing.T) {
+	var team worldTrio
+	group := &partyRoster{}
+	for i := range 3 {
+		a := &participant{id: int32(i + 1)}
+		s := new(play)
+		s.actor = a
+		team.members = append(team.members, s)
+		group.members = append(group.members, a)
+		a.party.Store(group)
+	}
+	guest := &participant{id: 4}
+	guest.party.Store(group)
+	group.members = append(group.members, guest)
+	outsider := &participant{id: 5}
+	if team.threatRank(outsider) != 0 || team.threatRank(nil) != 1 || team.threatRank(team.members[2].actor) != 2 || team.threatRank(guest) != 3 {
+		t.Fatal("wrong guest protection priority")
+	}
+	guest.party.Store(nil)
+	if team.threatRank(guest) != 0 {
+		t.Fatal("former guest still protected")
+	}
+}

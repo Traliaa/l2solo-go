@@ -16,6 +16,7 @@ import (
 )
 
 type social struct {
+	trioReplyAfter time.Time
 	partyWindow
 	inbox       chan packet
 	flood       *rate.Limiter
@@ -118,7 +119,7 @@ func (s *play) socialTick() error {
 		select {
 		case msg := <-s.inbox:
 			if s.worldBot {
-				s.trioInvite(msg)
+				s.trioChat(msg)
 				continue
 			}
 			if s.writes != nil && s.writes.solo != nil {

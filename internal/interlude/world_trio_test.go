@@ -111,6 +111,12 @@ func TestWorldOneTrio(t *testing.T) {
 	if !g.trioEnabled() {
 		t.Fatal("first world refused")
 	}
+	if os.Getenv("TEST_TRIO_PACK") == "" {
+		t.Run("client", func(t *testing.T) { testTrioClient(t, g) })
+		if t.Failed() {
+			return
+		}
+	}
 	player := &play{ctx: ctx, game: g, user: "world1_trio_11", stream: &stream{Conn: &packetSink{}}}
 	must(player.list(ctx))
 	must(player.process(ctx, packet{13}.ints(0)))
