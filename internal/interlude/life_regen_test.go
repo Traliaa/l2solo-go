@@ -26,7 +26,9 @@ func TestRegenCurrentArmorAndLevel(t *testing.T) {
 		t.Fatal("late level or wrong deadline")
 	}
 	s.bags[1] = bag{{storage.InterludeItem{ItemID: 425, EquippedSlot: 10, Quantity: 1}, itemDef{robe: true}}}
-	check(now.Add(regenPeriod), 20)
+	check(now.Add(regenPeriod), 10)
+	s.bags[1] = append(s.bags[1], held{storage.InterludeItem{EquippedSlot: 11, Quantity: 1}, itemDef{robe: true}})
+	check(now.Add(2*regenPeriod), 30)
 	s.bags[1] = nil
-	check(now.Add(3*regenPeriod), 40)
+	check(now.Add(4*regenPeriod), 50)
 }

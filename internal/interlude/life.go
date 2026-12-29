@@ -10,6 +10,7 @@ import (
 const regenPeriod = 3 * time.Second
 
 type life struct {
+	seeds                 seedWindows
 	sparePeers            map[int32]knownPeer
 	companion             siegeCompanion
 	nextPosting           int32
@@ -25,6 +26,7 @@ type life struct {
 	unicornAt             time.Time
 	cpPotionReady         time.Time
 	preservedOnDeath      bool
+	energy                chargeState
 	raidPenalty           int32
 	recoveryReady         time.Time
 	seat                  *matchSeat
@@ -105,6 +107,10 @@ func (s *play) base() template {
 }
 func (s *play) attributes() (template, int32, int32) {
 	t := s.base()
+	t.pass.lowHP = t.hp > 0 && s.health*100 <= 30*t.hp
+	t.pass.moving = len(s.move.path) > 0
+	t.pass.running = t.pass.moving && !s.walking
+	t.pass.resting = s.sitting
 	t.night = gameMinutes(s.game.reference, time.Now()) < 360
 	t.stances = s.stances
 	t.boosts = s.boosts
@@ -293,7 +299,14 @@ func (s *play) updateLife(now time.Time) error {
 		}
 	}
 	oldMP := s.mp
-	if lost := s.tickStances(now, oldLevel); lost > 0 {
+	oldHP := int32(math.Round(s.health))
+	lost, hpLost := s.tickStances(now, oldLevel)
+	if lost+hpLost > 0 {
+		for range hpLost {
+			if err := s.send(packet{0x64}.ints(610, 0)); err != nil {
+				return err
+			}
+		}
 		changed = true
 		for range lost {
 			if err := s.send(packet{0x64}.ints(140, 0)); err != nil {
@@ -315,8 +328,8 @@ func (s *play) updateLife(now time.Time) error {
 	if old := s.actor.here.Load(); old == nil || *old != pos {
 		s.actor.here.Store(&pos)
 	}
+	t.skills = s.learned
 	t = s.bag().applyWeaponVitals(t)
-	oldHP := int32(math.Round(s.health))
 	s.healOverTime(now, t.hp)
 	bonus := s.relaxBonus(now, t.hp)
 	if d := s.cry; d != nil {
@@ -351,8 +364,8 @@ func (s *play) updateLife(now time.Time) error {
 			}
 		}
 		for !now.Before(s.regen) {
-			s.health = s.recoverHP(t.hp, max(1, g.HPRegen*level*t.mods.conAt(t.con)+bonus)*mult)
-			s.setMana(min(t.mp, float64(s.mp)+s.mpPart+max(1, s.powerStat(4702, "regMp", 1)*g.MPRegen*level*factor(&t.mods.men, t.men))*mult*t.mpFactor+t.setRegen))
+			s.health = s.recoverHP(t.hp, (max(1, g.HPRegen*level*t.mods.conAt(t.con)+bonus)+t.pass.hpRegen)*mult)
+			s.setMana(min(t.mp, float64(s.mp)+s.mpPart+(max(1, s.powerStat(4702, "regMp", 1)*g.MPRegen*level*factor(&t.mods.men, t.men))*t.mpFactor+t.pass.mpRegen)*mult+t.setRegen))
 			s.regen = s.regen.Add(regenPeriod)
 		}
 	}

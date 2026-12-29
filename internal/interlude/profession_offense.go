@@ -1,0 +1,295 @@
+package interlude
+
+import (
+	"fmt"
+	"time"
+)
+
+// CT0 spell families with executable PvE effects. Empty element means that
+// the spell has no explicit attack attribute (including Mass Surrender).
+type offenseSpec struct{ element, group string }
+
+var professionOffense = map[int32]offenseSpec{
+	1049: {"", "TURN_PASSIVE"},
+	1213: {"", ""}, 1273: {"", ""}, 1381: {"", ""}, 1344: {"", ""}, 1345: {"", ""},
+	1210: {"", "DOT_MP"}, 1399: {"", ""}, 1417: {"", ""},
+	1174: {"1", ""}, 1288: {"", ""}, 1289: {"0", "DOT_ATTR"}, 1290: {"1", "SPEED_DOWN"}, 1291: {"2", "HEAL_EFFECT_DOWN"}, 1367: {"", "HEAL_EFFECT_DOWN"}, 1366: {"", "ULTIMATE_DEBUFF"},
+	1247: {"", "HP_REGEN_DOWN"}, 1248: {"", "REUSE_DELAY_UP"}, 1360: {"", "PD_UP"}, 1361: {"", "SPEED_UP"},
+	105: {"1", "SPEED_DOWN"}, 1236: {"1", "SPEED_DOWN"},
+	1096: {"", "HIT_DOWN"}, 1099: {"", "SPEED_DOWN"}, 1101: {"0", "DOT_ATTR"}, 1104: {"", "ATTACK_TIME_UP"},
+	1108: {"0", "DOT_ATTR"}, 1208: {"", "ROOT_MAGICALLY"}, 1209: {"", "POISON"}, 1246: {"", "SILENCE"},
+	1272: {"", "TURN_FLEE"}, 1171: {"0", ""},
+	1071: {"1", "ARMOR_WATER"}, 1074: {"2", "ARMOR_WIND"}, 1083: {"0", "ARMOR_FIRE"}, 1223: {"3", "ARMOR_EARTH"},
+	1383: {"", "ARMOR_FIRE"}, 1384: {"", "ARMOR_WATER"}, 1385: {"", "ARMOR_WIND"},
+	1230: {"0", ""}, 1235: {"1", ""}, 1239: {"2", ""},
+	1264: {"4", ""}, 1265: {"4", ""}, 1266: {"5", ""}, 1267: {"5", ""},
+	1175: {"1", ""}, 1178: {"2", ""}, 1181: {"0", ""}, 1234: {"5", ""}, 1148: {"5", ""},
+	1107: {"0", "DOT_ATTR"}, 1183: {"1", "DOT_ATTR"}, 1233: {"3", "DOT_ATTR"}, 1244: {"0", "DOT_ATTR"}, 1237: {"1", "BLEEDING"},
+	1072: {"", "SLEEP"}, 1167: {"", "POISON"}, 1298: {"", "SPEED_DOWN"}, 1382: {"5", "MD_DOWN"},
+}
+
+func summonArea(id int32) bool { return id >= 1383 && id <= 1385 }
+
+func (d skillDefinition) bindOffense(w *attackSkill, spec offenseSpec, params map[*int32]string) error {
+	bad := fmt.Errorf("unexpected CT0 spell %d/%d", d.ID, w.rank)
+	d.DisplayLevel = w.rank
+	if d.MagicKind != "1" || d.Element != spec.element || d.Group != spec.group || len(d.Effects) == 0 || d.Conditions.Using.Kind != "" {
+		return bad
+	}
+	if d.ID == 1288 && d.Conditions.Player.Seeds != "2" || d.ID >= 1289 && d.ID <= 1291 && d.Conditions.Player.Seed != [3]string{"FIRE,2", "WATER,2", "WIND,2"}[d.ID-1289] {
+		return bad
+	}
+	w.element = -1
+	if d.Element != "" {
+		w.element = int32(d.Element[0] - '0')
+		if d.ID != 1148 {
+			if d.ElementPower != "20" {
+				return bad
+			}
+			params[&w.elementPower] = d.ElementPower
+		}
+	}
+	params[&w.escape] = d.RawEffectRange
+	// Seal of Flame omits magicLevel. Skill defaults to zero, not the caster level.
+	if d.ID == 1108 && d.RawMagic == "" {
+		delete(params, &w.magicLevel)
+	}
+	if d.ID == 1236 {
+		params[&w.cool] = d.RawCool
+	}
+	if d.ID == 1298 {
+		delete(params, &w.cost)
+		params[&w.hpCost] = d.HPConsume
+	} else if d.ID != 1108 {
+		params[&w.initial] = d.RawInitial
+	}
+	switch d.ID {
+	case 1417:
+		if d.Reagent != "3031" {
+			return bad
+		}
+		params[&w.consumeID] = d.Reagent
+		params[&w.consumeCount] = d.ReagentCount
+	case 1383, 1384, 1385, 1382, 1148:
+		if summonArea(d.ID) && d.Reagent != "3031" || !summonArea(d.ID) && d.Reagent != "2508" {
+			return bad
+		}
+		params[&w.consumeID] = d.Reagent
+		params[&w.consumeCount] = d.ReagentCount
+	default:
+		if d.Reagent != "" {
+			return bad
+		}
+	}
+	target := "ONE"
+	switch d.ID {
+	case 1213, 1273, 1344, 1345, 1210, 1399, 1417, 1366, 1247, 1248, 1360, 1361, 1096, 1099, 1101, 1104, 1108, 1208, 1209, 1246, 1272, 1171:
+		target = "AURA"
+		w.aura = true
+		delete(params, &w.reach)
+		params[&w.escape] = d.AreaRange
+	case 1049:
+		target = "AREA"
+		if d.RawRange != "" || d.RawEffectRange != "" || d.AreaRange != "1000" || d.AffectLimit != "10-10" || d.Conditions.Target.Race != "UNDEAD" || d.Trait != "DERANGEMENT" {
+			return bad
+		}
+		w.aura = true
+		w.minTargets, w.extraTargets = 10, 10
+		delete(params, &w.reach)
+		params[&w.escape] = d.AreaRange
+	case 1174:
+		target = "FRONT_AREA"
+		w.minTargets, w.extraTargets = 5, 12
+	case 1367:
+		target = "AREA"
+		if d.AffectLimit != "" || d.AreaRange != "200" {
+			return bad
+		}
+	case 1181:
+		target = "AREA"
+		w.minTargets, w.extraTargets = 5, 12
+	case 1072, 1167:
+		target = "AREA"
+		w.minTargets, w.extraTargets = 9, 10
+	case 1298, 1382, 1381:
+		target = "AREA"
+		w.minTargets, w.extraTargets = 10, 10
+	case 1383, 1384, 1385:
+		target = "AREA_SUMMON"
+		w.minTargets, w.extraTargets = 10, 10
+	}
+	if d.TargetKind != target {
+		return bad
+	}
+	if target != "ONE" {
+		if w.aura {
+			if d.ID != 1049 && d.AreaRange != "200" && d.AreaRange != "450" {
+				return bad
+			}
+		} else if d.ID != 1367 && (d.AreaRange != "200" || d.AffectLimit != fmt.Sprintf("%d-%d", w.minTargets, w.extraTargets)) {
+			return bad
+		}
+		params[&w.area] = d.AreaRange
+	}
+	w.overHit = d.OverHit == "true"
+	e := d.Effects[0]
+	if areaInstant(d.ID) {
+		return d.bindAreaInstant(w, params)
+	}
+	if d.ID == 1417 {
+		if d.Mode != "A1" || len(d.Effects) != 2 || e.Name != "MagicalDamage" || d.Effects[1].Name != "TargetCancel" {
+			return bad
+		}
+		params[&w.activation] = d.Effects[1].Chance
+		return nil
+	}
+	if spec.group == "" {
+		if d.Mode != "A1" || len(d.Effects) != 1 {
+			return bad
+		}
+		if d.ID == 1234 {
+			if e.Name != "HpDrain" {
+				return bad
+			}
+			var err error
+			w.drain, err = d.scalar(e.Power)
+			if err != nil || w.drain != .4 {
+				return bad
+			}
+		} else if d.ID == 1399 {
+			if e.Name != "MagicalDamageMp" {
+				return bad
+			}
+		} else if e.Name != "MagicalDamage" {
+			return bad
+		}
+		return nil
+	}
+	automatic := d.ID == 1289 || d.ID == 1291
+	if d.Mode != "A2" || d.Debuff != "true" || !automatic && d.Property != "MEN" && d.Property != "CON" {
+		return bad
+	}
+	combined := d.ID == 1210 || d.ID >= 1289 && d.ID <= 1291 || d.ID == 1237 || d.ID == 105 || d.ID == 1236
+	if !combined {
+		delete(params, &w.power)
+	}
+	if automatic {
+		if d.Activation != "" || d.Property != "" {
+			return bad
+		}
+	} else {
+		params[&w.activation] = d.Activation
+		params[&w.levelBonus] = d.LevelBonus
+	}
+	c := &npcCurse{group: d.Group, con: d.Property == "CON"}
+	params[&c.priority] = d.Priority
+	secs, err := d.scalar(d.Lifetime)
+	if err != nil || secs > 120 {
+		return bad
+	}
+	c.life = time.Duration(secs) * time.Second
+	w.curse = c
+	if combined {
+		if len(d.Effects) != 2 || d.ID == 1210 && e.Name != "MagicalDamageMp" || d.ID != 1210 && e.Name != "MagicalDamage" {
+			return bad
+		}
+		e = d.Effects[1]
+	} else if d.ID != 1072 && d.ID != 1208 && len(d.Effects) != 1 {
+		return bad
+	}
+	switch d.Group {
+	case "ARMOR_FIRE", "ARMOR_WATER", "ARMOR_WIND", "ARMOR_EARTH":
+		i := map[string]int{"ARMOR_FIRE": 0, "ARMOR_WATER": 1, "ARMOR_WIND": 2, "ARMOR_EARTH": 3}[d.Group]
+		names := [4]string{"fireRes", "waterRes", "windRes", "earthRes"}
+		if e.Name != "Debuff" || e.Sub.Stat != names[i] || e.Add.Stat != names[i^1] {
+			return bad
+		}
+		sub, err := d.scalar(e.Sub.Raw)
+		if err != nil {
+			return err
+		}
+		add, err := d.scalar(e.Add.Value)
+		if err != nil {
+			return err
+		}
+		c.resist[i], c.resist[i^1] = -sub, add
+	case "DOT_MP":
+		if e.Name != "ManaDamOverTime" || e.Ticks != 5 {
+			return bad
+		}
+		c.value, err = d.scalar(e.Power)
+		c.period = 5 * 666 * time.Millisecond
+	case "DOT_ATTR", "BLEEDING", "POISON":
+		if e.Name != "DamOverTime" || e.Ticks <= 0 {
+			return bad
+		}
+		c.period = time.Duration(e.Ticks) * 666 * time.Millisecond
+		c.value, err = d.scalar(e.Power)
+	case "ROOT_MAGICALLY":
+		c.blocksTrait = true
+		if d.Trait != "HOLD" || len(d.Effects) != 2 || e.Name != "Root" || d.Effects[1].Name != "DefenceTrait" || d.Effects[1].ResistHold != "100" {
+			return bad
+		}
+	case "SILENCE":
+		if e.Name != "Mute" {
+			return bad
+		}
+	case "TURN_PASSIVE":
+		if e.Name != "Passive" {
+			return bad
+		}
+	case "TURN_FLEE":
+		if e.Name != "Fear" {
+			return bad
+		}
+	case "HIT_DOWN":
+		if e.Name != "Debuff" || e.Sub.Stat != "accCombat" {
+			return bad
+		}
+		c.value, err = d.scalar(e.Sub.Raw)
+	case "SLEEP":
+		c.blocksTrait = true
+		if d.Trait != "SLEEP" || len(d.Effects) != 2 || e.Name != "Sleep" || d.Effects[1].Name != "DefenceTrait" || d.Wake != "true" || d.Effects[1].ResistSleep != "100" {
+			return bad
+		}
+	case "HP_REGEN_DOWN":
+		if e.Name != "Debuff" || len(e.Mul) != 1 || e.Mul[0].Stat != "regHp" || e.Mul[0].Raw != "0" {
+			return bad
+		}
+	case "REUSE_DELAY_UP":
+		if e.Name != "Debuff" || len(e.Mul) != 2 || e.Mul[0].Stat != "mReuse" || e.Mul[1].Stat != "pReuse" || e.Mul[0].Raw != e.Mul[1].Raw {
+			return bad
+		}
+		c.value, err = d.scalar(e.Mul[0].Raw)
+	case "ULTIMATE_DEBUFF":
+		if e.Name != "Debuff" || len(e.Mul) != 6 || e.Sub.Stat != "accCombat" || e.Sub.Raw != "6" || d.Trait != "DEATH" {
+			return bad
+		}
+		for i, m := range e.Mul {
+			if m.Stat != [6]string{"pAtk", "runSpd", "mDef", "pAtkSpd", "critRate", "critDmg"}[i] || m.Raw != [6]string{"0.9", "0.8", "0.7", "0.7", "0.7", "0.7"}[i] {
+				return bad
+			}
+		}
+		c.value = .7
+	case "HEAL_EFFECT_DOWN", "PD_UP", "SPEED_UP", "SPEED_DOWN", "MD_DOWN", "ATTACK_TIME_UP":
+		if e.Name != "Debuff" || len(e.Mul) != 1 || e.Mul[0].Stat != map[string]string{"HEAL_EFFECT_DOWN": "healEffect", "PD_UP": "pDef", "SPEED_UP": "runSpd", "SPEED_DOWN": "runSpd", "MD_DOWN": "mDef", "ATTACK_TIME_UP": "pAtkSpd"}[d.Group] {
+			return bad
+		}
+		c.value, err = d.scalar(e.Mul[0].Raw)
+	default:
+		return bad
+	}
+	return err
+}
+
+func (n *npc) spellDefence(now time.Time) float64 {
+	return n.shadeDefence(now) * n.activeFactor("MD_DOWN", now) * n.activeFactor("ULTIMATE_DEBUFF", now)
+}
+func (n *npc) activeFactor(group string, now time.Time) float64 {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if c, ok := n.curses[group]; ok && now.Before(c.until) {
+		return c.value
+	}
+	return 1
+}

@@ -210,6 +210,13 @@ func (s *play) requestEnchant(msg []byte) error {
 }
 
 func (b bag) applyWeaponVitals(t template) template {
+	for _, s := range t.skills {
+		for _, op := range s.passive {
+			if op.stat == "maxCp" {
+				t.cp *= op.value
+			}
+		}
+	}
 	if set := b.armorBonus(); set != nil && set.load > 0 {
 		t.maxLoad = int32(float64(t.maxLoad) * set.load)
 	}
@@ -221,6 +228,18 @@ func (b bag) applyWeaponVitals(t template) template {
 			t.hp = math.Trunc(t.hp * 1.15)
 			t.mp = math.Trunc(t.mp * 1.2)
 			t.cp = math.Trunc(t.cp * 1.3)
+		}
+	}
+	for _, s := range t.skills {
+		for _, op := range s.passive {
+			switch op.stat {
+			case "maxHp":
+				t.hp = math.Trunc(t.hp + op.value)
+			case "maxMp":
+				t.mp = math.Trunc(t.mp + op.value)
+			case "maxCp":
+				t.cp = math.Trunc(t.cp)
+			}
 		}
 	}
 	return t

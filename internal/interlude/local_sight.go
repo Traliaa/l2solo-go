@@ -82,7 +82,7 @@ func (x *localSight) begin(g *Game) {
 	}
 	mobiles := g.mobiles
 	var ghosts []*npc
-	if g.duty != nil || g.report.ElvenMystics || g.report.OrcPaths {
+	if g.careers != nil || g.duty != nil || g.report.ElvenMystics || g.report.OrcPaths {
 		ghosts = g.temporaryNPCs(time.Now())
 		mobiles = append(mobiles[:len(mobiles):len(mobiles)], ghosts...)
 	}
@@ -167,7 +167,7 @@ func (x *localSight) prepare(now time.Time) {
 				}
 			}
 		}
-		if n.data.AI.Aggressive && !n.resolving {
+		if n.data.AI.Aggressive && !n.resolving && (hadHate || !now.Before(n.curses["TURN_PASSIVE"].until)) {
 			x.aggro(n, s, hadHate)
 		}
 		home := len(n.hate) == 0 && (hadHate || n.homePath != nil)

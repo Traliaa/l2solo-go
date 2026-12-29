@@ -41,7 +41,7 @@ func TestStancePack(t *testing.T) {
 	if rate != 30 || def != 474 || angle < 360 || after.defence != before.defence+121.8 || s.mp != 91 {
 		t.Fatal(rate, def, angle, after.defence, s.mp)
 	}
-	if s.tickStances(now.Add(3330*time.Millisecond), 61) != 0 || math.Abs(float64(s.mp)+s.mpPart-(91-2.4*float64(float32(3.33))*8)) > 1e-8 {
+	if s.mpTicks(now.Add(3330*time.Millisecond), 61) != 0 || math.Abs(float64(s.mp)+s.mpPart-(91-2.4*float64(float32(3.33))*8)) > 1e-8 {
 		t.Fatal(s.mp, s.mpPart)
 	}
 }
@@ -87,10 +87,10 @@ func TestStanceToggle(t *testing.T) {
 	cast()
 	peerPackets(t, s, 0x64, 0x7f, 4)
 	due := now.Add(3330 * time.Millisecond)
-	if s.tickStances(due.Add(-time.Nanosecond), 64) != 0 || s.mp != 2 {
+	if s.mpTicks(due.Add(-time.Nanosecond), 64) != 0 || s.mp != 2 {
 		t.Fatal("early tick")
 	}
-	if s.tickStances(due, 64) != 1 || s.mp != 2 || len(s.stances) != 0 {
+	if s.mpTicks(due, 64) != 1 || s.mp != 2 || len(s.stances) != 0 {
 		t.Fatal("insufficient mana")
 	}
 	s.mp = 12
@@ -122,10 +122,12 @@ func TestStanceUpkeepOrder(t *testing.T) {
 		s.stances = append(s.stances, a)
 	}
 	// At level 61 Guard needs over 53 MP. Fortress can still pay just over 10.
-	if s.tickStances(due, 61) != 1 || len(s.stances) != 2 || s.stances[0].id != 318 || s.stances[1].id != 322 || s.mp != 0 || s.mpPart <= 0 {
+	if s.mpTicks(due, 61) != 1 || len(s.stances) != 2 || s.stances[0].id != 318 || s.stances[1].id != 322 || s.mp != 0 || s.mpPart <= 0 {
 		t.Fatal(s.stances, s.mp, s.mpPart)
 	}
-	if s.tickStances(due, 61) != 0 || s.tickStances(due.Add(due.Sub(now)), 61) != 1 || len(s.stances) != 1 || s.stances[0].id != 318 {
+	if s.mpTicks(due, 61) != 0 || s.mpTicks(due.Add(due.Sub(now)), 61) != 1 || len(s.stances) != 1 || s.stances[0].id != 318 {
 		t.Fatal("unexpected stance removal")
 	}
 }
+
+func (s *play) mpTicks(now time.Time, level int32) int { mp, _ := s.tickStances(now, level); return mp }

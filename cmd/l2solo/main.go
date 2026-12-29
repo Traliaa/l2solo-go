@@ -20,6 +20,7 @@ import (
 	"l2solo"
 	players "l2solo/internal/login"
 	"l2solo/internal/storage"
+	"l2solo/internal/worlddb"
 )
 
 // Set only in a localdev build.
@@ -78,6 +79,9 @@ func execute(cmd *cobra.Command, args []string) error {
 	}
 	if cmd.Name() == "observer" {
 		cfg.RuntimeParams["default_transaction_read_only"] = "on"
+	}
+	if cmd.Name() == "supervisor" {
+		cfg = worlddb.Writer(cfg)
 	}
 	cfg.ConnectTimeout = 3 * time.Second
 	db := stdlib.OpenDB(*cfg)

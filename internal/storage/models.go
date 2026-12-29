@@ -224,6 +224,20 @@ type InterludeProfessionPetItem struct {
 	Slot      int32 `json:"slot"`
 }
 
+type InterludeProfessionPetSkill struct {
+	ControlID int32 `json:"control_id"`
+	SkillID   int32 `json:"skill_id"`
+	SkillRank int32 `json:"skill_rank"`
+	PausedMs  int64 `json:"paused_ms"`
+	UntilMs   int64 `json:"until_ms"`
+}
+
+type InterludeProfessionVar struct {
+	CharacterID int32           `json:"character_id"`
+	QuestID     int32           `json:"quest_id"`
+	Data        json.RawMessage `json:"data"`
+}
+
 type InterludeQuest struct {
 	CharacterID int32 `json:"character_id"`
 	QuestID     int32 `json:"quest_id"`
@@ -293,4 +307,35 @@ type Setting struct {
 	Revision int64 `json:"revision"`
 	Agents   int32 `json:"agents"`
 	Paused   bool  `json:"paused"`
+}
+
+type SoloPickup struct {
+	Token       string                `json:"token"`
+	WorldName   string                `json:"world_name"`
+	OwnerName   string                `json:"owner_name"`
+	CharacterID int32                 `json:"character_id"`
+	ItemID      int32                 `json:"item_id"`
+	Amount      int32                 `json:"amount"`
+	StackID     int32                 `json:"stack_id"`
+	CreatedAt   time.Time             `json:"created_at"`
+	DeliveredAt sql.NullTime          `json:"delivered_at"`
+	Result      pqtype.NullRawMessage `json:"result"`
+}
+
+type SpoilCorpse struct {
+	WorldName string          `json:"world_name"`
+	Token     string          `json:"token"`
+	Payload   json.RawMessage `json:"payload"`
+	ExpiresAt time.Time       `json:"expires_at"`
+	Swept     bool            `json:"swept"`
+	Consumed  bool            `json:"consumed"`
+}
+
+type VisibleLoot struct {
+	WorldName string          `json:"world_name"`
+	Token     string          `json:"token"`
+	ItemID    int32           `json:"item_id"`
+	Amount    int32           `json:"amount"`
+	Payload   json.RawMessage `json:"payload"`
+	ExpiresAt time.Time       `json:"expires_at"`
 }

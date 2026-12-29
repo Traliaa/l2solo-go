@@ -216,7 +216,7 @@ func (s *play) masterEvent(cmd string) error {
 	return s.send(packet{37})
 }
 
-func (s *play) tutorialKill(n *npc, now time.Time) error {
+func (s *play) tutorialKill(n *npc, dropped bool) error {
 	if n.data.ID != 18342 && n.data.ID != 20001 {
 		return nil
 	}
@@ -226,11 +226,7 @@ func (s *play) tutorialKill(n *npc, now time.Time) error {
 		s.question = 3
 		return s.send(s.voice("011"), packet{0xa1}.ints(3))
 	case 2:
-		if s.itemObject(6353) == 0 {
-			g := &s.game.ground
-			g.Lock()
-			g.place(n, s.selected.ObjectID, now, 6353, 1, &s.game.gamePack)
-			g.Unlock()
+		if dropped {
 			return s.send(questSound())
 		}
 	}

@@ -118,6 +118,11 @@ func (g *Game) dropPartyMember(a *participant, disconnect bool) {
 func (g *Game) partyRequest(a *participant, b packet, now time.Time) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	return g.partyRequestLocked(a, b, now)
+}
+
+// Caller holds Game.mu across invitation validation and the response.
+func (g *Game) partyRequestLocked(a *participant, b packet, now time.Time) bool {
 	g.partyGuard.Lock()
 	defer g.partyGuard.Unlock()
 	if a == nil || g.chat[a] == nil {
@@ -176,6 +181,7 @@ func (g *Game) partyRequest(a *participant, b packet, now time.Time) bool {
 			if r == nil || guest.party.Load() != r {
 				return false
 			}
+			guest.rememberParty(a, "party_kicked")
 			g.dropPartyMember(guest, false)
 			return true
 		}
@@ -207,6 +213,10 @@ func (g *Game) partyRequest(a *participant, b packet, now time.Time) bool {
 		lead := i.leader
 		old := lead.party.Load()
 		if le.Uint32(b[1:]) == 0 || r != nil || g.chat[lead] == nil || lead.here.Load() == nil || old != nil && (old.members[0] != lead || len(old.members) >= 9) {
+			if le.Uint32(b[1:]) == 0 {
+				lead.rememberParty(a, "party_refused")
+				a.rememberParty(lead, "party_refused")
+			}
 			g.partySend(lead, packet{0x3a}.ints(0))
 			return true
 		}
@@ -222,6 +232,8 @@ func (g *Game) partyRequest(a *participant, b packet, now time.Time) bool {
 		}
 		a.waiting = false
 		lead.waiting = false
+		lead.rememberParty(a, "party_formed")
+		a.rememberParty(lead, "party_formed")
 		g.partySend(lead, packet{0x3a}.ints(1))
 		if room := lead.room; room != nil && (a.room == nil || a.room == room) {
 			if a.room == nil {

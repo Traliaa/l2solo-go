@@ -121,14 +121,18 @@ func (s *play) finishAreaPoison(n *npc, now time.Time, roll func(int32) int32) [
 		return nil
 	}
 	m.recover(now, n.data.maxMonsterMP(s.game.mods), n.data.Stats.HP.MPRegen)
+	if m.mp < float64(w.cost) {
+		m.target, m.targets = nil, nil
+		return nil
+	}
 	m.spend(now, w.cost)
 	for _, peer := range m.targets {
 		q := &peer.actor.shields
 		q.mu.Lock()
 		if v := peer.areaView(); v != nil {
-			landed := w.curse != nil && (w.activation > 99 || float64(roll(100)) < w.monsterChance(n.data, s.game.mods, template{level: v.level, con: v.con, men: v.men, mDef: v.mDef}))
+			landed := w.curse != nil && n.acceptDebuff(w, template{traits: v.traits, level: v.level, con: v.con, men: v.men, mDef: v.mDef}, s.game.mods, now, roll)
 			if monsterDotSpecs[w.id].instant != "" {
-				q.pending = append(q.pending, shieldDelivery{hit: &areaImpact{at: now, source: n.id, from: n.location(), data: n.data, spell: w, weakness: n.weakness, until: n.weakUntil, landed: landed}})
+				q.pending = append(q.pending, shieldDelivery{hit: &areaImpact{at: now, source: n.id, from: n.location(), data: n.data, spell: w, weakness: n.weakness, until: n.weakUntil, landed: landed, attackDown: n.curses["ALL_ATTACK_DOWN"]}})
 			} else if landed {
 				q.enqueue(now, shieldDelivery{herbEffect: w.dotEffect(now), from: n.id})
 			}

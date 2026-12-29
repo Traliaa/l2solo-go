@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// loadProfessionTrees is opt-in for isolated packs. Never infer a class
+// loadProfessionTrees reads the optional career pack. Never infer a class
 // from a filename. The packaged templates use different capitalization and
 // two of them are in extra, not data.
 func (p *gamePack) loadProfessionTrees(root string) error {

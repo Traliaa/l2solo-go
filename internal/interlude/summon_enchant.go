@@ -10,7 +10,7 @@ import (
 )
 
 func (s *play) summonTeacher(n *npc) bool {
-	return n != nil && s.game.gludio != nil && s.ownsCharacter() && s.selected.ClassID >= 88 && s.base().level >= 76 && slices.Contains(s.game.teachers[n.data.ID], s.selected.ClassID)
+	return n != nil && (s.game.gludio != nil || len(s.game.fighterRanks) > 0) && s.ownsCharacter() && s.selected.ClassID >= 88 && s.base().level >= 76 && slices.Contains(s.game.teachers[n.data.ID], s.selected.ClassID)
 }
 func (s *play) enchantLink(n *npc, page string) string {
 	if !s.summonTeacher(n) || !strings.Contains(page, "_SkillList") || strings.Contains(page, "_EnchantSkillList") {
@@ -22,6 +22,20 @@ func (s *play) summonOptions() []*summonSpec {
 	var out []*summonSpec
 	for _, d := range s.learned {
 		next := max(101, d.DisplayLevel+1)
+		if d.Attack != nil {
+			add := func(rank int32) {
+				if r := s.game.fighterRanks[[2]int32{d.ID, rank}]; r != nil && r.price.Previous == d.DisplayLevel {
+					out = append(out, &r.price)
+				}
+			}
+			add(next)
+			if d.DisplayLevel < 101 {
+				add(141)
+			}
+		}
+		if s.game.gludio == nil {
+			continue
+		}
 		w := s.game.gludio.bySkill[[2]int32{d.ID, next}]
 		if w != nil && w.Previous == d.DisplayLevel {
 			out = append(out, w)
@@ -46,6 +60,9 @@ func (s *play) enchantRequest(b []byte, roll func(int) int) error {
 	if len(b) != 11 {
 		return errPacket
 	}
+	if le.Uint16(b[1:]) == 6 {
+		s.summonQuote = nil
+	}
 	n := s.serviceNPC()
 	fail := func() error { return s.send(packet{37}) }
 	if !s.summonTeacher(n) || s.trainer != n.id || s.actor.match.Load() != nil || s.stall != nil {
@@ -67,7 +84,7 @@ func (s *play) enchantRequest(b []byte, roll func(int) int) error {
 		s.summonQuote = w
 		p := packet{0xfe}.short(0x18).ints(w.ID, w.Rank, w.SP)
 		p = le.AppendUint64(p, uint64(w.XP))
-		if w.Rank == 101 {
+		if w.Rank == 101 || w.Rank == 141 {
 			return s.send(p.ints(rate, 1, 4, 6622, 1, 0))
 		}
 		return s.send(p.ints(rate, 0))
@@ -84,7 +101,7 @@ func (s *play) enchantRequest(b []byte, roll func(int) int) error {
 	if c.Xp-w.XP < floor {
 		return s.send(packet{0x64}.ints(1444, 0))
 	}
-	if w.Rank == 101 && s.count(6622) < 1 {
+	if (w.Rank == 101 || w.Rank == 141) && s.count(6622) < 1 {
 		return s.send(packet{0x64}.ints(1439, 0))
 	}
 	before := s.actor.progress.Load()
@@ -100,7 +117,7 @@ func (s *play) enchantRequest(b []byte, roll func(int) int) error {
 		if e != nil {
 			return e
 		}
-		if w.Rank == 101 {
+		if w.Rank == 101 || w.Rank == 141 {
 			if e = s.spend(ctx, q, s.findItem(6622), 1); e != nil {
 				return e
 			}

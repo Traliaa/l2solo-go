@@ -11,6 +11,26 @@ import (
 // Use the enemy selected by each NPC after impacts. Never assign hate
 // directly: a tank has to land an attack before the party can assist.
 func (w *localWorld) decideParty(p *botParty, now time.Time) error {
+	// The drop is not visible until this tick's lethal hit commits.
+	if (w.squad != nil || w.solo) && len(w.writes.kills) > 0 {
+		p.focus = nil
+		return nil
+	}
+	if w.behavior != nil {
+		if engaged, err := w.duels(p, now); engaged || err != nil {
+			return err
+		}
+	}
+	if w.squad != nil {
+		if err := p.healSquad(now); err != nil {
+			return err
+		}
+	}
+	if w.solo && w.owned[0].health > 0 {
+		if r := w.owned[0].actor.roster(); r != nil && r.members[0] != w.owned[0].actor {
+			return w.assistLeader(p, w.owned[0], r, now)
+		}
+	}
 	var tank, healer, leader *play
 	var target *npc
 	count, best := 0, 4
@@ -29,6 +49,11 @@ func (w *localWorld) decideParty(p *botParty, now time.Time) error {
 		}
 		if len(s.move.path) > 0 {
 			moving = true
+		}
+		// The solo fighter owns its pulls. A missing tank only means a
+		// casualty for the group policy, not for this one-member roster.
+		if w.solo {
+			tank = s
 		}
 		rank := 1
 		switch b.Role {
@@ -114,7 +139,7 @@ func (w *localWorld) decideParty(p *botParty, now time.Time) error {
 	if best == 2 && count == 1 && !critical && p.focus == target {
 		return p.chooseView(now, w.claims, w.sight.targets, v)
 	}
-	if healer != nil {
+	if healer != nil && !p.live {
 		if err := p.triage(now, v, healer, tank, critical); err != nil {
 			return err
 		}

@@ -49,6 +49,13 @@ func (s *play) resumeCareer(ctx context.Context) error {
 		if s.game.careers.scripts[id] == "" {
 			continue
 		}
+		// Legacy Test of the Healer packs cond=6 and gupu=1 into stage 106.
+		// Leave the stored value untouched until the next successful transition.
+		if id == 226 && r.Stage == declinedGupu {
+			s.journal[id] = trialCond(r.Stage)
+			c.vars[id] = map[string]int{"gupu": 1}
+			continue
+		}
 		if r.Stage > 100 {
 			return fmt.Errorf("incompatible legacy profession stage %d/%d", id, r.Stage)
 		}
@@ -127,7 +134,8 @@ func (s *play) persistCareer(id int, before pr.Progress, after pr.Transition, pr
 				return errRefused
 			}
 		}
-		if stage != before.Stage {
+		legacyGupu := id == 226 && stage == declinedGupu
+		if !legacyGupu && stage != before.Stage || legacyGupu && before.Stage != int(trialCond(declinedGupu)) {
 			return errRefused
 		}
 		vq := professiondb.New(tx)
@@ -142,6 +150,10 @@ func (s *play) persistCareer(id int, before pr.Progress, after pr.Transition, pr
 					return err
 				}
 			}
+		}
+		persisted := old
+		if legacyGupu && old == nil {
+			old = map[string]int{"gupu": 1}
 		}
 		if !maps.Equal(old, before.Vars) {
 			return errRefused
@@ -189,7 +201,7 @@ func (s *play) persistCareer(id int, before pr.Progress, after pr.Transition, pr
 				return errRefused
 			}
 		}
-		if !maps.Equal(old, after.Vars) {
+		if !maps.Equal(persisted, after.Vars) {
 			m := after.Vars
 			if m == nil {
 				m = map[string]int{}

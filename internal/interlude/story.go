@@ -17,7 +17,7 @@ const letters = "Q00001_LettersOfLove"
 const women = "Q00002_WhatWomenWant"
 
 type stories map[string]string
-type journal [625]int32
+type journal [632]int32
 
 func (p *gamePack) loadStories(root string) error {
 	dir := filepath.Join(root, "data", "scripts", "quests")
@@ -108,7 +108,7 @@ func (s *play) resumeStories(ctx context.Context) error {
 			for _, q := range dwarfQuests {
 				if r.QuestID == q.id {
 					stage := dwarfCond(q.id, r.Stage)
-					if stage < -1 || stage > map[int32]int32{348: 24, 234: 10, 235: 8, 241: 21, 242: 11, 246: 6, 247: 2, 373: 1, 216: 6, 221: 9, 225: 19, 231: 2, 99: 20, 100: 20, 605: 2, 611: 2, 609: 3, 615: 3, 624: 2}[q.id] {
+					if stage < -1 || stage > map[int32]int32{348: 24, 234: 10, 235: 8, 241: 21, 242: 11, 246: 6, 247: 2, 373: 1, 216: 6, 221: 9, 225: 19, 231: 2, 99: 20, 100: 20, 605: 2, 611: 2, 609: 3, 615: 3, 624: 2, 631: 2}[q.id] {
 						return fmt.Errorf("invalid dwarf stage %d/%d", q.id, stage)
 					}
 					s.journal[q.id] = stage

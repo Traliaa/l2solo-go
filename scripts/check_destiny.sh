@@ -27,6 +27,18 @@ probe_pet_access() {
 test "$(probe_pet_access)" = t
 psql -X -v ON_ERROR_STOP=1 "$TEST_QUEST404_DB" -c 'REVOKE UPDATE(slot) ON interlude_profession_pet_items FROM slot_probe'
 test "$(probe_pet_access)" = f
+probe_profession_access() {
+  { echo 'SET ROLE slot_probe;'; sed -n '/^-- name: ProfessionStorageAccess /,/;/p' internal/storage/query.sql; } |
+    psql -XqAt -v ON_ERROR_STOP=1 "$TEST_QUEST404_DB"
+}
+test "$(probe_profession_access)" = f
+psql -X -v ON_ERROR_STOP=1 "$TEST_QUEST404_DB" <<'SQL'
+GRANT UPDATE(class_id) ON interlude_characters TO slot_probe;
+GRANT UPDATE(slot,quantity) ON interlude_profession_pet_items TO slot_probe;
+GRANT SELECT, INSERT, UPDATE(data) ON interlude_profession_vars TO slot_probe;
+GRANT SELECT, INSERT, UPDATE(skill_rank,paused_ms,until_ms), DELETE ON interlude_profession_pet_skills TO slot_probe;
+SQL
+test "$(probe_profession_access)" = t
 go test -race -v -count=1 -run '^TestDestiny' ./internal/interlude
 psql -X -v ON_ERROR_STOP=1 "$TEST_QUEST404_DB" <<'SQL'
 INSERT INTO player_accounts(username,password_hash,disabled) VALUES ('seal_probe','fixture',true);
@@ -43,7 +55,59 @@ WITH collar AS (
 INSERT INTO interlude_profession_pets SELECT object_id,'seal_probe',character_id,item_id,0,0,0,1,1,true,1,0,0,0 FROM collar;
 INSERT INTO interlude_profession_pet_items(control_id,item_id,quantity)
 SELECT control_id,2505,1 FROM interlude_profession_pets WHERE owner_name='seal_probe';
+UPDATE interlude_characters SET class_id=91 WHERE owner_name='seal_probe';
+DO $$
+BEGIN
+ BEGIN
+  UPDATE interlude_characters SET class_id=58 WHERE owner_name='seal_probe';
+  RAISE EXCEPTION 'accepted unused class id';
+ EXCEPTION WHEN check_violation THEN NULL;
+ END;
+END $$;
+WITH manacles AS (
+ INSERT INTO interlude_items(character_id,item_id,quantity)
+ SELECT object_id,4425,1 FROM interlude_characters WHERE owner_name='seal_probe' RETURNING object_id
+)
+INSERT INTO interlude_sin_eaters(control_id,initial_level,xp) SELECT object_id,80,0 FROM manacles;
 SQL
+if goose -dir migrations postgres "$TEST_QUEST404_DB" down >"$dir/level80.log" 2>&1; then
+    echo "Downgraded an active level 80 penance" >&2
+    exit 1
+fi
+grep -q interlude_sin_eaters_initial_level_check "$dir/level80.log"
+psql -X -v ON_ERROR_STOP=1 "$TEST_QUEST404_DB" <<'SQL'
+DO $$
+BEGIN
+ IF NOT EXISTS (SELECT FROM interlude_sin_eaters WHERE initial_level=80) THEN
+  RAISE EXCEPTION 'missing original level after failed downgrade';
+ END IF;
+ BEGIN
+  UPDATE interlude_sin_eaters SET initial_level=81 WHERE initial_level=80;
+  RAISE EXCEPTION 'accepted level 81';
+ EXCEPTION WHEN check_violation THEN NULL;
+ END;
+END $$;
+DELETE FROM interlude_items WHERE item_id=4425 AND character_id IN
+ (SELECT object_id FROM interlude_characters WHERE owner_name='seal_probe');
+SQL
+goose -dir migrations postgres "$TEST_QUEST404_DB" down
+if goose -dir migrations postgres "$TEST_QUEST404_DB" down >"$dir/class.log" 2>&1; then
+    echo "Downgraded an active Hell Knight" >&2
+    exit 1
+fi
+grep -q interlude_characters_class_id_check "$dir/class.log"
+psql -X -v ON_ERROR_STOP=1 "$TEST_QUEST404_DB" <<'SQL'
+UPDATE interlude_characters SET class_id=57 WHERE owner_name='seal_probe';
+INSERT INTO interlude_profession_pet_skills(control_id,skill_id,until_ms)
+ SELECT control_id,4036,1 FROM interlude_profession_pets WHERE owner_name='seal_probe';
+SQL
+if goose -dir migrations postgres "$TEST_QUEST404_DB" down >"$dir/progress.log" 2>&1; then
+    echo "Downgraded with stored pet effects" >&2
+    exit 1
+fi
+grep -q 'Archive profession progress' "$dir/progress.log"
+psql -X -v ON_ERROR_STOP=1 "$TEST_QUEST404_DB" -c "DELETE FROM interlude_profession_pet_skills WHERE control_id IN (SELECT control_id FROM interlude_profession_pets WHERE owner_name='seal_probe')"
+goose -dir migrations postgres "$TEST_QUEST404_DB" down-to 55
 if goose -dir migrations postgres "$TEST_QUEST404_DB" down >"$dir/gear.log" 2>&1; then
     echo "Unexpected downgrade of populated pet gear" >&2
     exit 1

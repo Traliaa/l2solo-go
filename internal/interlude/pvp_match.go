@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"time"
 )
 
 // A fresh handle per match prevents stale hits and delayed end events from
@@ -17,6 +18,7 @@ type matchSeat struct {
 	hits     chan matchHit
 }
 type matchHit struct {
+	debuff    *attackSkill
 	damage    int32
 	animation packet
 }
@@ -98,6 +100,12 @@ func (s *play) syncMatch() error {
 	if next == s.seat {
 		return nil
 	}
+	if s.seat != nil && s.seat.olympiad && s.energy.level > 0 {
+		s.energy = chargeState{}
+		if err := s.send(s.penaltyStatus()); err != nil {
+			return err
+		}
+	}
 	s.seat = next
 	s.matchCP = 0
 	if next != nil {
@@ -116,7 +124,8 @@ func (s *play) syncMatch() error {
 	return s.send(s.info())
 }
 
-func (s *play) matchTick() error {
+func (s *play) matchTick() error { return s.matchTickAt(time.Now()) }
+func (s *play) matchTickAt(now time.Time) error {
 	if err := s.syncMatch(); err != nil || s.seat == nil {
 		return err
 	}
@@ -139,18 +148,26 @@ func (s *play) matchTick() error {
 			if s.actor.match.Load() != seat {
 				return s.syncMatch()
 			}
-			if h.damage <= 0 {
+			if h.damage <= 0 && h.debuff == nil {
 				continue
 			}
-			absorbed := min(s.matchCP, h.damage)
+			absorbed := min(s.matchCP, max(0, h.damage))
 			s.matchCP -= absorbed
-			s.health -= float64(h.damage - absorbed)
+			s.health -= float64(max(0, h.damage) - absorbed)
 			if s.health <= 0 {
 				s.health = 1
 				s.game.mu.Lock()
 				s.game.endMatchLocked(s.actor, seat)
 				s.game.mu.Unlock()
 				return s.syncMatch()
+			}
+			if h.debuff != nil {
+				if s.applyModifier(now, h.debuff.dotEffect(now)) {
+					out := append(s.controlPackets(h.debuff.curse.group), s.effects(now))
+					if err := s.send(out...); err != nil {
+						return err
+					}
+				}
 			}
 			s.publishPeer()
 			if err := s.send(s.info()); err != nil {

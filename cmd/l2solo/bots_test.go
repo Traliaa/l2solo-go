@@ -41,7 +41,7 @@ func testBots(t *testing.T, db *sql.DB) {
 		login.sessions[s] = ticket{subject: s, admin: s == "owner", expires: time.Now().Add(time.Hour)}
 	}
 	q := storage.New(db)
-	handler := (&console{q: q}).handler(login)
+	handler := (&console{q: q, db: db}).handler(login)
 	v := bc.Defaults()
 	v["AI.apiUrl"] = provider.URL
 	v["AI.enabled"] = "true"
@@ -72,6 +72,21 @@ func testBots(t *testing.T, db *sql.DB) {
 	}
 	call(t, 401, "GET", "", "guest")
 	call(t, 403, "GET", "", "observer")
+	call(t, 401, "GET", "/runtime", "guest")
+	call(t, 403, "GET", "/runtime", "observer")
+	if strings.TrimSpace(call(t, 200, "GET", "/runtime", "owner")) != "[]" {
+		t.Fatal("unexpected world")
+	}
+	if _, err := db.ExecContext(t.Context(), `CREATE TABLE public.local_bot_runtime(world integer,revision bigint,active integer,state text,seen timestamptz);
+ INSERT INTO public.local_bot_runtime VALUES(1,1,6,'running',now()),(2,1,3,'running',now()-interval '1 minute')`); err != nil {
+		t.Fatal(err)
+	}
+	if body := call(t, 200, "GET", "/runtime", "owner"); !strings.Contains(body, `"active":6`) || strings.Contains(body, `"world":2`) {
+		t.Fatal(body)
+	}
+	if _, err := db.ExecContext(t.Context(), "DROP TABLE public.local_bot_runtime"); err != nil {
+		t.Fatal(err)
+	}
 	call(t, 403, "PUT", "", "csrf")
 	c.NPC = true
 	call(t, 400, "POST", "/test", "owner")

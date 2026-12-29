@@ -204,7 +204,7 @@ func (s *play) guardVsPet(n *npc, now time.Time, roll func(int32) int32) []packe
 	}
 	dex := s.game.mods.dexAt(a.Dex)
 	if distance3(from, to) > reach {
-		if _, rooted := n.curses["ROOT_MAGICALLY"]; !rooted && n.mobileHire && absDelta(from.z, to.z) < 170 {
+		if !n.rooted() && n.mobileHire && absDelta(from.z, to.z) < 170 {
 			s.chaseGuard(n, now, to, dex)
 		}
 		return nil

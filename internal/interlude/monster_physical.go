@@ -34,7 +34,6 @@ func (s *play) monsterSkillHit(n *npc, t template, now time.Time, roll func(int3
 	if damage <= 0 {
 		return out
 	}
-	out = append(out, packet{0x64}.ints(36, 2, 0).text(n.data.Name).ints(1, int32(damage)))
 	out = append(out, s.damageFrom(n, damage, now, roll)...)
 	if w.blow > 0 && s.health > 0 && s.interruptMonsterBlow(now, damage, t, roll) {
 		out = append(out, packet{0x49}.ints(s.selected.ObjectID), packet{0x64}.ints(27, 0))

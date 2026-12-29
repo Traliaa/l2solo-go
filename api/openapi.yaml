@@ -363,6 +363,27 @@ paths:
         '400': {description: Invalid field}
         '403': {description: Administrator and matching Origin required}
         '409': {description: Stale revision}
+  /api/bots/runtime:
+    get:
+      summary: List managed local worlds reporting within the last ten seconds
+      responses:
+        '200':
+          description: Recent session counts, empty if no managed world is connected
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [world, revision, active, state]
+                  properties:
+                    world: {type: integer}
+                    revision: {type: integer, format: int64}
+                    active: {type: integer, minimum: 0}
+                    state: {type: string, enum: ['off', waiting, running]}
+        '401': {description: Session required}
+        '403': {description: Administrator required}
+        '503': {description: Storage unavailable}
   /api/bots/test:
     parameters:
       - $ref: '#/components/parameters/ProfileServer'

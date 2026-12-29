@@ -119,7 +119,13 @@ func runRecoveredHunt(t *testing.T, phase string) {
 		if phase == "after" {
 			want = 0
 		}
-		if s.selected.Xp != 100*int64(want) || s.selected.Sp != 10*want || s.count(57) != 7*want || s.count(1060) != 20-want || position(s.selected) != g.mobiles[2*recoveryTeam(i, recoveryGroups)].point {
+		// Collected piles existed before the pulse. They survive a crash
+		// before COMMIT via the journal, unlike the new kill and potion.
+		money := 7 * want
+		if phase == "resume" {
+			money += 7
+		}
+		if s.selected.Xp != 100*int64(want) || s.selected.Sp != 10*want || s.count(57) != money || s.count(1060) != 20-want || position(s.selected) != g.mobiles[2*recoveryTeam(i, recoveryGroups)].point {
 			t.Fatalf("checkpoint mismatch %s xp=%d sp=%d money=%d potions=%d", s.user, s.selected.Xp, s.selected.Sp, s.count(57), s.count(1060))
 		}
 	}
@@ -149,10 +155,10 @@ func runRecoveredHunt(t *testing.T, phase string) {
 					adena += int64(item.Quantity)
 				}
 			}
-			if adena < 7 || adena != int64(s.count(57)) {
+			if adena < 14 || adena != int64(s.count(57)) {
 				t.Fatal("recovered adena mismatch", s.user)
 			}
-			money[team] += adena - 7
+			money[team] += adena - 14
 		}
 		resumed := 0
 		for i := range recoveryGroups {

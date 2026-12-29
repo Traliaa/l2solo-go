@@ -111,7 +111,7 @@ func (t template) blockStats(d *itemDef) (float64, int32, int32) {
 		case "sDef":
 			defence *= s.block.value
 		case "shieldDefAngle":
-			angle = 120 + int32(s.block.value)
+			angle = int32(s.block.value)
 		}
 	}
 	for _, b := range t.boosts {

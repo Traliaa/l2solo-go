@@ -156,6 +156,21 @@ func (s *play) consumeBodyAt(n *npc, src point, now time.Time, reach int32, cons
 		return false
 	}
 	if consume {
+		if token := n.corpseToken; token != "" {
+			n.resolving = true
+			n.mu.Unlock()
+			ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
+			changed, err := s.game.q.ConsumeSpoilBody(ctx, token)
+			cancel()
+			n.mu.Lock()
+			if n.corpseToken != token {
+				return false
+			}
+			n.resolving = false
+			if err != nil || changed != 1 {
+				return false
+			}
+		}
 		n.consumedBody = true
 		n.spoil = nil
 	}

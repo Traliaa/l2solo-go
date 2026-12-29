@@ -9,13 +9,21 @@ import (
 	"time"
 )
 
-func (w *attackSkill) physical() bool { return w.id == 3 || w.id == 29 || w.id == 16 || w.id == 56 }
+func (w *attackSkill) physical() bool {
+	return fighterStrike(w.id) || energySkill(w.id) || hateAura(w.id) || w.id == 3 || w.id == 29 || w.id == 16 || w.id == 56
+}
 
 func (s *play) canUsePhysical(now time.Time, w *attackSkill) bool {
-	if s.mp < w.cost || now.Before(s.skillReuse[w.id]) {
+	if s.health <= float64(w.hpCost) && w.hpCost > 0 || s.mp < w.cost || now.Before(s.skillReuse[w.id]) {
 		return false
 	}
-	if w.id == 254 {
+	if energySkill(w.id) {
+		level := s.energy.current(now)
+		if level < w.energyMin || w.energyMax > 0 && level >= w.energyMax || s.mount != 0 || w.consumeID != 0 && s.count(w.consumeID) < w.consumeCount {
+			return false
+		}
+	}
+	if w.id == 254 || w.id == 407 {
 		return true
 	}
 	for _, v := range s.bag() {
@@ -29,11 +37,23 @@ func (s *play) castPhysical(now time.Time, n *npc, t template, w *attackSkill) e
 	if !s.canUsePhysical(now, w) || t.pSpeed <= 0 {
 		return s.send(packet{37})
 	}
+	if energySkill(w.id) && w.consumeID != 0 {
+		if err := s.spendEnergyStones(w); err != nil {
+			return s.exchangeResult(err)
+		}
+	}
 	duration := max(500, int32(float64(w.hit+w.cool)/float64(t.pSpeed)*300))
 	reuse := int32(float32(w.reuse) * (333 / float32(t.pSpeed)))
 	s.startReuse(w.id, w.rank, now, reuse)
 	s.ready = now.Add(time.Duration(duration) * time.Millisecond)
 	s.pending = []impact{{target: n, spell: w, launch: true, checkSight: duration > 550, at: s.ready.Add(-400 * time.Millisecond)}}
+	if w.energyMax > 0 {
+		c := s.selected
+		return s.send(packet{0x48}.ints(c.ObjectID, c.ObjectID, w.id, w.rank, duration, reuse, c.PosX, c.PosY, c.PosZ, 0, c.PosX, c.PosY, c.PosZ))
+	}
+	if w.id == 245 || rangedArea(w.id) || fighterStrike(w.id) || energySkill(w.id) {
+		s.pending[0].targets = s.spellTargets(n, w, now, rand.IntN)
+	}
 	if w.id == 254 {
 		s.pending[0].at = s.ready
 		s.pending[0].launch = false
@@ -78,12 +98,12 @@ func (s *play) physicalImpact(now time.Time, h impact, n *npc) error {
 	}
 	s.mp -= w.cost
 	_, pos := s.game.bonus.condition(position(s.selected), n, gameMinutes(s.game.reference, now) < 360)
-	def := math.Trunc(n.data.Stats.Defence.Physical) * (float64(n.data.Level+89) / 100)
+	def := n.activeFactor("PD_UP", now) * n.stunDefence(now) * math.Trunc(n.data.Stats.Defence.Physical) * (float64(n.data.Level+89) / 100)
 	charged := s.shots.loaded[1] != 0
 	var damage int32
 	switch w.id {
 	case 16:
-		damage = mortalBlow(w, t.attack, t.mods.dexAt(t.dex), pos, def, randomFactor(t.spread), charged, rand.IntN(100))
+		damage = mortalBlow(w, t.attack, t.mods.dexAt(t.dex), pos, def, randomFactor(t.spread), charged, rand.IntN(100), t.critAdd)
 	case 56:
 		attack := t.attack
 		if charged {

@@ -15,7 +15,9 @@ import (
 )
 
 type npcData struct {
-	PetSkills []struct {
+	Race           string `xml:"race"`
+	elementDefence [6]int32
+	PetSkills      []struct {
 		Name  string `xml:"name,attr"`
 		ID    int32  `xml:"id,attr"`
 		Level int32  `xml:"level,attr"`
@@ -23,7 +25,8 @@ type npcData struct {
 	CorpseTime int32             `xml:"corpseTime"`
 	Privates   []raidPrivateList `xml:"parameters>minions"`
 	Params     []struct {
-		Name string `xml:"name,attr"`
+		Value string `xml:"value,attr"`
+		Name  string `xml:"name,attr"`
 	} `xml:"parameters>param"`
 	dotSkills  [2][]*attackSkill
 	SkillList  []npcSkillRef `xml:"skillList>skill"`
@@ -47,6 +50,8 @@ type npcData struct {
 	Spoil  []dropEntry `xml:"dropLists>spoil>item"`
 	Groups []dropGroup `xml:"dropLists>drop>group"`
 	AI     struct {
+		IgnoreClan []int32  `xml:"clanList>ignoreNpcId"`
+		HelpRange  int32    `xml:"clanHelpRange,attr"`
 		Clans      []string `xml:"clanList>clan"`
 		Aggressive bool     `xml:"isAggressive,attr"`
 		AggroRange int32    `xml:"aggroRange,attr"`
@@ -93,6 +98,8 @@ type npcData struct {
 	} `xml:"collision>height"`
 }
 type npc struct {
+	fieldOwner  int32
+	spawnSlot   string
 	guardSkill  *attackSkill
 	castleTower bool
 	destroyed   atomic.Bool
@@ -456,7 +463,9 @@ func (p *gamePack) loadSpawnSet(root string, include func(int32) bool, missing m
 			return err
 		}
 	}
+	occurrences := map[string]int{}
 	for index, file := range files {
+		occurrences[file]++
 		dwarfZone := index >= firstDwarf
 		if index == firstDwarf {
 			preDwarf = map[int32]bool{}
@@ -492,8 +501,8 @@ func (p *gamePack) loadSpawnSet(root string, include func(int32) bool, missing m
 		if !doc.Enabled {
 			continue
 		}
-		for _, group := range doc.Groups {
-			for _, row := range group.NPCs {
+		for groupIndex, group := range doc.Groups {
+			for rowIndex, row := range group.NPCs {
 				if missing != nil && !missing[row.ID] {
 					continue
 				}
@@ -589,7 +598,7 @@ func (p *gamePack) loadSpawnSet(root string, include func(int32) bool, missing m
 						return fmt.Errorf("invalid dwarf spawn %d", d.ID)
 					}
 				} else if missing != nil {
-					if row.Delay <= 0 || d.Type != "Monster" && d.Type != "Folk" && d.Type != "VillageMaster" && d.Type != "Merchant" {
+					if row.Delay <= 0 || d.Type != "FeedableBeast" && d.Type != "Monster" && d.Type != "Folk" && d.Type != "VillageMaster" && d.Type != "Merchant" {
 						continue
 					}
 				} else if field && !extra && !dutyZone && !trialZone {
@@ -607,7 +616,7 @@ func (p *gamePack) loadSpawnSet(root string, include func(int32) bool, missing m
 				if err := resist.apply(dir, d); err != nil {
 					return fmt.Errorf("NPC %d: %w", d.ID, err)
 				}
-				if d.Type == "Monster" {
+				if d.Type == "FeedableBeast" || d.Type == "Monster" {
 					if !d.validMonster() && missing != nil {
 						// Only scripted CT0 quest mobs with no ordinary XP/SP/drop table.
 						if row.ID < 27000 || row.ID >= 28000 || !d.validateCombat(true) {
@@ -655,7 +664,7 @@ func (p *gamePack) loadSpawnSet(root string, include func(int32) bool, missing m
 				if row.Count < 0 || row.Count > 10000 {
 					return fmt.Errorf("invalid spawn count %d", row.Count)
 				}
-				for range max(row.Count, 1) {
+				for slot := range max(row.Count, 1) {
 					n := &npc{id: 0x20000000 + int32(p.report.NPCs), data: d, heading: row.Heading, respawn: time.Duration(row.Delay) * time.Second}
 					if row.X != nil && row.Y != nil && row.Z != nil {
 						n.point = point{*row.X, *row.Y, *row.Z}
@@ -684,6 +693,7 @@ func (p *gamePack) loadSpawnSet(root string, include func(int32) bool, missing m
 					n.maxHP = int32(float64(float32(d.Stats.HP.Value)) * p.mods.conAt(d.Stats.Con))
 					n.hp = n.maxHP
 					if n.monster() {
+						n.spawnSlot = fmt.Sprintf("%s/%s/%d/%d/%d/%d", parent, filepath.Base(file), occurrences[file], groupIndex, rowIndex, slot)
 						p.mobiles = append(p.mobiles, n)
 						p.report.Monsters++
 					}
@@ -714,7 +724,7 @@ func (n *npc) combatResponder() bool {
 }
 func (d *npcData) hasDots() bool { return len(d.dotSkills[0])+len(d.dotSkills[1]) > 0 }
 func (n *npc) monster() bool {
-	return n.castleTower || n.castleGuard || n.data.Type == "Monster" || n.raid != nil
+	return n.castleTower || n.castleGuard || n.data.Type == "Monster" || n.data.Type == "FeedableBeast" || n.raid != nil
 }
 func (n *npc) info(m *statMods) packet { return n.infoGear(m, [2]int32{}) }
 func (n *npc) infoGear(m *statMods, gear [2]int32) packet {
@@ -746,7 +756,7 @@ func (s *play) syncNPCs() error {
 	}
 	k := cellID(position(s.selected))
 	var ghosts []*npc
-	if s.game.wing != nil || s.game.duty != nil || s.game.report.ElvenMystics || s.game.report.OrcPaths {
+	if s.game.careers != nil || s.game.wing != nil || s.game.duty != nil || s.game.report.ElvenMystics || s.game.report.OrcPaths {
 		ghosts = s.game.temporaryNPCs(time.Now())
 	}
 	if s.game.fishing != nil {

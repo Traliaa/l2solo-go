@@ -23,7 +23,11 @@ func checkPetBattle(t *testing.T, p gamePack) {
 			count++
 		}
 	}
-	if count != 55 {
+	want := 55
+	if p.gludio != nil {
+		want = 67
+	}
+	if count != want {
 		t.Fatal("gear definitions", count)
 	}
 	for _, id := range []int32{collarID, 3500, 3501, 3502} {

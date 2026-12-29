@@ -24,6 +24,8 @@ type levelGain struct {
 	CPRegen float64 `xml:"cpRegen"`
 }
 type template struct {
+	pass                                            passiveState
+	traits                                          professionTraits
 	clanID, relation, mount                         int32
 	noble                                           byte
 	originalClass                                   int32
