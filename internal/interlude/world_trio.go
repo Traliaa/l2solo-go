@@ -15,7 +15,16 @@ import (
 // An operator must provision the service identities separately. A restored
 // test profile or an enabled secondary world must never suffice for entry.
 func (g *Game) trioEnabled() bool {
-	return g.server.ID == 1 && g.db != nil && g.geo != nil && os.Getenv("L2SOLO_WORLD_ONE_TRIO") == "1"
+	if g.db == nil || g.geo == nil {
+		return false
+	}
+	switch g.server.ID {
+	case 1:
+		return os.Getenv("L2SOLO_WORLD_ONE_TRIO") == "1"
+	case 2:
+		return os.Getenv("L2SOLO_WORLD_TWO_BOTS") == "1"
+	}
+	return false
 }
 
 type trioID struct {
@@ -45,7 +54,7 @@ func (g *Game) runTrio(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		slog.Warn("world one trio paused", "error", err)
+		slog.Warn("world bots paused", "server", g.server.ID, "error", err)
 		select {
 		case <-ctx.Done():
 			return
@@ -65,12 +74,20 @@ func (t *worldTrio) run(ctx context.Context) error {
 	// Discard the dedicated backend even if acquiring the session lock had
 	// an uncertain outcome. A pooled connection must never retain this lock.
 	defer func() { _ = conn.Raw(func(any) error { return driver.ErrBadConn }); _ = conn.Close() }()
+	schema := "public"
+	switch t.g.server.ID {
+	case 1:
+	case 2:
+		schema = "world_2"
+	default:
+		return errors.New("unsupported bot world")
+	}
 	var ok bool
-	if err = conn.QueryRowContext(q, `SELECT current_schema()='public' AND NOT pg_is_in_recovery() AND pg_try_advisory_lock(127836,7777)`).Scan(&ok); err != nil {
+	if err = conn.QueryRowContext(q, `SELECT current_schema()=$1 AND NOT pg_is_in_recovery() AND pg_try_advisory_lock(127836,$2)`, schema, 7776+t.g.server.ID).Scan(&ok); err != nil {
 		return err
 	}
 	if !ok {
-		return errors.New("trio requires exclusive ownership in public")
+		return errors.New("trio requires exclusive ownership in the correct world")
 	}
 	cancel()
 	defer func() {
@@ -107,7 +124,7 @@ func (t *worldTrio) run(ctx context.Context) error {
 func (t *worldTrio) report(ctx context.Context, state string) error {
 	q, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	result, err := t.conn.ExecContext(q, `UPDATE public.local_bot_runtime SET revision=$1,active=$2,state=$3,seen=now() WHERE world=1`, t.rev, len(t.members), state)
+	result, err := t.conn.ExecContext(q, `UPDATE public.local_bot_runtime SET revision=$1,active=$2,state=$3,seen=now() WHERE world=$4`, t.rev, len(t.members), state, t.g.server.ID)
 	if err != nil {
 		return err
 	}
@@ -122,13 +139,18 @@ func (t *worldTrio) refresh(ctx context.Context) error {
 	defer cancel()
 	var enabled, expanded bool
 	var raw string
+	schema, view := "public", "public.world_one_population_ready"
+	second := t.g.server.ID == 2
+	if second {
+		schema, view = "world_2", "public.world_two_population_ready"
+	}
 	if err := t.conn.QueryRowContext(q, `SELECT revision,coalesce(settings->>'BotPopulation.enabled'='true',false),
- coalesce(settings->>'BotPopulation.maxPlayingPopulation','0'),to_regclass('public.world_one_population_ready') IS NOT NULL
- FROM public.bot_profile WHERE server_id=1 AND current_schema()='public' AND NOT pg_is_in_recovery()`).Scan(&t.rev, &enabled, &raw, &expanded); err != nil {
+ coalesce(settings->>'BotPopulation.maxPlayingPopulation','0'),to_regclass($3) IS NOT NULL
+ FROM public.bot_profile WHERE server_id=$1 AND current_schema()=$2 AND NOT pg_is_in_recovery()`, t.g.server.ID, schema, view).Scan(&t.rev, &enabled, &raw, &expanded); err != nil {
 		return err
 	}
 	target, e := strconv.Atoi(raw)
-	if !enabled || e != nil || target < 0 || target > 3000 || !expanded && target != 3 {
+	if !enabled || e != nil || target < 0 || target > 3000 || !expanded && (second || target != 3) {
 		target = 0
 	}
 	if target == 0 {
@@ -140,7 +162,15 @@ func (t *worldTrio) refresh(ctx context.Context) error {
 	count := len(t.members)
 	next := min(target, count+18)
 	query := `SELECT slot,username,actor,name,0 FROM public.world_one_trio_ready WHERE slot<=$1 ORDER BY slot`
-	if expanded {
+	if second {
+		if next > count {
+			if _, err := t.conn.ExecContext(q, `SELECT public.ensure_world_two_starters($1,$2)`, count+1, next); err != nil {
+				slog.Warn("world two starter allocation deferred", "first", count+1, "last", next, "error", err)
+				next = count
+			}
+		}
+		query = `SELECT slot,username,actor,name,starter FROM public.world_two_population_ready WHERE slot<=$1 ORDER BY slot`
+	} else if expanded {
 		if next > count && next > 3 {
 			if _, err := t.conn.ExecContext(q, `SELECT public.ensure_world_one_starters($1,$2)`, max(4, count+1), next); err != nil {
 				slog.Warn("starter allocation deferred", "first", count+1, "last", next, "error", err)
@@ -162,7 +192,9 @@ func (t *worldTrio) refresh(ctx context.Context) error {
 			return err
 		}
 		prefix := "world1_trio_"
-		if slot > 3 {
+		if second {
+			prefix = "w2_starter_"
+		} else if slot > 3 {
 			prefix = "w1_starter_"
 		}
 		if slot != len(ids)+1 || id.user != prefix+strconv.Itoa(slot) || id.id <= 0 || slot <= count && id != t.ids[slot-1] {

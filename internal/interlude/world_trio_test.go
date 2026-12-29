@@ -100,6 +100,7 @@ func TestWorldOneTrio(t *testing.T) {
 	g := &Game{gamePack: pack, db: db, q: storage.New(db), active: map[string]bool{}, pending: map[string]pass{}, reference: midnight(time.Now())}
 	g.server.ID = 1
 	t.Setenv("L2SOLO_WORLD_ONE_TRIO", "")
+	t.Setenv("L2SOLO_WORLD_TWO_BOTS", "")
 	if g.trioEnabled() {
 		t.Fatal("implicit enable")
 	}
@@ -178,6 +179,7 @@ func TestWorldOneTrio(t *testing.T) {
 		upgrade, e := os.ReadFile("../../scripts/world_one_population.sql")
 		must(e)
 		exec(string(upgrade))
+		testSecondPopulation(t, raw, db, g)
 		exec(`BEGIN; SET LOCAL ROLE l2solo_game; SELECT * FROM public.world_one_population_ready; ROLLBACK;`)
 		var permitted bool
 		must(db.QueryRowContext(ctx, `SELECT has_function_privilege('l2solo_game','public.ensure_world_one_starters(integer,integer)','EXECUTE') AND NOT has_function_privilege('l2solo_web','public.ensure_world_one_starters(integer,integer)','EXECUTE')`).Scan(&permitted))
@@ -262,5 +264,81 @@ func TestWorldOneTrio(t *testing.T) {
 	must(player.syncPeers())
 	if len(player.peers) != 0 || len(g.active) != 0 {
 		t.Fatal("trio survived shutdown")
+	}
+}
+
+func testSecondPopulation(t *testing.T, raw string, db *sql.DB, first *Game) {
+	t.Helper()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	install, err := os.ReadFile("../../scripts/world_two_population.sql")
+	must(err)
+	_, err = db.ExecContext(t.Context(), string(install))
+	must(err)
+	for _, q := range []string{"UPDATE player_accounts SET disabled=false WHERE username='w2_starter_1'", "SELECT ensure_world_two_starters(0,1)", "SELECT ensure_world_two_starters(19,19)"} {
+		if _, err = db.ExecContext(t.Context(), q); err == nil {
+			t.Fatal("unprotected", q)
+		}
+	}
+	_, err = db.ExecContext(t.Context(), `BEGIN; SET LOCAL ROLE l2solo_game; SELECT * FROM public.world_two_population_ready; SELECT public.ensure_world_two_starters(1,18); ROLLBACK;`)
+	must(err)
+	secondary, err := sql.Open("pgx", raw+"&search_path=world_2")
+	must(err)
+	defer func() { _ = secondary.Close() }()
+	g := &Game{db: db, active: map[string]bool{}, pending: map[string]pass{}, reference: first.reference}
+	g.server.ID = 2
+	if err = (&worldTrio{g: g}).run(t.Context()); err == nil {
+		t.Fatal("accepted public schema")
+	}
+	g.db, g.q = secondary, storage.New(secondary)
+	root := os.Getenv("TEST_TRIO_PACK")
+	g.gamePack, err = loadGamePack(root, filepath.Join(root, "data/geodata"))
+	must(err)
+	t.Setenv("L2SOLO_WORLD_TWO_BOTS", "1")
+	if !g.trioEnabled() {
+		t.Fatal("second world disabled")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- (&worldTrio{g: g}).run(ctx) }()
+	defer func() { cancel(); must(<-done) }()
+	wait := func(target int) {
+		t.Helper()
+		until := time.Now().Add(12 * time.Second)
+		for time.Now().Before(until) {
+			var n int
+			must(db.QueryRowContext(ctx, "SELECT active FROM public.local_bot_runtime WHERE world=2").Scan(&n))
+			if n == target {
+				return
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		t.Fatal("second world target", target)
+	}
+	wait(18)
+	a := g.Atlas()
+	var bots int
+	for _, actor := range a.Actors {
+		if actor.Kind == "bot" {
+			bots++
+			if actor.Name == "AldenVale" {
+				t.Fatal("first world leaked")
+			}
+		}
+	}
+	if bots != 18 || a.Server != 2 {
+		t.Fatal(bots, a.Server)
+	}
+	_, err = db.ExecContext(ctx, `UPDATE bot_profile SET revision=revision+1,settings=settings||'{"BotPopulation.enabled":"false"}' WHERE server_id=2`)
+	must(err)
+	wait(0)
+	var active int
+	must(db.QueryRowContext(ctx, "SELECT active FROM public.local_bot_runtime WHERE world=1").Scan(&active))
+	if active != 3 {
+		t.Fatal("first population changed", active)
 	}
 }

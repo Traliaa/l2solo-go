@@ -306,7 +306,7 @@
  {/if}
  </article>
  {#if population}
- <p class="hint">{t('Сохраните количество, чтобы изменить его без перезапуска. Ноль останавливает ботов. Первые трое охотятся у Седрика, с восьми заняты все шесть стартовых зон, с 18 в каждой есть группа. Для приглашения напишите в обычный чат «AldenVale, пати» или подставьте имя другого лидера.','Save to resize without restarting. Zero stops all bots. The first three hunt near Cedric. Eight cover all six starting areas and 18 form six parties. In general chat, type “AldenVale, пати” or use another leader’s name.')}</p>
+ <p class="hint">{t('Сохраните количество, чтобы изменить его без перезапуска. Ноль останавливает ботов. Первые трое охотятся у Седрика, с восьми заняты все шесть стартовых зон, с 18 в каждой есть группа. Для приглашения напишите в обычный чат «{leader}, пати» или подставьте имя другого лидера.','Save to resize without restarting. Zero stops all bots. The first three hunt near Cedric. Eight cover all six starting areas and 18 form six parties. In general chat, type “{leader}, пати” or use another leader’s name.').replace('{leader}',selected===2?'BrynOak1':'AldenVale')}</p>
  {:else if trio}
  <p class="hint">{t('Остров Говорящих. Для запуска включите ботов и укажите лимит 3. Любой другой лимит останавливает группу. Остальные настройки профиля доступны только на локальном стенде.','Talking Island. Enable bots and set the limit to 3 to start. Any other limit stops the party. Other profile settings apply only in the local sandbox.')}</p>
  {:else}

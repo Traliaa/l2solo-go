@@ -114,9 +114,13 @@ func (a *console) bots(ctx context.Context, w http.ResponseWriter, r *http.Reque
 		return
 	}
 	const population = "BotPopulation.maxPlayingPopulation"
-	if id == 1 && a.db != nil {
+	if (id == 1 || id == 2) && a.db != nil {
 		var expanded bool
-		if err := a.db.QueryRowContext(ctx, `SELECT to_regclass('public.world_one_population_ready') IS NOT NULL`).Scan(&expanded); err != nil {
+		view := "public.world_one_population_ready"
+		if id == 2 {
+			view = "public.world_two_population_ready"
+		}
+		if err := a.db.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL`, view).Scan(&expanded); err != nil {
 			w.WriteHeader(503)
 			return
 		}
@@ -270,7 +274,10 @@ func (a *console) botRuntime(ctx context.Context, w http.ResponseWriter) {
 		}
 	}
 	if available {
-		rows, err := a.db.QueryContext(ctx, `SELECT world,revision,active,state,to_regclass('public.world_one_trio_ready') IS NOT NULL,to_regclass('public.world_one_population_ready') IS NOT NULL FROM public.local_bot_runtime WHERE seen>now()-interval '10 seconds' ORDER BY world`)
+		rows, err := a.db.QueryContext(ctx, `SELECT world,revision,active,state,
+ world=1 AND to_regclass('public.world_one_trio_ready') IS NOT NULL,
+ CASE world WHEN 1 THEN to_regclass('public.world_one_population_ready') IS NOT NULL
+ WHEN 2 THEN to_regclass('public.world_two_population_ready') IS NOT NULL ELSE false END FROM public.local_bot_runtime WHERE seen>now()-interval '10 seconds' ORDER BY world`)
 		if err != nil {
 			w.WriteHeader(503)
 			return
