@@ -1659,6 +1659,68 @@ func (q *Queries) GMHistory(ctx context.Context) ([]InterludeGmEvent, error) {
 	return items, nil
 }
 
+const gMSetXP = `-- name: GMSetXP :one
+UPDATE interlude_characters SET xp=$4::bigint
+WHERE owner_name=$1 AND object_id=$2 AND class_id=$3 AND xp=$5::bigint
+RETURNING xp,sp
+`
+
+type GMSetXPParams struct {
+	OwnerName  string `json:"owner_name"`
+	ObjectID   int32  `json:"object_id"`
+	ClassID    int32  `json:"class_id"`
+	NewXp      int64  `json:"new_xp"`
+	ExpectedXp int64  `json:"expected_xp"`
+}
+
+type GMSetXPRow struct {
+	Xp int64 `json:"xp"`
+	Sp int32 `json:"sp"`
+}
+
+func (q *Queries) GMSetXP(ctx context.Context, arg GMSetXPParams) (GMSetXPRow, error) {
+	row := q.db.QueryRowContext(ctx, gMSetXP,
+		arg.OwnerName,
+		arg.ObjectID,
+		arg.ClassID,
+		arg.NewXp,
+		arg.ExpectedXp,
+	)
+	var i GMSetXPRow
+	err := row.Scan(&i.Xp, &i.Sp)
+	return i, err
+}
+
+const gMTeach = `-- name: GMTeach :execrows
+INSERT INTO interlude_training(character_id,skill_id,skill_level)
+SELECT object_id,$4::integer,$5::integer FROM interlude_characters
+WHERE owner_name=$1 AND object_id=$2 AND class_id=$3
+ON CONFLICT(character_id,skill_id) DO UPDATE SET skill_level=excluded.skill_level
+WHERE interlude_training.skill_level<excluded.skill_level
+`
+
+type GMTeachParams struct {
+	OwnerName string `json:"owner_name"`
+	ObjectID  int32  `json:"object_id"`
+	ClassID   int32  `json:"class_id"`
+	Skill     int32  `json:"skill"`
+	Rank      int32  `json:"rank"`
+}
+
+func (q *Queries) GMTeach(ctx context.Context, arg GMTeachParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, gMTeach,
+		arg.OwnerName,
+		arg.ObjectID,
+		arg.ClassID,
+		arg.Skill,
+		arg.Rank,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const givePetGear = `-- name: GivePetGear :execrows
 WITH moved AS (
  DELETE FROM interlude_items WHERE character_id=$1 AND interlude_items.object_id=$2 AND interlude_items.item_id=$3

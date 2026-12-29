@@ -972,3 +972,15 @@ SELECT object_id FROM interlude_characters
 WHERE (object_id=sqlc.arg(customer_id) AND owner_name=sqlc.arg(customer_name))
  OR (object_id=sqlc.arg(merchant_id) AND owner_name=sqlc.arg(merchant_name))
 ORDER BY object_id FOR UPDATE;
+
+-- name: GMSetXP :one
+UPDATE interlude_characters SET xp=sqlc.arg(new_xp)::bigint
+WHERE owner_name=$1 AND object_id=$2 AND class_id=$3 AND xp=sqlc.arg(expected_xp)::bigint
+RETURNING xp,sp;
+
+-- name: GMTeach :execrows
+INSERT INTO interlude_training(character_id,skill_id,skill_level)
+SELECT object_id,sqlc.arg(skill)::integer,sqlc.arg(rank)::integer FROM interlude_characters
+WHERE owner_name=$1 AND object_id=$2 AND class_id=$3
+ON CONFLICT(character_id,skill_id) DO UPDATE SET skill_level=excluded.skill_level
+WHERE interlude_training.skill_level<excluded.skill_level;

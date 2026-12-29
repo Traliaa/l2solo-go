@@ -102,6 +102,7 @@ func TestGMWorld(t *testing.T) {
 	check("admin_status", "")
 	check("admin_admin", "")
 	change(true, 0)
+	testGMGrants(t, s, sink)
 	s.flood = rate.NewLimiter(0, 0)
 	board(true)
 	s.flood = rate.NewLimiter(rate.Inf, 1)
@@ -194,7 +195,13 @@ func TestGMWorld(t *testing.T) {
 	check(".admin", "")
 	check("admin_status", "")
 	setDisabled(false)
+	check("admin_grant item self 57 999", "Подтвердить")
+	token := s.gmPending.token
 	change(false, 1)
+	check("admin_grant confirm "+token, "")
+	if s.count(57) != gold {
+		t.Fatal("grant after revocation")
+	}
 	s.health = 1
 	native("heal", 37)
 	native("teleport giran", 37)

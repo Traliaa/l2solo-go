@@ -323,6 +323,9 @@ type unlock struct {
 func (t template) shownSkills() []skillDefinition {
 	if t.level > 1 {
 		known := map[int32]int{}
+		for i, d := range t.skills {
+			known[d.ID] = i
+		}
 		t.skills = append([]skillDefinition(nil), t.skills...)
 		for _, u := range t.unlocks {
 			if t.level < u.level {

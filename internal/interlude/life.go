@@ -10,6 +10,7 @@ import (
 const regenPeriod = 3 * time.Second
 
 type life struct {
+	gmPending   *gmProposal
 	reviveOffer bool
 	visualLevel int32
 	huntWatch   huntWatch
@@ -191,6 +192,7 @@ func (s *play) enter() {
 	t := s.base()
 	s.life = life{visualLevel: t.level, actor: &participant{mapBot: s.worldBot || s.localMapBot, id: s.selected.ObjectID, owner: s.user, name: s.selected.Name, profession: s.selected.ClassID}, entered: time.Now(), health: t.hp}
 	if !s.worldBot && !s.localMapBot {
+		s.actor.gmRequests = make(chan gmRequest)
 		s.actor.goods = make(chan goodsRequest)
 	}
 	s.actor.here.Store(&presence{position(s.selected), t.level})

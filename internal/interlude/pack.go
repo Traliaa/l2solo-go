@@ -104,6 +104,7 @@ type PackReport struct {
 type npcBatchReader func(string) ([]*npcData, error)
 
 type gamePack struct {
+	gmSkills         map[[2]int32]skillDefinition
 	partyRevival     []skillLearn
 	weakness         *weaknessTable
 	fighterRanks     map[[2]int32]*strikeRank
@@ -436,5 +437,6 @@ func buildGamePack(root, dir string, catalog *gamedata.Catalog) (gamePack, error
 	if err = p.loadServices(root); err != nil {
 		return p, err
 	}
+	p.gmSkills = (&play{game: &Game{gamePack: p}}).gmSkillCatalog()
 	return p, nil
 }

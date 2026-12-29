@@ -35,7 +35,7 @@ func (s *play) withTraining(t template) template {
 	return t
 }
 func (s *play) resumeTraining(ctx context.Context) error {
-	if s.game.teachers == nil {
+	if s.game.teachers == nil && (len(s.game.gmSkills) == 0 || s.worldBot || s.localMapBot) {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -56,6 +56,7 @@ func (s *play) resumeTraining(ctx context.Context) error {
 	if f := s.anglingData(); f != nil {
 		training = slices.Concat(training, f.skills)
 	}
+rowsLoop:
 	for _, row := range rows {
 		if r := s.game.fighterRanks[[2]int32{row.SkillID, row.SkillLevel}]; r != nil && s.selected.ClassID >= 88 {
 			for _, v := range training {
@@ -64,10 +65,9 @@ func (s *play) resumeTraining(ctx context.Context) error {
 					d.DisplayLevel = r.price.Rank
 					d.Attack = &r.attack
 					s.learned = append(s.learned, d)
-					break
+					continue rowsLoop
 				}
 			}
-			continue
 		}
 		if m := s.game.gludio; m != nil && row.SkillLevel >= 101 && s.selected.ClassID >= 88 {
 			if w := m.bySkill[[2]int32{row.SkillID, row.SkillLevel}]; w != nil {
@@ -76,17 +76,20 @@ func (s *play) resumeTraining(ctx context.Context) error {
 						d := v.Def
 						d.DisplayLevel = w.Rank
 						s.learned = append(s.learned, d)
-						break
+						continue rowsLoop
 					}
 				}
-				continue
 			}
 		}
 		for _, v := range training {
 			if v.Def.ID != 0 && v.ID == row.SkillID && v.Level == row.SkillLevel {
 				s.learned = append(s.learned, v.Def)
-				break
+				continue rowsLoop
 			}
+		}
+		// A GM can teach a rank from another class to the active class slot.
+		if d, ok := s.game.gmSkills[[2]int32{row.SkillID, row.SkillLevel}]; ok && !s.worldBot && !s.localMapBot {
+			s.learned = append(s.learned, d)
 		}
 	}
 	return nil
@@ -97,6 +100,12 @@ func (s *play) available() []skillLearn {
 	for _, v := range t.skills {
 		known[v.ID] = v.DisplayLevel
 	}
+	return s.lessons(t, known)
+}
+
+// A nil rank map lists supported lessons for the GM catalog without
+// restricting the learner to the next rank or a minimum character level.
+func (s *play) lessons(t template, known map[int32]int32) []skillLearn {
 	var list []skillLearn
 	advanced := s.game.careers != nil && profession.IsAdvanced(int(t.class))
 	training := t.training
@@ -165,7 +174,7 @@ func (s *play) available() []skillLearn {
 				continue
 			}
 		}
-		if t.level >= v.Required && known[v.ID]+1 == v.Level {
+		if known == nil || t.level >= v.Required && known[v.ID]+1 == v.Level {
 			list = append(list, v)
 		}
 	}

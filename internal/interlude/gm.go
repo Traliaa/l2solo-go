@@ -46,6 +46,9 @@ func (s *play) gmCommand(cmd string) error {
 		action = "position"
 	default:
 		action = gmTool(cmd)
+		if strings.HasPrefix(cmd, "admin_grant ") {
+			action = "grant"
+		}
 	}
 	allowed := s.gmAllowed() && action != "unknown"
 	var id int32
@@ -54,6 +57,7 @@ func (s *play) gmCommand(cmd string) error {
 	}
 	slog.Info("CT0 GM request", "account", s.user, "character", id, "action", action, "allowed", allowed)
 	if !allowed {
+		s.gmPending = nil
 		if action == "menu" {
 			return s.send(packet{0x4a}.ints(0, 0).text("GM").text("Панель недоступна. Проверьте права GM этого персонажа на выбранном сервере."), packet{37})
 		}
@@ -62,7 +66,11 @@ func (s *play) gmCommand(cmd string) error {
 	if s.game.gmPractice && action == cmd {
 		return s.practiceCommand(cmd)
 	}
-	body := "Действия применяются к вашему персонажу."
+	if action == "grant" {
+		return s.gmGrant(strings.Fields(cmd)[1:])
+	}
+	s.gmPending = nil
+	body := "Телепорт, бафы и восстановление действуют на вас."
 	switch action {
 	case "teleport", "buffs":
 		body = gmLinks(action)
@@ -79,6 +87,6 @@ func (s *play) gmCommand(cmd string) error {
 		c := s.selected
 		body = fmt.Sprintf("Character ID: %d<br>Class ID: %d<br>X: %d Y: %d Z: %d", id, c.ClassID, c.PosX, c.PosY, c.PosZ)
 	}
-	html := `<html><body><center><font color="LEVEL">GM console</font></center><br>` + body + `<br><br><a action="bypass -h admin_teleport">Телепорт</a><br><a action="bypass -h admin_buffs">Бафы</a><br><a action="bypass -h admin_heal">Восстановить HP и MP</a><br><a action="bypass -h admin_status">Состояние мира</a><br><a action="bypass -h admin_position">Мои координаты</a><br><a action="bypass -h admin_admin">Главная</a></body></html>`
+	html := `<html><body><center><font color="LEVEL">GM console</font></center><br>` + body + `<br><br><a action="bypass -h admin_grant item">Выдать предмет</a><br><a action="bypass -h admin_grant level">Изменить уровень</a><br><a action="bypass -h admin_grant skill">Изучить навык</a><br><a action="bypass -h admin_teleport">Телепорт</a><br><a action="bypass -h admin_buffs">Бафы</a><br><a action="bypass -h admin_heal">Восстановить HP и MP</a><br><a action="bypass -h admin_status">Состояние мира</a><br><a action="bypass -h admin_position">Мои координаты</a><br><a action="bypass -h admin_admin">Главная</a></body></html>`
 	return s.send(packet{15}.ints(0).text(html).ints(0), packet{37})
 }
