@@ -110,7 +110,7 @@ func (s *play) physicalImpact(now time.Time, h impact, n *npc) error {
 	}
 	switch w.id {
 	case 16:
-		damage = mortalBlow(w, t.attack, t.mods.dexAt(t.dex), pos, def, randomFactor(t.spread), charged, rand.IntN(100), t.critAdd)
+		damage = t.mortalBlow(w, t.attack, t.mods.dexAt(t.dex), pos, def, randomFactor(t.spread), charged, rand.IntN(100), t.critAdd)
 	case 56:
 		attack := t.attack
 		if charged {

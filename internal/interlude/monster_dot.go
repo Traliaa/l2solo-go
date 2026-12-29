@@ -242,7 +242,7 @@ func (s *play) monsterLaunchTarget(n *npc, from, to point) bool {
 		(m.cast <= 550*time.Millisecond || s.game.geo.canSeeTarget(from, to))
 }
 
-func (s *play) finishMonsterDot(n *npc, now time.Time, roll func(int32) int32) []packet {
+func (s *play) finishMonsterDot(n *npc, now time.Time, roll func(int32) int32, c *monsterCounter) []packet {
 	w, m := n.magic.spell, n.magic
 	var out []packet
 	if !m.checked {
@@ -270,7 +270,7 @@ func (s *play) finishMonsterDot(n *npc, now time.Time, roll func(int32) int32) [
 	t, _, _ := s.attributes()
 	if w.curse == nil {
 		if w.directPhysical() {
-			return append(out, s.monsterSkillHit(n, t, now, roll)...)
+			return append(out, s.monsterSkillHit(n, t, now, roll, c)...)
 		}
 		return append(out, s.raidMagicHit(n, t, now, roll)...)
 	}
@@ -280,7 +280,7 @@ func (s *play) finishMonsterDot(n *npc, now time.Time, roll func(int32) int32) [
 	if w.power > 0 && !w.directPhysical() {
 		out = append(out, s.raidMagicHit(n, t, now, roll)...)
 	} else if w.power > 0 {
-		out = append(out, s.monsterSkillHit(n, t, now, roll)...)
+		out = append(out, s.monsterSkillHit(n, t, now, roll, c)...)
 	}
 	if !landed || s.health <= 0 {
 		return out

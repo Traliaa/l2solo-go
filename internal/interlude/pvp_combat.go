@@ -9,7 +9,7 @@ import (
 )
 
 func (s *play) matchTarget(peer knownPeer) *peerView {
-	if s.seat == nil || s.actor == nil || s.actor.match.Load() != s.seat || peer.actor != s.seat.opponent ||
+	if s.seat == nil || s.seat.deferred != nil || s.actor == nil || s.actor.match.Load() != s.seat || peer.actor != s.seat.opponent ||
 		peer.view == nil || s.target != peer.actor.id || s.peers[s.target].actor != peer.actor {
 		return nil
 	}
@@ -121,7 +121,7 @@ func (s *play) startMatchAttack(now time.Time, peer knownPeer, t template, w *at
 			return fail()
 		}
 		select {
-		case v.seat.hits <- matchHit{damage: dmg, animation: anim}:
+		case v.seat.hits <- matchHit{damage: dmg, animation: anim, attempt: s.physicalAttempt(t, w, flags)}:
 			if w != nil {
 				return s.send(packet{0x76}.ints(id, w.id, w.rank, 1, target))
 			}
@@ -195,7 +195,7 @@ func (s *play) matchDamage(now time.Time, t template, v *peerView, w *attackSkil
 			attack *= 1.458
 		}
 		// calcBlowDamage applies the PvP multiplier before the flat critical bonus.
-		d := 77 * (attack + float64(w.power)) / def * proximity * mult
+		d := 77 * (attack + float64(w.power)) / def * proximity * t.blowPosition(proximity) * mult
 		return int32(math.Max(1, d+t.critAdd*6.1*77/def)), 0
 	}
 	attack := t.attack * shot
@@ -206,13 +206,13 @@ func (s *play) matchDamage(now time.Time, t template, v *peerView, w *attackSkil
 	}
 	d := 76 * attack * proximity / def
 	if w != nil && w.id == 81 && w.physicalCritical(t, int(roll(1000))) {
-		d = d*2*max(1, t.traits.criticalDamage)*s.powerStat(4699, "critDmg", 1) + t.critAdd*77/def
+		d = d*2*max(1, t.traits.criticalDamage)*t.criticalPosition(proximity)*s.powerStat(4699, "critDmg", 1) + t.critAdd*77/def
 		flags = 0x20
 	}
 	if w == nil {
-		if t.crit > roll(1000) {
+		if t.autoCritical(proximity, roll(1000)) {
 			flags = 0x20
-			d = d*2*max(1, t.traits.criticalDamage) + t.critAdd*77/def
+			d = d*2*max(1, t.traits.criticalDamage)*t.criticalPosition(proximity) + t.critAdd*77/def
 		}
 		d *= rollFactor(t.spread, roll)
 	}

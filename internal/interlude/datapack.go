@@ -24,6 +24,7 @@ type levelGain struct {
 	CPRegen float64 `xml:"cpRegen"`
 }
 type template struct {
+	focus                                           focusFactors
 	baseFireRes                                     int32
 	pass                                            passiveState
 	traits                                          professionTraits

@@ -6,9 +6,10 @@ import (
 	"time"
 )
 
-// Frozen at impact under npc.mu. Never read the live NPC from a recipient
-// session after the source has respawned or started a different cast.
+// Frozen at impact under npc.mu. Incoming damage uses only the snapshot.
+// A counter may hit the original spawn after rechecking its identity.
 type areaImpact struct {
+	counter    monsterCounter
 	at, until  time.Time
 	source     int32
 	from       point
@@ -77,7 +78,10 @@ func (s *play) resolvePlayerImpact(h areaImpact, now time.Time) (bool, error) {
 		s.dispelArea(h, rand.Int32N)
 		changed = true
 	case "PhysicalDamage":
-		out = s.monsterSkillHit(h.attacker(), t, h.at, rand.Int32N)
+		out = s.monsterSkillHit(h.attacker(), t, h.at, rand.Int32N, &h.counter)
+		if err := s.landCounter(h.counter, now); err != nil {
+			return changed, err
+		}
 	case "MagicalDamage":
 		out = s.raidMagicHit(h.attacker(), t, h.at, rand.Int32N)
 	}

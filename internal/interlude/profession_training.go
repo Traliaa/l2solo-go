@@ -169,6 +169,8 @@ func (p *gamePack) bindProfessionTraining(root string) error {
 // Copy the computed trait multipliers into peer views for area attacks.
 // DefenceTrait stores products as Java floats, including Wisdom with War Frenzy.
 type professionTraits struct {
+	reactions                               skillReactions
+	mirrorPhys, mirrorMagic                 int32
 	lion, criticalDamage                    float64
 	cancel, fire, fireRes                   int32
 	reflect                                 int32

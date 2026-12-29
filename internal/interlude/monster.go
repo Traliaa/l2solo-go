@@ -113,12 +113,20 @@ func (s *play) landFrom(n *npc, now time.Time, damage int32, overHit bool, appli
 	if pet != 0 && (s.petDead() || pet != s.pet.id || !s.hasPetControl() || !s.ownsCharacter()) {
 		return errRefused
 	}
-	return s.landCombined(n, now, damage, overHit, applied, pet, dragonHit{})
+	return s.landCombined(n, now, damage, overHit, applied, pet, dragonHit{}, nil)
 }
 func (s *play) landWithDragon(n *npc, now time.Time, damage int32, overHit bool, applied *int32, dragon dragonHit) error {
-	return s.landCombined(n, now, damage, overHit, applied, 0, dragon)
+	return s.landCombined(n, now, damage, overHit, applied, 0, dragon, nil)
 }
-func (s *play) landCombined(n *npc, now time.Time, damage int32, overHit bool, applied *int32, pet int32, dragon dragonHit) error {
+func (s *play) landCombined(n *npc, now time.Time, damage int32, overHit bool, applied *int32, pet int32, dragon dragonHit, life *monsterMagic) error {
+	if life != nil {
+		n.mu.Lock()
+		valid := n.magic == life && n.hp > 0 && !n.resolving
+		n.mu.Unlock()
+		if !valid {
+			return nil
+		}
+	}
 	if n.castleTower {
 		if f := s.battlefield; f != nil && !f.retired.Load() && s.actor != nil && f.castle.Attackers[s.actor.clan.id] && s.inSiege(f) && absDelta(position(s.selected).z, n.z) < 100 && s.game.geo != nil && s.game.geo.canSeeTarget(position(s.selected), n.point) {
 			for _, tower := range f.towers {
@@ -162,7 +170,7 @@ func (s *play) landCombined(n *npc, now time.Time, damage int32, overHit bool, a
 		}
 	}
 	n.mu.Lock()
-	if n.hp <= 0 || n.resolving {
+	if n.hp <= 0 || n.resolving || life != nil && n.magic != life {
 		n.mu.Unlock()
 		return nil
 	}
@@ -610,8 +618,15 @@ func (s *play) respondWithRoll(n *npc, now time.Time, roll func(int32) int32) er
 		if pos := n.magic.target.here.Load(); pos == nil || !nearCell(cellID(pos.point), cellID(n.location())) {
 			n.magic.target = nil
 		} else if n.magic.target == s.actor {
-			out := s.finishMonsterDot(n, now, roll)
+			var c monsterCounter
+			if n.magic.spell != nil && n.magic.spell.directPhysical() {
+				c = n.counterSource(now)
+			}
+			out := s.finishMonsterDot(n, now, roll, &c)
 			n.mu.Unlock()
+			if err := s.landCounter(c, now); err != nil {
+				return err
+			}
 			return s.send(out...)
 		} else {
 			n.mu.Unlock()
