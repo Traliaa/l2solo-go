@@ -28,7 +28,7 @@ type template struct {
 	pass                                            passiveState
 	traits                                          professionTraits
 	clanID, relation, mount                         int32
-	noble                                           byte
+	noble, hero                                     byte
 	originalClass                                   int32
 	currentCP                                       int32
 	setRegen                                        float64

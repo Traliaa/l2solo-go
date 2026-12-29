@@ -25,12 +25,34 @@ func (s *play) destinyStep(m *courseMap, level int32) courseStep {
 		if level < 75 || s.journal[247] == -1 {
 			return courseStep{}
 		}
-		switch s.selected.ClassID {
-		case 118, 57:
-		case 5:
-			target = 55
-		default:
-			return courseStep{}
+		if m.arena {
+			target = 0
+			for i := range subTargets {
+				c := subTargets[(int(s.selected.ObjectID)+i)%len(subTargets)]
+				if _, ok := s.game.classes[c]; !ok || !canAddClass(s.selected.ClassID, s.selected.Xp, s.game.experience.ToLevel[75], nil, c) {
+					continue
+				}
+				for _, n := range m.masters {
+					if teachesSub(n, c) {
+						target = c
+						break
+					}
+				}
+				if target != 0 {
+					break
+				}
+			}
+			if target == 0 {
+				return courseStep{}
+			}
+		} else {
+			switch s.selected.ClassID {
+			case 118, 57:
+			case 5:
+				target = 55
+			default:
+				return courseStep{}
+			}
 		}
 		if _, ok := s.game.classes[target]; !ok {
 			return courseStep{}
@@ -48,8 +70,7 @@ func (s *play) destinyStep(m *courseMap, level int32) courseStep {
 	}
 	var best *npc
 	for _, n := range m.masters {
-		id := subclassTeacher(n)
-		if _, ok := s.game.classes[id]; !ok || target != 0 && id != target {
+		if target != 0 && !teachesSub(n, target) {
 			continue
 		}
 		if best == nil || distance3(position(s.selected), n.location()) < distance3(position(s.selected), best.location()) {

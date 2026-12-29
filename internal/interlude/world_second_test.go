@@ -674,4 +674,63 @@ waitOrder:
 		t.Fatal("main class")
 	}
 	t.Log("Maestro to Paladin 40 and back to noble Maestro 80 after quest checkpoints, final tiara dialogue and re-entry")
+	must(w.close())
+	g.defs[6221] = itemDef{slot: 7, grade: "S", stats: map[string]int32{"pAtk": 150, "pAtkSpd": 350, "mAtk": 200}}
+	g.defs[6222] = itemDef{slot: 10, grade: "S", stats: map[string]int32{"pDef": 50}}
+	g.nobleSkills = []skillDefinition{{ID: 1177, DisplayID: 1177, DisplayLevel: 1, Attack: &attackSkill{id: 1177, rank: 1, hit: 500, power: 1000, magicLevel: 85, cost: 5, reach: 600}}}
+	sql(fmt.Sprintf("UPDATE interlude_characters SET pos_x=%d+slot,pos_y=%d,pos_z=%d WHERE object_id IN(SELECT actor FROM world_one_starters WHERE slot IN(4,8)); INSERT INTO interlude_quests(character_id,quest_id,stage) SELECT actor,247,-1 FROM world_one_starters WHERE slot=4; INSERT INTO interlude_items(character_id,item_id,quantity,equipped_slot) SELECT actor,v.i,1,v.e FROM world_one_starters CROSS JOIN (VALUES(6221,7),(6222,10)) v(i,e) WHERE slot IN(4,8)", home.x, home.y, home.z))
+	must(w.refresh(ctx))
+	{
+		a, b := w.members[3], w.members[7]
+		for _, v := range []*play{a, b} {
+			v.publishPeer()
+		}
+		for _, v := range []*play{a, b} {
+			must(v.syncPeers())
+		}
+		now = time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+		must(w.olympiad(ctx, now))
+		if len(w.league.fights) != 1 {
+			t.Fatal("admission", w.campus.arena, a.arenaStatus, b.arenaStatus, a.olympiadPlan(a.base()), b.olympiadPlan(b.base()), a.marketReady(now), b.marketReady(now), len(w.league.queue), a.peers[b.actor.id].actor == b.actor)
+		}
+		spent := false
+		for i := 0; i < 60 && len(w.league.fights) > 0; i++ {
+			now = now.Add(200 * time.Millisecond)
+			for _, v := range []*play{a, b} {
+				must(v.tick(now))
+				must(v.syncPeers())
+				if float64(v.mp) < v.base().mp {
+					spent = true
+				}
+			}
+			must(w.olympiad(ctx, now))
+		}
+		if !spent || len(w.league.fights) != 0 || !w.league.played[pairKey(a.actor.id, b.actor.id)] {
+			t.Fatal("fight", spent, a.health, b.health, a.mp, b.mp, a.target, b.target, a.seat != nil, b.seat != nil)
+		}
+		rows, e := g.q.BotFights(ctx, 202612)
+		must(e)
+		if len(rows) != 1 {
+			t.Fatal("result", rows)
+		}
+		result := rows[0]
+		sql(fmt.Sprintf("INSERT INTO bot_olympiad SELECT 20261210,%d,%d,%d,%d ON CONFLICT DO NOTHING", result.Loser, result.Winner, result.LoserClass, result.WinnerClass))
+		must(w.close())
+		must(w.refresh(ctx))
+		must(w.league.load(ctx, g, now))
+		if w.league.scores[result.Winner].wins != 1 || w.league.scores[result.Loser].games != 1 || !w.league.played[pairKey(result.Loser, result.Winner)] {
+			t.Fatal("replay", w.league.scores)
+		}
+		sql(fmt.Sprintf("INSERT INTO bot_olympiad SELECT d,%d,%d,%d,%d FROM generate_series(20261201,20261209) d", result.Winner, result.Loser, result.WinnerClass, result.LoserClass))
+		must(w.olympiad(ctx, now.AddDate(0, 1, 0)))
+		if w.league.heroes[result.WinnerClass] != result.Winner || len(w.league.scores) != 0 {
+			t.Fatal("rollover")
+		}
+		for _, v := range w.members {
+			if (v.actor.id == result.Winner) != (v.base().hero == 1) {
+				t.Fatal("hero flag", v.actor.id)
+			}
+		}
+		t.Log("Two noble sessions fought, spent MP, scored once, reloaded and elected a hero after nine additional seeded wins")
+	}
 }

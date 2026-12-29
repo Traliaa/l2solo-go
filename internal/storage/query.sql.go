@@ -400,6 +400,39 @@ func (q *Queries) BootstrapWorld(ctx context.Context, id int32) error {
 	return err
 }
 
+const botFights = `-- name: BotFights :many
+SELECT fight_day, winner, loser, winner_class, loser_class FROM public.bot_olympiad WHERE fight_day/100=$1::integer
+`
+
+func (q *Queries) BotFights(ctx context.Context, dollar_1 int32) ([]BotOlympiad, error) {
+	rows, err := q.db.QueryContext(ctx, botFights, dollar_1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BotOlympiad{}
+	for rows.Next() {
+		var i BotOlympiad
+		if err := rows.Scan(
+			&i.FightDay,
+			&i.Winner,
+			&i.Loser,
+			&i.WinnerClass,
+			&i.LoserClass,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const botMarketRates = `-- name: BotMarketRates :many
 SELECT DISTINCT ON (product) product,rate FROM public.bot_market_prices
 WHERE actor=$1 AND kind='rate' ORDER BY product,event_id DESC
@@ -3303,6 +3336,33 @@ func (q *Queries) ReadTutorial(ctx context.Context, arg ReadTutorialParams) (Int
 	var i InterludeTutorial
 	err := row.Scan(&i.CharacterID, &i.Stage, &i.GuideReward)
 	return i, err
+}
+
+const recordBotFight = `-- name: RecordBotFight :execrows
+INSERT INTO public.bot_olympiad(fight_day,winner,loser,winner_class,loser_class)
+VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING
+`
+
+type RecordBotFightParams struct {
+	FightDay    int32 `json:"fight_day"`
+	Winner      int32 `json:"winner"`
+	Loser       int32 `json:"loser"`
+	WinnerClass int32 `json:"winner_class"`
+	LoserClass  int32 `json:"loser_class"`
+}
+
+func (q *Queries) RecordBotFight(ctx context.Context, arg RecordBotFightParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, recordBotFight,
+		arg.FightDay,
+		arg.Winner,
+		arg.Loser,
+		arg.WinnerClass,
+		arg.LoserClass,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const recordBotPrice = `-- name: RecordBotPrice :exec

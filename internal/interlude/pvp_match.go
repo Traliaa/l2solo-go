@@ -11,6 +11,7 @@ import (
 // A fresh handle per match prevents stale hits and delayed end events from
 // affecting a later match, including one between the same two characters.
 type matchSeat struct {
+	defeated bool // written by the owning session only
 	olympiad bool
 	practice bool
 	opponent *participant
@@ -157,6 +158,9 @@ func (s *play) matchTickAt(now time.Time) error {
 			if s.health <= 0 {
 				s.health = 1
 				s.game.mu.Lock()
+				if s.actor.match.Load() == seat {
+					seat.defeated = true
+				}
 				s.game.endMatchLocked(s.actor, seat)
 				s.game.mu.Unlock()
 				return s.syncMatch()

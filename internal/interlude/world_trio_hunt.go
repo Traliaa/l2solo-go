@@ -24,17 +24,18 @@ func (t *huntingParty) pulse(now time.Time) error {
 		}
 	}
 	lead := t.members[0]
+	for _, s := range t.members {
+		if s.actor.match.Load() != nil {
+			return nil
+		}
+	}
 	if busy, err := t.marketPulse(now); busy || err != nil {
 		return err
 	}
 	if !t.assemble(now) {
 		return nil
 	}
-	for _, s := range t.members {
-		if s.actor.match.Load() != nil {
-			return nil
-		}
-	}
+
 	for _, s := range t.members {
 		if s.health <= 0 {
 			return t.recoverMember(now, s)
@@ -215,6 +216,9 @@ func (s *play) trioChat(msg packet) {
 					reply = "Восстанавливаю здоровье."
 				} else if plan := s.olympiadPlan(s.base()); plan != "" {
 					reply = plan
+					if s.arenaStatus != "" {
+						reply += " " + s.arenaStatus
+					}
 				}
 				if g.partySend(a, packet{0x4a}.ints(s.actor.id, 3).text(s.selected.Name).text(reply)) {
 					s.trioReplyAfter = now.Add(3 * time.Second)

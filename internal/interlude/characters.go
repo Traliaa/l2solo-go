@@ -210,7 +210,7 @@ func (t template) playerInfo(c character, b bag, hp, mp, load, weapon int32, sto
 	p = p.ints(t.run, t.walk, t.swimRun, t.swimWalk, 0, 0, fr, fw).doubles(t.mods.dexAt(t.dex), t.atkSpeedRatio, t.radius[c.Sex], t.height[c.Sex])
 	p = p.ints(c.Hair, c.Color, c.Face, 0).text("").ints(t.clanID, 0, 0, 0, t.relation).bytes(mountKind(t.mount), store, craft)
 	p = p.ints(c.PkKills, 0).zero(2).bytes(match).zero(4+1).ints(0, 0, mountDisplay(t.mount)).bytes(80, 0)
-	p = p.ints(c.ClassID, 0, int32(t.cp), t.currentCP).bytes(b.weaponGlow()).zero(1+4).bytes(t.noble, 0, 0).ints(0, 0, 0, 0xffffff)
+	p = p.ints(c.ClassID, 0, int32(t.cp), t.currentCP).bytes(b.weaponGlow()).zero(1+4).bytes(t.noble, t.hero, 0).ints(0, 0, 0, 0xffffff)
 	return p.bytes(1).ints(0, 0, 0xffff77, 0)
 }
 

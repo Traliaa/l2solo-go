@@ -956,6 +956,13 @@ SELECT EXISTS (
 INSERT INTO public.bot_market_prices(actor,kind,product,unit_price,quantity,rate)
 VALUES($1,$2,$3,$4,$5,$6);
 
+-- name: RecordBotFight :execrows
+INSERT INTO public.bot_olympiad(fight_day,winner,loser,winner_class,loser_class)
+VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING;
+
+-- name: BotFights :many
+SELECT * FROM public.bot_olympiad WHERE fight_day/100=$1::integer;
+
 -- name: BotMarketRates :many
 SELECT DISTINCT ON (product) product,rate FROM public.bot_market_prices
 WHERE actor=$1 AND kind='rate' ORDER BY product,event_id DESC;

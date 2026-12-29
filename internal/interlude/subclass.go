@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	pr "l2solo/internal/interlude/profession"
 	"l2solo/internal/storage"
 )
 
@@ -17,13 +18,34 @@ func subclassTeacher(n *npc) int32 {
 		switch n.data.Type {
 		case "VillageMasterFighter":
 			return 5
+		case "VillageMasterPriest":
+			return 16
+		case "VillageMasterMage", "VillageMasterWizard":
+			return 12
 		case "VillageMasterDwarf":
 			return 55
 		}
 	}
 	return 0
 }
+
+var subTargets = []int32{5, 6, 12, 13, 16, 17, 55}
+
+func teachesSub(n *npc, c int32) bool {
+	switch c {
+	case 6:
+		c = 5
+	case 13:
+		c = 12
+	case 17:
+		c = 16
+	}
+	return c != 0 && subclassTeacher(n) == c
+}
 func classFamily(c int32) int32 {
+	if c >= 88 && c <= 116 {
+		return int32(pr.Parent(int(c)))
+	}
 	switch c {
 	case 117:
 		return 55
@@ -32,17 +54,24 @@ func classFamily(c int32) int32 {
 	}
 	return c
 }
+func knightConflict(c, target int32) bool {
+	switch classFamily(c) {
+	case 5, 6, 20, 33:
+		return target == 5 || target == 6
+	}
+	return false
+}
 func canAddClass(c int32, xp, minXP int64, rows []storage.InterludeClass, target int32) bool {
-	if xp < minXP || len(rows) >= 4 || classFamily(c) == target || target != 5 && target != 55 {
+	if knightConflict(c, target) || xp < minXP || len(rows) >= 4 || classFamily(c) == target || !slices.Contains(subTargets, target) {
 		return false
 	}
 	switch classFamily(c) {
-	case 5, 55, 57:
+	case 5, 6, 12, 13, 14, 16, 17, 20, 21, 23, 24, 33, 34, 36, 37, 46, 55, 57:
 	default:
 		return false
 	}
 	for _, r := range rows {
-		if !r.Active && (r.Xp < minXP || classFamily(r.ClassID) == target) {
+		if !r.Active && (r.Xp < minXP || classFamily(r.ClassID) == target || knightConflict(r.ClassID, target)) {
 			return false
 		}
 	}
@@ -52,8 +81,7 @@ func (s *play) classMenu(h string, n *npc) string {
 	if s.journal[247] != -1 && (s.journal[234] != -1 || s.journal[235] != -1) {
 		return h
 	}
-	teacher := subclassTeacher(n)
-	if _, ok := s.game.classes[teacher]; !ok {
+	if subclassTeacher(n) == 0 {
 		return h
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, time.Second)
@@ -63,13 +91,18 @@ func (s *play) classMenu(h string, n *npc) string {
 		return h
 	}
 	var links string
-	label := map[int32]string{5: "Paladin", 55: "Bounty Hunter", 57: "Warsmith", 117: "Fortune Seeker", 118: "Maestro"}
-	if canAddClass(s.selected.ClassID, s.selected.Xp, s.game.experience.ToLevel[75], slots, teacher) {
-		links += fmt.Sprintf(`<br><a action="bypass ClassSlot add %d">Add subclass - %s (Lv. 40)</a>`, teacher, label[teacher])
+	label := map[int32]string{5: "Paladin", 6: "Dark Avenger", 12: "Sorcerer", 13: "Necromancer", 16: "Bishop", 17: "Prophet", 55: "Bounty Hunter", 57: "Warsmith", 117: "Fortune Seeker", 118: "Maestro"}
+	for _, teacher := range subTargets {
+		if _, ok := s.game.classes[teacher]; !ok || !teachesSub(n, teacher) {
+			continue
+		}
+		if canAddClass(s.selected.ClassID, s.selected.Xp, s.game.experience.ToLevel[75], slots, teacher) {
+			links += fmt.Sprintf(`<br><a action="bypass ClassSlot add %d">Add subclass - %s (Lv. 40)</a>`, teacher, label[teacher])
+		}
 	}
 	for _, slot := range slots {
 		if !slot.Active {
-			links += fmt.Sprintf(`<br><a action="bypass ClassSlot switch %d">Switch to %s</a>`, slot.Slot, label[slot.ClassID])
+			links += fmt.Sprintf(`<br><a action="bypass ClassSlot switch %d">Switch to %s</a>`, slot.Slot, subLabel(label, slot.ClassID))
 		}
 	}
 	if links == "" {
@@ -79,6 +112,12 @@ func (s *play) classMenu(h string, n *npc) string {
 		h = "<html><body></body></html>"
 	}
 	return strings.Replace(h, "</body>", links+"<br>Class changes return to character selection.</body>", 1)
+}
+func subLabel(labels map[int32]string, id int32) string {
+	if name := labels[id]; name != "" {
+		return name
+	}
+	return fmt.Sprintf("class %d", id)
 }
 func (s *play) chooseClass(cmd string) error {
 	refuse := func() error { return s.send(packet{37}) }
@@ -120,7 +159,7 @@ func (s *play) chooseClass(cmd string) error {
 		}
 		dest := target
 		if mode == "add" {
-			if target != subclassTeacher(n) || !canAddClass(c.ClassID, c.Xp, s.game.experience.ToLevel[75], rows, target) {
+			if !teachesSub(n, target) || !canAddClass(c.ClassID, c.Xp, s.game.experience.ToLevel[75], rows, target) {
 				return errRefused
 			}
 			if _, ok := s.game.classes[target]; !ok {

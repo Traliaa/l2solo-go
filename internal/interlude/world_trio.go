@@ -36,6 +36,7 @@ type trioSink struct{ net.Conn }
 func (trioSink) Write(b []byte) (int, error) { return len(b), nil }
 
 type worldTrio struct {
+	league     botLeague
 	listeners  map[int32]time.Time
 	scenes     scenePolicy
 	nextMarket time.Time
@@ -117,6 +118,9 @@ func (t *worldTrio) run(ctx context.Context) error {
 				return err
 			}
 		case now := <-tick.C:
+			if err = t.olympiad(ctx, now); err != nil {
+				return err
+			}
 			if err = t.market(now); err != nil {
 				return err
 			}
@@ -164,13 +168,14 @@ func (t *worldTrio) refresh(ctx context.Context) error {
  EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('public.world_one_trio_ready') AND attname='third_paths' AND NOT attisdropped),
  EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('public.world_one_population_ready') AND attname='third_paths' AND NOT attisdropped),
  EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('public.world_one_population_ready') AND attname='noble_paths' AND NOT attisdropped),
+ EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('public.world_one_population_ready') AND attname='arena_paths' AND NOT attisdropped),
  jsonb_strip_nulls(jsonb_build_object(
  'ambientScenesEnabled',settings->>'BotPopulation.ambientScenesEnabled',
  'speechLanguage',settings->>'BotPopulation.speechLanguage',
  'ambientSceneCooldownMs',settings->>'BotPopulation.ambientSceneCooldownMs',
  'ambientPairCooldownMs',settings->>'BotPopulation.ambientPairCooldownMs',
  'ambientSceneTtlMs',settings->>'BotPopulation.ambientSceneTtlMs'))
- FROM public.bot_profile WHERE server_id=$1 AND current_schema()=$2 AND NOT pg_is_in_recovery()`, t.g.server.ID, schema, view).Scan(&t.rev, &enabled, &raw, &expanded, &t.campus.knight, &t.campus.racial, &t.campus.trioSecond, &t.campus.populationSecond, &t.campus.extended, &t.campus.trioThird, &t.campus.populationThird, &t.campus.noble, &scenes); err != nil {
+ FROM public.bot_profile WHERE server_id=$1 AND current_schema()=$2 AND NOT pg_is_in_recovery()`, t.g.server.ID, schema, view).Scan(&t.rev, &enabled, &raw, &expanded, &t.campus.knight, &t.campus.racial, &t.campus.trioSecond, &t.campus.populationSecond, &t.campus.extended, &t.campus.trioThird, &t.campus.populationThird, &t.campus.noble, &t.campus.arena, &scenes); err != nil {
 		return err
 	}
 	t.scenes = readScenePolicy(scenes)
@@ -419,6 +424,9 @@ func (t *worldTrio) open(ctx context.Context, ids []trioID) error {
 
 func (t *worldTrio) close() error { return t.trim(0) }
 func (t *worldTrio) trim(n int) error {
+	if n == 0 {
+		t.league.stop()
+	}
 	var result error
 	for _, s := range t.members[n:] {
 		if s.selected != nil && s.inside {

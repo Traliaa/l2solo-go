@@ -34,6 +34,14 @@ type BotMarketPrice struct {
 	RecordedAt time.Time `json:"recorded_at"`
 }
 
+type BotOlympiad struct {
+	FightDay    int32 `json:"fight_day"`
+	Winner      int32 `json:"winner"`
+	Loser       int32 `json:"loser"`
+	WinnerClass int32 `json:"winner_class"`
+	LoserClass  int32 `json:"loser_class"`
+}
+
 type BotProfile struct {
 	Singleton  bool            `json:"singleton"`
 	Revision   int64           `json:"revision"`

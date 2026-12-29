@@ -10,6 +10,7 @@ import (
 // Read-only spawn lists shared by all parties in a world. NPC positions,
 // health and hostility are checked again at the time of each decision.
 type courseMap struct {
+	arena                                        bool
 	noble                                        bool
 	masters                                      []*npc
 	trioThird, populationThird                   bool

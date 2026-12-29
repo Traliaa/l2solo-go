@@ -10,6 +10,8 @@ import (
 const regenPeriod = 3 * time.Second
 
 type life struct {
+	hero        bool
+	arenaStatus string
 	retailState
 	seeds                 seedWindows
 	sparePeers            map[int32]knownPeer
@@ -97,6 +99,9 @@ func (s *play) base() template {
 	}
 	if s.journal[247] == -1 {
 		t.noble = 1
+		if s.hero && s.activeSlot == 0 {
+			t.hero = 1
+		}
 		t.skills = append(t.skills[:len(t.skills):len(t.skills)], s.game.nobleSkills...)
 	}
 	if s.game.relic != nil && s.actor != nil && s.actor.clan.leader && s.actor.clan.rank >= 4 {
