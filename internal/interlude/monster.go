@@ -336,7 +336,7 @@ func (s *play) landCombined(n *npc, now time.Time, damage int32, overHit bool, a
 		}
 		n.mu.Unlock()
 		s.factionCall(n, threat)
-		s.game.ground.publish(drops)
+		s.dispatchLoot(drops)
 		if hunt != nil {
 			hunt()
 		}

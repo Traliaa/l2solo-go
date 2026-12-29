@@ -23,7 +23,7 @@ func testTrioClient(t *testing.T, base *Game) {
 			t.Fatal(err)
 		}
 	}
-	g := &Game{db: base.db, q: base.q, reference: base.reference, active: map[string]bool{}, pending: map[string]pass{}}
+	g := &Game{autoLoot: true, db: base.db, q: base.q, reference: base.reference, active: map[string]bool{}, pending: map[string]pass{}}
 	g.geo = base.geo
 	g.kits = map[int32]json.RawMessage{0: json.RawMessage("[]")}
 	g.mods = &statMods{}

@@ -134,16 +134,21 @@ func (s *play) shareDrop(r *partyRoster, loot map[int32]int32, center point, spo
 func (s *play) distributeLoot(r *partyRoster, loot map[int32]int32, center point, spoil bool, drop *pile, token string) error {
 	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
 	defer cancel()
+	membership := r
+	if r == nil {
+		// Solo autoloot uses the same inventory lock, slot checks and transaction.
+		r = &partyRoster{members: []*participant{s.actor}, cursor: &lootCursor{}}
+	}
 	r.cursor.mu.Lock()
 	defer r.cursor.mu.Unlock()
-	if s.actor.party.Load() != r {
+	if s.actor.party.Load() != membership {
 		return errRefused
 	}
 	var group, ordered []*lootRecipient
 	var picker *lootRecipient
 	for _, a := range r.members {
 		p := a.here.Load()
-		if p == nil || a.party.Load() != r {
+		if p == nil || a.party.Load() != membership {
 			return errRefused
 		}
 		v := &lootRecipient{a: a}
@@ -216,6 +221,17 @@ func (s *play) distributeLoot(r *partyRoster, loot map[int32]int32, center point
 			n := allocation[m]
 			if n == 0 {
 				continue
+			}
+			if drop != nil && s.game.autoLoot && d.weight > 0 {
+				var limit int32
+				if m.a == s.actor {
+					limit = s.base().maxLoad
+				} else if view := m.a.view.Load(); view != nil {
+					limit = view.maxLoad
+				}
+				if !fitsLootWeight(m.items, limit, d, n) {
+					return errRefused
+				}
 			}
 			notices = append(notices, partyNotice{m.a, id, n})
 			if d.stackable {

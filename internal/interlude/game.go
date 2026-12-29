@@ -26,6 +26,7 @@ type pass struct {
 }
 
 type Game struct {
+	autoLoot      bool
 	dialogue      chan botQuestion
 	stopPetDecay  func()
 	siege         castleClock
@@ -121,7 +122,7 @@ func ListenGame(ctx context.Context, bind string, db *sql.DB, row storage.Interl
 		return nil, err
 	}
 	if row.ID > 0 && row.ID <= 255 && int(row.Port) == ln.Addr().(*net.TCPAddr).Port {
-		g := &Game{gmPractice: os.Getenv("CT0_GM_MATCH_TEST") == "1" && ln.Addr().(*net.TCPAddr).IP.IsLoopback(), olympiadLimit: limit, db: db, gamePack: pack, reference: midnight(time.Now()), ln: ln, q: q, server: row, pending: make(map[string]pass), active: make(map[string]bool)}
+		g := &Game{autoLoot: true, gmPractice: os.Getenv("CT0_GM_MATCH_TEST") == "1" && ln.Addr().(*net.TCPAddr).IP.IsLoopback(), olympiadLimit: limit, db: db, gamePack: pack, reference: midnight(time.Now()), ln: ln, q: q, server: row, pending: make(map[string]pass), active: make(map[string]bool)}
 		if pack.fishing != nil && pack.fishing.angling != nil && pack.fishing.angling.contest {
 			if err := g.startContest(ctx); err != nil {
 				_ = ln.Close()

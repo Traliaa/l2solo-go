@@ -105,7 +105,7 @@ func TestWorldOneTrio(t *testing.T) {
 		f.hp, f.mp, f.mSpeed, f.pSpeed, f.reach, f.mods = 100, 100, 333, 300, 60, pack.mods
 		pack.classes[0] = f
 	}
-	g := &Game{gamePack: pack, db: db, q: storage.New(db), active: map[string]bool{}, pending: map[string]pass{}, reference: midnight(time.Now())}
+	g := &Game{autoLoot: true, gamePack: pack, db: db, q: storage.New(db), active: map[string]bool{}, pending: map[string]pass{}, reference: midnight(time.Now())}
 	g.dialogue = make(chan botQuestion, 3)
 	g.server.ID = 1
 	t.Setenv("L2SOLO_WORLD_ONE_TRIO", "")
@@ -314,7 +314,7 @@ func testSecondPopulation(t *testing.T, raw string, db *sql.DB, first *Game) {
 	secondary, err := sql.Open("pgx", raw+"&search_path=world_2")
 	must(err)
 	defer func() { _ = secondary.Close() }()
-	g := &Game{db: db, active: map[string]bool{}, pending: map[string]pass{}, reference: first.reference}
+	g := &Game{autoLoot: true, db: db, active: map[string]bool{}, pending: map[string]pass{}, reference: first.reference}
 	g.server.ID = 2
 	if err = (&worldTrio{g: g}).run(t.Context()); err == nil {
 		t.Fatal("accepted public schema")

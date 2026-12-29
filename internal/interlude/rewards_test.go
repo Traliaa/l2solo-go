@@ -316,4 +316,5 @@ func TestRewardPostgres(t *testing.T) {
 		t.Fatal(stacks)
 	}
 	checkLootDB(t, s, now)
+	checkAutoLoot(t, s, n, now.Add(time.Minute))
 }

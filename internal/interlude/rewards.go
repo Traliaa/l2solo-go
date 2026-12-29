@@ -257,6 +257,7 @@ type pile struct {
 	claimed                  bool
 }
 type lootStore struct {
+	pending   []pendingLoot
 	restored  bool
 	uncertain map[string]soloPickup
 	sync.Mutex
@@ -320,6 +321,11 @@ func (s *play) syncLoot(now time.Time) error {
 	if s.writes != nil {
 		return nil
 	}
+	if s.game.autoLoot {
+		if err := s.autoCollect(now); err != nil {
+			return err
+		}
+	}
 	g := &s.game.ground
 	if s.dir != nil || s.worldBot {
 		if err := s.saveVisible(now); err != nil {
@@ -381,6 +387,10 @@ func (s *play) collectPile(id int32, now time.Time) error {
 	v := g.items[id]
 	roster := s.actor.roster()
 	if v == nil || v.claimed || v.saving || (v.token != "" && !v.saved) || ((s.dir != nil || s.worldBot) && (s.seen[id] != v || !v.saved && s.game.defs[v.item].herb == nil)) || now.Sub(v.at) >= v.duration || v.owner != 0 && v.owner != c.ObjectID && !roster.contains(v.owner) && v.protected(now) || !s.withinPickupRange(v.point) {
+		g.Unlock()
+		return nil
+	}
+	if s.game.autoLoot && roster == nil && s.game.defs[v.item].herb == nil && !s.canReceivePile(v) {
 		g.Unlock()
 		return nil
 	}

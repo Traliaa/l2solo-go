@@ -185,7 +185,10 @@ func (s *play) effects(now time.Time) packet {
 func (s *play) applyHerb(v *pile, effects []herbEffect, now time.Time) error {
 	c := s.selected
 	t := s.base()
-	msgs := []packet{packet{13}.ints(c.ObjectID, v.id, v.x, v.y, v.z)}
+	var msgs []packet
+	if v.id != 0 {
+		msgs = append(msgs, packet{13}.ints(c.ObjectID, v.id, v.x, v.y, v.z))
+	}
 	for _, h := range effects {
 		switch h.stat {
 		case "HealPercent":
