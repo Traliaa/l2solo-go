@@ -126,10 +126,12 @@ type gamePack struct {
 	wolf             *wolfPack
 	recipes          map[int32]craftRecipe
 	scrolls          map[int32]int32
+	callZones        *gateZones
 	damageArea       *damageArea
 	trials           map[string]string
 	duty             *dutyData
 	knightPages      map[string]string
+	npcWeapons       map[int32]string
 	catalog          *gamedata.Catalog
 	fighters         map[int32]fighterMenu
 	tomaData         *npcData

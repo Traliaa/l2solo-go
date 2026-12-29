@@ -24,6 +24,9 @@ type levelGain struct {
 	CPRegen float64 `xml:"cpRegen"`
 }
 type template struct {
+	focus                                           focusFactors
+	baseRes, basePower                              elements
+	chainMail                                       bool
 	baseFireRes                                     int32
 	pass                                            passiveState
 	traits                                          professionTraits
@@ -179,6 +182,10 @@ func (doc templateXML) build(t template, limit int) (template, error) {
 	t.run, t.walk = num("baseRunSpd", 120), num("baseWalkSpd", 50)
 	t.swimRun, t.swimWalk = num("baseSwimRunSpd", t.run), num("baseSwimWalkSpd", t.walk)
 	t.baseFireRes = num("baseFireRes", 0)
+	for i, k := range [...]string{"Fire", "Water", "Wind", "Earth", "Holy", "Dark"} {
+		t.baseRes[i] = num("base"+k+"Res", 0)
+		t.basePower[i] = num("base"+k, 0)
+	}
 	t.pAtk, t.mAtk = num("basePAtk", 0), num("baseMAtk", 0)
 	t.pSpeed, t.mSpeed, t.crit = num("basePAtkSpd", 300), num("baseMAtkSpd", 333), num("baseCritRate", 4)
 	t.head, t.gloves, t.feet = num("basePDefhead", 0), num("basePDefgloves", 0), num("basePDeffeet", 0)

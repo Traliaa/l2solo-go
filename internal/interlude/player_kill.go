@@ -3,6 +3,7 @@ package interlude
 import (
 	"context"
 	"math"
+	"math/rand/v2"
 	"time"
 )
 
@@ -41,6 +42,10 @@ func (s *play) settlePlayerHit(attacker, victim *participant, generation uint64,
 	if view == nil || view.dead || view.generation != generation {
 		return nil
 	}
+	now := s.commandTime()
+	if s.invincible(now) {
+		return nil
+	}
 	if damage >= s.health && facts.counts() {
 		ctx, cancel := context.WithTimeout(s.ctx, 4*time.Second)
 		defer cancel()
@@ -54,7 +59,10 @@ func (s *play) settlePlayerHit(attacker, victim *participant, generation uint64,
 		// Read the latest value on the attacker's loop instead of pushing a stale one.
 		attacker.pkChanged.Store(true)
 	}
-	out := s.takeDamageAt(damage, s.commandTime())
+	if damage >= 1 {
+		s.triggerMirage(attacker, now, rand.IntN)
+	}
+	out := s.takeDamageAt(damage, now)
 	s.publishPeer()
 	return s.send(out...)
 }

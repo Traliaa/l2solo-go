@@ -139,12 +139,19 @@ func (s *play) focusImpact(h impact, now time.Time) error {
 	}
 	s.health -= float64(w.hpCost)
 	s.mp -= w.cost
+	return s.send(s.vitals(), s.gainCharge(w.energyMax, now), s.penaltyStatus())
+}
+func (s *play) gainCharge(limit int32, now time.Time) packet {
+	level := s.energy.current(now)
+	if level >= limit {
+		return packet{0x64}.ints(324, 0)
+	}
 	s.energy.set(level+1, now)
 	msg := packet{0x64}.ints(323, 1, 1, s.energy.level)
-	if s.energy.level == w.energyMax {
+	if s.energy.level == limit {
 		msg = packet{0x64}.ints(324, 0)
 	}
-	return s.send(s.vitals(), msg, s.penaltyStatus())
+	return msg
 }
 
 // CT0 EnergyDamage uses the count before payment and doubles the entire

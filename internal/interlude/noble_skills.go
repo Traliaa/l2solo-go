@@ -140,10 +140,7 @@ func (s *play) drinkCP(v *held, now time.Time) error {
 		return s.send(packet{37})
 	}
 	t, _, _ := s.attributes()
-	capCP := int32(t.cp)
-	if siegeGuard(s.boosts) {
-		capCP = int32(t.cp * .6)
-	}
+	capCP := s.recoverableCP(t)
 	if s.matchCP >= capCP {
 		return s.send(packet{37})
 	}
@@ -182,4 +179,26 @@ func (s *play) saveNobleTimers(ctx context.Context, q *storage.Queries) error {
 		return errRefused
 	}
 	return nil
+}
+
+func (s *play) recoverableCP(t template) int32 {
+	if siegeGuard(s.boosts) {
+		return int32(t.cp * .6)
+	}
+	return int32(t.cp)
+}
+
+// Outside a live match the server reports full CP. Never lower CP when
+// the recoverable cap has fallen below the current amount during a siege.
+func (s *play) restoreMatchCP(amount int32) int32 {
+	if amount <= 0 || s.health <= 0 || s.seat == nil || s.actor == nil || s.actor.match.Load() != s.seat {
+		return 0
+	}
+	t, _, _ := s.attributes()
+	restored := max(0, min(amount, s.recoverableCP(t)-s.matchCP))
+	if restored > 0 {
+		s.matchCP += restored
+		s.publishPeer()
+	}
+	return restored
 }

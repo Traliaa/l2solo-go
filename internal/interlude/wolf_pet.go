@@ -182,7 +182,9 @@ func (s *play) dismissPet() error {
 func (s *play) petInfo() packet {
 	v, owner, hp := s.pet, s.selected.Name, s.companion.hp
 	w := v.template
-	x := s.companionStats(s.commandTime())
+	now := s.commandTime()
+	x := s.companionStats(now)
+	casting := int32(333 * s.servitorCasting(now))
 	gear := s.companion.gear.gear()
 	dead, anim := byte(0), byte(2)
 	if v.dead {
@@ -194,13 +196,13 @@ func (s *play) petInfo() packet {
 		level, xp = v.level, v.xp
 		a = w.levels[level]
 	}
-	p := packet{0xb1}.ints(v.kind(), v.id, d.ID+1000000, 0, v.pos.x, v.pos.y, v.pos.z, 0, 0, 333, x.speed, x.run, d.Stats.Walk.Speed).zero(24)
+	p := packet{0xb1}.ints(v.kind(), v.id, d.ID+1000000, 0, v.pos.x, v.pos.y, v.pos.z, 0, 0, casting, x.speed, x.run, d.Stats.Walk.Speed).zero(24)
 	p = p.doubles(1, 1, d.Radius.Value, d.Height.Value).ints(gear[0], gear[1], 0).bytes(1, 1, 0, dead, anim).text(d.Name).text(owner)
-	p = p.ints(1, 0, 0, a["max_meal"], a["max_meal"], hp, a["org_hp"], s.companion.mp, a["org_mp"], 0, level)
+	p = p.ints(1, 0, 0, a["max_meal"], a["max_meal"], hp, s.servitorMaxHP(now), s.companion.mp, a["org_mp"], 0, level)
 	for _, xp := range []int64{xp, int64(a["exp"]), int64(a["next"])} {
 		p = le.AppendUint64(p, uint64(xp))
 	}
-	return p.ints(int32(s.companion.gear.weight()), a["load"], int32(x.attack), int32(x.defence), int32(x.magic), int32(x.mDef), 0, 0, x.critical, x.run, x.speed, 333, 0).zero(6).ints(a["soulshot_count"], a["spiritshot_count"])
+	return p.ints(int32(s.companion.gear.weight()), a["load"], int32(x.attack), int32(x.defence), int32(x.magic), int32(x.mDef), s.servitorAccuracy(now), s.servitorEvasion(now), x.critical, x.run, x.speed, casting, 0).zero(6).ints(a["soulshot_count"], a["spiritshot_count"])
 }
 func (w *petTemplate) info(v petView, owner string, hp, maxHP int32) packet {
 	return w.infoXP(v, owner, hp, maxHP, petExperience{current: w.stats["exp"]})

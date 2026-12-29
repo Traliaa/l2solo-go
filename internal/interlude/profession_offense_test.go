@@ -80,7 +80,7 @@ func checkOffense(t *testing.T, s *play, d skillDefinition) {
 			mob.running = true
 			mob.hate = map[*participant]int64{a.actor: 50}
 			mob.ready = now.Add(time.Minute)
-			mob.magic = &monsterMagic{target: a.actor}
+			mob.magic = &monsterMagic{target: a.actor, spell: &attackSkill{id: 4035}}
 			for _, slot := range w.dispelSlots {
 				mob.setCurse(now, &npcCurse{group: slot, life: time.Minute}, point{}, nil)
 			}
@@ -146,8 +146,12 @@ func checkOffense(t *testing.T, s *play, d skillDefinition) {
 	}
 	if areaInstant(d.ID) {
 		for _, mob := range []*npc{n, near, far} {
-			affected := mob != far
+			affected := mob == n || mob == near && w.area > 0
 			switch d.ID {
+			case 1412:
+				if (mob.magic.target == nil) != affected {
+					t.Fatal("spell turning")
+				}
 			case 1213:
 				if mob.running == affected || len(mob.hate) != 1 || mob.hp != 10000 {
 					t.Fatal("mirage")
@@ -203,6 +207,20 @@ func checkOffense(t *testing.T, s *play, d skillDefinition) {
 		}
 	}
 	switch d.ID {
+	case 1336:
+		if c.group != "SILENCE_ALL" || c.life != 30*time.Second {
+			t.Fatal("doom")
+		}
+	case 1337:
+		if n.activeFactor("PD_UP", now) != .7 || n.spellDefence(now) != 1 || n.accuracyPenalty() != 0 || n.curseFactor("MA_DOWN") != .7 || n.curseFactor("vortexCast") != .8 || n.curseFactor("SPEED_DOWN") != .9 || n.curseFactor("mCritRate") != .7 {
+			t.Fatal("abyss")
+		}
+	case 1338:
+		before := n.magic.mp
+		n.tickCurses(c.next)
+		if n.hp != 10000 || n.magic.mp >= before || n.spellCost(now, 100, true) != 130 || n.spellCost(now, 100, false) != 110 || n.spellCost(c.until, 100, true) != 100 {
+			t.Fatal("chaos", before, n.magic.mp)
+		}
 	case 1366:
 		if n.curseFactor("SPEED_DOWN") != .8 || n.curseFactor("ATTACK_TIME_UP") != .7 || n.curseFactor("PA_DOWN") != .9 || n.spellDefence(now) != .7 || n.accuracyPenalty() != 6 || n.curseFactor("critRate") != .7 || n.curseFactor("critDmg") != .7 {
 			t.Fatal("despair")
@@ -285,11 +303,11 @@ func checkOffense(t *testing.T, s *play, d skillDefinition) {
 		if n.curseFactor("REUSE_DELAY_UP") != 3 {
 			t.Fatal("suspension")
 		}
-	case 1360:
+	case 1358, 1360:
 		if n.activeFactor("PD_UP", now) != .9 {
 			t.Fatal("block shield")
 		}
-	case 1361:
+	case 1359, 1361:
 		if n.curseFactor("SPEED_DOWN") != .9 {
 			t.Fatal("block wind walk")
 		}

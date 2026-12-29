@@ -50,6 +50,9 @@ func (p *gamePack) loadCareers(root, dir string) error {
 	if !p.report.PaladinTrials || !p.report.WizardQuest || p.catalog == nil || p.report.JSONFiles == 0 {
 		return fmt.Errorf("professions require JSON, item catalog, Wizard and Paladin trials")
 	}
+	if err := p.loadGateZones(root); err != nil {
+		return err
+	}
 	if err := p.bindProfessionTraining(root); err != nil {
 		return err
 	}

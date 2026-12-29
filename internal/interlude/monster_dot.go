@@ -45,6 +45,10 @@ func (w *attackSkill) dotEffect(now time.Time) herbEffect {
 	m := w.curse
 	stat := ""
 	switch m.group {
+	case "STUN":
+		if w.id == 362 {
+			stat = "armorCrush"
+		}
 	case "PA_DOWN":
 		stat = "pAtk"
 	case "ATTACK_TIME_UP":
@@ -52,7 +56,7 @@ func (w *attackSkill) dotEffect(now time.Time) herbEffect {
 	case "SPEED_DOWN":
 		stat = "runSpdMul"
 	}
-	return herbEffect{stat: stat, id: w.id, level: w.rank, group: m.group, priority: m.priority, amount: m.value, duration: m.life, period: m.period, next: now.Add(m.period), until: now.Add(m.life)}
+	return herbEffect{cleansable: w.cleansable, stat: stat, id: w.id, level: w.rank, group: m.group, priority: m.priority, amount: m.value, duration: m.life, period: m.period, next: now.Add(m.period), until: now.Add(m.life)}
 }
 
 // DamOverTime defaults to canKill=false. Preserve fractional HP and process
@@ -60,11 +64,15 @@ func (w *attackSkill) dotEffect(now time.Time) herbEffect {
 func (s *play) tickDots(now time.Time) bool {
 	before, mp := s.health, s.mp
 	for id, h := range s.boosts {
+		if id == 441 || id == 341 {
+			continue
+		}
 		if h.period <= 0 || h.next.IsZero() || now.Before(h.next) {
 			continue
 		}
 		damage := h.amount * float64(float32(h.period.Milliseconds())/1000)
 		for !h.next.After(now) && h.next.Before(h.until) {
+			delete(s.boosts, 441)
 			if h.group == "DOT_MP" {
 				s.setMana(float64(s.mp) + s.mpPart - damage)
 			} else if s.health > 1 {
@@ -74,6 +82,8 @@ func (s *play) tickDots(now time.Time) bool {
 		}
 		s.boosts[id] = h
 	}
+	s.meditationTick(now)
+	s.touchLifeTick(now)
 	return s.health != before || s.mp != mp
 }
 
@@ -139,7 +149,7 @@ func (s *play) beginMonsterCast(n *npc, now time.Time, roll func(int32) int32, p
 		if len(list) > 1 {
 			w = list[roll(int32(len(list)))]
 		}
-		if n.curses["SILENCE_ALL"].npcCurse != nil || monsterDotSpecs[w.id].magic && n.curses["SILENCE"].npcCurse != nil {
+		if n.curses["SILENCE_ALL"].npcCurse != nil || !monsterDotSpecs[w.id].magic && now.Before(n.curses["SILENCE_PHYSICAL"].until) || monsterDotSpecs[w.id].magic && n.curses["SILENCE"].npcCurse != nil {
 			continue
 		}
 		if w.reach > 0 && distance3(from, to) >= float64(w.reach) || n.magic != nil && now.Before(n.magic.cooldowns[w.id]) {
@@ -163,7 +173,8 @@ func (s *play) startMonsterCast(n *npc, w *attackSkill, now time.Time, from, to 
 	}
 	m := n.magic
 	m.recover(now, capacity, stats.HP.MPRegen)
-	if m.mp <= float64(w.cost) || m.mp < float64(w.initial+w.cost) || !s.game.geo.canSeeTarget(from, to) {
+	cost := n.spellCost(now, w.cost, monsterDotSpecs[w.id].magic)
+	if m.mp <= float64(cost) || m.mp < float64(w.initial+cost) || !s.game.geo.canSeeTarget(from, to) {
 		return nil
 	}
 	if w.area > 0 {
@@ -221,17 +232,17 @@ func (w *attackSkill) monsterChanceWithPower(d *npcData, mods *statMods, t templ
 	if monsterDotSpecs[w.id].property == "MEN" {
 		stat = t.men
 	}
-	base := float64((w.magicLevel-t.level+3)*w.levelBonus+w.activation+30-stat) * t.professionResistance(w.trait)
+	base := float64((w.magicLevel-t.level+3)*w.levelBonus+w.activation+30-stat) * t.professionResistance(w.trait) * t.traits.elementFactor(d.attackPowers(), w)
 	if w.physicalDot() {
-		return max(0, min(25, base*1.01))
+		return max(0, min(25, base*t.traits.debuffFactor()))
 	}
 	if t.mDef <= 0 {
 		return 0
 	}
 
 	magic := math.Trunc(d.Stats.Attack.Magic) * math.Pow(factor(&mods.intel, d.Stats.Int), 2) * math.Pow(float64(d.Level+89)/100, 2)
-	// Neutral elemental factor, CT0 0.1.27 Player.ini bounds.
-	return max(0, min(25, base*math.Sqrt(magic*power)*11/float64(t.mDef)*1.01))
+	// CT0 0.1.27 Player.ini bounds.
+	return max(0, min(25, base*math.Sqrt(magic*power)*11/float64(t.mDef)*t.traits.debuffFactor()))
 }
 
 // Creature.onMagicLaunchedTimer uses the integer collision radius and
@@ -242,7 +253,7 @@ func (s *play) monsterLaunchTarget(n *npc, from, to point) bool {
 		(m.cast <= 550*time.Millisecond || s.game.geo.canSeeTarget(from, to))
 }
 
-func (s *play) finishMonsterDot(n *npc, now time.Time, roll func(int32) int32) []packet {
+func (s *play) finishMonsterDot(n *npc, now time.Time, roll func(int32) int32, c *monsterCounter) []packet {
 	w, m := n.magic.spell, n.magic
 	var out []packet
 	if !m.checked {
@@ -263,14 +274,15 @@ func (s *play) finishMonsterDot(n *npc, now time.Time, roll func(int32) int32) [
 	m.target = nil
 	stats := n.data.Stats
 	m.recover(now, n.data.maxMonsterMP(s.game.mods), stats.HP.MPRegen)
-	if m.mp < float64(w.cost) {
+	cost := n.spellCost(now, w.cost, monsterDotSpecs[w.id].magic)
+	if m.mp < float64(cost) {
 		return out
 	}
-	m.spend(now, w.cost)
+	m.spend(now, cost)
 	t, _, _ := s.attributes()
 	if w.curse == nil {
 		if w.directPhysical() {
-			return append(out, s.monsterSkillHit(n, t, now, roll)...)
+			return append(out, s.monsterSkillHit(n, t, now, roll, c)...)
 		}
 		return append(out, s.raidMagicHit(n, t, now, roll)...)
 	}
@@ -280,7 +292,7 @@ func (s *play) finishMonsterDot(n *npc, now time.Time, roll func(int32) int32) [
 	if w.power > 0 && !w.directPhysical() {
 		out = append(out, s.raidMagicHit(n, t, now, roll)...)
 	} else if w.power > 0 {
-		out = append(out, s.monsterSkillHit(n, t, now, roll)...)
+		out = append(out, s.monsterSkillHit(n, t, now, roll, c)...)
 	}
 	if !landed || s.health <= 0 {
 		return out

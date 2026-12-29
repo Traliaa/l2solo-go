@@ -6,7 +6,7 @@ import (
 )
 
 func rangedArea(id int32) bool   { return id == 24 || id == 361 }
-func danceArea(id int32) bool    { return id == 84 || id == 407 || id == 408 }
+func danceArea(id int32) bool    { return id == 367 || id == 84 || id == 407 || id == 408 }
 func physicalArea(id int32) bool { return poleAura(id) || rangedArea(id) || danceArea(id) }
 
 func (d skillDefinition) bindPhysicalArea(w *attackSkill, p map[*int32]string) error {
@@ -16,6 +16,9 @@ func (d skillDefinition) bindPhysicalArea(w *attackSkill, p map[*int32]string) e
 	bad := fmt.Errorf("unexpected physical area %d", d.ID)
 	w.element = -1
 	p[&w.area], p[&w.hate] = d.AreaRange, d.EffectPoints
+	if d.ID == 367 {
+		return d.bindMedusa(w, p)
+	}
 	weapon := map[int32]string{24: "BOW", 361: "POLE", 84: "DUAL", 408: "DUAL"}[d.ID]
 	if d.Conditions.Using.Kind != weapon || len(d.Effects) == 0 {
 		return bad

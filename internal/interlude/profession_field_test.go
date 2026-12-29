@@ -133,3 +133,58 @@ func TestOffenseMirage(t *testing.T) {
 		t.Fatal("mirage redirected a hit or changed hate")
 	}
 }
+
+func checkSymbol(t *testing.T, s *play, d skillDefinition) {
+	t.Helper()
+	s.ready = time.Time{}
+	s.mp = 1500
+	p := position(s.selected)
+	ground := d.ID == 455
+	cast := func(onGround bool, x int32) {
+		b := packet{0x2f}
+		if onGround {
+			b = packet{0xd0, 0x2f, 0}.ints(x, p.y, p.z)
+		}
+		if err := s.process(s.ctx, b.ints(d.ID, 0).bytes(0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reject := func(onGround bool, x int32) {
+		cast(onGround, x)
+		if len(s.pending) != 0 || s.mp != 1500 || s.count(8875) != 1 {
+			t.Fatal("invalid symbol accepted", d.ID)
+		}
+	}
+	reject(ground, p.x)
+	chargeField(t, s, 88, 426, 5104, func() {
+		reject(!ground, p.x)
+		if ground {
+			reject(true, p.x+901)
+		}
+		s.actor.match.Store(&matchSeat{olympiad: true})
+		reject(ground, p.x)
+		s.actor.match.Store(nil)
+		cast(ground, p.x+16)
+	})
+	if len(s.pending) != 1 || s.mp != 1464 || s.count(8875) != 0 || s.timestamps[d.ID].ReuseMS != 1800000 || s.ready.Sub(s.pending[0].at) != 400*time.Millisecond || d.Attack.hit != 5000 {
+		t.Fatal("symbol cost or timing", d.ID, s.mp, s.count(8875))
+	}
+	for range 2 {
+		h := s.pending[0]
+		s.pending = nil
+		if err := s.elementImpact(h, h.at, func(int) int { t.Fatal("unexpected damage"); return 0 }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	life := 120 * time.Second
+	if ground {
+		p.x += 16
+		life = 15 * time.Second
+	}
+	end := s.ready.Add(life)
+	list := s.game.spirits.snapshot(end.Add(-time.Nanosecond))
+	if s.mp != 1420 || len(list) != 1 || list[0].data.ID != 13018+d.ID-454 || list[0].fieldOwner != s.selected.ObjectID || list[0].location() != p || len(s.game.spirits.snapshot(end)) != 0 {
+		t.Fatal("symbol point", d.ID, s.mp, len(list))
+	}
+	delete(s.boosts, 5104)
+}

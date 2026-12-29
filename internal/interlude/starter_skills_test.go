@@ -8,7 +8,7 @@ import (
 func TestStarterMortalBlow(t *testing.T) {
 	w := &attackSkill{blow: 30, power: 100}
 	for pos, threshold := range map[float64]int{1: 30, 1.1: 45, 1.2: 60} {
-		hit := func(roll int, ss bool) int32 { return mortalBlow(w, 100, 1, pos, 100, 1, ss, roll, 0) }
+		hit := func(roll int, ss bool) int32 { return (template{}).mortalBlow(w, 100, 1, pos, 100, 1, ss, roll, 0) }
 		if hit(threshold, false) != 0 || hit(threshold-1, false) <= 0 || hit(0, true) <= hit(0, false) {
 			t.Fatal(pos)
 		}

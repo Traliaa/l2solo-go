@@ -204,5 +204,6 @@ func (s *play) companionStats(now time.Time) companionStats {
 		x.speed = int32(math.Round(float64(speed) * dex * buff["pAtkSpd"]))
 		x.run = int32(float64(x.run) * buff["runSpd"])
 	}
+	s.scaleServitor(&x, now)
 	return x
 }

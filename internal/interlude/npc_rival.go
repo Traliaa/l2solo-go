@@ -75,7 +75,7 @@ func (s *play) fightSwing(a, b *npc, now time.Time, roll func(int32) int32) pack
 		return nil
 	}
 	a.tickCurses(now)
-	for _, slot := range []string{"SLEEP", "STUN", "PARALYZE"} {
+	for _, slot := range []string{"SLEEP", "STUN", "PARALYZE", "TURN_STONE"} {
 		if _, ok := a.curses[slot]; ok {
 			return nil
 		}

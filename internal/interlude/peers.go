@@ -20,10 +20,12 @@ type peerLook struct {
 	walking                                          bool
 }
 type peerView struct {
+	balance                       lifeShare
 	stock                         *stockBook
 	maxLoad                       int32
 	partyAttackUp, partyDefenceUp bool
 	forceEnd                      int64
+	forceID                       int32
 	leaderTarget                  *npc // Private AI observation, never serialized.
 	monsterTarget                 *npc
 	partyMP, partyMax             int32
@@ -44,7 +46,7 @@ type peerView struct {
 	petGear                       [2]int32
 	pet                           petView
 	generation                    uint64
-	level, con, men, mDef         int32
+	level, con, men, intel, mDef  int32
 	peerLook
 	point
 	heading, hp, maxHP, target int32
@@ -59,12 +61,16 @@ type knownPeer struct {
 func (s *play) publishPeer() {
 	c := s.selected
 	t, _, _ := s.attributes()
-	v := peerView{maxLoad: t.maxLoad, traits: t.traits, mp: s.mp, maxMP: int32(t.mp), petDead: s.pet.dead || s.petDead(), partyMP: s.mp, partyMax: int32(t.mp), bowGuard: siegeGuard(s.boosts), seat: s.seat, defence: t.defence, evasion: t.evasion, currentCP: s.currentNobleCP(t), pet: s.pet, level: t.level, con: t.con, men: t.men, mDef: t.mDef, point: position(c), heading: c.Heading, hp: int32(s.health), maxHP: int32(t.hp), dead: s.health <= 0,
+	v := peerView{maxLoad: t.maxLoad, traits: t.traits, mp: s.mp, maxMP: int32(t.mp), petDead: s.pet.dead || s.petDead(), partyMP: s.mp, partyMax: int32(t.mp), bowGuard: siegeGuard(s.boosts), seat: s.seat, defence: t.defence, evasion: t.evasion, currentCP: s.currentNobleCP(t), pet: s.pet, level: t.level, con: t.con, men: t.men, intel: t.intel, mDef: t.mDef, point: position(c), heading: c.Heading, hp: int32(s.health), maxHP: int32(t.hp), dead: s.health <= 0,
 		peerLook: peerLook{match: s.actor.roomFlag(), clanID: t.clanID, relation: t.relation, mount: t.mount, noble: t.noble, hero: t.hero, originalClass: t.originalClass, name: c.Name, race: t.race, sex: c.Sex, class: c.ClassID, hair: c.Hair, color: c.Color, face: c.Face,
 			run: t.run, walk: t.walk, swimRun: t.swimRun, swimWalk: t.swimWalk, pSpeed: t.pSpeed, mSpeed: t.mSpeed, cp: int32(t.cp),
 			speed: t.mods.dexAt(t.dex), attackSpeed: t.atkSpeedRatio, radius: t.radius[c.Sex], height: t.height[c.Sex], walking: s.walking}}
+	if s.actor.roster() != nil {
+		v.balance = s.currentShare(t, s.commandTime())
+	}
 	if len(s.pending) > 0 {
-		if ch := s.pending[0].channel; ch != nil && ch.paid && ch.w.id == 427 {
+		if ch := s.pending[0].channel; ch != nil && ch.paid && partyForce(ch.w.id) {
+			v.forceID = ch.w.id
 			v.forceEnd = ch.end.UnixNano()
 		}
 	}

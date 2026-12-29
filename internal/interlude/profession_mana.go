@@ -12,7 +12,7 @@ func manaDamage(t template, n *npc, w *attackSkill, shot, capacity float64, arme
 	if def <= 0 || capacity <= 0 {
 		return 0
 	}
-	rate := 5.
+	rate := t.magicCriticalBase()
 	if armed {
 		rate *= factor(&t.mods.wit, t.wit)
 	}
