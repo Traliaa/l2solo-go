@@ -791,7 +791,7 @@ func (s *play) skillAction(b []byte, now time.Time, center *point) error {
 					}
 					return s.castPoint(now, nil, t, w, weapon != 20, *center)
 				}
-				if (d.ID == 1049 || undeadArea(d.ID)) && (n == nil || n.data.Race != "UNDEAD" || n.health(now, 0) <= 0) {
+				if (d.ID == 1049 || undeadArea(d.ID) || singleUndead(d.ID)) && (n == nil || n.data.Race != "UNDEAD" || n.health(now, 0) <= 0) {
 					return fail()
 				}
 				if w != nil && !s.seeds.permits(w.id, now) {

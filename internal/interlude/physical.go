@@ -34,7 +34,7 @@ func (s *play) canUsePhysical(now time.Time, w *attackSkill) bool {
 			return false
 		}
 	}
-	if w.id == 254 || w.id == 407 {
+	if singleHold(w.id) || w.id == 254 || w.id == 407 {
 		return true
 	}
 	for _, v := range s.bag() {

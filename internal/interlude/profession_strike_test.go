@@ -76,6 +76,12 @@ func checkStrike(t *testing.T, d skillDefinition) {
 			t.Fatal("refreshed full charge")
 		}
 	}
+	if d.ID == 19 || d.ID == 101 {
+		w := d.Attack
+		if w.reach != 900 || w.escape != 1400 || w.cool != 1000 || w.hit != 3000 || !w.overHit || d.ID == 19 && (w.physicalCrit != 20 || w.reuse != 25000) || d.ID == 101 && (w.cancelRate != 40 || w.reuse != 10000) {
+			t.Fatal("archer skill", w)
+		}
+	}
 	if d.ID == 354 && a.visible[29].curseFactor("SPEED_DOWN") != 0.5 {
 		t.Fatal("missing slow")
 	}

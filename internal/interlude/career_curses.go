@@ -65,6 +65,9 @@ func (n *npc) physicalDebuffs(now time.Time) float64 {
 	if n.abyssActive(now) {
 		f = .7
 	}
+	if c, ok := n.curses["PD_DOWN"]; ok && now.Before(c.until) {
+		f *= c.value
+	}
 	if c, ok := n.curses["PD_UP"]; ok && now.Before(c.until) {
 		f *= c.value
 	}

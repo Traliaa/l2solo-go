@@ -23,6 +23,12 @@ func (n *npc) weaken(now time.Time, m attackModifier) {
 	if n.hp <= 0 || n.resolving || now.Before(n.weakUntil) && m.priority < n.weakness.priority {
 		return
 	}
+	if c, ok := n.curses["PA_DOWN"]; ok && now.Before(c.until) {
+		if m.priority < c.priority {
+			return
+		}
+		delete(n.curses, "PA_DOWN")
+	}
 	n.weakness = m
 	n.weakUntil = now.Add(m.duration)
 }

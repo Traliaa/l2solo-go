@@ -8,15 +8,19 @@ import (
 	"time"
 )
 
-func stunStrike(id int32) bool     { return id == 260 || id == 281 || id == 362 }
+func stunStrike(id int32) bool     { return id == 101 || id == 260 || id == 281 || id == 362 }
 func chargingStrike(id int32) bool { return id == 345 || id == 346 }
 
 // CT0 PhysicalDamage includes P.Atk even when the XML has no power term.
 func (w *attackSkill) dealsPhysicalDamage() bool { return w.power > 0 || w.focusLimit > 0 }
+func singleHold(id int32) bool                   { return id == 402 || id == 403 }
 func fighterStrike(id int32) bool {
-	return id == 342 || controlStrike(id) || lethalSkill(id) || bowStrike(id) || chargingStrike(id) || id == 81 || id == 95 || stunStrike(id) || id == 1 || id == 190 || id == 280
+	return singleHold(id) || id == 342 || controlStrike(id) || lethalSkill(id) || bowStrike(id) || chargingStrike(id) || id == 81 || id == 95 || stunStrike(id) || id == 1 || id == 190 || id == 280
 }
 func (d skillDefinition) bindStrike(w *attackSkill, p map[*int32]string) error {
+	if singleHold(d.ID) {
+		return d.bindHate(w, p)
+	}
 	if lethalSkill(d.ID) {
 		return d.bindLethal(w, p)
 	}

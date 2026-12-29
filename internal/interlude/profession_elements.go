@@ -312,7 +312,7 @@ func (s *play) elementImpact(h impact, now time.Time, roll func(int) int) error 
 		}
 		if hateAura(w.id) || fighterStrike(w.id) {
 			if physicalArea(w.id) || fighterStrike(w.id) {
-				if w.id == 452 || w.id == 361 {
+				if w.id == 452 || w.id == 361 || w.id == 101 {
 					n.cancelTarget(w, roll(100))
 				}
 				if w.id == 347 {

@@ -49,7 +49,13 @@ func (p *gamePack) bindProfessionTraining(root string) error {
 			parent = profession.Parent(parent)
 		}
 		if ranks := parents[parent]; len(ranks) > 0 {
-			t.training = slices.Concat(t.training, ranks)
+			for _, lesson := range ranks {
+				if !slices.ContainsFunc(t.training, func(v skillLearn) bool {
+					return v.ID == lesson.ID && v.Level == lesson.Level
+				}) {
+					t.training = append(t.training, lesson)
+				}
+			}
 		}
 		for i := range t.training {
 			v := &t.training[i]
@@ -60,7 +66,7 @@ func (p *gamePack) bindProfessionTraining(root string) error {
 				continue
 			}
 			switch v.ID {
-			case 1275, 146, 150, 249, 250, 251, 252, 253, 1001, 328, 329:
+			case 1040, 1068, 1164, 1304, 1275, 146, 150, 249, 250, 251, 252, 253, 1001, 328, 329:
 			default:
 				if !fighterSelf(v.ID) && !elementalSpell(v.ID) && !starterAttack(v.ID) && !professionToggle(v.ID) && passiveLayouts[v.ID] == "" {
 					continue
@@ -92,7 +98,13 @@ func (p *gamePack) bindProfessionTraining(root string) error {
 					return fmt.Errorf("unsupported spell %d", d.ID)
 				}
 			}
-			if fighterSelf(d.ID) || elementalSpell(d.ID) || starterAttack(d.ID) || d.ID == 1275 {
+			if advancedModifier(d.ID) {
+				d.Modifier, err = d.attackModifier(v.Level)
+				if err != nil {
+					return err
+				}
+			}
+			if advancedModifier(d.ID) || fighterSelf(d.ID) || elementalSpell(d.ID) || starterAttack(d.ID) || d.ID == 1275 {
 				if d.ID == 445 {
 					if err := validateMirage(root); err != nil {
 						return err
@@ -229,7 +241,7 @@ func inheritedProfessionLessons(root string) (map[int][]skillLearn, error) {
 		id, parent int
 		name       string
 	}{
-		{32, 31, "PalusKnight"}, {35, 31, "Assassin"}, {11, 10, "HumanWizard"}, {15, 10, "Cleric"}, {26, 25, "ElvenWizard"}, {29, 25, "ElvenOracle"}, {39, 38, "DarkWizard"}, {42, 38, "ShillienOracle"}, {50, 49, "OrcShaman"},
+		{7, 0, "Rogue"}, {19, 18, "ElvenKnight"}, {22, 18, "ElvenScout"}, {32, 31, "PalusKnight"}, {35, 31, "Assassin"}, {11, 10, "HumanWizard"}, {15, 10, "Cleric"}, {26, 25, "ElvenWizard"}, {29, 25, "ElvenOracle"}, {39, 38, "DarkWizard"}, {42, 38, "ShillienOracle"}, {50, 49, "OrcShaman"},
 	} {
 		dir := "extra"
 		if src.id == 11 {
@@ -254,12 +266,18 @@ func inheritedProfessionLessons(root string) (map[int][]skillLearn, error) {
 			return nil, fmt.Errorf("unexpected tree %s", src.name)
 		}
 		for _, v := range doc.Trees[0].Skills {
-			if src.id == 32 || src.id == 35 {
-				if v.ID != 105 {
+			if src.id == 7 && v.ID != 101 {
+				continue
+			}
+			if (src.id == 32 || src.id == 35) && v.ID != 101 {
+				if v.ID != 105 && v.ID != 115 && v.ID != 129 {
 					continue
 				}
 			}
-			if passiveLayouts[v.ID] != "" || elementalSpell(v.ID) {
+			if (src.id == 19 || src.id == 22) && v.ID != 102 && v.ID != 101 {
+				continue
+			}
+			if passiveLayouts[v.ID] != "" || elementalSpell(v.ID) || advancedModifier(v.ID) {
 				if v.Required < 20 || v.Required >= 40 || v.Auto || !v.NPC || v.Cost <= 0 {
 					return nil, fmt.Errorf("unexpected lesson %d/%d for %s", v.ID, v.Level, src.name)
 				}

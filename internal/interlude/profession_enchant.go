@@ -15,7 +15,8 @@ type rankChange struct {
 	Key  string `xml:",chardata"`
 }
 type rankEffect struct {
-	Mul []struct {
+	Chance string `xml:"chance"`
+	Mul    []struct {
 		Stat string `xml:"stat,attr"`
 		Raw  string `xml:",chardata"`
 	} `xml:"mul"`
@@ -79,7 +80,7 @@ func (p *gamePack) loadStrikeRanks(root string, batches map[int32]map[int32]skil
 		}
 		ranks[key] = &strikeRank{price: price, attack: *a}
 	}
-	if len(ranks) != 16*60+6*30 {
+	if len(ranks) != 20*60+6*30 {
 		return fmt.Errorf("incomplete fighter enchantments: %d", len(ranks))
 	}
 	p.fighterRanks = ranks
@@ -120,7 +121,7 @@ func (d skillDefinition) applyRank(a *attackSkill, price summonSpec) error {
 		}
 		changes = append([]rankChange{{Name: "power", Key: e.Power}}, changes...)
 	}
-	var power, cost, magic, activation, hp bool
+	var power, cost, magic, activation, hp, duration bool
 	for _, c := range changes {
 		var value int32
 		for _, tbl := range d.Tables {
@@ -142,6 +143,14 @@ func (d skillDefinition) applyRank(a *attackSkill, price summonSpec) error {
 			return bad
 		}
 		switch c.Name {
+		case "abnormalTime":
+			if !singleHold(d.ID) || a.curse == nil || value > 120 {
+				return bad
+			}
+			curse := *a.curse
+			curse.life = time.Duration(value) * time.Second
+			a.curse = &curse
+			duration = true
 		case "activateRate":
 			a.activation, activation = value, true
 		case "power":
@@ -156,6 +165,13 @@ func (d skillDefinition) applyRank(a *attackSkill, price summonSpec) error {
 			return bad
 		}
 	}
+	if singleHold(d.ID) {
+		if !magic || len(changes) != 2 || duration != (start == 101) || activation != (start == 141) {
+			return bad
+		}
+		a.rank = price.Rank
+		return nil
+	}
 	if !magic || hp != (start == 141 && d.ID == 81) || cost != (start == 141 && d.ID != 81) {
 		return bad
 	}
@@ -164,7 +180,14 @@ func (d skillDefinition) applyRank(a *attackSkill, price summonSpec) error {
 			return bad
 		}
 	} else if stunStrike(d.ID) {
-		if len(d.EnchantEffects) != 2 || d.EnchantEffects[0].Name != "PhysicalDamage" || d.EnchantEffects[1].Name != "Stun" || activation != (start == 101) || power != (start == 141) {
+		want := 2
+		if d.ID == 101 {
+			want = 3
+			if len(d.EnchantEffects) != want || d.EnchantEffects[2].Name != "TargetCancel" || d.EnchantEffects[2].Chance != "40" {
+				return bad
+			}
+		}
+		if len(d.EnchantEffects) != want || d.EnchantEffects[0].Name != "PhysicalDamage" || d.EnchantEffects[1].Name != "Stun" || activation != (start == 101) || power != (start == 141) {
 			return bad
 		}
 	} else if activation || power != (start == 101 || d.ID == 190) {
