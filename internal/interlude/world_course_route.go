@@ -9,16 +9,18 @@ import (
 // Read-only spawn lists shared by all parties in a world. NPC positions,
 // health and hostility are checked again at the time of each decision.
 type courseMap struct {
-	byID     map[int32][]*npc
-	teachers map[int32][]*npc
-	gates    []*npc
-	knight   bool
+	byID           map[int32][]*npc
+	teachers       map[int32][]*npc
+	gates          []*npc
+	knight, racial bool
+	grounds        map[int32][]*npc
 }
 
 func (m *courseMap) index(g *Game) {
 	if m.byID != nil {
 		return
 	}
+	m.grounds = make(map[int32][]*npc)
 	m.byID = make(map[int32][]*npc)
 	m.teachers = make(map[int32][]*npc)
 	for _, group := range g.npcs {
@@ -29,6 +31,9 @@ func (m *courseMap) index(g *Game) {
 			id := n.data.ID
 			m.byID[id] = append(m.byID[id], n)
 			if n.monster() {
+				if huntSpawn(n) {
+					m.grounds[n.data.Level] = append(m.grounds[n.data.Level], n)
+				}
 				continue
 			}
 			if len(g.gates[id]) > 0 && (hasBypass(n.data.pages[0], "npc_%objectId%_showTeleports") || hasBypass(n.data.pages[0], "npc_%objectId%_showTeleports NORMAL")) {
@@ -78,7 +83,19 @@ func (m *courseMap) find(s *play, step courseStep, now time.Time) *npc {
 		consider(m.byID[step.npc])
 	default:
 		for _, id := range step.mobs {
-			consider(m.byID[id])
+			if id == 27045 {
+				for _, n := range s.visible {
+					if n.data.ID == id {
+						consider([]*npc{n})
+					}
+				}
+				// Take an unclaimed summoned leader before hunting more goblins.
+				if best != nil {
+					return best
+				}
+			} else {
+				consider(m.byID[id])
+			}
 		}
 	}
 	return best
@@ -159,7 +176,7 @@ func (t *huntingParty) chooseCourse(now time.Time) *courseTrip {
 			}
 			var step courseStep
 			if quest {
-				step = s.careerStep(t.campus.knight)
+				step = s.careerStep(t.campus)
 			} else {
 				step.lesson = s.nextLesson()
 			}
@@ -269,7 +286,7 @@ func (t *huntingParty) continueCourse(now time.Time) error {
 	trip := t.trip
 	s := trip.actor
 	if trip.step.lesson.ID == 0 {
-		step := s.careerStep(t.campus.knight)
+		step := s.careerStep(t.campus)
 		if n := t.campus.find(s, step, now); n != nil && n != trip.target {
 			trip.target, trip.step = n, step
 			trip.stalled = time.Time{}

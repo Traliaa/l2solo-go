@@ -73,6 +73,7 @@ func (t *huntingParty) pulse(now time.Time) error {
 		if busy, err := t.coursePulse(now); busy || err != nil {
 			return err
 		}
+		t.chooseField(now)
 		best := 901.
 		bestRank := 0
 		for _, n := range lead.visible {
@@ -136,6 +137,9 @@ func (t *huntingParty) priority(n *npc, now time.Time) int {
 	n.mu.Lock()
 	enemy := n.enemy()
 	n.mu.Unlock()
+	if enemy == nil && t.fieldLevel > 0 && (n.data.Level > t.fieldLevel+1 || t.fieldFound && n.data.Level+3 < t.fieldLevel) {
+		return 0
+	}
 	return t.threatRank(enemy)
 }
 

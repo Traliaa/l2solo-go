@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"l2solo/internal/storage"
+	"os"
 	"testing"
 	"time"
 )
@@ -227,6 +228,10 @@ func testCareerHunt(t *testing.T, g *Game) {
 		if s.selected.ClassID != []int32{11, 15}[j] || s.count(8869) != 15 || len(s.learned) != 1 || s.selected.Sp != before[j]-70 || s.nextLesson().ID != 0 {
 			t.Fatal("progress", s.user, s.selected.ClassID, s.count(8869), len(s.learned), s.selected.Sp, before)
 		}
+	}
+	if os.Getenv("TEST_TRIO_RACIAL") == "1" {
+		must(w.close())
+		testRacialHunt(t, g)
 	}
 }
 

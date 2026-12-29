@@ -4,7 +4,7 @@ import "slices"
 
 func fieldRole(s *play) int {
 	switch s.selected.ClassID {
-	case 4, 18, 31, 44, 53, 0:
+	case 4, 19, 32, 18, 31, 44, 53, 0:
 		return 0
 	case 15, 29, 42:
 		return 2
@@ -33,7 +33,7 @@ func (t *worldTrio) formTeams(home point, sessions []*play, previous []*huntingP
 	}
 	start := len(t.parties)
 	for _, p := range previous {
-		if p.home != home {
+		if p.origin != home {
 			continue
 		}
 		kept := p.members[:0]
@@ -63,7 +63,7 @@ func (t *worldTrio) formTeams(home point, sessions []*play, previous []*huntingP
 	left := len(free)
 	for i := start; left > 0; i++ {
 		if i == len(t.parties) {
-			t.parties = append(t.parties, &huntingParty{home: home, campus: &t.campus})
+			t.parties = append(t.parties, &huntingParty{origin: home, home: home, campus: &t.campus})
 		}
 		p := t.parties[i]
 		var present [3]bool

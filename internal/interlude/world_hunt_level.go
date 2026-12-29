@@ -1,0 +1,78 @@
+package interlude
+
+import (
+	"math"
+	"time"
+)
+
+// Use ordinary, rewarding spawns only. Scripted quest summons, siege
+// actors and bosses must never become the party's permanent camp.
+func huntSpawn(n *npc) bool {
+	return n.data.Type == "Monster" && n.data.ID >= 20000 && n.data.ID < 27000 && n.data.Level > 0 && n.data.Reward.XP > 0 && n.raid == nil && !n.castleGuard && !n.castleTower && n.dwarfOwner == 0
+}
+
+// Evaluate at the end of combat. Use the weakest member's level and
+// stay put while there are still suitable monsters in the current field.
+func (t *huntingParty) chooseField(now time.Time) {
+	lead := t.members[0]
+	if t.campus == nil || lead.game.server.ID != 1 || lead.game.geo == nil || len(t.campus.grounds) == 0 {
+		return
+	}
+	level := lead.base().level
+	for _, s := range t.members {
+		if len(s.move.path) != 0 || len(s.move.remaining) != 0 {
+			return
+		}
+		level = min(level, s.base().level)
+	}
+	if level < 1 || level == t.fieldLevel && now.Before(t.nextField) {
+		return
+	}
+	from := position(lead.selected)
+	// A previous destination may sit across an impassable ridge. After a
+	// full evaluation interval without movement, try another area.
+	blocked := t.fieldLevel == level && distance3(t.fieldFrom, from) < 50 && distance3(from, t.home) > 900
+	t.fieldFrom = from
+	t.fieldFound = false
+	t.fieldLevel = level
+	t.nextField = now.Add(30*time.Second + time.Duration(lead.selected.ObjectID%10)*time.Second)
+	var best *npc
+	score := math.Inf(1)
+	for l := max(1, level-3); l <= level+1; l++ {
+		for _, n := range t.campus.grounds[l] {
+			at := n.location()
+			d := distance3(from, at)
+			cost := d + math.Abs(float64(l-level))*600
+			if distance3(t.home, at) <= 850 {
+				if blocked {
+					continue
+				}
+				cost = -1
+			}
+			if cost > score || cost == score && best != nil && n.id >= best.id {
+				continue
+			}
+			if n.health(now, 0) <= 0 {
+				continue
+			}
+			n.mu.Lock()
+			enemy := n.enemy()
+			n.mu.Unlock()
+			if enemy != nil && t.threatRank(enemy) == 0 {
+				continue
+			}
+			if _, ok := lead.game.geo.entrySurface(at); !ok {
+				continue
+			}
+			if cost < 0 {
+				t.fieldFound = true
+				return
+			}
+			best, score = n, cost
+		}
+	}
+	if best != nil {
+		t.fieldFound = true
+		t.home = best.location()
+	}
+}

@@ -2,6 +2,7 @@ package interlude
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	q402 "l2solo/internal/interlude/quest402"
@@ -18,7 +19,7 @@ type courseStep struct {
 }
 
 func dialog(id int32, commands ...string) courseStep { return courseStep{npc: id, commands: commands} }
-func (s *play) careerStep(knight bool) courseStep {
+func (s *play) careerStep(m *courseMap) courseStep {
 	if !s.worldBot || s.game.server.ID != 1 || !s.ownsCharacter() {
 		return courseStep{}
 	}
@@ -27,8 +28,12 @@ func (s *play) careerStep(knight bool) courseStep {
 		return courseStep{}
 	}
 	class := s.selected.ClassID
+	expanded := m.racial && strings.HasPrefix(s.user, "w1_starter_")
+	if expanded && class != 0 && class != 10 {
+		return s.racialStep(class, level)
+	}
 	switch {
-	case knight && s.user == "world1_trio_1" && class == 0 && s.knight != nil && s.game.report.KnightQuest:
+	case (expanded || m.knight && s.user == "world1_trio_1") && class == 0 && s.knight != nil && s.game.report.KnightQuest:
 		if s.knight.saved.Count(q402.Proof) > 0 {
 			if level >= 20 {
 				return dialog(30066, "Script ElfHumanFighterChange1", "Script ElfHumanFighterChange1 30066-05.htm", "Script ElfHumanFighterChange1 4")
@@ -44,7 +49,7 @@ func (s *play) careerStep(knight bool) courseStep {
 			step.commands = append(step.commands, fmt.Sprintf("%s%d-%02d.htm", knightScript, id, page))
 		}
 		return step
-	case class == 10 && s.user == "world1_trio_2" && s.game.report.WizardQuest && s.journal[405] == 0:
+	case class == 10 && (expanded || s.user == "world1_trio_2") && s.game.report.WizardQuest && s.journal[405] == 0:
 		if s.count(q404.Proof) > 0 {
 			if level >= 20 {
 				return dialog(30037, levianScript, levianScript+" 30037-02.htm", levianScript+" 11")

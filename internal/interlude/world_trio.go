@@ -147,8 +147,9 @@ func (t *worldTrio) refresh(ctx context.Context) error {
 	}
 	if err := t.conn.QueryRowContext(q, `SELECT revision,coalesce(settings->>'BotPopulation.enabled'='true',false),
  coalesce(settings->>'BotPopulation.maxPlayingPopulation','0'),to_regclass($3) IS NOT NULL,
- EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('public.world_one_trio_ready') AND attname='profession' AND NOT attisdropped)
- FROM public.bot_profile WHERE server_id=$1 AND current_schema()=$2 AND NOT pg_is_in_recovery()`, t.g.server.ID, schema, view).Scan(&t.rev, &enabled, &raw, &expanded, &t.campus.knight); err != nil {
+ EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('public.world_one_trio_ready') AND attname='profession' AND NOT attisdropped),
+ EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('public.world_one_population_ready') AND attname='first_class' AND NOT attisdropped)
+ FROM public.bot_profile WHERE server_id=$1 AND current_schema()=$2 AND NOT pg_is_in_recovery()`, t.g.server.ID, schema, view).Scan(&t.rev, &enabled, &raw, &expanded, &t.campus.knight, &t.campus.racial); err != nil {
 		return err
 	}
 	target, e := strconv.Atoi(raw)
@@ -179,7 +180,7 @@ func (t *worldTrio) refresh(ctx context.Context) error {
 				next = count
 			}
 		}
-		query = `SELECT r.slot,r.username,r.actor,r.name,CASE WHEN r.slot<=3 THEN c.class_id ELSE r.starter END FROM public.world_one_population_ready r JOIN public.interlude_characters c ON c.object_id=r.actor WHERE r.slot<=$1 ORDER BY r.slot`
+		query = `SELECT r.slot,r.username,r.actor,r.name,c.class_id FROM public.world_one_population_ready r JOIN public.interlude_characters c ON c.object_id=r.actor WHERE r.slot<=$1 ORDER BY r.slot`
 	}
 	rows, err := t.conn.QueryContext(q, query, next)
 	if err != nil {
@@ -256,6 +257,11 @@ type huntingParty struct {
 	nextCourse time.Time
 	members    []*play
 	home       point
+	origin     point
+	nextField  time.Time
+	fieldLevel int32
+	fieldFrom  point
+	fieldFound bool
 	focus      *npc
 }
 
@@ -264,7 +270,7 @@ func (t *worldTrio) organize() {
 	t.campus.index(t.g)
 	byClass := map[point][]*play{}
 	for i, s := range t.members {
-		c := t.ids[i].class
+		c := starterFor(t.ids[i].class)
 		// The three protected Cedric identities share a camp even after promotion.
 		if t.g.server.ID == 1 && i < 3 {
 			c = 0
@@ -312,6 +318,9 @@ func (t *worldTrio) hasTemplate(index int, class int32) bool {
 	}
 	if t.g.server.ID == 1 && index < 3 {
 		return class == 0 || index == 0 && class == 4 && t.campus.knight || index > 0 && class == 10 || index == 1 && class == 11 || index == 2 && class == 15
+	}
+	if parent := starterFor(class); parent != class {
+		return t.g.server.ID == 1 && t.campus.racial && (parent == 0 || len(t.g.classes[parent].points) > 0)
 	}
 	return class == 0 || len(tpl.points) > 0
 }
