@@ -46,6 +46,9 @@ func (t *huntingParty) recoverMember(now time.Time, dead *play) error {
 func (t *huntingParty) aid(now time.Time) error {
 	// One support cast per group at a time, including the launch phase.
 	for _, s := range t.members {
+		if s.raising() {
+			return nil
+		}
 		for _, h := range s.pending {
 			if h.spell != nil && h.spell.peerShield() {
 				return nil
@@ -53,8 +56,17 @@ func (t *huntingParty) aid(now time.Time) error {
 		}
 	}
 	for _, heal := range []bool{true, false} {
-		if !heal && t.focus != nil {
-			break
+		if !heal {
+			for _, s := range t.members {
+				if s.partyReady(now) && len(s.move.path) == 0 && s.closingOn == nil {
+					if err := s.raiseGuest(now); err != nil || s.raising() {
+						return err
+					}
+				}
+			}
+			if t.focus != nil || t.playerPull() != nil {
+				break
+			}
 		}
 		for _, s := range t.members {
 			if !s.partyReady(now) || len(s.move.path) != 0 || s.closingOn != nil {
@@ -103,8 +115,12 @@ func (t *huntingParty) aid(now time.Time) error {
 							best, target = ratio, a
 						}
 					} else if w.id == 1068 && !v.partyAttackUp || w.id != 1068 && !v.partyDefenceUp {
-						target = a
-						break
+						if target == nil || !a.mapBot {
+							target = a
+						}
+						if !a.mapBot {
+							break
+						}
 					}
 				}
 				if target == nil || target != s.actor && supportDanger(s, base.hp) {

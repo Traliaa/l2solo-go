@@ -37,6 +37,9 @@ func (a *participant) publishView(v *peerView) {
 		a.shields.cure = 0
 	}
 	a.view.Store(v)
+	if v == nil || !v.dead {
+		a.raise.Store(nil)
+	}
 }
 func (q *shieldInbox) take() ([]packet, []shieldDelivery) {
 	q.mu.Lock()

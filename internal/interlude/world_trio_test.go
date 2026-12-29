@@ -123,6 +123,10 @@ func TestWorldOneTrio(t *testing.T) {
 		t.Fatal("first world refused")
 	}
 	if os.Getenv("TEST_TRIO_PACK") == "" {
+		if os.Getenv("TEST_TRIO_JOINT") == "1" {
+			testJointHunt(t, g)
+			return
+		}
 		if mixed {
 			if os.Getenv("TEST_TRIO_CAREER") == "1" {
 				upgrade, err := os.ReadFile("../../scripts/world_one_careers.sql")

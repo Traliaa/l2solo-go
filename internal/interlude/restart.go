@@ -107,6 +107,8 @@ func (m *restartMap) town(p point, race int32) []point {
 }
 func (s *play) restoreLife(hp float64, level int32) {
 	s.reviveOffer = false
+	s.partyOffer = nil
+	s.actor.raise.Store(nil)
 	s.preservedOnDeath = false
 	s.health = hp
 	s.regen = time.Time{}

@@ -27,6 +27,7 @@ type peerView struct {
 	forceEnd                      int64
 	forceID                       int32
 	leaderTarget                  *npc // Private AI observation, never serialized.
+	assistTarget                  *npc
 	monsterTarget                 *npc
 	partyMP, partyMax             int32
 	bowGuard                      bool
@@ -50,7 +51,7 @@ type peerView struct {
 	peerLook
 	point
 	heading, hp, maxHP, target int32
-	dead, moving               bool
+	dead, moving, blessing     bool
 	dest                       point
 }
 type knownPeer struct {
@@ -61,7 +62,7 @@ type knownPeer struct {
 func (s *play) publishPeer() {
 	c := s.selected
 	t, _, _ := s.attributes()
-	v := peerView{maxLoad: t.maxLoad, traits: t.traits, mp: s.mp, maxMP: int32(t.mp), petDead: s.pet.dead || s.petDead(), partyMP: s.mp, partyMax: int32(t.mp), bowGuard: siegeGuard(s.boosts), seat: s.seat, defence: t.defence, evasion: t.evasion, currentCP: s.currentNobleCP(t), pet: s.pet, level: t.level, con: t.con, men: t.men, intel: t.intel, mDef: t.mDef, point: position(c), heading: c.Heading, hp: int32(s.health), maxHP: int32(t.hp), dead: s.health <= 0,
+	v := peerView{maxLoad: t.maxLoad, traits: t.traits, mp: s.mp, maxMP: int32(t.mp), petDead: s.pet.dead || s.petDead(), partyMP: s.mp, partyMax: int32(t.mp), bowGuard: siegeGuard(s.boosts), seat: s.seat, defence: t.defence, evasion: t.evasion, currentCP: s.currentNobleCP(t), pet: s.pet, level: t.level, con: t.con, men: t.men, intel: t.intel, mDef: t.mDef, point: position(c), heading: c.Heading, hp: int32(s.health), maxHP: int32(t.hp), dead: s.health <= 0, blessing: s.reviveOffer,
 		peerLook: peerLook{match: s.actor.roomFlag(), clanID: t.clanID, relation: t.relation, mount: t.mount, noble: t.noble, hero: t.hero, originalClass: t.originalClass, name: c.Name, race: t.race, sex: c.Sex, class: c.ClassID, hair: c.Hair, color: c.Color, face: c.Face,
 			run: t.run, walk: t.walk, swimRun: t.swimRun, swimWalk: t.swimWalk, pSpeed: t.pSpeed, mSpeed: t.mSpeed, cp: int32(t.cp),
 			speed: t.mods.dexAt(t.dex), attackSpeed: t.atkSpeedRatio, radius: t.radius[c.Sex], height: t.height[c.Sex], walking: s.walking}}
@@ -115,6 +116,17 @@ func (s *play) publishPeer() {
 	if n := len(s.move.path); n > 0 {
 		v.moving = true
 		v.dest = s.move.path[n-1]
+	}
+	if !s.actor.mapBot && !v.dead && s.actor.roster() != nil {
+		if n := s.auto; n != nil && s.visible[n.id] == n {
+			v.assistTarget = n
+		}
+		for _, h := range s.pending {
+			if n := h.target; n != nil && s.visible[n.id] == n {
+				v.assistTarget = n
+				break
+			}
+		}
 	}
 	if r := s.actor.roster(); r != nil && !v.dead && r.members[0] == s.actor {
 		v.leaderTarget = s.visible[s.target]

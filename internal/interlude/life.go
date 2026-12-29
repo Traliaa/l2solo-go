@@ -12,6 +12,7 @@ const regenPeriod = 3 * time.Second
 type life struct {
 	gmPending   *gmProposal
 	reviveOffer bool
+	partyOffer  *partyRaise
 	visualLevel int32
 	paceWalk    bool
 	huntWatch   huntWatch

@@ -69,8 +69,13 @@ func (t *huntingParty) pulse(now time.Time) error {
 	}
 	if blocked || !allowed {
 		t.focus = nil
+		assist := t.playerPull()
 		for _, s := range t.members {
 			if len(s.pending) > 0 {
+				// The rest of the party can assist while the healer finishes a buff.
+				if assist != nil && len(s.pending) == 1 && s.pending[0].spell != nil && s.pending[0].spell.peerShield() {
+					continue
+				}
 				return nil
 			}
 			if s.auto != nil || s.closingOn != nil {
@@ -154,6 +159,7 @@ func (t *huntingParty) pulse(now time.Time) error {
 					}
 				}
 			}
+			rank = assistRank(rank, n, assist)
 			if t.focus == nil || rank > bestRank || rank == bestRank && (d < best || d == best && n.id < t.focus.id) {
 				bestRank, best, t.focus = rank, d, n
 			}

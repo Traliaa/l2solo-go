@@ -125,6 +125,7 @@ func (t *huntingParty) guardCamp(now time.Time) error {
 		n = nil
 		best := float64(601)
 		rank := 0
+		assist := p.playerPull()
 		for _, candidate := range idle[0].visible {
 			if candidate == t.trip.target || !huntSpawn(candidate) || t.campResponse.avoid(candidate, now) {
 				continue
@@ -133,6 +134,7 @@ func (t *huntingParty) guardCamp(now time.Time) error {
 			if priority == 0 || priority == 1 && t.claims[candidate] != nil && t.claims[candidate] != t {
 				continue
 			}
+			priority = assistRank(priority, candidate, assist)
 			d := distance3(position(idle[0].selected), candidate.location())
 			if d <= 600 && (priority > rank || priority == rank && (d < best || d == best && candidate.id < n.id)) {
 				n, best, rank = candidate, d, priority

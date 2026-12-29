@@ -533,6 +533,9 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
 		if s.actor != nil && s.health <= 0 && b[0] == 0xc5 && s.reviveOffer {
 			return s.answerBlessing(b)
 		}
+		if s.actor != nil && s.health <= 0 && b[0] == 0xc5 && s.partyOffer != nil {
+			return s.answerPartyRaise(b)
+		}
 		if s.actor != nil && s.health <= 0 && b[0] != 0x46 && b[0] != 0x0f {
 			return s.send(packet{37})
 		}

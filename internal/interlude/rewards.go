@@ -27,6 +27,7 @@ type presence struct {
 	level int32
 }
 type participant struct {
+	raise        atomic.Pointer[partyRaise]
 	gmRequests   chan gmRequest
 	offenseUntil atomic.Int64 // Unix nanoseconds. Concurrent hits can only extend combat.
 	goods        chan goodsRequest

@@ -76,23 +76,7 @@ func (s *play) castPartySupport(now time.Time, to *play, skill int, hp float64, 
 		if !valid() || len(s.pending) > 0 || now.Before(s.ready) || now.Before(s.skillReuse[d.ID]) {
 			return nil
 		}
-		if err := s.stopAttack(); err != nil {
-			return err
-		}
-		if len(s.move.path) > 0 {
-			if err := s.send(s.stopMoving()); err != nil {
-				return err
-			}
-			s.closingOn, s.closingSpell = nil, nil
-		}
-		c := to.selected
-		s.mp -= d.Initial
-		s.target = c.ObjectID
-		s.ready = now.Add(time.Duration(d.Hit) * time.Millisecond)
-		s.pending = []impact{{heal: &d, at: s.ready, support: func(at time.Time) error {
-			if !valid() || s.target != recipient.id {
-				return nil
-			}
+		return s.launchSupport(now, recipient, position(to.selected), d, valid, func(_ time.Time) (bool, error) {
 			target, _, _ := to.attributes()
 			if d.ID == 1016 {
 				s.mp -= d.Cost
@@ -101,20 +85,43 @@ func (s *play) castPartySupport(now time.Time, to *play, skill int, hp float64, 
 					to.publishPeer()
 				}
 				if err := to.send(packet{7}.ints(recipient.id), to.info()); err != nil {
-					return err
+					return false, err
 				}
 			} else {
 				if err := s.applyHeal(to, t, target.hp, &d, false); err != nil {
-					return err
+					return false, err
 				}
 			}
-			s.startReuse(d.ID, d.DisplayLevel, at, d.Delay)
-			if err := to.send(to.vitals()); err != nil {
-				return err
-			}
-			return s.send(packet{0x76}.ints(actor.id, d.ID, d.DisplayLevel, 1, recipient.id), s.mana())
-		}}}
-		return s.send(packet{0x29}.ints(actor.id, recipient.id, c.PosX, c.PosY, c.PosZ, 0), s.partyMagic(packet{0x48}.ints(actor.id, recipient.id, d.ID, d.DisplayLevel, d.Hit, d.Delay, s.selected.PosX, s.selected.PosY, s.selected.PosZ, 0, c.PosX, c.PosY, c.PosZ)))
+			return true, to.send(to.vitals())
+		})
 	}
 	return nil
+}
+
+func (s *play) launchSupport(now time.Time, recipient *participant, c point, d skillDefinition, valid func() bool, apply func(time.Time) (bool, error)) error {
+	actor := s.actor
+	if err := s.stopAttack(); err != nil {
+		return err
+	}
+	if len(s.move.path) > 0 {
+		if err := s.send(s.stopMoving()); err != nil {
+			return err
+		}
+		s.closingOn, s.closingSpell = nil, nil
+	}
+
+	s.mp -= d.Initial
+	s.target = recipient.id
+	s.ready = now.Add(time.Duration(d.Hit) * time.Millisecond)
+	s.pending = []impact{{heal: &d, at: s.ready, support: func(at time.Time) error {
+		if !valid() || s.target != recipient.id {
+			return nil
+		}
+		if applied, err := apply(at); !applied || err != nil {
+			return err
+		}
+		s.startReuse(d.ID, d.DisplayLevel, at, d.Delay)
+		return s.send(packet{0x76}.ints(actor.id, d.ID, d.DisplayLevel, 1, recipient.id), s.mana())
+	}}}
+	return s.send(packet{0x29}.ints(actor.id, recipient.id, c.x, c.y, c.z, 0), s.partyMagic(packet{0x48}.ints(actor.id, recipient.id, d.ID, d.DisplayLevel, d.Hit, d.Delay, s.selected.PosX, s.selected.PosY, s.selected.PosZ, 0, c.x, c.y, c.z)))
 }

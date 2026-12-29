@@ -1,0 +1,203 @@
+package interlude
+
+import (
+	"encoding/json"
+	"fmt"
+	"testing"
+	"time"
+)
+
+// TestWorldOneTrio verifies an empty loopback database before entering here.
+func testJointHunt(t *testing.T, g *Game) {
+	ctx := t.Context()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := g.classes[0]
+	f.pAtk, f.pDef, f.pSpeed = 50, 50, 450
+	g.classes[0] = f
+	g.kits = map[int32]json.RawMessage{0: json.RawMessage("[]")}
+	mixedTemplates(g, f)
+	g.npcs = cells{}
+	w := worldTrio{g: g}
+	now := time.Now()
+	var guests []*play
+	for i := range 3 {
+		at := point{-71354 + int32(i)*2000, 258267, -3104}
+		p := &huntingParty{home: at, origin: at}
+		w.parties = append(w.parties, p)
+		for j, class := range []int{0, 11, 15, 0} {
+			name := fmt.Sprintf("Joint%d%d", i, j)
+			user := fmt.Sprintf("joint%d%d", i, j)
+			_, err := g.db.ExecContext(ctx, "INSERT INTO player_accounts(username,password_hash) VALUES ($1,'ordinary')", user)
+			must(err)
+			var id int32
+			must(g.db.QueryRowContext(ctx, `INSERT INTO interlude_characters(owner_name,slot,name,class_id,sex,hair,color,face,pos_x,pos_y,pos_z) VALUES ($1,0,$2,$3,0,0,0,0,$4,$5,$6) RETURNING object_id`, user, name, class, at.x, at.y, at.z).Scan(&id))
+			_, err = g.db.ExecContext(ctx, "INSERT INTO interlude_bags(character_id) VALUES ($1)", id)
+			must(err)
+			for _, skill := range map[int][]int{11: {1177}, 15: {1011, 1040, 1016}}[class] {
+				_, err = g.db.ExecContext(ctx, "INSERT INTO interlude_training(character_id,skill_id,skill_level) VALUES ($1,$2,1)", id, skill)
+				must(err)
+			}
+			s := &play{ctx: ctx, game: g, user: user, worldBot: j < 3, stream: &stream{Conn: &packetSink{}}}
+			must(s.list(ctx))
+			must(s.process(ctx, packet{13}.ints(0)))
+			must(s.process(ctx, packet{3}))
+			defer s.leave()
+			s.publishPeer()
+			if j < 3 {
+				p.members = append(p.members, s)
+				continue
+			}
+			guests = append(guests, s)
+			if !p.assemble(now) {
+				t.Fatal("assembly")
+			}
+			must(p.members[0].syncPeers())
+			must(s.syncPeers())
+			must(p.members[0].process(ctx, packet{0x29}.text(name).ints(3)))
+			must(s.process(ctx, packet{0x2a}.ints(1)))
+			if s.actor.roster() == nil || s.actor.roster() != p.members[0].actor.roster() {
+				t.Fatal("guest join")
+			}
+			s.health = 25
+			s.publishPeer()
+		}
+	}
+	step := func() {
+		t.Helper()
+		now = now.Add(100 * time.Millisecond)
+		w.beginHunts()
+		for i, s := range guests {
+			s.advance(now)
+			must(s.syncNPCs())
+			must(s.tick(now))
+			must(s.syncPeers())
+			must(w.hunt(w.parties[i], now))
+		}
+	}
+	for range 120 {
+		step()
+	}
+	for i, s := range guests {
+		if s.health < 60 || s.boosts[1040].id != 1040 {
+			t.Fatal("joint support", i, s.health, s.boosts[1040].id)
+		}
+	}
+	xp := map[string]int64{}
+	for round := range 10 {
+		var decoys []*npc
+		var attacked [3][2]bool
+		var targets []*npc
+		for i, s := range guests {
+			at := position(s.selected)
+			at.x += 45
+			n := &npc{id: int32(810000 + round*10 + i), point: at, hp: 500, maxHP: 500, respawn: time.Hour, data: &npcData{Type: "Monster", Level: 1}}
+			n.data.Stats.Defence.Physical, n.data.Stats.Defence.Magic = 50, 50
+			n.data.Reward.XP, n.data.Reward.SP = 100, 10
+			n.data.Stats.Attack.Power, n.data.Stats.Attack.Speed, n.data.Stats.Attack.Reach = 2, 500, 90
+			decoy := &npc{id: n.id + 500, point: position(s.selected), hp: 500, maxHP: 500, data: n.data}
+			decoys = append(decoys, decoy)
+			g.mobiles = append(g.mobiles, decoy)
+			targets = append(targets, n)
+			g.mobiles = append(g.mobiles, n)
+			g.npcs[cellID(at)] = append(g.npcs[cellID(at)], n)
+			must(s.syncNPCs())
+			click := packet{4}.ints(n.id, 0, 0, 0).bytes(0)
+			must(s.processAt(ctx, click, now))
+			s.publishPeer()
+			if w.parties[i].playerPull() != nil {
+				t.Fatal("inspection triggered attack")
+			}
+			must(s.processAt(ctx, click, now))
+			s.publishPeer()
+			if w.parties[i].playerPull() != n {
+				t.Fatal("joint pull", round, i, s.target, s.auto != nil, len(s.pending), s.visible[n.id] != nil, s.health)
+			}
+		}
+		for k := range 300 {
+			step()
+			done := true
+			for i, n := range targets {
+				p := w.parties[i]
+				if k == 0 {
+					if p.focus != n || p.members[0].visible[decoys[i].id] != decoys[i] {
+						t.Fatal("joint assist", round, i, p.focus == nil, p.members[0].visible[n.id] == n, p.waitingParty, p.resting, len(p.members[2].pending))
+					}
+					decoys[i].hp = 0
+				}
+				for j, m := range p.members[:2] {
+					for _, h := range m.pending {
+						if h.target == n {
+							attacked[i][j] = true
+						}
+					}
+				}
+				if n.hp > 0 {
+					done = false
+				}
+				if p.focus != nil && p.focus != n {
+					t.Fatal("joint wrong target", round, i)
+				}
+				if k == 299 && n.hp > 0 {
+					t.Fatal("joint timeout", round, i, n.hp)
+				}
+			}
+			if done {
+				break
+			}
+		}
+		for range 45 {
+			step()
+		}
+		for i, s := range guests {
+			if !attacked[i][0] || !attacked[i][1] {
+				t.Fatal("joint missing attack", round, i, attacked[i])
+			}
+			for _, m := range append(w.parties[i].members, s) {
+				chars, err := g.q.InterludeCharacters(ctx, m.user)
+				must(err)
+				if chars[0].Xp <= xp[m.user] {
+					t.Fatal("joint xp", round, m.user)
+				}
+				xp[m.user] = chars[0].Xp
+			}
+		}
+		if round == 4 {
+			for i, s := range guests {
+				lead := w.parties[i].members[0]
+				must(s.process(ctx, packet{0x2b}))
+				if s.actor.roster() != nil || len(lead.actor.roster().members) != 3 {
+					t.Fatal("leave")
+				}
+				must(lead.process(ctx, packet{0x29}.text(s.selected.Name).ints(3)))
+				must(s.process(ctx, packet{0x2a}.ints(1)))
+				if s.actor.roster() != lead.actor.roster() || len(s.actor.roster().members) != 4 {
+					t.Fatal("rejoin")
+				}
+			}
+		}
+		t.Log("joint completed round", round+1)
+	}
+	for _, s := range guests {
+		s.health = 0
+		s.actor.here.Store(nil)
+		s.publishPeer()
+	}
+	for range 25 {
+		step()
+	}
+	for i, s := range guests {
+		if s.partyOffer == nil || s.health != 0 {
+			t.Fatal("joint missing prompt", i, w.parties[i].members[2].mp)
+		}
+		must(s.processAt(ctx, packet{0xc5}.ints(revivePrompt, 1, 0), now))
+		if s.health <= 0 || s.actor.here.Load() == nil {
+			t.Fatal("joint revive", i)
+		}
+		t.Log("joint group", i+1, "heal shield revive, guest xp", s.selected.Xp)
+	}
+}

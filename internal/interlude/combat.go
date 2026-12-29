@@ -116,6 +116,11 @@ func (s *play) tick(now time.Time) error {
 	if err := s.tickWithNPCs(now, nil); err != nil {
 		return err
 	}
+	if s.actor != nil && s.health <= 0 && !s.worldBot && !s.reviveOffer {
+		if err := s.receivePartyRaise(now); err != nil {
+			return err
+		}
+	}
 	if err := s.gmTick(); err != nil {
 		return err
 	}
