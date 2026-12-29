@@ -53,7 +53,7 @@ func testPlayerLogin(t *testing.T, db *sql.DB) {
 	if got := authenticate(); got.Servers == nil || len(got.Servers) != 0 {
 		t.Fatal("expected empty server list")
 	}
-	exec("INSERT INTO game_servers(id,name,address,port,online) VALUES (9,'B','192.0.2.9',9000,false),(3,'A','192.0.2.3',9000,true)")
+	exec("INSERT INTO game_servers(id,name,address,port,online) VALUES (9,'B','192.0.2.9',7778,false),(3,'A','192.0.2.3',7777,true)")
 	_, err = s.Authenticate(ctx, "Alice", []byte("wrong-password"))
 	deny(login.ErrDenied, err)
 	first := authenticate()

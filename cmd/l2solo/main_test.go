@@ -130,10 +130,11 @@ func TestPostgres(t *testing.T) {
 	<-done
 	t.Run("world control", func(t *testing.T) { testWorldControl(t, db, dsn) })
 	t.Run("world isolation", func(t *testing.T) { testWorldIsolation(t, db, dsn) })
+	t.Run("world ports", func(t *testing.T) { testWorldPorts(t, db) })
 	if t.Failed() {
 		return
 	}
-	if err := goose.Down(db, "migrations"); err != nil {
+	if err := goose.DownTo(db, "migrations", 40); err != nil {
 		t.Fatal(err)
 	}
 	if err := goose.Down(db, "migrations"); err == nil {

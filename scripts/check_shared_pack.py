@@ -79,7 +79,7 @@ def test(tmp, args):
     require(not any(pack.rglob('*.xml')), 'mixed pack')
     sock = tmp/'observer.sock'
     with socket.socket() as probe:
-        probe.bind(('127.0.0.1', 0))
+        probe.bind(('127.0.0.1', 7781))
         port = probe.getsockname()[1]
     addr = ('127.0.0.1', port)
     env = dict(PATH=os.environ['PATH'], CT0_DATAPACK=str(pack), CT0_REQUIRE_JSON='1',

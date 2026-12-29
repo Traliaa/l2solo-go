@@ -15,7 +15,14 @@
  let applied=$state({q:'',status:''})
  let created=$state('')
  let invalid=$state('')
+ let edition=$state('interlude')
+ const freePorts=(first:number)=>Array.from({length:5},(_,i)=>first+i)
+   .filter(port=>!data?.servers.some(s=>s.port===port))
+ let ilPorts=$derived(freePorts(7777))
+ let hfPorts=$derived(freePorts(7782))
+ let ports=$derived(edition==='interlude'?ilPorts:hfPorts)
  function openForm(kind:string){
+   if(kind==='server')edition=ilPorts.length?'interlude':'hf5'
    error=0
    invalid=''
    created=''
@@ -230,24 +237,33 @@
   <article>
    <div class="toolbar">
     <h2>{t('Серверы','Servers')}</h2>
-    {#if admin}<button class="primary" disabled={busy} onclick={()=>{openForm('server')}}>{t('+ Сервер','+ Server')}</button>{/if}
+    {#if admin}<button class="primary" disabled={busy||stale||!ilPorts.length&&!hfPorts.length} onclick={()=>{openForm('server')}}>{t('+ Сервер','+ Server')}</button>{/if}
    </div>
+   <p>Interlude · {5-ilPorts.length}/5 · TCP 7777–7781<br/>High Five 5 · {5-hfPorts.length}/5 · TCP 7782–7786</p>
+   {#if !ilPorts.length&&!hfPorts.length}
+    <p>{t('Все 10 портов заняты.','All 10 ports are assigned.')}</p>
+   {/if}
    {#if creating==='server'}
     <form onsubmit={e=>{
       e.preventDefault()
       const f=new FormData(e.currentTarget)
-      void run('','servers',{id:Number(f.get('id')),name:f.get('name'),endpoint:f.get('endpoint'),chronicle:f.get('chronicle')})
+      void run('','servers',{id:Number(f.get('id')),name:f.get('name'),endpoint:String(f.get('address')).trim()+':'+f.get('port'),chronicle:f.get('chronicle')})
     }}>
      <label>{t('Хроники','Chronicle')}
-      <select name="chronicle" required>
-       <option value="interlude">Interlude</option>
-       <option value="hf5">High Five 5 · {t('только хранилище','storage only')}</option>
+      <select name="chronicle" bind:value={edition} required>
+       <option value="interlude" disabled={!ilPorts.length}>Interlude</option>
+       <option value="hf5" disabled={!hfPorts.length}>High Five 5 · {t('только хранилище','storage only')}</option>
       </select>
      </label>
      <label>ID<input name="id" type="number" min="1" max="255" required/></label>
      <label>{t('Название','Name')}<input name="name" maxlength="64" required/></label>
-     <label>{t('IPv4 и порт','IPv4 and port')}<input name="endpoint" placeholder="192.0.2.1:9000" required/></label>
-     <footer><button class="primary" disabled={busy}>{t('Добавить','Add')}</button><button type="button" disabled={busy} onclick={()=>creating=''}>{t('Отмена','Cancel')}</button></footer>
+     <label>IPv4<input name="address" value={data.servers[0]?.address??''} placeholder="192.0.2.1" required/></label>
+     <label>{t('Свободный порт TCP','Available TCP port')}
+      <select name="port" required>
+       {#each ports as port (port)}<option value={port}>{port}</option>{/each}
+      </select>
+     </label>
+     <footer><button class="primary" disabled={busy||stale||!ports.length}>{t('Добавить','Add')}</button><button type="button" disabled={busy} onclick={()=>creating=''}>{t('Отмена','Cancel')}</button></footer>
     </form>
    {/if}
    {#each data.servers as s (s.id)}

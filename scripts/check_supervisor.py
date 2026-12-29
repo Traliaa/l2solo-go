@@ -28,7 +28,7 @@ def port():
 def verify(root, env):
     binary = "bin/l2solo"
     logs = root / "events.log"
-    login, first, second = port(), port(), port()
+    login, first, second = port(), 7780, 7781
     status = f"127.0.0.1:{port()}"
     env.update(LOGIN_STATUS_LISTEN=status, LOGIN_LISTEN=f"127.0.0.1:{login}", GAME_LISTEN=f"127.0.0.1:{first}",
                L2_RUNTIME_DIR=str(root), DATABASE_URL=f"host={root} dbname=postgres sslmode=disable")

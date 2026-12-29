@@ -2,9 +2,11 @@ package main
 
 import (
 	"database/sql"
+	"errors"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"l2solo/internal/storage"
 )
 
@@ -66,5 +68,55 @@ func testWorldIsolation(t *testing.T, db *sql.DB, dsn string) {
 	defer func() { _ = missing.Close() }()
 	if _, err := storage.New(missing).InterludeCharacters(ctx, "alice"); err == nil {
 		t.Fatal("missing world fell back to live data")
+	}
+}
+
+func TestWorldPortRanges(t *testing.T) {
+	for port := 0; port <= 65535; port++ {
+		for _, edition := range []string{"interlude", "hf5", "invalid"} {
+			want := (edition == "interlude" && port >= 7777 && port <= 7781) || (edition == "hf5" && port >= 7782 && port <= 7786)
+			if worldPort(edition, uint16(port)) != want {
+				t.Fatalf("port %d accepted incorrectly for %s", port, edition)
+			}
+		}
+	}
+}
+
+func testWorldPorts(t *testing.T, db *sql.DB) {
+	ctx := t.Context()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	_, err = tx.ExecContext(ctx, `INSERT INTO game_servers(id,name,address,port,chronicle)
+ SELECT p-7700,'Slot'||p,'192.0.2.1',p,CASE WHEN p<7782 THEN 'interlude' ELSE 'hf5' END
+ FROM generate_series(7777,7786) AS p ON CONFLICT(port) DO NOTHING`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var il, hf int
+	if err = tx.QueryRowContext(ctx, `SELECT count(*) FILTER(WHERE chronicle='interlude'), count(*) FILTER(WHERE chronicle='hf5') FROM game_servers`).Scan(&il, &hf); err != nil || il != 5 || hf != 5 {
+		t.Fatal(il, hf, err)
+	}
+	for _, c := range []struct {
+		edition string
+		port    int
+		code    string
+	}{
+		{"interlude", 7776, "23514"}, {"interlude", 7782, "23514"}, {"hf5", 7781, "23514"}, {"hf5", 7787, "23514"},
+		{"interlude", 7777, "23505"}, {"hf5", 7786, "23505"},
+	} {
+		if _, err = tx.ExecContext(ctx, "SAVEPOINT attempt"); err != nil {
+			t.Fatal(err)
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO game_servers(id,name,address,port,chronicle) VALUES (201,'Extra','192.0.2.201',$1,$2)`, c.port, c.edition)
+		var pg *pgconn.PgError
+		if !errors.As(err, &pg) || pg.Code != c.code {
+			t.Fatalf("%+v: %v", c, err)
+		}
+		if _, err = tx.ExecContext(ctx, "ROLLBACK TO attempt"); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

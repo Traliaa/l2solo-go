@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"io"
 	"net"
-
 	"os"
 	"testing"
 	"time"
@@ -61,14 +60,14 @@ func testWorldControl(t *testing.T, db *sql.DB, dsn string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	listen := func() net.Listener {
-		ln, e := net.Listen("tcp4", "127.0.0.1:0")
+	listen := func(port string) net.Listener {
+		ln, e := net.Listen("tcp4", "127.0.0.1:"+port)
 		if e != nil {
 			t.Fatal(e)
 		}
 		return ln
 	}
-	loginLN := listen()
+	loginLN := listen("0")
 	loginAddr := loginLN.Addr().String()
 	_ = loginLN.Close()
 	runtime, err := runtimeDir(cfg)
@@ -125,7 +124,7 @@ func testWorldControl(t *testing.T, db *sql.DB, dsn string) {
 			time.Sleep(100 * time.Millisecond)
 		}
 	}
-	first, second := listen(), listen()
+	first, second := listen("7780"), listen("7781")
 	defer func() { _ = first.Close(); _ = second.Close() }()
 	a, b := first.Addr().(*net.TCPAddr).Port, second.Addr().(*net.TCPAddr).Port
 	_ = first.Close()

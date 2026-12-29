@@ -60,7 +60,7 @@ Go 1.26.10, Node 24+, sqlc 1.31.1 и golangci-lint 2.11.3. После измен
 Это локальные команды оператора с доступом к выделенной БД. Они не запускают сетевой сервис. Панель по-прежнему использует Keycloak. Для новой установки сначала примените миграции владельцем БД. Для проверки выберите отдельную тестовую базу в DATABASE_URL и роль с правами sologin из scripts/install-debian.sh. Не запускайте установщик на уже настроенном контейнере.
 
 ```sh
-bin/l2solo login add-server 1 Test 192.0.2.1:9000
+bin/l2solo login add-server 1 Test 192.0.2.1:7777
 bin/l2solo login create alice
 bin/l2solo login check alice
 ```

@@ -86,8 +86,13 @@ func addServer(ctx context.Context, q *storage.Queries, id int32, name, endpoint
 	}
 	name = strings.TrimSpace(name)
 	addr, err := netip.ParseAddrPort(endpoint)
-	if id < 1 || name == "" || strings.ContainsAny(name, "\x00\r\n") || len([]rune(name)) > 64 || err != nil || !addr.Addr().Is4() || (!addr.Addr().IsGlobalUnicast() && !addr.Addr().IsLoopback()) || addr.Port() == 0 {
+	if id < 1 || name == "" || strings.ContainsAny(name, "\x00\r\n") || len([]rune(name)) > 64 || err != nil || !addr.Addr().Is4() || (!addr.Addr().IsGlobalUnicast() && !addr.Addr().IsLoopback()) || !worldPort(chronicle, addr.Port()) {
 		return errServer
 	}
 	return q.AddServer(ctx, storage.AddServerParams{ID: id, Name: name, Ip: addr.Addr().String(), Port: int32(addr.Port()), Actor: actor, Chronicle: chronicle})
+}
+
+func worldPort(chronicle string, port uint16) bool {
+	return chronicle == "interlude" && port >= 7777 && port <= 7781 ||
+		chronicle == "hf5" && port >= 7782 && port <= 7786
 }

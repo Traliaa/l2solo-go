@@ -64,7 +64,9 @@ func testDirectory(t *testing.T, db *sql.DB) {
 	} {
 		call("owner", "/players", bad, 400)
 	}
-	const server = `{"id":11,"name":"Third","endpoint":"192.0.2.11:9090"}`
+	const server = `{"id":11,"name":"Third","endpoint":"192.0.2.11:7779"}`
+	call("owner", "/servers", strings.Replace(server, ":7779", ":7782", 1), 400)
+	call("owner", "/servers", strings.Replace(server, ":7779", ":7777", 1), 409)
 	call("owner", "/servers", server, 204)
 	call("owner", "/servers", server, 409)
 	call("owner", "/servers", strings.Replace(server, "192.0.2.11", "0.0.0.0", 1), 400)
@@ -121,10 +123,12 @@ func testDirectory(t *testing.T, db *sql.DB) {
 		t.Fatal(n, err)
 	}
 
-	const hf = `{"id":12,"name":"Fifth","endpoint":"192.0.2.12:9090","chronicle":"hf5"}`
+	const hf = `{"id":12,"name":"Fifth","endpoint":"192.0.2.12:7782","chronicle":"hf5"}`
 	call("observer", "/servers", hf, 403)
 	call("owner", "/servers", strings.Replace(hf, "hf5", "invalid", 1), 400)
 	call("owner", "/servers", strings.Replace(hf, "12,", "256,", 1), 400)
+	call("owner", "/servers", strings.Replace(hf, ":7782", ":7781", 1), 400)
+	call("owner", "/servers", strings.Replace(hf, ":7782", ":7787", 1), 400)
 	call("owner", "/servers", hf, 204)
 	call("owner", "/servers", hf, 409)
 	if !strings.Contains(call("observer", "", "", 200), `"chronicle":"hf5"`) {
