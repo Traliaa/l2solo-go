@@ -13,7 +13,7 @@ func (t *huntingParty) pulse(now time.Time) error {
 			return err
 		}
 	}
-	paused := t.waitingParty || t.resting || t.raid.boss != nil
+	paused := t.waitingParty || t.resting || t.raid.boss != nil || t.raid.travel != nil
 	t.waitingParty, t.resting = false, false
 	for _, s := range t.members {
 		s.advance(now)

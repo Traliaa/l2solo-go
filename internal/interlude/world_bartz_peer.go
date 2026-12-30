@@ -132,6 +132,9 @@ func bartzPeerEnabled(g *Game) bool {
 }
 
 func (t *worldTrio) peerValid(o peerOffer, now time.Time) bool {
+	if t.giranStalls.travel.trips[o.buyer] != nil || t.giranStalls.travel.trips[o.seller] != nil {
+		return false
+	}
 	if !t.peerFree(o.buyer, now) || !t.peerFree(o.seller, now) || !peerNear(o.seller, o.buyer) {
 		return false
 	}
