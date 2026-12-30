@@ -599,4 +599,7 @@ func testBartzRaiseStorage(t *testing.T, lead, guest *play, now time.Time) {
 		t.Fatal("clan costs", rank, sp, cash, err)
 	}
 	t.Log("clan rank 1 persisted, member updated, leader retained 5000 SP and 50000 adena")
+	if os.Getenv("TEST_TRIO_AVAILABILITY") == "1" {
+		testClanAvailabilityStorage(t, lead, guest, now)
+	}
 }
