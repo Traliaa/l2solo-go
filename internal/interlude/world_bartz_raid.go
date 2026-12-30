@@ -6,6 +6,7 @@ import (
 )
 
 type bartzRaid struct {
+	regroup                    *raidCoalition
 	coalition                  *raidCoalition
 	plan                       *raidWatch
 	planCheck, buyCheck        time.Time
@@ -308,6 +309,10 @@ func (t *huntingParty) bartzRaidPulse(now time.Time) (bool, error) {
 	r := &t.raid
 	if r.plan != nil {
 		if t.underAttack() || !now.Before(r.plan.until) {
+			if r.regroup != nil {
+				r.regroup.endRegroup(now, false)
+				return false, nil
+			}
 			if r.coalition != nil {
 				r.coalition.cancel(now)
 				return false, nil
