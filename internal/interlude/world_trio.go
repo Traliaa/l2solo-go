@@ -207,7 +207,7 @@ func (t *worldTrio) refresh(ctx context.Context) error {
 		return t.report(ctx, "off")
 	}
 	count := len(t.members)
-	next := min(target, count+18)
+	next := admissionTarget(count, target, os.Getenv("L2SOLO_BARTZ_ADMISSION") == "1", memoryPressure)
 	query := `SELECT r.slot,r.username,r.actor,r.name,c.class_id FROM public.world_one_trio_ready r JOIN public.interlude_characters c ON c.object_id=r.actor WHERE r.slot<=$1 ORDER BY r.slot`
 	if second {
 		if next > count {

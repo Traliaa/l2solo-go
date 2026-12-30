@@ -2005,3 +2005,7 @@ TestGMWorld с детектором гонок и временной PostgreSQL 
 ## Bartz HF5 · расписание и состав
 
 На базе c8f7dae добавлена [автономная проверка](BARTZ_PORT.md). Go 1.26.10, Windows. Сборка web и l2solo, go vet ./..., тесты internal/bots/... и TestBartz прошли. Сверены минутные переходы пяти профилей с DayPlan.java за три дня. За 1440 минут с --scheduled получено 2498 входов, 2297 выходов, в конце 201 из 201. В общем прогоне до подключения команды падали TestOIDC, TestDownload, TestRollingExchange и TestPersistentLoginLimit в cmd/l2solo. Полный make check и игровой клиент не проверены.
+
+### Bartz HF5 · входы в мир
+
+Опциональный бюджет входов в worldTrio.refresh. Проверены go test ./internal/interlude ./internal/bots/..., go vet ./... и сборка l2solo. Пороговые значения памяти, отключённый режим, рост и снижение цели проверены тестами. Запуск с игровым PostgreSQL и клиентом не выполнялся.
