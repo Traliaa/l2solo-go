@@ -55,9 +55,9 @@ func TestGuideBlessingDialogs(t *testing.T) {
 			s.pageSource = &npc{id: n.id, data: n.data}
 			give()
 			s.pageSource = n
-			n.point.x = 251
+			n.x = 251
 			give()
-			n.point.x = 0
+			n.x = 0
 			s.sitting = true
 			give()
 			s.sitting = false

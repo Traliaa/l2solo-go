@@ -77,9 +77,9 @@ func TestDarkVillageNumberedChat(t *testing.T) {
 			s.pageSource = &npc{id: n.id, data: d}
 			send(link)
 			s.pageSource = n
-			n.point.x += 251
+			n.x += 251
 			send(link)
-			n.point.x -= 251
+			n.x -= 251
 			send("npc_810021_Link default/../default/SupportMagic.htm")
 			if s.page != previous {
 				t.Fatal("invalid source, range or path accepted")

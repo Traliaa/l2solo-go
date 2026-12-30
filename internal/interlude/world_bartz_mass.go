@@ -27,12 +27,12 @@ type bartzMass struct {
 }
 
 func (w *worldTrio) massBusy(p *huntingParty) bool {
-	return w.peerTrade.busy(p) || bartzStallBusy(p)
+	return w.peerTrade.busy(p) || bartzStallBusy(p) || w.giranTravelBusy(p)
 }
 
 func (w *worldTrio) massSeat(p *huntingParty, now time.Time) (bartzSeat, bool) {
 	var seat bartzSeat
-	if p.raid.boss != nil || len(p.members) != 3 || p.members[0].game != w.g {
+	if p.raid.boss != nil || p.raid.travel != nil || len(p.members) != 3 || p.members[0].game != w.g {
 		return seat, false
 	}
 	r, ready := p.bartzRaidReady(now)

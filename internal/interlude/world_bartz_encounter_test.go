@@ -27,6 +27,15 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 		must(err)
 	}
 	mass := os.Getenv("TEST_TRIO_MASS") == "1"
+	march := os.Getenv("TEST_TRIO_RAID_TRAVEL") == "1"
+	create := os.Getenv("TEST_TRIO_CLAN_CREATE") == "1"
+	if march {
+		t.Setenv("L2SOLO_BARTZ_RAID_TRAVEL", "1")
+	}
+	if create {
+		t.Setenv("L2SOLO_BARTZ_CLAN_CREATE", "1")
+		t.Setenv("L2SOLO_BARTZ_CLAN_GROWTH", "1")
+	}
 	growth := os.Getenv("TEST_TRIO_CLAN_GROWTH") == "1"
 	if mass {
 		t.Setenv("L2SOLO_BARTZ_MASS", "1")
@@ -56,7 +65,7 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 	g.classes[4] = c
 	g.defs = itemDefs{57: {slot: -1, stackable: true}}
 	g.npcs = cells{}
-	if clans {
+	if clans || create {
 		g.nobleSkills = []skillDefinition{{ID: 1323, DisplayLevel: 1}}
 	}
 	p := &huntingParty{home: home, origin: home}
@@ -85,7 +94,15 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 		if mass && i == 0 {
 			exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,8871,1)", id)
 		}
-		if clans && (i == 0 || i == 3) {
+		if create && i == 0 {
+			exec("UPDATE interlude_characters SET sp=25000 WHERE object_id=$1", id)
+			exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,57,700000)", id)
+		}
+		if create && i == 3 {
+			exec("INSERT INTO interlude_clans(leader,name,rank) VALUES ($1,'IronOath',2)", id)
+			exec("INSERT INTO interlude_members(member,clan) VALUES ($1,$1)", id)
+		}
+		if !create && clans && (i == 0 || i == 3) {
 			if i == 0 {
 				leader = id
 				rank := 3
@@ -121,6 +138,10 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 	for _, s := range w.members {
 		must(s.syncPeers())
 	}
+	if create {
+		testBartzFoundStorage(t, &w, guest, now)
+		return
+	}
 	if clans {
 		if !p.members[0].actor.clan.leader || guest.actor.clan.id != leader {
 			t.Fatal("clan not loaded on entry")
@@ -154,7 +175,11 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 		d.Stats.Attack.Power, d.Stats.Attack.Speed, d.Stats.Attack.Reach = 2, 500, 90
 		d.Reward.XP, d.Reward.SP = 900, 90
 	}
-	r, err := g.addRaid(raidSpawn{id: boss.ID, x: home.x + 50, y: home.y, z: home.z, hp: 300, delay: 3600}, map[int32]*npcData{boss.ID: boss, guard.ID: guard}, func(int32) int32 { return 0 })
+	offsetX := int32(50)
+	if march {
+		offsetX = 1300
+	}
+	r, err := g.addRaid(raidSpawn{id: boss.ID, x: home.x + offsetX, y: home.y, z: home.z, hp: 300, delay: 3600}, map[int32]*npcData{boss.ID: boss, guard.ID: guard}, func(int32) int32 { return 0 })
 	must(err)
 	if len(r.guards) != 1 {
 		t.Fatal("guard registration")
@@ -162,24 +187,32 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 	for _, s := range w.members {
 		must(s.syncNPCs())
 	}
-	for i := 0; i < 600 && !r.down.Load(); i++ {
+	joined, walking := false, false
+	for i := 0; i < 900 && !r.down.Load(); i++ {
 		now = now.Add(100 * time.Millisecond)
-		w.beginHunts()
-		must(w.bartzMass(now))
-		if mass && i == 0 {
+		must(w.partyTick(now))
+		if march && p.raid.travel != nil {
+			if p.members[0].actor.cc != nil || r.boss.hp != r.boss.maxHP {
+				t.Fatal("engaged before arrival")
+			}
+			d := distance3(position(p.members[0].selected), home)
+			walking = walking || d > 0 && d < 500
+		}
+		if mass && !joined && p.members[0].actor.cc != nil {
 			cc := p.members[0].actor.cc
 			for _, s := range w.members {
 				if cc == nil || s.actor.cc != cc {
 					t.Fatal("missing shared command channel", s.user)
 				}
 			}
-		}
-		for offset := range w.parties {
-			must(w.hunt(w.parties[w.huntIndex(offset)], now))
+			joined = true
 		}
 		if r.boss.hp < r.boss.maxHP && r.guards[0].hp > 0 {
 			t.Fatal("boss attacked before guard")
 		}
+	}
+	if mass && !joined || march && !walking {
+		t.Fatal("incomplete raid approach", joined, walking, position(p.members[0].selected))
 	}
 	if !r.down.Load() {
 		t.Fatal("raid did not finish", r.guards[0].hp, r.boss.hp, p.members[0].base().level, p.members[0].health)
@@ -202,13 +235,66 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 	t.Log("guard and boss defeated, respawn persisted, hunters rewarded", len(w.members))
 }
 
-func testBartzRaiseStorage(t *testing.T, lead, guest *play, now time.Time) {
-	t.Helper()
+func bartzMasterFixture(lead *play) {
 	g := lead.game
 	g.dwarves = &dwarfPack{destiny: true}
 	n := &npc{id: 99999, point: position(lead.selected), data: &npcData{ID: 30109, Type: "VillageMasterFighter", pages: map[int]string{0: "<html><body></body></html>"}}}
 	n.x += 100
 	lead.visible = map[int32]*npc{n.id: n}
+}
+
+func testBartzFoundStorage(t *testing.T, w *worldTrio, guest *play, now time.Time) {
+	t.Helper()
+	ctx := t.Context()
+	lead := w.members[0]
+	id := lead.actor.id
+	bartzMasterFixture(lead)
+	// A player already owns the first name. A collision must not create
+	// a partial membership or cause the bot to touch the existing clan.
+	if p, err := w.tryBartzClanCreate(now); err != nil || p != nil || lead.actor.clan.id != 0 {
+		t.Fatal("name collision", err, lead.actor.clan)
+	}
+	now = now.Add(16 * time.Second)
+	if p, err := w.tryBartzClanCreate(now); err != nil || p != w.parties[0] {
+		t.Fatal("clan creation", err, lead.actor.clan)
+	}
+	c := lead.actor.clan
+	if c.id != id || !c.leader || c.rank != 0 || c.name == "IronOath" || !clanName.MatchString(c.name) || guest.actor.clan.name != "IronOath" {
+		t.Fatal("unexpected founder or name", c, guest.actor.clan)
+	}
+	if acted, e := lead.tryBartzClanGrowth(now); e != nil || acted || lead.count(57) != 700000 || lead.selected.Sp != 25000 {
+		t.Fatal("premature spending", e, acted)
+	}
+	if acted, e := lead.tryBartzClanGrowth(now.Add(61 * time.Second)); e != nil || !acted || lead.actor.clan.rank != 1 {
+		t.Fatal("clan did not grow", e, acted, lead.actor.clan)
+	}
+	lead.leave()
+	rejoin := &play{ctx: ctx, game: w.g, user: lead.user, worldBot: true, stream: &stream{Conn: &packetSink{}}}
+	defer rejoin.leave()
+	if err := rejoin.list(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range []packet{packet{13}.ints(0), {3}} {
+		if err := rejoin.process(ctx, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if clan := rejoin.actor.clan; clan.id != id || !clan.leader || clan.name != c.name || clan.rank != 1 || rejoin.count(57) != 50000 || rejoin.selected.Sp != 5000 {
+		t.Fatal("founder after login", clan, rejoin.count(57), rejoin.selected.Sp)
+	}
+	var members, original int
+	err := w.g.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM interlude_members WHERE clan=$1),
+	(SELECT count(*) FROM interlude_clans WHERE leader=$2 AND name='IronOath' AND rank=2)`, id, guest.actor.id).Scan(&members, &original)
+	if err != nil || members != 1 || original != 1 {
+		t.Fatal("incorrect membership", members, original, err)
+	}
+	t.Log("existing clan preserved, sole founder rejoined", c.name, "at rank 1")
+}
+
+func testBartzRaiseStorage(t *testing.T, lead, guest *play, now time.Time) {
+	t.Helper()
+	g := lead.game
+	bartzMasterFixture(lead)
 	acted, err := lead.tryBartzClanGrowth(now)
 	if err != nil || !acted || lead.actor.clan.rank != 1 {
 		t.Fatal("raise clan", acted, err, lead.actor.clan, lead.selected.Sp, lead.count(57))

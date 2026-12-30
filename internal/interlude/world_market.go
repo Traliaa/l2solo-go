@@ -13,6 +13,9 @@ import (
 // uses the workshop transaction directly: waiting on the other session's
 // order channel here would block the seller's tick.
 func (t *worldTrio) market(now time.Time) error {
+	if err := t.bartzGiranTravel(now); err != nil {
+		return err
+	}
 	if err := t.bartzStalls(now); err != nil {
 		return err
 	}
@@ -35,7 +38,7 @@ func (t *worldTrio) market(now time.Time) error {
 	}
 	opened := false
 	for _, s := range t.members {
-		if s.selected != nil && (s.selected.ClassID == 57 || s.selected.ClassID == 118) && len(s.botBook) > 0 && (s.marketReady(now) || s.openForBusiness()) {
+		if t.giranStalls.travel.trips[s] == nil && s.selected != nil && (s.selected.ClassID == 57 || s.selected.ClassID == 118) && len(s.botBook) > 0 && (s.marketReady(now) || s.openForBusiness()) {
 			if !opened && solo[s] && s.stall == nil && s.bazaar.visit == nil && !now.Before(s.bazaar.reopen) && t.campus.town(position(s.selected)) && s.shopSite() {
 				if err := s.startBazaar(now); err != nil {
 					return err
@@ -51,7 +54,7 @@ func (t *worldTrio) market(now time.Time) error {
 	for range min(32, len(t.members)) {
 		b := t.members[t.marketTurn%len(t.members)]
 		t.marketTurn = (t.marketTurn + 1) % len(t.members)
-		if b.bazaar.visit != nil && !b.bazaar.visit.buyer || !b.marketReady(now) || secondParent(b.selected.ClassID) == 0 || supplyGrade(b.base().level) == "" || b.count(57) < 2 || b.gearUpgrade() != 0 {
+		if t.giranStalls.travel.trips[b] != nil || b.bazaar.visit != nil && !b.bazaar.visit.buyer || !b.marketReady(now) || secondParent(b.selected.ClassID) == 0 || supplyGrade(b.base().level) == "" || b.count(57) < 2 || b.gearUpgrade() != 0 {
 			continue
 		}
 		for _, s := range smiths {

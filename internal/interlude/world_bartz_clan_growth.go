@@ -47,16 +47,23 @@ func (s *play) bartzClanFunded(rank int32) bool {
 }
 
 func (s *play) bartzClanReady(now time.Time) bool {
-	if !s.worldBot || s.qaPilot || s.localMapBot || !s.ownsCharacter() || !s.actor.mapBot || !s.bartzClanAccount() || s.activeSlot != 0 ||
-		s.actor.bartzClanID() != s.actor.id || !s.actor.clan.leader || s.actor.clan.rank < 0 || s.actor.clan.rank >= int32(len(clanRaiseCosts)) ||
-		len(s.game.nobleSkills) == 0 || s.game.dwarves == nil || !s.game.dwarves.destiny ||
-		!s.marketReady(now) || s.managing || s.store != nil || s.storeMenu != 0 || s.bazaar.visit != nil || s.errand != nil ||
-		s.actor.pendingInvite.Load() || s.mount != 0 || s.controlled(now, true) || s.inSiege(s.battlefield) ||
-		s.actor.offenseUntil.Load() > now.UnixNano() || s.approaching != 0 || s.arrival != nil {
+	return s.bartzClanIdle(now) && s.actor.clan.leader && s.actor.bartzClanID() == s.actor.id && s.bartzClanFunded(s.actor.clan.rank)
+}
+
+// Founding and raising a clan share the same CT0 session and safety checks.
+func (s *play) bartzClanFree(now time.Time) bool {
+	return s.worldBot && !s.qaPilot && !s.localMapBot && s.ownsCharacter() && s.actor.mapBot && s.bartzClanAccount() && s.activeSlot == 0 &&
+		s.marketReady(now) && !s.managing && s.store == nil && s.storeMenu == 0 && s.bazaar.visit == nil && s.errand == nil &&
+		!s.actor.pendingInvite.Load() && s.mount == 0 && !s.controlled(now, true) && !s.inSiege(s.battlefield) &&
+		s.actor.offenseUntil.Load() <= now.UnixNano() && s.approaching == 0 && s.arrival == nil
+}
+
+func (s *play) bartzClanIdle(now time.Time) bool {
+	if !s.bartzClanFree(now) || len(s.game.nobleSkills) == 0 || s.game.dwarves == nil || !s.game.dwarves.destiny {
 		return false
 	}
 	b := s.base()
-	if b.level < 10 || s.health < b.hp*.75 || !s.bartzClanFunded(s.actor.clan.rank) {
+	if b.level < 10 || s.health < b.hp*.75 {
 		return false
 	}
 	g, a := s.game, s.actor

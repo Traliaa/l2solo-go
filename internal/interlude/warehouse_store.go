@@ -141,7 +141,7 @@ ORDER BY object_id FOR UPDATE`, character, guild)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var items bag
 	for rows.Next() {
 		var h held
@@ -274,7 +274,8 @@ func (s *play) warehousePlan(clan, withdraw bool, owner int32, moves []warehouse
 		}
 		from[i].Quantity -= m.amount
 		if j, merge := stacks[h.ItemID]; merge && h.def.stackable {
-			if to[j].EquippedSlot != -1 && !(withdraw && to[j].EquippedSlot == 8 && (h.def.arrow || h.def.lure)) {
+			equippedAmmo := withdraw && to[j].EquippedSlot == 8 && (h.def.arrow || h.def.lure)
+			if to[j].EquippedSlot != -1 && !equippedAmmo {
 				return nil, nil, errRefused
 			}
 			if to[j].EnchantLevel != 0 || to[j].Quantity <= 0 || to[j].Quantity > math.MaxInt32-m.amount {
