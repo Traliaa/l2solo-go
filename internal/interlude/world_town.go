@@ -224,6 +224,12 @@ func (s *play) buyStock(n *npc, step courseStep) error {
 		return nil
 	}
 	if s.qaPilot && step.buy.id != 0 {
+		if step.buy.id == 1096 || step.buy.id == 1097 {
+			if !s.qaBookOrder(n, step, s.commandTime()) {
+				return nil
+			}
+			return s.process(s.ctx, packet{0x1f}.ints(step.list, 1, step.buy.id, 1))
+		}
 		return s.buyQAOutfit(n, step)
 	}
 	k := s.huntShotKind()

@@ -66,7 +66,11 @@ func (s *play) qaLessonFits(v skillLearn) bool {
 		if !qaStrikeForClass(s.selected.ClassID, v.ID) || !qaStrikeDefinition(v.Def) {
 			return false
 		}
-	case 3, 16, 29, 56, 58, 70, 77, 91, 100:
+	case 58, 70:
+		if !qaKnightSpell(s.selected.ClassID, v) {
+			return false
+		}
+	case 3, 16, 29, 56, 77, 91, 100:
 	default:
 		return true
 	}
@@ -90,7 +94,10 @@ func (s *play) qaLessonFits(v skillLearn) bool {
 	if v.ID == 58 {
 		return w.heal > 0
 	}
-	return v.ID == 70 || w.selfBuff()
+	if v.ID == 70 {
+		return w.drain > 0 && w.power > 0
+	}
+	return w.selfBuff()
 }
 
 // bindStrike resolves the rank-specific CT0 costs, damage and stun.

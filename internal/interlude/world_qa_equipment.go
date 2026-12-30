@@ -11,6 +11,15 @@ func qaGearGrade(d itemDef) bool {
 	return d.slot > 0 && d.slot < 13 && !d.stackable && !d.petRestricted && d.petSpecies == "" && !d.nonCombatRod && !d.lure && d.category != 3 && wearableGrade(d.grade, 49)
 }
 
+func (s *play) qaSavingForTrial() bool {
+	for q := 211; q <= 233; q++ {
+		if s.journal[q] > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // Use real, advertised unlimited offers. Keep half the purse and the
 // existing Bartz reserve where enabled. Do not buy during a quest weapon
 // check or while another improvement is waiting to be equipped.
@@ -18,10 +27,8 @@ func (s *play) qaGearBudget(now time.Time) int32 {
 	if !s.qaPilot || !s.ownsCharacter() || !s.stockReady(now) || s.base().level >= 50 {
 		return 0
 	}
-	for q := 211; q <= 233; q++ {
-		if s.journal[q] > 0 {
-			return 0
-		}
+	if s.qaSavingForTrial() {
+		return 0
 	}
 	money := s.count(57)
 	budget := money / 2
@@ -37,6 +44,9 @@ func (s *play) qaSupplies(m *courseMap, now time.Time) courseStep {
 	}
 	if stock.restock != nil && stock.restock.cart[1].count > 0 {
 		return stock
+	}
+	if book := s.qaBookTrip(m, now); book.restock != nil {
+		return book
 	}
 	budget := s.qaGearBudget(now)
 	if budget <= 0 || s.gearUpgrade() != 0 {

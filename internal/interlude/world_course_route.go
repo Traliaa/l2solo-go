@@ -11,7 +11,7 @@ import (
 // health and hostility are checked again at the time of each decision.
 type courseMap struct {
 	qaEquipment                                  bool
-	outfits                                      []qaOutfit
+	outfits, books                               []qaOutfit
 	errands                                      bool
 	buyers                                       []*npc
 	ingredients                                  map[int32]bool

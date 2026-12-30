@@ -1,0 +1,156 @@
+package interlude
+
+import (
+	"encoding/xml"
+	"fmt"
+	"testing"
+	"time"
+
+	"l2solo/internal/storage"
+)
+
+func TestQAKnightBookTrip(t *testing.T) {
+	t.Setenv("L2SOLO_BARTZ_STOCK", "0")
+	for _, tc := range []struct {
+		path                                           int
+		class, skill, book, level, sp, vendor, teacher int32
+	}{
+		{0, 4, 70, 1097, 20, 2300, 31670, 30691},
+		{1, 18, 58, 1096, 15, 1100, 31414, 30155},
+		{2, 31, 70, 1097, 15, 1400, 31415, 30360},
+	} {
+		t.Run(fmt.Sprint(tc.class), func(t *testing.T) {
+			s := qaMidHunter(t, qaPaths[tc.path])
+			now := time.Now()
+			g := s.game
+			tpl := g.classes[s.selected.ClassID]
+			tpl.class = tc.class
+			s.selected.ClassID, s.selected.Sp, s.selected.Xp = tc.class, tc.sp, int64(tc.level)*100
+			g.teachers = map[int32][]int32{tc.teacher: {tc.class}}
+			var v skillLearn
+			if err := xml.Unmarshal([]byte(fmt.Sprintf(`<skill skillId="%d" skillLevel="1" getLevel="%d" levelUpSp="%d" learnedByNpc="true"><item id="%d" count="1"/></skill>`, tc.skill, tc.level, tc.sp, tc.book)), &v); err != nil {
+				t.Fatal(err)
+			}
+			v.Def = skillDefinition{ID: v.ID, DisplayLevel: 1, Attack: &attackSkill{id: v.ID, rank: 1, cost: 10, hit: 3000, heal: 40, drain: .2, power: 20}}
+			next := v
+			next.Level, next.Def.DisplayLevel, next.Books = 2, 2, nil
+			w := *v.Def.Attack
+			w.rank = 2
+			next.Def.Attack = &w
+			tpl.training = []skillLearn{next, v}
+			g.classes[tc.class] = tpl
+			if qaKnightSpell(46, v) || qaKnightSpell(57, v) {
+				t.Fatal("unrelated class")
+			}
+			for _, class := range []int32{qaPaths[tc.path].first, qaPaths[tc.path].second} {
+				if !qaKnightSpell(class, v) {
+					t.Fatal("missing inherited book", class)
+				}
+			}
+			bad := v
+			bad.Books = nil
+			if qaKnightSpell(tc.class, bad) {
+				t.Fatal("free first rank")
+			}
+			list := tc.vendor * 100
+			n := &npc{id: 71, point: position(s.selected), data: &npcData{Type: "Merchant", ID: tc.vendor, pages: map[int]string{}}}
+			master := &npc{id: 72, point: n.point, data: &npcData{Type: "Trainer", ID: tc.teacher}}
+			g.defs[tc.book] = itemDef{price: 550, weight: 1}
+			g.shops = map[int32]storeList{list: {NPCs: []int32{tc.vendor}, Items: []product{{ID: tc.book}}}}
+			g.tax = map[int32]int32{n.id: 10}
+			m := &courseMap{qaEquipment: true}
+			m.indexVendor(g, n)
+			if len(m.books) != 0 {
+				t.Fatal("unadvertised shop")
+			}
+			n.data.pages[0] = fmt.Sprintf(`<a action="bypass -h npc_%%objectId%%_Buy %d">`, list)
+			m.indexVendor(g, n)
+			s.findItem(57).Quantity = 605
+			if s.qaBookTrip(m, now).restock != nil || s.nextLesson().ID != 0 {
+				t.Fatal("missing teacher or book")
+			}
+			m.teachers = map[int32][]*npc{tc.class: {master}}
+			s.selected.Sp--
+			if s.qaBookTrip(m, now).restock != nil {
+				t.Fatal("insufficient SP")
+			}
+			s.selected.Sp++
+			s.selected.Xp--
+			if s.qaBookTrip(m, now).restock != nil {
+				t.Fatal("too early")
+			}
+			s.selected.Xp++
+			s.findItem(57).Quantity--
+			if s.qaBookTrip(m, now).restock != nil {
+				t.Fatal("short by one adena")
+			}
+			s.findItem(57).Quantity++
+			step := s.qaBookTrip(m, now)
+			if step.restock == nil || step.restock.vendor != n || step.buy != (offer{id: tc.book, price: 605, count: 1}) || step.lesson.ID != 0 || step.list != list {
+				t.Fatal("missing taxed single-book trip", step.buy)
+			}
+			s.shop, s.merchant = list, n.id
+			if !s.qaBookOrder(n, step, now) {
+				t.Fatal("valid order refused")
+			}
+			g.tax[n.id] = 11
+			if s.qaBookOrder(n, step, now) {
+				t.Fatal("stale quote")
+			}
+			g.tax[n.id] = 10
+			s.selected.Sp--
+			if s.qaBookOrder(n, step, now) {
+				t.Fatal("spent SP en route")
+			}
+			s.selected.Sp++
+			t.Setenv("L2SOLO_BARTZ_STOCK", "1")
+			if s.qaBookOrder(n, step, now) {
+				t.Fatal("spent reserve")
+			}
+			t.Setenv("L2SOLO_BARTZ_STOCK", "0")
+			s.journal[212] = 1
+			if s.qaBookOrder(n, step, now) {
+				t.Fatal("spent trial funds")
+			}
+			s.journal[212] = 0
+			step.restock.back.fare = 1
+			if s.qaBookOrder(n, step, now) {
+				t.Fatal("spent return fare")
+			}
+			step.restock.back.fare = 0
+			if s.count(57) != 605 || s.count(tc.book) != 0 || s.selected.Sp != tc.sp {
+				t.Fatal("planning changed balances")
+			}
+			// Simulate the inventory refresh after RequestBuyItem, then the
+			// training refresh after RequestAcquireSkill. No database in this test.
+			s.bags[1] = append(s.bags[1], held{storage.InterludeItem{ItemID: tc.book, ObjectID: 3, Quantity: 1, EquippedSlot: -1}, g.defs[tc.book]})
+			if s.qaBookOrder(n, step, now) || s.qaBookTrip(m, now).restock != nil || s.nextLesson().Level != 1 {
+				t.Fatal("duplicate purchase or skipped first rank")
+			}
+			s.bags[1] = s.bags[1][:1]
+			s.learned = []skillDefinition{v.Def}
+			if s.nextLesson().Level != 2 || s.qaMissingBook().ID != 0 {
+				t.Fatal("expected second rank without a book")
+			}
+			tpl.training = []skillLearn{next}
+			g.classes[tc.class] = tpl
+			s.learned = nil
+			if s.nextLesson().ID != 0 {
+				t.Fatal("rank gap")
+			}
+		})
+	}
+}
+
+func TestQAKnightFirstSpellRanks(t *testing.T) {
+	for _, r := range [][4]int32{{19, 58, 4, 18}, {32, 70, 3, 16}, {4, 70, 1, 13}} {
+		for rank := int32(0); rank <= r[3]+1; rank++ {
+			if firstCombatSkill(r[0], r[1], rank) != (rank >= r[2] && rank <= r[3]) {
+				t.Fatal(r, rank)
+			}
+		}
+	}
+	if firstCombatSkill(4, 58, 4) || firstCombatSkill(19, 70, 3) || firstCombatSkill(32, 58, 4) {
+		t.Fatal("wrong tree")
+	}
+}
