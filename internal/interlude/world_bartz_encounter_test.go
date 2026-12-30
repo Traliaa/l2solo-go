@@ -27,6 +27,11 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 		must(err)
 	}
 	mass := os.Getenv("TEST_TRIO_MASS") == "1"
+	route := os.Getenv("TEST_TRIO_ROUTE") == "1"
+	initialXP := int64(200000)
+	if route {
+		initialXP = 410000
+	}
 	coalition := os.Getenv("TEST_TRIO_COALITION") == "1"
 	supply := os.Getenv("TEST_TRIO_SUPPLY") == "1"
 	buy := os.Getenv("TEST_TRIO_RAID_BUY") == "1"
@@ -73,9 +78,12 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 	c.maxLoad = 50000
 	c.pAtk, c.pDef, c.pSpeed, c.reach = 100, 100, 450, 100
 	c.curve = &experienceData{Max: 22, ToLevel: make([]int64, 23)}
+	if route {
+		c.curve = &experienceData{Max: 43, ToLevel: make([]int64, 44)}
+	}
 	g.experience = c.curve
 	c.gains = map[int]levelGain{}
-	for i := 1; i <= 22; i++ {
+	for i := 1; i < len(c.curve.ToLevel); i++ {
 		c.curve.ToLevel[i] = int64(i * 10000)
 		c.gains[i] = levelGain{Level: i, HP: 1000, MP: 400}
 	}
@@ -114,7 +122,7 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 		w.parties = append(w.parties, &huntingParty{home: home, origin: home})
 	}
 	for i, class := range classes {
-		if (buy || coalition) && i == 3 {
+		if (buy || coalition || route) && i == 3 {
 			continue
 		}
 		user := fmt.Sprintf("w1_starter_%d", i+4)
@@ -124,8 +132,11 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 		exec("INSERT INTO player_accounts(username,password_hash) VALUES ($1,'ordinary')", user)
 		var id int32
 		must(g.db.QueryRowContext(ctx, `INSERT INTO interlude_characters(owner_name,slot,name,class_id,sex,hair,color,face,pos_x,pos_y,pos_z,xp)
- VALUES ($1,0,$2,$3,0,0,0,0,$4,$5,$6,200000) RETURNING object_id`, user, []string{"Tank", "Caster", "Healer", "Observer", "Shield", "Wizard", "Medic"}[i], class, home.x, home.y, home.z).Scan(&id))
+ VALUES ($1,0,$2,$3,0,0,0,0,$4,$5,$6,$7) RETURNING object_id`, user, []string{"Tank", "Caster", "Healer", "Observer", "Shield", "Wizard", "Medic"}[i], class, home.x, home.y, home.z, initialXP).Scan(&id))
 		exec("INSERT INTO interlude_bags(character_id) VALUES ($1)", id)
+		if route {
+			exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,57,100000)", id)
+		}
 		if coalition {
 			if i%4 == 0 {
 				leader = id
@@ -271,6 +282,11 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 	if march {
 		offsetX = 1300
 	}
+	if route {
+		offsetX = -6500
+		boss.Level, guard.Level = 41, 41
+		addRaidGateFixture(g, home)
+	}
 	r, err := g.addRaid(raidSpawn{id: boss.ID, x: home.x + offsetX, y: home.y, z: home.z, hp: 300, delay: 3600}, map[int32]*npcData{boss.ID: boss, guard.ID: guard}, func(int32) int32 { return 0 })
 	must(err)
 	if len(r.guards) != 1 {
@@ -286,6 +302,9 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 	if buy {
 		testRaidSupplies(t, &w, r, now)
 		now = now.Add(15 * time.Second)
+	}
+	if route {
+		now = testRaidGatePayment(t, &w, r, now)
 	}
 	joined, walking := false, false
 	var scheduled time.Time
@@ -416,7 +435,7 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 	for _, s := range w.members {
 		var xp int64
 		must(g.db.QueryRowContext(ctx, "SELECT xp FROM interlude_characters WHERE object_id=$1", s.actor.id).Scan(&xp))
-		if xp <= 200000 {
+		if xp <= initialXP {
 			t.Fatal("no group reward", s.user, xp)
 		}
 	}
