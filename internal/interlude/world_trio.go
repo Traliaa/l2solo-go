@@ -36,6 +36,7 @@ type trioSink struct{ net.Conn }
 func (trioSink) Write(b []byte) (int, error) { return len(b), nil }
 
 type worldTrio struct {
+	peerTrade  bartzPeerMarket
 	memory     bartzMemory
 	notebook   *bartzNotebook
 	huntTurn   int
@@ -129,8 +130,10 @@ func (t *worldTrio) run(ctx context.Context) error {
 				return err
 			}
 		case now := <-tick.C:
-			if err = t.olympiad(ctx, now); err != nil {
-				return err
+			if t.peerTrade.pending == nil {
+				if err = t.olympiad(ctx, now); err != nil {
+					return err
+				}
 			}
 			if err = t.market(now); err != nil {
 				return err
@@ -138,6 +141,9 @@ func (t *worldTrio) run(ctx context.Context) error {
 			t.beginHunts()
 			for offset := range t.parties {
 				party := t.parties[t.huntIndex(offset)]
+				if t.peerTrade.busy(party) {
+					continue
+				}
 				if err = t.hunt(party, now); err != nil {
 					return err
 				}
@@ -163,6 +169,10 @@ func (t *worldTrio) report(ctx context.Context, state string) error {
 }
 
 func (t *worldTrio) refresh(ctx context.Context) error {
+	// Keep the two inventory owners admitted until market settles the sale.
+	if t.peerTrade.pending != nil {
+		return nil
+	}
 	q, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	var enabled, expanded bool
@@ -304,6 +314,8 @@ func (t *worldTrio) refresh(ctx context.Context) error {
 }
 
 type huntingParty struct {
+	growth       bartzGrowth
+	failedFields map[bartzFieldSector]time.Time
 	spoil        bartzSweepState
 	observation  *bartzPullRecord
 	coverTank    *play
@@ -455,6 +467,7 @@ func (t *worldTrio) open(ctx context.Context, ids []trioID) error {
 }
 
 func (t *worldTrio) close() error {
+	t.stopPeerTrade()
 	if t.notebook != nil {
 		t.flushBartzMemory(context.Background())
 	}

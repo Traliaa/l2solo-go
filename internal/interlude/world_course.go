@@ -132,6 +132,7 @@ func (s *play) nextLesson() skillLearn {
 	if s.selected.Sp <= 0 || len(s.game.teachers) == 0 {
 		return best
 	}
+	growth := s.bartzGrowthEnabled()
 	for _, v := range s.available() {
 		if !v.NPC || v.Auto || v.Cost <= 0 || v.Cost > s.selected.Sp || v.Def.disabled || v.Def.ID != v.ID || v.Def.DisplayLevel != v.Level {
 			continue
@@ -163,6 +164,10 @@ func (s *play) nextLesson() skillLearn {
 		case 70, 1090, 1147, 141, 142, 244, 249, 250:
 			score = 5
 		default:
+			if growth && !arena && s.bartzGrowthLesson(v) {
+				score = 6
+				break
+			}
 			if s.qaPilot && qaStarterLesson(s.selected.ClassID, v.ID) {
 				score = 6
 				break
@@ -262,7 +267,7 @@ func (s *play) visitCourse(n *npc, step courseStep, now time.Time) error {
 		}
 	}
 	if v := step.lesson; v.ID != 0 && s.trainer == n.id {
-		if s.qaPilot {
+		if s.qaPilot || s.bartzGrowthEnabled() {
 			if current := s.nextLesson(); current.ID != v.ID || current.Level != v.Level {
 				return nil
 			}

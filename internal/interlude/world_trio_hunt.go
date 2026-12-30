@@ -8,6 +8,7 @@ import (
 // Run the ordinary session tick, including visibility, signed-off rewards,
 // party distribution and persisted drops. No synthetic combat or inventory.
 func (t *huntingParty) pulse(now time.Time) error {
+	paused := t.waitingParty || t.resting
 	t.waitingParty, t.resting = false, false
 	for _, s := range t.members {
 		s.advance(now)
@@ -45,6 +46,7 @@ func (t *huntingParty) pulse(now time.Time) error {
 		t.waitingParty = true
 		return nil
 	}
+	growth := t.bartzWatchGrowth(now, paused)
 
 	for _, s := range t.members {
 		if s.worldBot && s.health > 0 && !s.controlled(now, false) {
@@ -149,6 +151,7 @@ func (t *huntingParty) pulse(now time.Time) error {
 			return err
 		}
 		gather, rest := t.bartzLeadCheck()
+		rest = rest || growth.rest
 		apart := gather || t.scattered()
 		if apart {
 			if t.regroupUntil.IsZero() {
@@ -166,6 +169,9 @@ func (t *huntingParty) pulse(now time.Time) error {
 			}
 		}
 		if camp == nil && ordered == nil {
+			if growth.stalled && !apart && !rest && assist == nil {
+				t.bartzRetryField(now)
+			}
 			t.chooseField(now)
 		} else if camp != nil && lead.health < .65*lead.base().hp {
 			rest = true
@@ -211,11 +217,15 @@ func (t *huntingParty) pulse(now time.Time) error {
 			}
 			// Minimize the longest approach without delaying rescue attacks.
 			if rank == 1 {
+				if growth.level > 0 && n.data.Level > growth.level+1 && n != assist {
+					continue
+				}
 				for _, mate := range t.members[1:] {
 					if mate.visible[n.id] == n {
 						d = max(d, min(900., distance3(position(mate.selected), at)))
 					}
 				}
+				d = growth.cost(n, d)
 				if spoilers.pick(n) != nil {
 					d -= 200
 				}
@@ -228,6 +238,10 @@ func (t *huntingParty) pulse(now time.Time) error {
 		}
 		if camp == nil && t.focus == nil && !recovering && !apart {
 			t.focus = t.bartzPull(now)
+			if t.focus != nil && growth.level > 0 && t.focus.data.Level > growth.level+1 {
+				t.focus = nil
+				t.response.pullRadius = 0
+			}
 			if t.focus != nil {
 				bestRank = 1
 			}

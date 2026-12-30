@@ -1,0 +1,163 @@
+package interlude
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"log/slog"
+	"maps"
+	"os"
+	"time"
+
+	"l2solo/internal/storage"
+)
+
+// Only the world loop accesses this state. A worker owns independent bag
+// snapshots from dispatch until it sends the result.
+type bartzPeerMarket struct {
+	pending *peerTransfer
+	next    time.Time
+	turn    int
+	bought  map[[2]int32]time.Time
+}
+
+type peerTransfer struct {
+	buyer, seller *play
+	cancel        context.CancelFunc
+	done          chan peerReceipt
+}
+
+type peerReceipt struct {
+	buyer, seller bag
+	product       int32
+	paid          bool
+	err           error
+}
+
+func (m *bartzPeerMarket) busy(p *huntingParty) bool {
+	if m.pending == nil {
+		return false
+	}
+	for _, s := range p.members {
+		if s == m.pending.buyer || s == m.pending.seller {
+			return true
+		}
+	}
+	return false
+}
+
+// On shutdown the next admission reads committed bags from PostgreSQL.
+// Never replay a transfer with an uncertain commit result.
+func (t *worldTrio) stopPeerTrade() {
+	if job := t.peerTrade.pending; job != nil {
+		job.cancel()
+		<-job.done
+		t.peerTrade.pending = nil
+	}
+}
+
+func (m *bartzPeerMarket) poll(now time.Time) error {
+	job := m.pending
+	select {
+	case r := <-job.done:
+		job.cancel()
+		m.pending = nil
+		m.next = now.Add(5 * time.Second)
+		if r.err != nil {
+			return r.err
+		}
+		b, s := job.buyer, job.seller
+		b.bags[b.actor.id], s.bags[s.actor.id] = r.buyer, r.seller
+		if r.paid {
+			if m.bought == nil {
+				m.bought = make(map[[2]int32]time.Time)
+			}
+			m.bought[[2]int32{b.actor.id, r.product}] = now.Add(30 * time.Minute)
+		}
+		b.publishPeer()
+		s.publishPeer()
+	default:
+	}
+	return nil
+}
+
+func (t *worldTrio) bartzPeerPulse(now time.Time) error {
+	m := &t.peerTrade
+	if m.pending != nil {
+		return m.poll(now)
+	}
+	if t.qa || now.Before(m.next) || !bartzPeerEnabled(t.g) {
+		return nil
+	}
+	m.next = now.Add(5 * time.Second)
+	maps.DeleteFunc(m.bought, func(_ [2]int32, until time.Time) bool { return !now.Before(until) })
+	offer := t.peerBest(now)
+	if offer.buyer == nil || !t.peerValid(offer, now) {
+		return nil
+	}
+	b, s := offer.buyer, offer.seller
+	wallet := b.findItem(57)
+	if wallet == nil || wallet.CharacterID != b.actor.id || b.marketItem(wallet.ObjectID, offer.price, 0) == nil {
+		return nil
+	}
+	money := goodsLine{object: wallet.ObjectID, item: 57, qty: offer.price}
+	gear := goodsLine{object: offer.object, item: offer.item, qty: 1}
+	buyer, seller := b.goodsSnapshot(), s.goodsSnapshot()
+	bLimit, sLimit := b.base().maxLoad, s.base().maxLoad
+	ctx, cancel := context.WithTimeout(b.ctx, 2*time.Second)
+	done := make(chan peerReceipt, 1)
+	m.pending = &peerTransfer{buyer: b, seller: s, cancel: cancel, done: done}
+	go func() {
+		done <- settlePeer(ctx, buyer, seller, money, gear, bLimit, sLimit)
+	}()
+	return nil
+}
+
+func bartzPeerEnabled(g *Game) bool {
+	return g.server.ID == 1 && os.Getenv("L2SOLO_BARTZ_PEER") == "1"
+}
+
+func (t *worldTrio) peerValid(o peerOffer, now time.Time) bool {
+	if !t.peerFree(o.buyer, now) || !t.peerFree(o.seller, now) || !peerNear(o.seller, o.buyer) {
+		return false
+	}
+	for _, v := range t.peerLots(o.seller, now) {
+		if v.ObjectID == o.object && v.ItemID == o.item && t.peerPrice(v) == o.price && peerBid(o.buyer, v, o.price) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// Only private snapshots cross the goroutine boundary. exchangeGoods locks
+// both owners and compares the entire inventory before taking either item.
+// The price observation commits in exactly the same transaction.
+func settlePeer(ctx context.Context, b, s *play, money, gear goodsLine, bLimit, sLimit int32) peerReceipt {
+	txCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	err := b.commitExchange(txCtx, func(ctx context.Context, q *storage.Queries, _ *sql.Tx) error {
+		if err := exchangeGoods(ctx, q, b, s, []goodsLine{money}, []goodsLine{gear}, bLimit, sLimit); err != nil {
+			return err
+		}
+		return q.RecordBotPrice(ctx, storage.RecordBotPriceParams{Actor: s.selected.ObjectID, Kind: "ask", Product: gear.item, UnitPrice: money.qty, Quantity: 1, Rate: 80})
+	})
+	if err != nil {
+		// Stale bag, rollback or uncertain commit. Never retry a payment.
+		// Read both inventories afresh before releasing either party.
+		if !goodsRejected(err) {
+			slog.Warn("bot equipment trade interrupted", "error", err)
+		}
+		if b.game.kits == nil {
+			return peerReceipt{err: err}
+		}
+		for _, p := range []*play{b, s} {
+			if e := p.loadBags(ctx); e != nil {
+				return peerReceipt{err: errors.Join(err, e)}
+			}
+			if e := p.loadControlLevels(ctx); e != nil {
+				return peerReceipt{err: errors.Join(err, e)}
+			}
+		}
+	}
+	return peerReceipt{buyer: b.bag(), seller: s.bag(), product: gear.item, paid: err == nil}
+}

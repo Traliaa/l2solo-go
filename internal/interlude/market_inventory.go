@@ -324,7 +324,15 @@ func (s *play) settleGoods(other *play, own, theirs []goodsLine, otherLimit int3
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	q := s.game.q.WithTx(tx)
+	if err := exchangeGoods(ctx, s.game.q.WithTx(tx), a, b, own, theirs, s.base().maxLoad, otherLimit); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// Both the player protocol and the world bot loop supply private snapshots.
+// The caller owns the transaction and publishes bags only after commit.
+func exchangeGoods(ctx context.Context, q *storage.Queries, a, b *play, own, theirs []goodsLine, ownLimit, otherLimit int32) error {
 	ids, err := q.LockMarketPair(ctx, storage.LockMarketPairParams{CustomerID: a.selected.ObjectID, CustomerName: a.user, MerchantID: b.selected.ObjectID, MerchantName: b.user})
 	if err != nil {
 		return err
@@ -345,13 +353,13 @@ func (s *play) settleGoods(other *play, own, theirs []goodsLine, otherLimit int3
 			return err
 		}
 	}
-	if err = a.creditGoods(ctx, q, theirs, s.base().maxLoad); err != nil {
+	if err = a.creditGoods(ctx, q, theirs, ownLimit); err != nil {
 		return err
 	}
 	if err = b.creditGoods(ctx, q, own, otherLimit); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
 }
 
 func (s *play) reloadGoods() error {

@@ -1,0 +1,129 @@
+package interlude
+
+import (
+	"encoding/json"
+	"testing"
+	"time"
+)
+
+// Called only after TestWorldOneTrio has verified the disposable cluster.
+func testBartzPeerStorage(t *testing.T, g *Game) {
+	t.Helper()
+	ctx := t.Context()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec := func(query string, args ...any) {
+		t.Helper()
+		_, err := g.db.ExecContext(ctx, query, args...)
+		must(err)
+	}
+	t.Setenv("L2SOLO_BARTZ_PEER", "1")
+	helmet := kitArmor(6, 80)
+	helmet.mask, helmet.grade, helmet.price = 64, "NONE", 2000
+	g.defs = itemDefs{57: {slot: -1, stackable: true}, 6105: helmet}
+	g.kits = map[int32]json.RawMessage{0: json.RawMessage("[]")}
+	c := g.classes[0]
+	c.maxLoad = 10000
+	g.classes[0] = c
+	w := worldTrio{g: g}
+	w.campus.gates = []*npc{{point: point{-71054, 258267, -3104}, data: &npcData{Type: "Gatekeeper"}}}
+	for i, user := range []string{"w1_starter_4", "w1_starter_5"} {
+		exec("INSERT INTO player_accounts(username,password_hash) VALUES ($1,'ordinary')", user)
+		var id int32
+		must(g.db.QueryRowContext(ctx, `INSERT INTO interlude_characters(owner_name,slot,name,class_id,sex,hair,color,face,pos_x,pos_y,pos_z)
+ VALUES ($1,0,$3,0,0,0,0,0,$2,258267,-3104) RETURNING object_id`, user, -71354+80*i, []string{"Seller", "Buyer"}[i]).Scan(&id))
+		exec("INSERT INTO interlude_bags(character_id) VALUES ($1)", id)
+		if i == 0 {
+			exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,6105,1),($1,6105,1)", id)
+		} else {
+			exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,57,50000)", id)
+		}
+		s := &play{ctx: ctx, game: g, user: user, worldBot: true, stream: &stream{Conn: &packetSink{}}}
+		must(s.list(ctx))
+		must(s.process(ctx, packet{13}.ints(0)))
+		must(s.process(ctx, packet{3}))
+		defer s.leave()
+		s.publishPeer()
+		w.members = append(w.members, s)
+		w.parties = append(w.parties, &huntingParty{members: []*play{s}})
+	}
+	defer w.stopPeerTrade()
+	seller, buyer := w.members[0], w.members[1]
+	must(seller.syncPeers())
+	must(buyer.syncPeers())
+	verify := func(s *play, cash, pieces int32) {
+		t.Helper()
+		var coins, items, held int32
+		must(g.db.QueryRowContext(ctx, `SELECT COALESCE(sum(quantity) FILTER (WHERE item_id=57),0),count(*) FILTER (WHERE item_id=6105)
+ FROM interlude_items WHERE character_id=$1`, s.actor.id).Scan(&coins, &items))
+		for _, v := range s.bag() {
+			if v.ItemID == 6105 {
+				held++
+			}
+		}
+		if coins != cash || items != pieces || s.count(57) != cash || held != pieces {
+			t.Fatal("inventory mismatch", s.user, coins, items, s.count(57), held)
+		}
+	}
+	trade := func(now time.Time) {
+		t.Helper()
+		must(w.market(now))
+		if w.peerTrade.pending == nil || !w.peerTrade.busy(w.parties[0]) || !w.peerTrade.busy(w.parties[1]) || w.peerTrade.busy(&huntingParty{}) {
+			t.Fatal("expected only trading parties to pause")
+		}
+		end := time.Now().Add(4 * time.Second)
+		for w.peerTrade.pending != nil {
+			if time.Now().After(end) {
+				t.Fatal("trade timeout")
+			}
+			time.Sleep(time.Millisecond)
+			must(w.market(now))
+		}
+	}
+	// Force stale offers without mutating either live session. Neither the
+	// item nor the payment may transfer until both snapshots match again.
+	exec("UPDATE interlude_items SET quantity=49999 WHERE character_id=$1 AND item_id=57", buyer.actor.id)
+	now := time.Now()
+	trade(now)
+	verify(seller, 0, 2)
+	verify(buyer, 49999, 0)
+	// Fail the last write, after both debits and credits. The sequence
+	// advances outside rollback and proves the trade reached this point.
+	exec(`CREATE SEQUENCE test_price_attempt;
+ CREATE FUNCTION reject_test_sale() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN
+ IF nextval('test_price_attempt')=1 THEN RAISE EXCEPTION 'test sale rollback'; END IF;
+ RETURN NEW;
+ END $$;
+ CREATE TRIGGER test_peer_rollback BEFORE INSERT ON bot_market_prices
+ FOR EACH ROW EXECUTE FUNCTION reject_test_sale()`)
+	trade(now.Add(6 * time.Second))
+	verify(seller, 0, 2)
+	verify(buyer, 49999, 0)
+	var attempted bool
+	must(g.db.QueryRowContext(ctx, "SELECT is_called FROM test_price_attempt").Scan(&attempted))
+	if !attempted {
+		t.Fatal("transaction did not reach price write")
+	}
+	trade(now.Add(12 * time.Second))
+	verify(seller, 1600, 1)
+	verify(buyer, 48399, 1)
+	must(w.market(now.Add(time.Minute)))
+	if w.peerTrade.pending != nil || buyer.gearUpgrade() == 0 {
+		t.Fatal("duplicate deal or unusable equipment")
+	}
+	must(seller.loadBags(ctx))
+	must(buyer.loadBags(ctx))
+	verify(seller, 1600, 1)
+	verify(buyer, 48399, 1)
+	var sales int
+	must(g.db.QueryRowContext(ctx, "SELECT count(*) FROM bot_market_prices WHERE actor=$1 AND product=6105 AND unit_price=1600 AND kind='ask'", seller.actor.id).Scan(&sales))
+	if sales != 1 {
+		t.Fatal("recorded sales", sales)
+	}
+	t.Log("stale offer rejected, failed price write rolled back, one helmet sold, two helmets and 49999 adena conserved")
+}

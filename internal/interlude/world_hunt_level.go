@@ -2,6 +2,7 @@ package interlude
 
 import (
 	"math"
+	"os"
 	"time"
 )
 
@@ -45,11 +46,13 @@ func (t *huntingParty) chooseField(now time.Time) {
 		return
 	}
 	level := lead.base().level
+	highest := level
 	for _, s := range t.members {
 		if (s == lead || !t.scattered()) && (len(s.move.path) != 0 || len(s.move.remaining) != 0) {
 			return
 		}
-		level = min(level, s.base().level)
+		l := s.base().level
+		level, highest = min(level, l), max(highest, l)
 	}
 	if level < 1 || level == t.fieldLevel && now.Before(t.nextField) {
 		return
@@ -63,7 +66,12 @@ func (t *huntingParty) chooseField(now time.Time) {
 	t.fieldFound = false
 	t.fieldLevel = level
 	t.nextField = now.Add(30*time.Second + time.Duration(lead.selected.ObjectID%10)*time.Second)
+	fields := !lead.qaPilot && os.Getenv("L2SOLO_BARTZ_FIELDS") == "1"
+	if fields && t.chooseBartzField(now, level, highest, known, blocked) {
+		return
+	}
 	var best *npc
+	var fallback []bartzFieldSpot
 	score := math.Inf(1)
 	floor := level - 3
 	if level < 20 {
@@ -71,10 +79,13 @@ func (t *huntingParty) chooseField(now time.Time) {
 	}
 	for l := max(1, floor); l <= level+1; l++ {
 		for _, n := range t.campus.grounds[l] {
-			if t.response.avoid(n, now) {
+			if fields && (n == nil || n.data == nil || !huntSpawn(n)) || t.response.avoid(n, now) {
 				continue
 			}
 			at := n.location()
+			if fields && (t.claims[n] != nil && t.claims[n] != t || lead.game.bartzDamageAt(at)) {
+				continue
+			}
 			d := distance3(from, at)
 			cost := d + math.Abs(float64(l-level))*600
 			if now.Before(t.survey.until) && distance3(at, t.survey.avoid) < 900 && absDelta(at.z, t.survey.avoid.z) <= 64 {
@@ -97,7 +108,11 @@ func (t *huntingParty) chooseField(now time.Time) {
 				// Bound the XP advantage. Only route the winning destination through gates.
 				cost = highFieldCost(cost, n)
 			}
-			if absDelta(t.home.z, at.z) <= 64 && distance3(t.home, at) <= 850 && l >= level-3 && (known || d <= 900) {
+			// Growth may run alone. Push failed sectors beyond the CT0 map
+			// diameter but keep the only reachable site as a last resort.
+			if len(t.failedFields) != 0 && t.bartzFailedField(at, now) {
+				cost += 1e7
+			} else if absDelta(t.home.z, at.z) <= 64 && distance3(t.home, at) <= 850 && l >= level-3 && (known || d <= 900) && (!fields || !lead.game.bartzDamageAt(t.home)) {
 				if blocked {
 					continue
 				}
@@ -111,11 +126,22 @@ func (t *huntingParty) chooseField(now time.Time) {
 			}
 			n.mu.Lock()
 			enemy := n.enemy()
+			stoned := fields && n.stone(now)
 			n.mu.Unlock()
-			if enemy != nil && t.threatRank(enemy) == 0 {
+			if stoned || enemy != nil && t.threatRank(enemy) == 0 {
 				continue
 			}
-			if _, ok := lead.game.geo.entrySurface(at); !ok {
+			surface, ok := lead.game.geo.entrySurface(at)
+			if !ok {
+				continue
+			}
+			// The fallback widens the level band, never the walkable
+			// layers. A respawn during health() can also reset location.
+			if fields {
+				if at != n.location() || absDelta(surface.z, at.z) > 64 {
+					continue
+				}
+				fallback = append(fallback, bartzFieldSpot{n: n, at: at, cost: cost})
 				continue
 			}
 			if cost < 0 {
@@ -125,7 +151,13 @@ func (t *huntingParty) chooseField(now time.Time) {
 			best, score = n, cost
 		}
 	}
-	if best != nil {
+	if fields {
+		t.home = from
+		if spot, ok := t.bartzReachableField(fallback, now); ok {
+			t.home = spot.at
+			t.fieldFound = spot.n.data.Level >= level-3
+		}
+	} else if best != nil {
 		t.fieldFound = best.data.Level >= level-3
 		t.home = best.location()
 	}

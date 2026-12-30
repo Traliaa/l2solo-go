@@ -40,7 +40,8 @@ type vendorItem struct {
 }
 
 func (m *courseMap) indexVendor(g *Game, n *npc) {
-	kit := bartzKitEnabled(g)
+	// Peer quotes compare low-grade gear against actual NPC offers too.
+	lowGrades := bartzKitEnabled(g) || bartzPeerEnabled(g)
 	for list, shop := range g.shops {
 		if !slices.Contains(shop.NPCs, n.data.ID) || !hasBypass(n.data.pages[0], fmt.Sprintf("npc_%%objectId%%_Buy %d", list)) {
 			continue
@@ -54,7 +55,7 @@ func (m *courseMap) indexVendor(g *Game, n *npc) {
 			if m.qaEquipment && qaGearGrade(g.defs[v.id]) {
 				m.outfits = append(m.outfits, qaOutfit{townStore{n, list}, v})
 			}
-			if g.defs[v.id].grade == "C" || g.defs[v.id].grade == "B" || g.defs[v.id].grade == "A" || g.defs[v.id].grade == "S" || kit && qaGearGrade(g.defs[v.id]) {
+			if g.defs[v.id].grade == "C" || g.defs[v.id].grade == "B" || g.defs[v.id].grade == "A" || g.defs[v.id].grade == "S" || lowGrades && qaGearGrade(g.defs[v.id]) {
 				m.vendors = append(m.vendors, vendorItem{n.data.ID, list, v})
 			}
 		}
