@@ -49,6 +49,26 @@ func (a *qaActor) prepare(g *Game, m *courseMap) error {
 	return a.gaps.required(r, a.current)
 }
 
+// Use the same class-specific dialogue checks at admission and at level 20.
+func (m *courseMap) qaKnightChange(g *Game, class int32) courseStep {
+	for _, id := range fighterSteps[0].masters {
+		menu, ok := g.fighters[id]
+		if !ok {
+			continue
+		}
+		for _, n := range m.byID[id] {
+			if n == nil || n.data == nil || n.data.Type != "VillageMasterFighter" {
+				continue
+			}
+			if choice := menu.knightChoice(id, class); choice != "" {
+				script := "Script " + menu.script
+				return dialog(id, script, script+" "+choice, fmt.Sprintf("%s %d", script, class))
+			}
+		}
+	}
+	return courseStep{}
+}
+
 func (a *qaActor) firstRoute(g *Game, m *courseMap) error {
 	r := a.path
 	if g.classes[r.first].class != r.first {
@@ -70,7 +90,11 @@ func (a *qaActor) firstRoute(g *Game, m *courseMap) error {
 	if len(m.byID[start]) == 0 {
 		return fmt.Errorf("missing first quest NPC %d", start)
 	}
-	if len(m.byID[master]) == 0 {
+	if r.quest == 402 || r.quest == 406 {
+		if m.qaKnightChange(g, r.first).npc == 0 {
+			return fmt.Errorf("missing knight master for class %d", r.first)
+		}
+	} else if len(m.byID[master]) == 0 {
 		return fmt.Errorf("missing first master %d", master)
 	}
 	return nil

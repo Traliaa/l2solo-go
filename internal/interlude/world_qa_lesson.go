@@ -5,29 +5,43 @@ import (
 	"time"
 )
 
-// Extra lessons in the five StartingClass trees. available still controls
+// Starter skills remain usable after the first transfer. available controls
 // the class, minimum level, next rank and implemented server handlers.
 func qaStarterLesson(class, id int32) bool {
 	switch class {
-	case 18:
+	case 18, 19:
 		return id == 58 || id == 77 || id == 91
-	case 31:
+	case 31, 32:
 		return id == 77 || id == 91 || id == 294
-	case 44:
+	case 44, 45:
 		return id == 295
-	case 53:
+	case 53, 56:
 		return id == 150
+	}
+	return false
+}
+
+func qaFirstLesson(class, id int32) bool {
+	switch class {
+	case 4, 19, 32:
+		return id == 147
+	case 45, 56:
+		return id == 100 || id == 211
 	}
 	return false
 }
 
 func (s *play) qaLessonFits(v skillLearn) bool {
 	switch v.ID {
+	case 147:
+		return v.Def.Mode == "P" && v.Def.Bonus > 0
+	case 211:
+		return v.Def.Mode == "P" && len(v.Def.passive) > 0
 	case 150:
 		return v.Def.Bonus > 1
 	case 294, 295:
 		return v.Def.Bonus > 0
-	case 3, 16, 29, 56, 58, 70, 77, 91:
+	case 3, 16, 29, 56, 58, 70, 77, 91, 100:
 	default:
 		return true
 	}

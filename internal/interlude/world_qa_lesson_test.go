@@ -6,6 +6,65 @@ import (
 	"time"
 )
 
+func TestQAFirstProfessionLessons(t *testing.T) {
+	for i, path := range qaPaths {
+		t.Run(path.name, func(t *testing.T) {
+			s := qaMidHunter(t, path)
+			s.game.teachers = map[int32][]int32{1: {path.first}}
+			s.game.careers = &careerPack{}
+			cost := [...]int32{2300, 2100, 2300, 1100, 1200}[i]
+			v := skillLearn{ID: 147, Level: 1, Required: 20, NPC: true, Cost: cost}
+			v.Def = skillDefinition{ID: 147, Mode: "P", DisplayLevel: 1, Bonus: 19}
+			if path.first == 45 || path.first == 56 {
+				v.ID = 100
+				v.Def = skillDefinition{ID: 100, Mode: "A2", DisplayLevel: 1, Attack: &attackSkill{
+					id: 100, rank: 1, cost: 20, hit: 1000, weapons: []string{"BLUNT"},
+				}}
+			}
+			tpl := s.game.classes[path.first]
+			tpl.training = []skillLearn{v}
+			s.game.classes[path.first] = tpl
+			s.selected.Xp, s.selected.Sp = 2000, cost
+			if v.ID == 100 {
+				equipTestWeapon(s, itemDef{weaponType: "SWORD"})
+				if s.nextLesson().ID != 0 {
+					t.Fatal("Stun Attack without BLUNT")
+				}
+				equipTestWeapon(s, itemDef{weaponType: "BLUNT"})
+			}
+			s.selected.Sp--
+			if s.nextLesson().ID != 0 {
+				t.Fatal("insufficient SP")
+			}
+			s.selected.Sp++
+			if got := s.nextLesson(); got.ID != v.ID || got.Level != 1 || got.Cost != cost || s.selected.Sp != cost {
+				t.Fatal("wrong first lesson", got)
+			}
+			s.learned = []skillDefinition{v.Def}
+			if s.nextLesson().ID != 0 {
+				t.Fatal("repeated rank")
+			}
+			if v.ID == 100 {
+				boost := skillLearn{ID: 211, Level: 1, Required: 20, NPC: true, Cost: 3400}
+				if path.first == 56 {
+					boost.Cost = 3700
+				}
+				boost.Def = skillDefinition{ID: 211, Mode: "P", DisplayLevel: 1}
+				tpl.training = []skillLearn{boost}
+				s.game.classes[path.first] = tpl
+				s.selected.Sp = boost.Cost
+				if s.nextLesson().ID != 0 {
+					t.Fatal("missing passive effect")
+				}
+				tpl.training[0].Def.passive = []passiveOp{{stat: "maxHp", value: 1}}
+				if got := s.nextLesson(); got.ID != 211 || got.Cost != boost.Cost {
+					t.Fatal("Boost HP", got)
+				}
+			}
+		})
+	}
+}
+
 func TestQALessonWeaponAndRank(t *testing.T) {
 	s, _ := peerPair(t)
 	s.worldBot = true
@@ -80,6 +139,8 @@ func TestQAElfSelfSkills(t *testing.T) {
 	s.mp = 29
 	check(0)
 	s.mp = 80
+	c.class = 19
+	check(58)
 	c.class = 31
 	check(0)
 }

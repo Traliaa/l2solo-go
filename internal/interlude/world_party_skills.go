@@ -215,6 +215,10 @@ func (s *play) attackWithSkill(now time.Time, n *npc) (bool, error) {
 	for _, d := range base.skills {
 		switch d.ID {
 		case 3, 16, 29, 56, 70, 1177, 1090, 1147:
+		case 100:
+			if !s.qaPilot || !qaFirstLesson(base.class, d.ID) {
+				continue
+			}
 		default:
 			continue
 		}

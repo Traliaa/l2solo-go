@@ -53,12 +53,19 @@ func (s *play) careerStep(m *courseMap) courseStep {
 	}
 	alt := expanded && m.populationSecond && s.alternate(class)
 	if expanded && class != 0 && class != 10 {
-		return s.racialStep(class, level, alt)
+		step := s.racialStep(class, level, alt)
+		if s.qaPilot && class == 18 && !alt && step.npc == firstPaths[18].master {
+			return m.qaKnightChange(s.game, 19)
+		}
+		return step
 	}
 	switch {
 	case (expanded || m.knight && s.user == "world1_trio_1") && class == 0 && s.knight != nil && s.game.report.KnightQuest:
 		if s.knight.saved.Count(q402.Proof) > 0 {
 			if level >= 20 {
+				if s.qaPilot {
+					return m.qaKnightChange(s.game, 4)
+				}
 				return dialog(30066, "Script ElfHumanFighterChange1", "Script ElfHumanFighterChange1 30066-05.htm", "Script ElfHumanFighterChange1 4")
 			}
 			break
@@ -168,7 +175,7 @@ func (s *play) nextLesson() skillLearn {
 				score = 6
 				break
 			}
-			if s.qaPilot && qaStarterLesson(s.selected.ClassID, v.ID) {
+			if s.qaPilot && (qaStarterLesson(s.selected.ClassID, v.ID) || qaFirstLesson(s.selected.ClassID, v.ID)) {
 				score = 6
 				break
 			}

@@ -18,6 +18,7 @@ type life struct {
 	visualLevel     int32
 	paceWalk        bool
 	huntWatch       huntWatch
+	pathKills       []*knightPathCredit
 	hero            bool
 	arenaStatus     string
 	retailState

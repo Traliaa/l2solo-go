@@ -411,6 +411,7 @@ func (s *play) pathState(q int32) fighterState {
 type knightPathCredit struct {
 	killer            *participant
 	quest, stage, mob int32
+	due               time.Time
 }
 
 func (s *play) knightPathHit(mob int32) *knightPathCredit {
@@ -424,14 +425,37 @@ func (s *play) knightPathHit(mob int32) *knightPathCredit {
 			q = 406
 		}
 	case 31:
-		if s.game.report.DarkFighters && s.journal[410] > 0 && (mob == 20049 || mob == 20038 || mob == 20043) {
+		stage := s.journal[410]
+		if s.game.report.DarkFighters && (stage == 1 && mob == 20049 || stage == 4 && (mob == 20038 || mob == 20043)) {
 			q = 410
 		}
 	}
 	if q == 0 {
 		return nil
 	}
-	return &knightPathCredit{s.actor, q, s.journal[q], mob}
+	return &knightPathCredit{killer: s.actor, quest: q, stage: s.journal[q], mob: mob}
+}
+
+// Attackable.doDie schedules OnAttackableKill independently of loot.
+// Queue only settled deaths. The session clock drives both players and bots.
+func (s *play) queueKnightPath(c *knightPathCredit, now time.Time) {
+	if c == nil || c.killer == nil || c.killer != s.actor || !c.due.IsZero() {
+		return
+	}
+	c.due = now.Add(2500 * time.Millisecond)
+	s.pathKills = append(s.pathKills, c)
+}
+
+func (s *play) nextKnightPath(now time.Time) (int32, pathEvent, bool) {
+	for len(s.pathKills) > 0 && !now.Before(s.pathKills[0].due) {
+		c := s.pathKills[0]
+		s.pathKills[0] = nil
+		s.pathKills = s.pathKills[1:]
+		if e, ok := c.take(s); ok {
+			return c.quest, e, true
+		}
+	}
+	return 0, pathEvent{}, false
 }
 
 func (c *knightPathCredit) take(s *play) (pathEvent, bool) {
@@ -507,6 +531,10 @@ func (s *play) applyPathEvent(q int32, e pathEvent, n *npc) error {
 		}
 		if !ok {
 			return s.send(packet{37})
+		}
+		// Abort and immediate re-admission can reuse the same stage number.
+		if (q == 406 || q == 410) && before.stage != after.stage {
+			s.pathKills = nil
 		}
 		if q == 416 || q == 417 {
 			s.pathCounters[q-416] = after.counter

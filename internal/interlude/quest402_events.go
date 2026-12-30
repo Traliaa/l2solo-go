@@ -112,6 +112,15 @@ func (r *route402) apply(s *play, e q402.Event) error {
 
 // The session loop serializes delayed kill events with dialogs and aborts.
 func (s *play) knightTick(now time.Time) error {
+	for len(s.pathKills) > 0 {
+		q, e, ok := s.nextKnightPath(now)
+		if !ok {
+			break
+		}
+		if err := s.applyPathEvent(q, e, nil); err != nil {
+			return err
+		}
+	}
 	r := s.knight
 	if r == nil {
 		return nil

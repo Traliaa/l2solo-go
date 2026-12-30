@@ -507,11 +507,7 @@ func (s *play) landResolved(n *npc, now time.Time, damage int32, overHit bool, a
 				return err
 			}
 		}
-		if e, ok := credit.take(s); ok {
-			if err := s.applyPathEvent(credit.quest, e, nil); err != nil {
-				return err
-			}
-		}
+		s.queueKnightPath(credit, now)
 		if s.game.report.DarkFighters && s.selected.ClassID == 31 && s.journal[411] > 0 && (n.data.ID == 20369 || n.data.ID == 27036) {
 			if err := s.fighterEvent(411, pathEvent{npc: n.data.ID, cmd: pathKill}, nil); err != nil {
 				return err

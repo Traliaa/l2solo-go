@@ -245,6 +245,23 @@ func (step fighterStep) menu(dir string, id int32) (fighterMenu, error) {
 	return m, nil
 }
 
+func (m fighterMenu) knightChoice(id, class int32) string {
+	start, choice := 1, 5
+	if class == 19 {
+		start, choice = 11, 12
+	} else if class != 4 {
+		return ""
+	}
+	script := "Script " + m.script
+	from := fmt.Sprintf("%d-%02d.htm", id, start)
+	to := fmt.Sprintf("%d-%02d.htm", id, choice)
+	if m.class != 4 || !hasBypass(m.root, script) || !hasBypass(m.pages[from], script+" "+to) ||
+		!hasBypass(m.pages[to], script+" "+strconv.Itoa(int(class))) {
+		return ""
+	}
+	return to
+}
+
 // Menu files alone do not guarantee that a player can use the transfer.
 // Accept any of the original shared masters with a complete dialog path.
 func (p *gamePack) checkKnightTransfers() error {
@@ -259,17 +276,8 @@ func (p *gamePack) checkKnightTransfers() error {
 			if !ok || m.class != 4 || n.data.Type != "VillageMasterFighter" {
 				continue
 			}
-			script := "Script " + m.script
-			if !hasBypass(m.root, script) {
-				continue
-			}
-			reachable := func(start, choice, class int) bool {
-				from := fmt.Sprintf("%d-%02d.htm", id, start)
-				to := fmt.Sprintf("%d-%02d.htm", id, choice)
-				return hasBypass(m.pages[from], script+" "+to) && hasBypass(m.pages[to], script+" "+strconv.Itoa(class))
-			}
-			human = human || reachable(1, 5, 4)
-			elf = elf || reachable(11, 12, 19)
+			human = human || m.knightChoice(id, 4) != ""
+			elf = elf || m.knightChoice(id, 19) != ""
 			if human && elf {
 				return nil
 			}
