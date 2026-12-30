@@ -24,6 +24,8 @@ type bartzClanClock struct {
 type bartzClanPlans struct {
 	treasury, gear, expedition bartzClanClock
 	run                        *bartzClanRun
+	supply                     bartzClanClock
+	issued                     map[int32]bartzClanIssue
 }
 
 func (w *worldTrio) tryBartzClanPlans(now time.Time) (*huntingParty, error) {
@@ -31,6 +33,9 @@ func (w *worldTrio) tryBartzClanPlans(now time.Time) (*huntingParty, error) {
 		return p, err
 	}
 	if p, err := w.tryBartzClanGear(now); p != nil || err != nil {
+		return p, err
+	}
+	if p, err := w.tryBartzClanSupply(now); p != nil || err != nil {
 		return p, err
 	}
 	_, err := w.tryBartzClanExpedition(now)
