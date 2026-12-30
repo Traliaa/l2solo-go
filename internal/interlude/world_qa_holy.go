@@ -28,6 +28,10 @@ func (s *play) qaNeedsHolyBook() bool {
 	return false
 }
 
+func (m *courseMap) holyRouteAvailable() bool {
+	return m != nil && len(m.teachers[5]) > 0 && len(m.byID[holyGolemID]) > 0 && slices.Contains(m.drops[holyBookID], int32(holyGolemID))
+}
+
 // A single optional pull, after quests, supplies and affordable lessons.
 // Only an indexed ordinary drop qualifies. No spawn or loot is created.
 func (t *huntingParty) qaHolyTrip(now time.Time) *courseTrip {
@@ -37,7 +41,7 @@ func (t *huntingParty) qaHolyTrip(now time.Time) *courseTrip {
 	s, m := t.members[0], t.campus
 	if !s.qaPilot || s.game.server.ID != 1 || !s.qaNeedsHolyBook() || now.Before(s.qaTravel.holyRetry) || s.qaHunting(now) ||
 		!s.partyIdle() || s.auto != nil || s.closingOn != nil || s.qaSavingForTrial() || !t.safeDeparture() ||
-		len(m.teachers[5]) == 0 || !slices.Contains(m.drops[holyBookID], int32(holyGolemID)) ||
+		!m.holyRouteAvailable() ||
 		!s.canReceivePile(&pile{item: holyBookID, count: 1}) {
 		return nil
 	}
@@ -49,7 +53,7 @@ func (t *huntingParty) qaHolyTrip(now time.Time) *courseTrip {
 	}
 	step := courseStep{mobs: []int32{holyGolemID}, holyBook: true}
 	n := m.find(s, step, now)
-	if n == nil {
+	if n == nil || !s.qaCanApproachIvory(n.location(), now) {
 		return nil
 	}
 	return &courseTrip{actor: s, step: step, target: n, until: now.Add(4 * time.Minute)}

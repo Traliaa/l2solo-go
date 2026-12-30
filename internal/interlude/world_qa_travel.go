@@ -215,6 +215,15 @@ func (t *huntingParty) qaTripWalk(dest point, now time.Time) (bool, error) {
 	trip := t.trip
 	s := trip.actor
 	if !t.qaOptionalTrip() {
+		if trip.step.holyBook && qaIvoryFloor(dest) {
+			if !s.qaCanApproachIvory(dest, now) {
+				t.qaFinishHolyTrip(now, true)
+				return false, nil
+			}
+			if via, ok := s.game.geo.qaIvoryTurn(position(s.selected)); ok {
+				return true, s.walkCourseLeg(via, now)
+			}
+		}
 		if s.qaPilot && !trip.back && trip.target != nil && !trip.target.monster() && distance3(position(s.selected), dest) <= 900 {
 			if at, ok := s.game.geo.qaTalkPoint(position(s.selected), dest); ok {
 				dest = at

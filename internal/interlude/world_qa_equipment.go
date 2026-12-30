@@ -60,6 +60,11 @@ func (s *play) qaSupplies(m *courseMap, now time.Time) courseStep {
 	if book := s.qaBookTrip(m, now); book.restock != nil {
 		return book
 	}
+	if m.holyRouteAvailable() {
+		if scroll := s.qaScrollTrip(m, now); scroll.restock != nil {
+			return scroll
+		}
+	}
 	budget := s.qaGearBudget(now)
 	if budget <= 0 || s.gearUpgrade() != 0 {
 		return stock
