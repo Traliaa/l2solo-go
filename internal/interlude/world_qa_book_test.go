@@ -15,11 +15,15 @@ func TestQAKnightBookTrip(t *testing.T) {
 		path                                           int
 		class, skill, book, level, sp, vendor, teacher int32
 	}{
+		{1, 18, 91, 1294, 5, 160, 31414, 30155},
+		{1, 18, 77, 1095, 10, 910, 31414, 30155},
+		{2, 31, 91, 1294, 5, 160, 31415, 30360},
+		{2, 31, 77, 1095, 10, 910, 31415, 30360},
 		{0, 4, 70, 1097, 20, 2300, 31670, 30691},
 		{1, 18, 58, 1096, 15, 1100, 31414, 30155},
 		{2, 31, 70, 1097, 15, 1400, 31415, 30360},
 	} {
-		t.Run(fmt.Sprint(tc.class), func(t *testing.T) {
+		t.Run(fmt.Sprintf("%d-%d", tc.class, tc.skill), func(t *testing.T) {
 			s := qaMidHunter(t, qaPaths[tc.path])
 			now := time.Now()
 			g := s.game
@@ -32,12 +36,31 @@ func TestQAKnightBookTrip(t *testing.T) {
 				t.Fatal(err)
 			}
 			v.Def = skillDefinition{ID: v.ID, DisplayLevel: 1, Attack: &attackSkill{id: v.ID, rank: 1, cost: 10, hit: 3000, heal: 40, drain: .2, power: 20}}
+			base, price := int32(550), int32(605)
+			aura := v.ID == 77 || v.ID == 91
+			if aura {
+				base, price = 75, 82
+				v.Def.Attack.modifier = &attackModifier{group: map[int32]string{77: "PA_UP", 91: "PD_UP"}[v.ID], factor: 1.08, priority: 1}
+			}
 			next := v
 			next.Level, next.Def.DisplayLevel, next.Books = 2, 2, nil
 			w := *v.Def.Attack
 			w.rank = 2
 			next.Def.Attack = &w
 			tpl.training = []skillLearn{next, v}
+			if aura {
+				tpl.training = []skillLearn{v}
+				next.Required, next.Cost = 20, 4100
+				if tc.class == 31 {
+					next.Cost = 4700
+				}
+				if v.ID == 77 {
+					next.Required, next.Cost = 28, 15000
+					if tc.class == 31 {
+						next.Cost = 13000
+					}
+				}
+			}
 			g.classes[tc.class] = tpl
 			if qaKnightSpell(46, v) || qaKnightSpell(57, v) {
 				t.Fatal("unrelated class")
@@ -55,7 +78,7 @@ func TestQAKnightBookTrip(t *testing.T) {
 			list := tc.vendor * 100
 			n := &npc{id: 71, point: position(s.selected), data: &npcData{Type: "Merchant", ID: tc.vendor, pages: map[int]string{}}}
 			master := &npc{id: 72, point: n.point, data: &npcData{Type: "Trainer", ID: tc.teacher}}
-			g.defs[tc.book] = itemDef{price: 550, weight: 1}
+			g.defs[tc.book] = itemDef{price: base, weight: 1}
 			g.shops = map[int32]storeList{list: {NPCs: []int32{tc.vendor}, Items: []product{{ID: tc.book}}}}
 			g.tax = map[int32]int32{n.id: 10}
 			m := &courseMap{qaEquipment: true}
@@ -65,7 +88,7 @@ func TestQAKnightBookTrip(t *testing.T) {
 			}
 			n.data.pages[0] = fmt.Sprintf(`<a action="bypass -h npc_%%objectId%%_Buy %d">`, list)
 			m.indexVendor(g, n)
-			s.findItem(57).Quantity = 605
+			s.findItem(57).Quantity = price
 			if s.qaBookTrip(m, now).restock != nil || s.nextLesson().ID != 0 {
 				t.Fatal("missing teacher or book")
 			}
@@ -86,7 +109,7 @@ func TestQAKnightBookTrip(t *testing.T) {
 			}
 			s.findItem(57).Quantity++
 			step := s.qaBookTrip(m, now)
-			if step.restock == nil || step.restock.vendor != n || step.buy != (offer{id: tc.book, price: 605, count: 1}) || step.lesson.ID != 0 || step.list != list {
+			if step.restock == nil || step.restock.vendor != n || step.buy != (offer{id: tc.book, price: price, count: 1}) || step.lesson.ID != 0 || step.list != list {
 				t.Fatal("missing taxed single-book trip", step.buy)
 			}
 			s.shop, s.merchant = list, n.id
@@ -118,7 +141,7 @@ func TestQAKnightBookTrip(t *testing.T) {
 				t.Fatal("spent return fare")
 			}
 			step.restock.back.fare = 0
-			if s.count(57) != 605 || s.count(tc.book) != 0 || s.selected.Sp != tc.sp {
+			if s.count(57) != price || s.count(tc.book) != 0 || s.selected.Sp != tc.sp {
 				t.Fatal("planning changed balances")
 			}
 			// Simulate the inventory refresh after RequestBuyItem, then the
@@ -129,11 +152,27 @@ func TestQAKnightBookTrip(t *testing.T) {
 			}
 			s.bags[1] = s.bags[1][:1]
 			s.learned = []skillDefinition{v.Def}
-			if s.nextLesson().Level != 2 || s.qaMissingBook().ID != 0 {
+			if aura {
+				class := qaPaths[tc.path].first
+				if !firstBoonRank(class, v.ID, 2) || firstBoonRank(class, v.ID, 1) || firstBoonRank(4, v.ID, 2) || !advancedModifier(v.ID) {
+					t.Fatal("aura binding")
+				}
+				tpl.class = class
+				tpl.training = []skillLearn{next, v}
+				g.classes[class] = tpl
+				s.selected.ClassID = class
+				g.teachers[tc.teacher] = []int32{class}
+				s.selected.Xp, s.selected.Sp = int64(next.Required)*100-1, next.Cost
+				if s.nextLesson().ID != 0 {
+					t.Fatal("early aura")
+				}
+				s.selected.Xp++
+			}
+			if s.nextLesson().Level != 2 || len(s.qaMissingBooks()) != 0 {
 				t.Fatal("expected second rank without a book")
 			}
 			tpl.training = []skillLearn{next}
-			g.classes[tc.class] = tpl
+			g.classes[s.selected.ClassID] = tpl
 			s.learned = nil
 			if s.nextLesson().ID != 0 {
 				t.Fatal("rank gap")

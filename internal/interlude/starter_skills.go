@@ -5,7 +5,7 @@ package interlude
 import "math"
 
 func (w *attackSkill) directMysticAttack() bool {
-	return w != nil && (w.id == 1177 || w.id == 1147 || w.id == 1090)
+	return w != nil && (w.id == 1177 || w.id == 1147 || w.id == 1090 || w.id == 70)
 }
 
 func (h impact) capturedPlayerHeal() bool {

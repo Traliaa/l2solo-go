@@ -66,11 +66,11 @@ func (s *play) qaLessonFits(v skillLearn) bool {
 		if !qaStrikeForClass(s.selected.ClassID, v.ID) || !qaStrikeDefinition(v.Def) {
 			return false
 		}
-	case 58, 70:
+	case 58, 70, 77, 91:
 		if !qaKnightSpell(s.selected.ClassID, v) {
 			return false
 		}
-	case 3, 16, 29, 56, 77, 91, 100:
+	case 3, 16, 29, 56, 100:
 	default:
 		return true
 	}

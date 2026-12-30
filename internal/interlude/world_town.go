@@ -224,7 +224,7 @@ func (s *play) buyStock(n *npc, step courseStep) error {
 		return nil
 	}
 	if s.qaPilot && step.buy.id != 0 {
-		if step.buy.id == 1096 || step.buy.id == 1097 {
+		if qaSpellbook(step.buy.id) {
 			if !s.qaBookOrder(n, step, s.commandTime()) {
 				return nil
 			}

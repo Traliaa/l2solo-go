@@ -661,12 +661,19 @@ func (d skillDefinition) resolveAttack(rank int32) (*attackSkill, error) {
 		}
 	} else if d.ID == 70 || d.ID == 1090 || d.ID == 1147 {
 		effect = "HpDrain"
+		if d.ID == 70 {
+			if d.Mode != "A1" || d.TargetKind != "ONE" || d.MagicKind != "1" || d.Element != "5" || d.ElementPower != "20" {
+				return nil, fmt.Errorf("invalid Drain Health target or element")
+			}
+			w.element = 5
+			params[&w.elementPower] = d.ElementPower
+		}
 		if len(d.Effects) != 1 {
 			return nil, fmt.Errorf("missing drain %d", d.ID)
 		}
 		var err error
 		w.drain, err = d.scalar(d.Effects[0].Power)
-		if err != nil || w.drain > 1 {
+		if err != nil || w.drain > 1 || d.ID == 70 && w.drain != .2 {
 			return nil, fmt.Errorf("invalid drain %d", d.ID)
 		}
 		params[&w.initial] = d.RawInitial

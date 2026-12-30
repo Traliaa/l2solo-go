@@ -56,7 +56,7 @@ func (m *courseMap) indexVendor(g *Game, n *npc) {
 				}
 				continue
 			}
-			if m.qaEquipment && (v.id == 1096 || v.id == 1097) {
+			if m.qaEquipment && qaSpellbook(v.id) {
 				m.books = append(m.books, qaOutfit{townStore{n, list}, v})
 			}
 			if m.qaEquipment && qaGearGrade(g.defs[v.id]) {

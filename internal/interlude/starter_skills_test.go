@@ -51,17 +51,21 @@ func TestStarterPeerHeal(t *testing.T) {
 
 func TestMysticCapturedMonster(t *testing.T) {
 	for _, tc := range []struct {
-		name                                   string
-		id, level, initial, cost, power, reuse int32
-		drain                                  float64
+		name                                        string
+		id, level, initial, cost, power, hit, reuse int32
+		drain                                       float64
 	}{
-		{"Wind Strike", 1177, 1, 2, 7, 12, 6000, 0},
-		{"Vampiric Touch", 1147, 11, 5, 20, 18, 12000, .4},
-		{"Life Drain", 1090, 7, 5, 22, 15, 6000, .8},
+		{"Wind Strike", 1177, 1, 2, 7, 12, 4000, 6000, 0},
+		{"Vampiric Touch", 1147, 11, 5, 20, 18, 4000, 12000, .4},
+		{"Life Drain", 1090, 7, 5, 22, 15, 4000, 6000, .8},
+		{"Drain Health", 70, 13, 3, 9, 20, 3000, 15000, .2},
 	} {
 		for _, mode := range []string{"switch", "cancel", "escape", "lost", "low MP", "wall", "dead before", "dead after"} {
 			t.Run(tc.name+"/"+mode, func(t *testing.T) {
-				w := &attackSkill{id: tc.id, rank: 1, magicLevel: tc.level, hit: 4000, reuse: tc.reuse, initial: tc.initial, cost: tc.cost, power: tc.power, drain: tc.drain, reach: 600, escape: 1100, element: -1}
+				w := &attackSkill{id: tc.id, rank: 1, magicLevel: tc.level, hit: tc.hit, reuse: tc.reuse, initial: tc.initial, cost: tc.cost, power: tc.power, drain: tc.drain, reach: 600, escape: 1100, element: -1}
+				if w.id == 70 {
+					w.element, w.elementPower = 5, 20
+				}
 				a := spellFixture(t, skillDefinition{ID: w.id, DisplayID: w.id, DisplayLevel: 1, Mode: "A1", MagicKind: "1", TargetKind: "ONE", Attack: w}, 2)
 				n, other := a.visible[29], a.visible[30]
 				now := time.Now()
@@ -84,8 +88,10 @@ func TestMysticCapturedMonster(t *testing.T) {
 				if len(a.pending) != 1 || !a.pending[0].launch || a.pending[0].target != n || a.mp != w.cost {
 					t.Fatal("start")
 				}
-				// Fix the damage roll to isolate target routing and XML drain fractions.
-				a.pending[0].damage = 50
+				// Drain Health rolls at impact. Other starters roll at cast time.
+				if w.id != 70 {
+					a.pending[0].damage = 50
+				}
 				launch, hit := a.pending[0].at, a.ready
 				clickPlayer(t, a, other.id)
 				if a.target != other.id || !a.keepsCastTarget() {
@@ -138,7 +144,8 @@ func TestMysticCapturedMonster(t *testing.T) {
 						t.Fatal("dead victim", n.hp, a.mp, a.health)
 					}
 				} else if mode == "switch" {
-					if a.shots.loaded[2] != 0 || n.hp != n.maxHP-50 || a.mp != 0 || a.health != 100+50*w.drain || a.target != other.id {
+					damage := n.maxHP - n.hp
+					if a.shots.loaded[2] != 0 || damage <= 0 || w.id != 70 && damage != 50 || a.mp != 0 || a.health != 100+float64(damage)*w.drain || a.target != other.id {
 						t.Fatal("impact", n.hp, a.mp, a.health)
 					}
 				} else if a.shots.loaded[2] != 2509 || n.hp != n.maxHP || a.mp != w.cost || a.health != 100 {

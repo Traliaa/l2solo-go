@@ -146,6 +146,9 @@ func firstCombatSkill(class, skill, rank int32) bool {
 
 // Only ranks from the first class's own XML tree can be bought before transfer.
 func firstBoonRank(class, id, rank int32) bool {
+	if id == 77 || id == 91 {
+		return rank == 2 && (class == 19 || class == 32)
+	}
 	if id == 1040 || id == 1068 {
 		return rank == 2 && (class == 15 || class == 29 || class == 42)
 	}

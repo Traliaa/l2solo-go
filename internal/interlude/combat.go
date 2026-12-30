@@ -356,6 +356,14 @@ func (s *play) tickWithNPCs(now time.Time, observe func(*play, time.Time) error)
 		if dead {
 			continue
 		}
+		if h.spell != nil && h.spell.id == 70 {
+			if s.invincible(now) || now.Before(s.boosts[1411].until) {
+				continue
+			}
+			// HpDrain samples the original victim's resistance at impact.
+			t, _, weapon := s.attributes()
+			h.damage = elementDamage(t, n, h.spell, h.shot, s.spellAttribute(n, h.spell, now), weapon != 20, now, rand.IntN)
+		}
 		var applied int32
 		if err := s.landMeasured(n, now, h.damage, false, &applied); err != nil {
 			return err
@@ -733,27 +741,31 @@ func (s *play) castPoint(now time.Time, n *npc, t template, w *attackSkill, arme
 		}
 		return s.send(use, s.mana())
 	}
-	def := n.spellDefence(now) * math.Trunc(n.data.Stats.Defence.Magic) * factor(&t.mods.men, n.data.Stats.Men) * (float64(n.data.Level+89) / 100)
-	d := 91 * math.Sqrt(mult*t.magic) * float64(w.power) / def
-	fail := int(math.Round(math.Pow(1.3, float64(n.data.Level-w.magicLevel))))
-	if rand.IntN(100) >= 100-fail {
+	var damage int32
+	if w.id != 70 {
+		def := n.spellDefence(now) * math.Trunc(n.data.Stats.Defence.Magic) * factor(&t.mods.men, n.data.Stats.Men) * (float64(n.data.Level+89) / 100)
+		d := 91 * math.Sqrt(mult*t.magic) * float64(w.power) / def
+		fail := int(math.Round(math.Pow(1.3, float64(n.data.Level-w.magicLevel))))
 		if rand.IntN(100) >= 100-fail {
-			d = 1
-		} else {
-			d /= 2
+			if rand.IntN(100) >= 100-fail {
+				d = 1
+			} else {
+				d /= 2
+			}
 		}
+		crit := t.magicCriticalBase()
+		if armed {
+			crit *= factor(&t.mods.wit, t.wit)
+		}
+		if crit > float64(rand.IntN(1000)) {
+			d *= 4
+		}
+		if w.power == 0 {
+			d = 0
+		}
+		damage = int32(d * randomFactor(t.spread))
 	}
-	crit := t.magicCriticalBase()
-	if armed {
-		crit *= factor(&t.mods.wit, t.wit)
-	}
-	if crit > float64(rand.IntN(1000)) {
-		d *= 4
-	}
-	if w.power == 0 {
-		d = 0
-	}
-	s.pending = []impact{{target: n, at: s.ready, damage: int32(d * randomFactor(t.spread)), spell: w, charged: mult > 1, shot: mult}}
+	s.pending = []impact{{target: n, at: s.ready, damage: damage, spell: w, charged: mult > 1, shot: mult}}
 	if w.directMysticAttack() && w.escape > 0 {
 		h := &s.pending[0]
 		h.at = h.at.Add(-shieldFlight)
