@@ -205,13 +205,22 @@ func (m *courseMap) walk(s *play, to point, now time.Time) error {
 	if gate, index := m.gate(s, to, now); gate != nil {
 		to = gate.location()
 		if distance3(from, to) <= 220 && s.visible[gate.id] == gate {
-			cmd := fmt.Sprintf("npc_%d_showTeleports", gate.id)
-			if hasBypass(gate.data.pages[0], "npc_%objectId%_showTeleports NORMAL") {
-				cmd += " NORMAL"
-			}
-			return s.visitCourse(gate, dialog(gate.data.ID, cmd, fmt.Sprintf("npc_%d_teleport NORMAL %d", gate.id, index)), now)
+			return s.visitGate(gate, index, now)
 		}
 	}
+	return s.walkCourseLeg(to, now)
+}
+
+func (s *play) visitGate(gate *npc, index int, now time.Time) error {
+	cmd := fmt.Sprintf("npc_%d_showTeleports", gate.id)
+	if hasBypass(gate.data.pages[0], "npc_%objectId%_showTeleports NORMAL") {
+		cmd += " NORMAL"
+	}
+	return s.visitCourse(gate, dialog(gate.data.ID, cmd, fmt.Sprintf("npc_%d_teleport NORMAL %d", gate.id, index)), now)
+}
+
+func (s *play) walkCourseLeg(to point, now time.Time) error {
+	from := position(s.selected)
 	to, ok := s.huntWalk.waypoint(s.game.geo, from, to, now)
 	if !ok {
 		return nil

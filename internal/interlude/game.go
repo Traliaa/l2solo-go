@@ -435,6 +435,7 @@ type play struct {
 	botQuarry       *npc
 	sweepUntil      time.Time
 	nextSupply      time.Time
+	shotUse         [3]huntConsumption
 	localMapBot     bool // Local simulation only. Does not grant world bot gameplay privileges.
 	dir             *login.Directory
 	user            string

@@ -120,4 +120,5 @@ func testSupplyReturn(t *testing.T, w *worldTrio, field point, spawn func(int32,
 		t.Fatal("restock after re-entry")
 	}
 	t.Log("town inventory and XP persisted")
+	testMageRoutes(t, w, field, spawn)
 }

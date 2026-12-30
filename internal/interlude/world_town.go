@@ -20,10 +20,18 @@ func (t *huntingParty) underAttack() bool {
 // the decision tick so accelerated worlds cannot borrow elapsed travel time.
 func (trip *courseTrip) walk(m *courseMap, dest point, now time.Time) error {
 	s := trip.actor
-	if err := m.walk(s, dest, now); err != nil {
+	run := trip.step.restock
+	if run == nil {
+		return m.walk(s, dest, now)
+	}
+	leg := &run.out
+	if trip.back {
+		leg = &run.back
+	}
+	if err := leg.travel(s, dest, now); err != nil {
 		return err
 	}
-	if trip.step.restock != nil && len(s.move.path) > 0 {
+	if len(s.move.path) > 0 {
 		s.move.start = now
 	}
 	return nil
@@ -34,9 +42,11 @@ type townStore struct {
 	list   int32
 }
 type supplyRun struct {
-	vendor *npc
-	field  point
-	cart   [2]offer
+	vendor    *npc
+	field     point
+	cart      [2]offer
+	out, back townLeg
+	budget    int32
 }
 
 // Only buy charges that the equipped weapon and the hunting rotation can use.
@@ -85,15 +95,20 @@ func (s *play) enableHuntShots(now time.Time) error {
 }
 
 // One purchase, at most ten percent of available adena including tax.
-// Reserve one potion first, then up to twenty complete weapon charges.
+// Reserve a potion first, then whole charges within the remaining budget.
 func (s *play) stockCart(items []offer, k int, shots bool) [2]offer {
+	return s.budgetCart(items, k, shots, s.count(57)/10)
+}
+func (s *play) budgetCart(items []offer, k int, shots bool, budget int32) [2]offer {
 	var cart [2]offer
-	budget := s.count(57) / 10
+	if budget <= 0 {
+		return cart
+	}
 	for _, v := range items {
 		if v.price <= 0 {
 			continue
 		}
-		if v.id == 1060 && s.canBuySupply(v) {
+		if v.id == 1060 && v.price <= budget && s.canBuySupply(v) {
 			v.count = 1
 			cart[0] = v
 			continue
@@ -107,7 +122,7 @@ func (s *play) stockCart(items []offer, k int, shots bool) [2]offer {
 	}
 	if v := cart[1]; v.id != 0 {
 		cost := s.shotCost(s.game.defs[v.id])
-		packs := min(int32(20), (budget-cart[0].price)/v.price/cost)
+		packs := min(s.shotUse[k].packs(), (budget-cart[0].price)/v.price/cost)
 		if packs <= 0 {
 			cart[1] = offer{}
 		} else {
@@ -127,23 +142,45 @@ func (s *play) townSupplies(m *courseMap) courseStep {
 		return courseStep{}
 	}
 	var best courseStep
-	distance := 12000.0
+	budget := s.count(57) / 10
+	now := s.commandTime()
+	bestCount, bestScore := 0, 0.0
 	for _, shop := range m.stores {
-		d := distance3(from, shop.vendor.location())
-		if d > distance {
+		to := shop.vendor.location()
+		walk := distance3(from, to)
+		if walk > 12000 {
 			continue
 		}
-		// Refresh the price including tax on each trip, even if a prior
-		// visit was cancelled because the tax changed while travelling.
-		cart := s.stockCart(s.game.buyOffers(shop.vendor, shop.list), k, shots)
-		if cart == [2]offer{} {
-			continue
+		items := s.game.buyOffers(shop.vendor, shop.list)
+		direct := townLeg{seconds: walk / float64(s.speed())}
+		out := m.townLeg(s, from, to, budget, now)
+		back := m.townLeg(s, to, from, budget, now)
+		for _, legs := range [4][2]townLeg{{direct, direct}, {out, direct}, {direct, back}, {out, back}} {
+			left := budget - legs[0].fare - legs[1].fare
+			cart := s.budgetCart(items, k, shots, left)
+			if cart == [2]offer{} {
+				continue
+			}
+			// Prefer a complete shopping list, then compare the same
+			// projected consumption at both stores, including both fares.
+			count := 0
+			score := legs[0].seconds + legs[1].seconds + float64(budget-left)
+			if cart[0].count > 0 {
+				count++
+				score += float64(cart[0].price)
+			}
+			if v := cart[1]; v.count > 0 {
+				count++
+				full := float64(s.shotCost(s.game.defs[v.id])) * float64(s.shotUse[k].packs())
+				score += full * float64(v.price)
+				score += (legs[0].seconds + legs[1].seconds) * (full/float64(v.count) - 1)
+			}
+			if count < bestCount || count == bestCount && (score > bestScore || score == bestScore && (shop.vendor.id > best.restock.vendor.id || shop.vendor.id == best.restock.vendor.id && shop.list >= best.list)) {
+				continue
+			}
+			bestCount, bestScore = count, score
+			best = courseStep{npc: shop.vendor.data.ID, list: shop.list, restock: &supplyRun{vendor: shop.vendor, field: from, cart: cart, out: legs[0], back: legs[1], budget: left}}
 		}
-		if d == distance && best.restock != nil && (shop.vendor.id > best.restock.vendor.id || shop.vendor.id == best.restock.vendor.id && shop.list >= best.list) {
-			continue
-		}
-		distance = d
-		best = courseStep{npc: shop.vendor.data.ID, list: shop.list, restock: &supplyRun{shop.vendor, from, cart}}
 	}
 	return best
 }
@@ -153,7 +190,8 @@ func (s *play) buyStock(n *npc, step courseStep) error {
 		return nil
 	}
 	k := s.huntShotKind()
-	if current := s.stockCart(s.offers(n), k, s.shots.loaded[k] == 0 && s.ownedCharge(k) == 0); current != run.cart {
+	available := s.count(57) - run.back.fare
+	if current := s.budgetCart(s.offers(n), k, s.shots.loaded[k] == 0 && s.ownedCharge(k) == 0, min(available, run.budget)); current != run.cart {
 		return nil
 	}
 	var rows packet

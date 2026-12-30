@@ -114,6 +114,10 @@ func (s *play) charge(id int32, auto bool) error {
 	return s.send(s.bag().list(0), packet{0x48}.ints(c.ObjectID, c.ObjectID, d.shotSkill, d.shotLevel, 0, 0, c.PosX, c.PosY, c.PosZ, 0, c.PosX, c.PosY, c.PosZ))
 }
 func (s *play) reload(k int) error {
+	// Count consumed charges, not the preloaded charge for the next attack.
+	if s.worldBot && s.selected != nil && s.shots.loaded[k] != 0 && s.visible[s.target] != nil {
+		s.shotUse[k].record(s.target, s.selected.Xp)
+	}
 	s.shots.loaded[k] = 0
 	if id := s.shots.auto[k]; id != 0 {
 		return s.charge(id, true)
