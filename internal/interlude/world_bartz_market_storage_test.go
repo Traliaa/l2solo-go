@@ -23,7 +23,13 @@ func testBartzPeerStorage(t *testing.T, g *Game) {
 		must(err)
 	}
 	t.Setenv("L2SOLO_BARTZ_PEER", "1")
-	moving := os.Getenv("TEST_TRIO_GIRAN_TRAVEL") == "1"
+	resale := os.Getenv("TEST_TRIO_RESALE") == "1"
+	moving := os.Getenv("TEST_TRIO_GIRAN_TRAVEL") == "1" || resale
+	if resale {
+		t.Setenv("L2SOLO_BARTZ_COMPETITION", "")
+		t.Setenv("L2SOLO_BARTZ_RESALE", "1")
+		t.Setenv("L2SOLO_BARTZ_PRICE_HISTORY", "1")
+	}
 	compete := os.Getenv("TEST_TRIO_COMPETITION") == "1"
 	stalls := os.Getenv("TEST_TRIO_STALLS") == "1" || moving || compete
 	if compete {
@@ -49,6 +55,9 @@ func testBartzPeerStorage(t *testing.T, g *Game) {
 	}
 	helmet := kitArmor(6, 80)
 	helmet.mask, helmet.grade, helmet.price = 64, "NONE", 2000
+	if resale {
+		helmet.price = 20000
+	}
 	g.defs = itemDefs{57: {slot: -1, stackable: true}, 6105: helmet}
 	g.kits = map[int32]json.RawMessage{0: json.RawMessage("[]")}
 	c := g.classes[0]
@@ -89,10 +98,10 @@ func testBartzPeerStorage(t *testing.T, g *Game) {
 		users = append(users, "w1_starter_6")
 	}
 	for i, user := range users {
-		if moving && i == 1 {
+		if moving && !resale && i == 1 {
 			break
 		}
-		if stalls && i == 1 {
+		if stalls && !resale && i == 1 {
 			user = "customer"
 		}
 		exec("INSERT INTO player_accounts(username,password_hash) VALUES ($1,'ordinary')", user)
@@ -110,9 +119,18 @@ func testBartzPeerStorage(t *testing.T, g *Game) {
 				xp = 400000
 			}
 			exec("UPDATE interlude_characters SET xp=$2 WHERE object_id=$1", id, xp)
-			exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,57,50000)", id)
+			cash := 50000
+			if resale {
+				cash = 100000
+			}
+			exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,57,$2)", id, cash)
 		}
-		if stalls && i != 1 {
+		if resale {
+			t.Setenv("L2SOLO_BARTZ_GIRAN", "")
+			if i == 0 {
+				exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,6105,1),($1,6105,1)", id)
+			}
+		} else if stalls && i != 1 {
 			t.Setenv("L2SOLO_BARTZ_GIRAN", "")
 			g.defs[1060] = itemDef{slot: -1, stackable: true, weight: 1, price: 10, potion: &potionEffect{Power: 16, Ticks: 3, Seconds: 14, Reuse: 9000}}
 			if compete {
@@ -135,7 +153,7 @@ func testBartzPeerStorage(t *testing.T, g *Game) {
 		} else {
 			exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,57,50000)", id)
 		}
-		s := &play{ctx: ctx, game: g, user: user, worldBot: !stalls || i != 1, stream: &stream{Conn: &packetSink{}}}
+		s := &play{ctx: ctx, game: g, user: user, worldBot: resale || !stalls || i != 1, stream: &stream{Conn: &packetSink{}}}
 		must(s.list(ctx))
 		must(s.process(ctx, packet{13}.ints(0)))
 		must(s.process(ctx, packet{3}))
@@ -145,6 +163,10 @@ func testBartzPeerStorage(t *testing.T, g *Game) {
 		w.parties = append(w.parties, &huntingParty{members: []*play{s}})
 	}
 	defer w.stopPeerTrade()
+	if resale {
+		testResaleStorage(t, &w)
+		return
+	}
 	if moving {
 		testGiranJourney(t, &w, at)
 		return
@@ -321,25 +343,11 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 	}
 	order := func(qty, price int32) {
 		t.Helper()
-		done := make(chan error, 1)
 		cmd := packet{0x79}.ints(id, 1, obj, qty, price)
 		if bid {
 			cmd = packet{0x96}.ints(id, 1, buyer.itemObject(1060), 1060, 0, qty, price)
 		}
-		go func() { done <- buyer.process(t.Context(), cmd) }()
-		timeout := time.After(5 * time.Second)
-		for {
-			select {
-			case err := <-done:
-				must(err)
-				return
-			case <-timeout:
-				t.Fatal("stall timeout")
-			case <-time.After(time.Millisecond):
-				now = now.Add(10 * time.Millisecond)
-				must(w.market(now))
-			}
-		}
+		now = testStoreOrder(t, w, buyer, cmd, now)
 	}
 	audit := func(kind string, price, rows int32) {
 		t.Helper()

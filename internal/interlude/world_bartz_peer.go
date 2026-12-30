@@ -15,6 +15,8 @@ import (
 // Only the world loop accesses this state. A worker owns independent bag
 // snapshots from dispatch until it sends the result.
 type bartzPeerMarket struct {
+	history      giranHistory
+	broker       giranBroker
 	pending      *peerTransfer
 	next         time.Time
 	turn         int
@@ -23,6 +25,7 @@ type bartzPeerMarket struct {
 }
 
 type peerTransfer struct {
+	resale        *giranJourney
 	buyer, seller *play
 	retail        *stallOrder
 	cancel        context.CancelFunc
@@ -51,6 +54,7 @@ func (m *bartzPeerMarket) busy(p *huntingParty) bool {
 // On shutdown the next admission reads committed bags from PostgreSQL.
 // Never replay a transfer with an uncertain commit result.
 func (t *worldTrio) stopPeerTrade() {
+	t.peerTrade.history.stop()
 	if job := t.peerTrade.pending; job != nil {
 		job.cancel()
 		r := <-job.done
@@ -61,7 +65,8 @@ func (t *worldTrio) stopPeerTrade() {
 	}
 }
 
-func (m *bartzPeerMarket) poll(now time.Time) error {
+func (t *worldTrio) pollPeer(now time.Time) error {
+	m := &t.peerTrade
 	job := m.pending
 	select {
 	case r := <-job.done:
@@ -81,6 +86,9 @@ func (m *bartzPeerMarket) poll(now time.Time) error {
 				m.bought = make(map[[2]int32]time.Time)
 			}
 			m.bought[[2]int32{b.actor.id, r.product}] = now.Add(30 * time.Minute)
+			if job.resale != nil {
+				t.startResale(b, job.resale, now)
+			}
 		}
 		b.publishPeer()
 		s.publishPeer()
@@ -92,7 +100,7 @@ func (m *bartzPeerMarket) poll(now time.Time) error {
 func (t *worldTrio) bartzPeerPulse(now time.Time) error {
 	m := &t.peerTrade
 	if m.pending != nil {
-		return m.poll(now)
+		return t.pollPeer(now)
 	}
 	if t.qa || now.Before(m.next) || !bartzPeerEnabled(t.g) && !bartzGiranEnabled(t.g) {
 		return nil
@@ -103,11 +111,17 @@ func (t *worldTrio) bartzPeerPulse(now time.Time) error {
 	if offer.buyer == nil || !t.peerValid(offer, now) {
 		return nil
 	}
+	t.dispatchPeer(offer, nil)
+	return nil
+}
+
+func (t *worldTrio) dispatchPeer(offer peerOffer, resale *giranJourney) {
+	m := &t.peerTrade
 	b, s := offer.buyer, offer.seller
 	wallet := b.findItem(57)
 	total := offer.price * offer.qty
 	if wallet == nil || wallet.CharacterID != b.actor.id || b.marketItem(wallet.ObjectID, total, 0) == nil {
-		return nil
+		return
 	}
 	money := goodsLine{object: wallet.ObjectID, item: 57, qty: total}
 	gear := goodsLine{object: offer.object, item: offer.item, qty: offer.qty, price: offer.price}
@@ -120,11 +134,10 @@ func (t *worldTrio) bartzPeerPulse(now time.Time) error {
 	bLimit, sLimit := b.base().maxLoad, s.base().maxLoad
 	ctx, cancel := context.WithTimeout(b.ctx, 2*time.Second)
 	done := make(chan peerReceipt, 1)
-	m.pending = &peerTransfer{buyer: b, seller: s, cancel: cancel, done: done}
+	m.pending = &peerTransfer{buyer: b, seller: s, cancel: cancel, done: done, resale: resale}
 	go func() {
 		done <- settlePeer(ctx, buyer, seller, money, gear, bLimit, sLimit, rate)
 	}()
-	return nil
 }
 
 func bartzPeerEnabled(g *Game) bool {

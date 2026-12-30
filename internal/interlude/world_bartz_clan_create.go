@@ -41,7 +41,7 @@ func (w *worldTrio) bartzClanFounder(p *huntingParty, now time.Time) *play {
 
 func (w *worldTrio) bartzClanParty(p *huntingParty, now time.Time, founding bool) *play {
 	if p == nil || len(p.members) != 3 || p.trip != nil || p.focus != nil || p.raid.boss != nil || p.raid.mass != nil ||
-		p.raid.travel != nil || p.resting || p.waitingParty || w.peerTrade.busy(p) || w.giranTravelBusy(p) {
+		p.raid.travel != nil || p.raid.plan != nil || p.resting || p.waitingParty || w.peerTrade.busy(p) || w.giranTravelBusy(p) {
 		return nil
 	}
 	first := p.members[0]
