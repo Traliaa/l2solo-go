@@ -97,7 +97,7 @@ func (r *bartzRaid) status(n *npc) (alive, free, tanked bool) {
 
 func (r *bartzRaid) reachable(n *npc) bool {
 	to := n.location()
-	if distance3(to, r.boss.point) > 900 || absDelta(to.z, r.boss.point.z) > 150 {
+	if distance3(to, r.boss.point) > 900 || absDelta(to.z, r.boss.z) > 150 {
 		return false
 	}
 	for _, s := range []*play{r.tank, r.damage, r.medic} {
