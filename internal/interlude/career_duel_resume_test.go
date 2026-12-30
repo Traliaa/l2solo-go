@@ -13,7 +13,7 @@ func TestSummonerRebind(t *testing.T) {
 		t.Run(field, func(t *testing.T) {
 			var reg duelRegistry
 			actor := &participant{id: 7}
-			s := &play{actor: actor}
+			s := &play{life: life{actor: actor}}
 			reg.slots[i] = duelRegistration{actor, 99}
 			reg.forget(actor)
 			crystal := 3361 + 5*i
@@ -71,7 +71,7 @@ func TestSummonerRebindVictory(t *testing.T) {
 		t.Fatal(err)
 	}
 	var reg duelRegistry
-	s := &play{actor: &participant{id: 7}}
+	s := &play{life: life{actor: &participant{id: 7}}}
 	p := pr.Progress{Stage: 3, Vars: map[string]int{"Almors": 3}, Bag: map[int]int{3361: 1}}
 	for _, kind := range []string{"onAttack", "onKill", "onKill"} {
 		e := pr.Request{Kind: kind, NPC: 27102, Object: 11, Player: 7, Class: 11, Level: 39, Pet: true, Summon: 18, HP: 100, MaxHP: 100}

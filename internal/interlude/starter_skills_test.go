@@ -96,7 +96,7 @@ func TestMysticCapturedMonster(t *testing.T) {
 				}
 				tick := func(at time.Time) {
 					t.Helper()
-					if err := a.tickWithNPCs(at, func(*play, time.Time) {}); err != nil {
+					if err := a.tickWithNPCs(at, func(*play, time.Time) error { return nil }); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -204,7 +204,7 @@ func TestMysticHealKeepsPlayer(t *testing.T) {
 			clickAt := now.Add(time.Millisecond)
 			if mode == "peer after launch" {
 				launch := a.pending[0].at
-				if err := a.tickWithNPCs(launch, func(*play, time.Time) {}); err != nil {
+				if err := a.tickWithNPCs(launch, func(*play, time.Time) error { return nil }); err != nil {
 					t.Fatal(err)
 				}
 				if len(a.pending) != 1 || a.pending[0].launch {
@@ -233,7 +233,7 @@ func TestMysticHealKeepsPlayer(t *testing.T) {
 			}
 			b.regen = end.Add(time.Minute)
 			for range 2 {
-				if err := a.tickWithNPCs(end, func(*play, time.Time) {}); err != nil {
+				if err := a.tickWithNPCs(end, func(*play, time.Time) error { return nil }); err != nil {
 					t.Fatal(err)
 				}
 				tickShield(t, b, end)

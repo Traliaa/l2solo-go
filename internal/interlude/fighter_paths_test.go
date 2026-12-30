@@ -538,7 +538,7 @@ func TestKnightPathCreditAfterDeath(t *testing.T) {
 			g := &Game{}
 			g.pathPages = map[string]string{}
 			g.report.DarkFighters = true
-			s := &play{inside: true, user: "fighter", game: g, actor: &participant{id: 1, owner: "fighter"}, selected: &character{ObjectID: 1, OwnerName: "fighter", ClassID: tc.class}}
+			s := &play{inside: true, user: "fighter", game: g, life: life{actor: &participant{id: 1, owner: "fighter"}}, selected: &character{ObjectID: 1, OwnerName: "fighter", ClassID: tc.class}}
 			s.health = 1
 			s.journal[tc.q] = tc.stage
 			s.bags = map[int32]bag{1: {{InterludeItem: storage.InterludeItem{ItemID: tc.mark, Quantity: 1, EquippedSlot: -1}}}}
