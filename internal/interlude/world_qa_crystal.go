@@ -14,7 +14,7 @@ type qaCrystalRun struct {
 	source, item, alternate int32
 	drop                    *pile
 	receipt                 storage.InterludeItem
-	using                   bool
+	using, keyRecovery      bool
 }
 
 func (s *play) qaArtisan() bool {
@@ -57,6 +57,24 @@ func (s *play) qaCrystalNeed() int32 {
 	return max(0, total-s.count(1458))
 }
 
+// Only after handing in the rings may a short Titan Key order use one
+// indivisible Ring of Devotion. The real deficit stays unchanged for QA
+// progress. The ordinary crystal transaction keeps the entire 32-D yield.
+func (s *play) qaCrystalBatch() int32 {
+	need := s.qaCrystalNeed()
+	if need < 1 || need > 10 || s.journal[216] != -1 || s.journal[221] != 8 {
+		return need
+	}
+	if s.base().level < 38 || s.count(3119) != 1 || s.count(3272) != 1 || s.game.defs[890].price != 18000 {
+		return 0
+	}
+	r := s.game.recipes[314]
+	if !slices.Contains(s.botBook, r.ID) && !r.canRegister(s.botBook, s.craftLimit(), s.findItem(r.Scroll)) {
+		return 0
+	}
+	return 32
+}
+
 // RequestCrystallizeItem always converts the whole instance. With a
 // ceiling of 80, at most two of these low-price drops can ever fit.
 func qaCrystalPart(need, yield int32) bool {
@@ -81,7 +99,7 @@ func (s *play) qaCrystalSource(m *courseMap, need, item, yield int32) bool {
 }
 
 func (s *play) qaCrystalHunt(m *courseMap) courseStep {
-	need := s.qaCrystalNeed()
+	need := s.qaCrystalBatch()
 	if need == 0 {
 		return courseStep{}
 	}
@@ -112,8 +130,11 @@ func (s *play) qaCrystalHunt(m *courseMap) courseStep {
 // A single drop group can advertise both wanted items. Bind the second
 // template only if the selected monster actually drops it.
 func (s *play) qaCrystalTarget(m *courseMap, n *npc, item int32) qaCrystalRun {
-	run := qaCrystalRun{source: n.id, item: item}
-	need := s.qaCrystalNeed()
+	need := s.qaCrystalBatch()
+	run := qaCrystalRun{source: n.id, item: item, keyRecovery: s.journal[216] == -1 && s.journal[221] == 8}
+	if run.keyRecovery && (need != 32 || item != 890 || !slices.Contains(m.drops[item], n.data.ID) || !s.qaCrystalSource(m, need, item, 32)) {
+		return qaCrystalRun{}
+	}
 	for _, v := range qaCrystalSources {
 		if v.id != item && slices.Contains(m.drops[v.id], n.data.ID) && s.qaCrystalSource(m, need, v.id, v.yield) {
 			run.alternate = v.id
@@ -172,7 +193,11 @@ func (s *play) qaSpareCrystal(h *held) bool {
 		return false
 	}
 	d := h.def
-	if !qaCrystalTemplate(*h) || !qaCrystalPart(s.qaCrystalNeed(), d.crystalBase) {
+	keyRecovery := s.journal[216] == -1 && s.journal[221] == 8
+	if s.qaCrystal.keyRecovery != keyRecovery || keyRecovery && (h.ItemID != 890 || d.price != 18000) {
+		return false
+	}
+	if !qaCrystalTemplate(*h) || !qaCrystalPart(s.qaCrystalBatch(), d.crystalBase) {
 		return false
 	}
 	if d.category == 1 {

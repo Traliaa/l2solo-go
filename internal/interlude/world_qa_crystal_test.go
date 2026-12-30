@@ -144,7 +144,7 @@ func TestQACrystalRecovery(t *testing.T) {
 	s.botBook = []int32{314}
 	s.game.recipes[314] = craftRecipe{ID: 314, Level: 1, Scroll: 3023, Materials: []craftItem{{1458, 10}}, Output: craftItem{3030, 1}}
 	if s.qaCrystalNeed() != 10 || s.qaCrystalHunt(&courseMap{}).crystal != 0 {
-		t.Fatal("cannot spend 32 for ten")
+		t.Fatal("incomplete trial state cannot authorize a spare")
 	}
 	s.bags[1] = append(s.bags[1], held{InterludeItem: storage.InterludeItem{CharacterID: 1, ObjectID: 3, ItemID: 1458, Quantity: 10, EquippedSlot: -1}})
 	if s.qaCrystalNeed() != 0 || s.missing(s.finalRecipe()) != 0 {
