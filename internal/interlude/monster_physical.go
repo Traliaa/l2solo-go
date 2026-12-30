@@ -23,10 +23,7 @@ func (s *play) monsterSkillHit(n *npc, t template, now time.Time, roll func(int3
 	if w.blow > 0 && float64(roll(100)) >= blowRate(w, mods.dexAt(stats.Dex), pos) {
 		return nil
 	}
-	kind := n.data.Stats.Attack.Kind
-	if k := s.game.npcWeapons[n.data.Equipment.RightHand]; k != "" {
-		kind = k
-	}
+	kind := s.game.npcWeaponKind(n)
 	powers := n.data.attackPowers()
 	shield := s.bag().blockMelee(to, s.selected.Heading, from, t, roll)
 	var out []packet
@@ -66,6 +63,9 @@ func (s *play) interruptMonsterBlow(now time.Time, damage float64, t template, r
 		return false
 	}
 	rate := 15 + math.Sqrt(13*damage) - (factor(&s.game.mods.men, t.men)*100 - 100)
+	if h := s.boosts[5201]; now.Before(h.until) {
+		rate -= h.amount
+	}
 	if float64(roll(100)) >= max(1, min(99, rate)) {
 		return false
 	}
@@ -96,4 +96,11 @@ func (s *play) monsterPhysicalImpact(n *npc, w *attackSkill, now time.Time, def,
 		damage = float64(physicalSkillDamage(attack, float64(w.power), pos, def, spread, false))
 	}
 	return damage
+}
+
+func (g *Game) npcWeaponKind(n *npc) string {
+	if k := g.npcWeapons[n.data.Equipment.RightHand]; k != "" {
+		return k
+	}
+	return n.data.Stats.Attack.Kind
 }

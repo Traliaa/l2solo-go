@@ -22,6 +22,8 @@ type life struct {
 	seeds                 seedWindows
 	sparePeers            map[int32]knownPeer
 	companion             siegeCompanion
+	summonSpawnUntil      time.Time
+	pausedServitors       map[[2]int32]savedSkill
 	nextPosting           int32
 	postings              map[int32]hiredGuard
 	woundedUntil          time.Time
@@ -41,6 +43,7 @@ type life struct {
 	seat                  *matchSeat
 	matchCP               int32
 	enchantObject         int32
+	crystalReady          time.Time
 	bugbears              time.Time
 	workshopState
 	fishingSession      *angling
@@ -116,7 +119,9 @@ func (s *play) base() template {
 	if len(s.learned) > 0 {
 		t = s.withTraining(t)
 	}
-	t = s.bag().applyWeaponVitals(t)
+	gear := s.bag()
+	t.formalWear = gear.dressed()
+	t = gear.applyWeaponVitals(t)
 	t.chantCaps(s.boosts)
 	return t
 }
@@ -202,6 +207,12 @@ func (s *play) enter() {
 	s.mp = int32(t.mp)
 }
 func (s *play) leave() {
+	s.digUntil = time.Time{}
+	s.endHiding()
+	s.endGuide()
+	if s.forestActive {
+		s.leaveForest()
+	}
 	if s.career != nil {
 		s.pausePetEffects()
 		s.parkWolf()
@@ -218,6 +229,7 @@ func (s *play) leave() {
 			s.landMount()
 		}
 		s.game.visibility.publish(s.actor, nil)
+		s.actor.meat.Store(nil)
 		s.actor.here.Store(nil)
 		s.game.mu.Lock()
 		s.actor.cancelTrade()
@@ -275,11 +287,14 @@ func (s *play) updateLife(now time.Time) error {
 	}
 	changed := s.expireBoosts(now)
 	if s.actor != nil {
-		amount, cure := s.actor.shields.takeHealing()
+		amount, cure, bleed := s.actor.shields.takeHealing()
+		if s.cureSlot("BLEEDING", bleed) {
+			changed = true
+		}
 		if s.curePoison(cure) {
 			changed = true
 		}
-		if amount > 0 {
+		if amount > 0 && !s.blocksInstantRecovery(now) {
 			t, _, _ := s.attributes()
 			s.health = s.recoverHP(t.hp, s.healAmount(amount))
 			if err := s.send(s.vitals()); err != nil {
@@ -293,6 +308,22 @@ func (s *play) updateLife(now time.Time) error {
 			}
 		}
 		for _, incoming := range deliveries {
+			if incoming.petHeal != nil {
+				if ok, err := s.receivePetHeal(*incoming.petHeal, now); err != nil {
+					return err
+				} else if ok {
+					if err := s.send(s.recoveryInfo()); err != nil {
+						return err
+					}
+				}
+				continue
+			}
+			if incoming.recharge != nil {
+				if err := s.receiveRecharge(incoming.recharge, now); err != nil {
+					return err
+				}
+				continue
+			}
 			if incoming.hit != nil {
 				hit, err := s.resolvePlayerImpact(*incoming.hit, now)
 				if err != nil {
@@ -335,7 +366,7 @@ func (s *play) updateLife(now time.Time) error {
 			if !now.Before(incoming.until) {
 				continue
 			}
-			if target := monsterDotSpecs[incoming.id].target; target != "AREA" && target != "AURA" {
+			if target := monsterDotSpecs[incoming.id].target; !incoming.announced && target != "AREA" && target != "AURA" {
 				if err := s.send(packet{0x76}.ints(incoming.from, incoming.id, incoming.level, 1, s.selected.ObjectID)); err != nil {
 					return err
 				}
@@ -439,7 +470,7 @@ func (s *play) updateLife(now time.Time) error {
 		if err := s.send(s.info(), s.base().skillList(), msg); err != nil {
 			return err
 		}
-		s.queueVisual(msg, nil, nil)
+		s.queueVisual(msg, nil, nil, nil)
 		return nil
 	}
 	if oldLevel != t.level {
@@ -484,7 +515,7 @@ func (s *play) self(now time.Time, d *skillDefinition, t template) error {
 	if d.ID == 1001 {
 		return s.send(msg, packet{0x76}.ints(c.ObjectID, d.ID, d.DisplayLevel, 1, c.ObjectID), s.info())
 	}
-	return s.send(msg, s.mana())
+	return s.send(msg, packet{0x76}.ints(c.ObjectID, d.ID, d.DisplayLevel, 1, c.ObjectID), s.mana())
 }
 
 func (s *play) startReuse(id, rank int32, now time.Time, ms int32) {

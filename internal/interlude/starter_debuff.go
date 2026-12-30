@@ -93,7 +93,7 @@ func (w *attackSkill) elementChance(d *npcData, mods *statMods, magic, shot, att
 		shot = 1
 	}
 	chance := float64((w.magicLevel-d.Level+3)*w.levelBonus + w.activation + 30 - stat)
-	if !w.physicalDot() && !hateAura(w.id) && !fighterStrike(w.id) {
+	if w.id != 302 && !w.physicalDot() && !hateAura(w.id) && !fighterStrike(w.id) {
 		def := math.Trunc(d.Stats.Defence.Magic) * factor(&mods.men, d.Stats.Men) * float64(d.Level+89) / 100
 		if def <= 0 {
 			return 0
@@ -145,6 +145,9 @@ func (s *play) curseHit(n *npc, h impact, now time.Time) error {
 		}
 	}
 	n.mu.Unlock()
+	if h.announced {
+		return s.send(s.mana())
+	}
 	return s.send(packet{0x76}.ints(s.selected.ObjectID, w.id, w.rank, 1, n.id), s.mana())
 }
 func (n *npc) provoke(a *participant) {

@@ -20,6 +20,8 @@ import (
 )
 
 type itemDef struct {
+	crystalBase                          int32
+	temporary                            bool
 	poleAngle, poleExtra                 int32
 	noTrade, noDestroy, noDrop           bool
 	marketName                           string
@@ -105,6 +107,14 @@ func (items itemBatch) lookup(root string, id int32) (itemDef, error) {
 				case "spiritshots":
 					d.sps = int32(v)
 				}
+			case "crystal_count":
+				n, err := strconv.ParseInt(attr.Value, 10, 32)
+				if err != nil || n < 0 {
+					return d, fmt.Errorf("invalid crystal count for %d", id)
+				}
+				d.crystalBase = int32(n)
+			case "duration", "time":
+				d.temporary = d.temporary || attr.Value != "-1"
 			case "crystal_type":
 				if attr.Value != "NONE" {
 					d.grade = attr.Value
@@ -187,6 +197,8 @@ func (items itemBatch) lookup(root string, id int32) (itemDef, error) {
 					d.slot, d.mask = 9, 512
 				case "lhand":
 					d.slot, d.mask = 8, 256
+				case "alldress":
+					d.slot, d.mask = 10, formalMask
 				case "onepiece", "fullarmor":
 					d.slot, d.mask = 10, 0x8000
 				case "chest":
@@ -416,18 +428,24 @@ func (p packet) short(v uint16) packet { return le.AppendUint16(p, v) }
 func (b bag) list(show uint16) packet {
 	p := packet{0x1b}.short(show).short(uint16(len(b)))
 	for _, i := range b {
-		var equipped uint16
-		if i.EquippedSlot >= 0 {
-			equipped = 1
-		}
-		grade := uint16(i.EnchantLevel)
-		if i.def.petLevel != 0 {
-			grade = i.def.petLevel
-		}
-		p = p.short(i.def.kind).ints(i.ObjectID, i.ItemID, i.Quantity).short(i.def.category).short(0).short(equipped).ints(i.def.mask).short(grade).short(0).ints(0, -1)
+		p = i.appendInventoryItem(p)
 	}
 	return p
 }
+
+// ItemList and InventoryUpdate share CT0 AbstractItemPacket.writeItem.
+func (i held) appendInventoryItem(p packet) packet {
+	var equipped uint16
+	if i.EquippedSlot >= 0 {
+		equipped = 1
+	}
+	grade := uint16(i.EnchantLevel)
+	if i.def.petLevel != 0 {
+		grade = i.def.petLevel
+	}
+	return p.short(i.def.kind).ints(i.ObjectID, i.ItemID, i.Quantity).short(i.def.category).short(0).short(equipped).ints(i.def.mask).short(grade).short(0).ints(0, -1)
+}
+
 func (b bag) doll(p packet) packet {
 	var ids, types [17]int32
 	for _, i := range b {
@@ -458,6 +476,12 @@ func (s *play) changeGear(ctx context.Context, b []byte) error {
 			target = v
 			break
 		}
+	}
+	if target != nil && b[0] == 0x14 {
+		s.summonSpawnUntil = time.Time{}
+	}
+	if target != nil && b[0] == 0x14 && target.ItemID >= 7554 && target.ItemID <= 7558 {
+		return s.useHomeScroll(target, s.commandTime())
 	}
 	if target != nil && b[0] == 0x14 && s.game.gludio != nil && s.game.gludio.tickets[target.ItemID].Item != 0 {
 		return s.manageGludio("", target)
@@ -539,6 +563,20 @@ func (s *play) changeGear(ctx context.Context, b []byte) error {
 	var arrow *held
 	switchBow := slot == 7 && (target.def.bow || bag.hasBow())
 	wear := target.EquippedSlot < 0
+	putOn := wear && target.def.mask == formalMask
+	wasDressed := bag.dressed()
+	takeOff := wear && (slot == 7 || slot == 8) && wasDressed
+	if wear && dressConflict(slot) && !takeOff && wasDressed {
+		return s.send(packet{37})
+	}
+	if putOn || takeOff {
+		if err := s.changeDress(ctx, q, putOn); err != nil {
+			if errors.Is(err, errRefused) {
+				return s.send(packet{37})
+			}
+			return err
+		}
+	}
 	clearOther := int32(-1)
 	if wear && target.def.mask == 0x8000 {
 		clearOther = 11
@@ -558,7 +596,7 @@ func (s *play) changeGear(ctx context.Context, b []byte) error {
 		clearOther = 8
 	}
 	armor := slot == 10 || slot == 11
-	if armor || switchBow || slot == 8 || clearOther >= 0 {
+	if !putOn && (armor || switchBow || slot == 8 || clearOther >= 0) {
 		if switchBow {
 			arrow, err = s.switchQuiver(ctx, q, target)
 		} else {
@@ -598,7 +636,7 @@ func (s *play) changeGear(ctx context.Context, b []byte) error {
 		return err
 	}
 	for i := range bag {
-		if bag[i].EquippedSlot == slot || (clearOther >= 0 && bag[i].EquippedSlot == clearOther) || (switchBow && bag[i].EquippedSlot == 8) {
+		if putOn && dressConflict(bag[i].EquippedSlot) || takeOff && bag[i].EquippedSlot == 10 || bag[i].EquippedSlot == slot || (clearOther >= 0 && bag[i].EquippedSlot == clearOther) || (switchBow && bag[i].EquippedSlot == 8) {
 			bag[i].EquippedSlot = -1
 		}
 	}
@@ -608,13 +646,16 @@ func (s *play) changeGear(ctx context.Context, b []byte) error {
 	if wear {
 		target.EquippedSlot = slot
 	}
-	if slot == 7 || clearOther == 7 {
+	if putOn || slot == 7 || clearOther == 7 {
 		s.fishCharged = false
 		if err := s.resetWeaponShots(); err != nil {
 			return err
 		}
 	}
 	s.clampGear()
+	if wasDressed != bag.dressed() {
+		return s.send(bag.list(0), s.info(), s.base().skillList())
+	}
 	return s.send(bag.list(0), s.info())
 }
 func (s *play) resetWeaponShots() error {
@@ -670,12 +711,12 @@ func (b bag) attributes(t template) (template, int32, int32) {
 		case 10:
 			shirt = i.ItemID == 354
 			chest = true
-			full = i.def.mask == 0x8000
+			full = i.def.mask == 0x8000 || i.def.mask == formalMask
 			t.magicArmor = i.def.robe
 			t.lightArmor = i.def.light
 			t.heavyArmor = i.def.heavy
 			t.pDef += stats["pDef"] - t.chest
-			if i.def.mask == 0x8000 {
+			if full {
 				t.pDef -= t.legs
 			}
 		case 11:

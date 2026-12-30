@@ -172,6 +172,9 @@ func checkOffense(t *testing.T, s *play, d skillDefinition) {
 		}
 		return
 	}
+	if (w.id == 1031 || w.id == 1172 || w.id == 1069 || w.id == 1201) && (w.hate <= 0 || n.hate[a.actor] < int64(w.hate)) {
+		t.Fatal("missing spell threat", w.id, n.hate)
+	}
 	if w.power > 0 && n.hp >= 10000 || w.power == 0 && n.hp != 10000 || far.hp != 10000 || len(far.curses) != 0 {
 		t.Fatal("damage", d.ID, n.hp)
 	}

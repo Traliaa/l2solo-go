@@ -11,6 +11,7 @@ import (
 // Base ranks only. No enchanted variants or operator duration overrides.
 // This describes the effect, not whether a cast lands or replaces another one.
 type attackModifier struct {
+	shieldScale float64
 	spirit      *spiritSpec
 	pvpPhysical float64
 	group       string
@@ -20,11 +21,17 @@ type attackModifier struct {
 }
 
 func modifierStat(id int32) string {
+	if line := secondBoon(id); line.ranks > 0 {
+		return line.stat
+	}
 	if fighterSpirit(id) {
 		return "fighterSpirit"
 	}
 	if detectWeakness(id) {
 		return "attackTrait"
+	}
+	if id == 112 {
+		return "bowDefence"
 	}
 	if id == 297 {
 		return "pAtkSpd"
@@ -72,7 +79,14 @@ func (d skillDefinition) attackModifier(rank int32) (*attackModifier, error) {
 	case 1164:
 		kind, group = "Debuff", "PA_DOWN"
 	default:
-		return nil, nil
+		line := secondBoon(d.ID)
+		if line.ranks == 0 {
+			return nil, nil
+		}
+		if d.Ranks != strconv.Itoa(int(line.ranks)) {
+			return nil, fmt.Errorf("skill %d: unexpected rank count", d.ID)
+		}
+		group = line.group
 	}
 	invalid := func(field string) error { return fmt.Errorf("skill %d rank %d: invalid %s", d.ID, rank, field) }
 	levels, err := strconv.ParseInt(d.Ranks, 10, 32)
@@ -93,20 +107,30 @@ func (d skillDefinition) attackModifier(rank int32) (*attackModifier, error) {
 	if d.Mode != "A2" || strings.TrimSpace(d.Group) != group || debuff != strconv.FormatBool(kind == "Debuff") {
 		return nil, invalid("abnormal type")
 	}
-	if len(d.Effects) != 1 || d.Effects[0].Name != kind || len(d.Effects[0].Mul) != 1 || d.Effects[0].Add.Stat != "" {
+	if len(d.Effects) != 1 || d.Effects[0].Name != kind {
 		return nil, invalid("effect")
 	}
-	m := d.Effects[0].Mul[0]
+	e := &d.Effects[0]
 	stat := modifierStat(d.ID)
-	if m.Stat != stat {
-		return nil, invalid("stat")
+	var raw string
+	switch stat {
+	case "rEvas", "accCombat", "waterRes", "windRes", "fireRes":
+		if len(e.Mul) != 0 || e.Add.Stat != stat || e.Add.Using.Kind != "" || e.Add.Nested != "" {
+			return nil, invalid("additive stat")
+		}
+		raw = e.Add.Value
+	default:
+		if len(e.Mul) != 1 || e.Mul[0].Stat != stat || e.Add.Stat != "" {
+			return nil, invalid("multiplicative stat")
+		}
+		raw = e.Mul[0].Raw
 	}
 	// scalar uses DisplayLevel as the table index. Use a copy so display aliases
 	// cannot change the gameplay rank or mutate the shared definition.
 	d.DisplayLevel = rank
-	factor, err := d.scalar(strings.TrimSpace(m.Raw))
+	factor, err := d.scalar(strings.TrimSpace(raw))
 	if err != nil {
-		return nil, invalid(stat + " multiplier")
+		return nil, invalid(stat + " value")
 	}
 	priority, err := d.scalar(strings.TrimSpace(d.Priority))
 	if err != nil || math.Trunc(priority) != priority {

@@ -19,6 +19,7 @@ func (s *play) publishPetTarget(owner *peerView) {
 	d := s.pet.template.npc
 	level, _ := p.xp.stats(s.pet.template)
 	v := peerView{point: s.pet.pos, level: level, con: d.Stats.Con, men: d.Stats.Men, mDef: int32(s.petStats(s.commandTime()).mDef), dead: p.hp <= 0}
+	v.farmProtected = s.commandTime().Before(p.effects[4515])
 	v.radius = d.Radius.Value
 	if old := p.actor.view.Load(); old != nil {
 		v.generation = old.generation
@@ -63,9 +64,13 @@ func (s *play) tickPetArea(now time.Time) error {
 		p.ailments[d.group] = d.herbEffect
 		changed = true
 	}
+	var gain int32
 	var damage float64
 	for group, h := range p.ailments {
-		if h.period > 0 && !h.next.IsZero() {
+		if greaterHeal(h.id) {
+			gain += collarTicks(&h, now)
+			p.ailments[group] = h
+		} else if h.period > 0 && !h.next.IsZero() {
 			for !h.next.After(now) && h.next.Before(h.until) {
 				if !h.next.Before(p.effects[4515]) {
 					damage += h.amount * float64(float32(h.period.Milliseconds())/1000)
@@ -80,13 +85,17 @@ func (s *play) tickPetArea(now time.Time) error {
 		}
 	}
 	p.poisonPart += damage
-	if changed || p.poisonPart >= 1 {
+	if gain > 0 || changed || p.poisonPart >= 1 {
 		amount := int32(p.poisonPart)
 		if err := s.changePetTx(func(ctx context.Context, tx *sql.Tx, r *petRow) error {
 			if r.Hp <= 0 {
 				return errRefused
 			}
 			r.Hp = max(1, r.Hp-amount)
+			if gain > 0 {
+				level, _ := (petExperience{current: r.Xp}).stats(s.pet.template)
+				r.Hp += min(gain, max(0, s.game.petHP(s.pet.template, level)-r.Hp))
+			}
 			if changed {
 				q := db.New(tx)
 				if len(p.effects) == 0 {

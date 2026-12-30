@@ -54,6 +54,9 @@ func checkPetBattle(t *testing.T, p gamePack) {
 			return s
 		}
 	}
+	if p.careers.summons[16013] != nil {
+		checkFarmPet(t, newPlayer(), newPlayer())
+	}
 	login := newPlayer()
 	s := login()
 	defer func() { s.leave() }()

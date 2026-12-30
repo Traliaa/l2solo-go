@@ -68,6 +68,9 @@ func (s *play) monsterDamage(amount float64, now time.Time, roll func(int32) int
 		}
 	}
 	out := s.takeDamageAt(amount, now)
+	if amount > 0 {
+		out = append(out, s.farmRescue(now)...)
+	}
 	if changed && s.health > 0 {
 		out = append(out, s.effects(now))
 	}

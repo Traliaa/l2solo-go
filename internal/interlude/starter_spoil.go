@@ -131,3 +131,40 @@ func (s *play) spoilImpact(h impact, now time.Time) error {
 	t, _, weapon := s.attributes()
 	return s.attackOrFollow(now, n, t, weapon, nil)
 }
+
+// CT0 Spoil.calcSuccess is evaluated separately for every creature.
+// Ownership and effect-point threat must refer to the same living NPC.
+func (s *play) festivalClaim(n *npc, w *attackSkill, now time.Time, roll func(int) int) int32 {
+	if s.actor == nil || !n.monster() || n.castleGuard || n.castleTower || n.dwarfOwner != 0 && n.dwarfOwner != s.actor.id {
+		return 0
+	}
+	// Skill.applyEffects rolls the continuous effect before the instant
+	// Spoil check. Resistance or an existing claim cannot suppress the other roll.
+	landed := false
+	if w.curse != nil {
+		power := s.attackPower(w)
+		attr := n.elementBonus(&power, now)
+		landed = float64(roll(100)) < w.elementChance(n.data, s.game.mods, 0, 1, attr*n.magicDebuffScale(now))
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.hp <= 0 || n.resolving {
+		return 0
+	}
+	if landed {
+		n.tickCurses(now)
+		n.setCurse(now, w.curse, position(s.selected), s.game.geo)
+	}
+	s.addSkillHate(n, w)
+	// Spoil.calcSuccess uses MAGIC_SUCCESS_RES (default 1 for CT0
+	// monsters), independently of the continuous effect's DEBUFF_VULN.
+	penalty := float32(math.Pow(1.3, float64(n.data.Level-w.magicLevel)))
+	if roll(100) >= 100-int(math.Round(float64(penalty))) {
+		return 0
+	}
+	if n.spoil != nil {
+		return 357
+	}
+	n.spoil = &spoilClaim{owner: s.actor.id}
+	return 612
+}

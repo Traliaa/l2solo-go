@@ -223,7 +223,7 @@ func (s *play) darkDialog(cmd string) (bool, error) {
 		}
 		if s.game.dwarves != nil {
 			for _, q := range dwarfQuests {
-				if s.journal[q.id] > 0 && s.game.dwarves.talks[q.id][n.data.ID] && dwarfClass(q.id, s.selected.ClassID) {
+				if s.game.darkPages[q.id] == nil && s.journal[q.id] > 0 && s.game.dwarves.talks[q.id][n.data.ID] && dwarfClass(q.id, s.selected.ClassID) {
 					choices = append(choices, q)
 				}
 			}

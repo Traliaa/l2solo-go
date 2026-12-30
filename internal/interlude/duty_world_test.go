@@ -1,6 +1,8 @@
 package interlude
 
 import (
+	"context"
+	"database/sql"
 	"fmt"
 	"os"
 	"strings"
@@ -18,6 +20,9 @@ func dutyWorld(t *testing.T, afterTrust func(*play, func() *play)) {
 	if root == "" || dsn == "" || dir == "" {
 		t.Skip("requires private CT0 pack, original pages and disposable PostgreSQL")
 	}
+	// Exercise the original Duty interpreter here. TestCareerWorld covers
+	// the same route through the separate profession interpreter.
+	t.Setenv("CT0_PROFESSIONS_DIR", "")
 	t.Setenv("CT0_QUEST212_DIR", dir)
 	t.Setenv("CT0_QUEST212_PAUSED", "")
 	t.Setenv("CT0_QUEST402_DIR", os.Getenv("TEST_QUEST402_PAGES"))
@@ -47,6 +52,7 @@ func dutyWorld(t *testing.T, afterTrust func(*play, func() *play)) {
 	ctx, open, db, c := quest404Database(t)
 	_, err = db.ExecContext(ctx, "UPDATE interlude_characters SET xp=$2,class_id=4 WHERE object_id=$1", c.id, p.experience.ToLevel[35])
 	must(err)
+	seedTravelOverlap(t, ctx, db, c.id, p)
 	roll := 0
 	session := func() *play {
 		conn := open()
@@ -56,6 +62,9 @@ func dutyWorld(t *testing.T, afterTrust func(*play, func() *play)) {
 		s := &play{ctx: ctx, user: c.owner, game: &Game{db: conn, q: queries, gamePack: p, reference: time.Now()}, stream: &stream{Conn: &packetSink{}}, chars: rows, selected: &rows[0]}
 		must(s.loadBags(ctx))
 		must(s.process(ctx, packet{3}))
+		if s.duty == nil {
+			t.Fatal("legacy Duty session unavailable")
+		}
 		s.duty.draw = func(n int) int {
 			if n == 51 || n == 2 && roll > 1 {
 				return 0
@@ -99,6 +108,9 @@ func dutyWorld(t *testing.T, afterTrust func(*play, func() *play)) {
 		place(s, n)
 		must(s.process(ctx, packet{4}.ints(n.id, n.x, n.y, n.z).bytes(0)))
 		click("Script")
+		if id == 30116 && hasBypass(s.page, dutyScript+"talk") {
+			click(dutyScript + "talk")
+		}
 		for i, name := range pages {
 			full := fmt.Sprintf("%d-%s.htm", id, name)
 			if i > 0 {
@@ -245,6 +257,21 @@ func dutyWorld(t *testing.T, afterTrust func(*play, func() *play)) {
 	kill(20582)
 	visit(30655, "04")
 	stage(13)
+	if p.dwarves != nil && p.dwarves.pages[45] != nil {
+		_, err = db.ExecContext(ctx, "INSERT INTO interlude_quests(character_id,quest_id,stage) VALUES($1,45,5)", c.id)
+		must(err)
+		_, err = db.ExecContext(ctx, "INSERT INTO interlude_items(character_id,item_id,quantity) VALUES($1,7565,1)", c.id)
+		must(err)
+		login()
+		visitServiceNPC(t, s, 30116)
+		click("Script")
+		click("Script Q00045_ToTalkingIsland talk")
+		click("Script Q00045_ToTalkingIsland 30116-02.htm")
+		stage(13)
+		if s.journal[45] != 6 || s.count(7565) != 0 || s.count(7566) != 1 {
+			t.Fatal("shared Dustin delivery")
+		}
+	}
 	visit(30116, "01")
 	click(dutyScript + "30116-05.htm")
 	stage(13)
@@ -263,6 +290,7 @@ func dutyWorld(t *testing.T, afterTrust func(*play, func() *play)) {
 	stage(15)
 	visit(30116, "07")
 	stage(16)
+	checkTravelOverlap(t, s, 30311)
 	visit(30311, "01")
 	stage(17)
 	visit(30116, "08")
@@ -375,6 +403,7 @@ func dutyWorld(t *testing.T, afterTrust func(*play, func() *play)) {
 		if s.count(7562) != 141 {
 			t.Fatal("trust diamonds")
 		}
+		checkTravelOverlap(t, s, 30154)
 		talk(30154, "01", "02", "03")
 		roll = 33
 		kill(20013)
@@ -596,5 +625,45 @@ func checkDutyRings(t *testing.T, p gamePack) {
 	}
 	if slots != 48 {
 		t.Fatal("ring slots", slots)
+	}
+}
+
+// A restored elf quest on a human is a synthetic collision. Ordinary
+// quest acceptance still enforces the race restriction.
+func seedTravelOverlap(t *testing.T, ctx context.Context, db *sql.DB, id int32, p gamePack) {
+	t.Helper()
+	for _, q := range travelQuests[:2] {
+		if p.stories[q.entry()] == "" {
+			continue
+		}
+		if _, err := db.ExecContext(ctx, "INSERT INTO interlude_quests(character_id,quest_id,stage) VALUES($1,$2,2)", id, q.id); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.ExecContext(ctx, "INSERT INTO interlude_items(character_id,item_id,quantity) VALUES($1,$2,1)", id, q.letter); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+func checkTravelOverlap(t *testing.T, s *play, npc int32) {
+	t.Helper()
+	for _, q := range travelQuests[:2] {
+		if q.recipient != npc || s.game.stories[q.entry()] == "" {
+			continue
+		}
+		trial := map[int32]int32{30311: 212, 30154: 217}[npc]
+		stage := s.journal[trial]
+		if stage <= 0 || s.journal[q.id] != 2 {
+			t.Fatal("missing shared progress", trial, stage, q.id, s.journal[q.id])
+		}
+		visitServiceNPC(t, s, npc)
+		for _, cmd := range []string{"Script", q.action(npc, "02")} {
+			if err := s.process(s.ctx, packet{0x21}.text(cmd)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if s.journal[q.id] != 3 || s.count(q.letter) != 0 || s.journal[trial] != stage {
+			t.Fatal("shared NPC", npc)
+		}
+		t.Logf("shared NPC %d, quests %d/%d", npc, q.id, trial)
 	}
 }

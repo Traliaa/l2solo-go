@@ -103,6 +103,9 @@ func TestWingWorld(t *testing.T) {
 				t.Helper()
 				visitQuestNPC(t, s, id)
 				click("Script")
+				if id == 30829 && hasBypass(s.page, wingScript+"talk") {
+					click(wingScript + "talk")
+				}
 				for _, page := range pages {
 					answer(id, page)
 				}

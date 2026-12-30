@@ -202,6 +202,7 @@ func (p *gamePack) loadTaxes(dir string) error {
 }
 
 type npcMenu struct {
+	petVendor                       int32
 	shotVendor                      int32
 	smith                           int32
 	summonQuote                     *summonSpec
@@ -212,7 +213,7 @@ type npcMenu struct {
 
 func (s *play) serviceNPC() *npc {
 	n := s.visible[s.target]
-	if n == nil || n.monster() || s.health <= 0 || len(s.pending) > 0 || s.auto != nil || distance3(position(s.selected), n.location()) > 250 {
+	if n == nil || n.forestPeriod != "" && !n.inPeriod(gameMinutes(s.game.reference, s.commandTime()) < 360) || n.monster() || s.health <= 0 || len(s.pending) > 0 || s.auto != nil || distance3(position(s.selected), n.location()) > 250 {
 		return nil
 	}
 	return n
@@ -227,6 +228,10 @@ func (s *play) service(cmd string) error {
 		return s.send(packet{37})
 	}
 	s.npcMenu = npcMenu{}
+	if action == "multisell 101" && n == s.pageSource && s.ownsCharacter() && s.game.dwarves != nil && s.game.dwarves.petManagers[n.data.ID] && n.data.Type == "PetManager" {
+		s.petVendor = n.id
+		return s.send(slices.Clone(s.game.dwarves.ticketList))
+	}
 	if n.data.ID == 30300 && s.game.repent != nil && n == s.pageSource {
 		switch action {
 		case "Link common/crafting_01.htm":

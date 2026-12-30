@@ -23,18 +23,20 @@ type careerPack struct {
 }
 
 type career struct {
-	fights  map[*npc]scriptFight
-	revival wolfRevival
-	pet     duelPet
-	attack  duelAttack
-	vars    map[int]map[string]int
-	paid    map[string]bool
-	worlds  map[int]map[string]any
-	dialogs map[int]pr.Dialog
-	saga    pr.Trial
-	timers  map[careerTimer]careerDeadline
-	objects map[*npc]int
-	flags   map[*npc]int
+	trained   *trainedBeast
+	farmMorph map[*npc]time.Time
+	fights    map[*npc]scriptFight
+	revival   wolfRevival
+	pet       duelPet
+	attack    duelAttack
+	vars      map[int]map[string]int
+	paid      map[string]bool
+	worlds    map[int]map[string]any
+	dialogs   map[int]pr.Dialog
+	saga      pr.Trial
+	timers    map[careerTimer]careerDeadline
+	objects   map[*npc]int
+	flags     map[*npc]int
 }
 type careerTimer struct {
 	quest int
@@ -158,7 +160,7 @@ func (p *gamePack) loadCareers(root, dir string) error {
 	for _, n := range []int32{27214, 27215, 27216, 21646, 21647, 21648, 21649, 21650, 21651} {
 		wanted[n] = true
 	}
-	if p.dwarves != nil {
+	if p.dwarves != nil && p.report.Warsmith && p.report.BountyHunter {
 		if err := loadPages("farm", filepath.Join(dir, "631")); err != nil {
 			return err
 		}
@@ -168,7 +170,7 @@ func (p *gamePack) loadCareers(root, dir string) error {
 				return fmt.Errorf("missing Tunatun page %s", v)
 			}
 		}
-		if pages["31537.html"] == "" {
+		if !hasBypass(pages["31537.html"], "Script") {
 			return fmt.Errorf("missing Tunatun greeting")
 		}
 		p.dwarves.pages[631] = pages
@@ -177,9 +179,13 @@ func (p *gamePack) loadCareers(root, dir string) error {
 		wanted[31537] = true
 		for _, base := range []int{21451, 21470, 21489} {
 			wanted[int32(base)] = true
-			for i := 1; i <= 16; i++ {
+			for i := 1; i <= 18; i++ {
 				c.summons[base+i] = nil
 			}
+		}
+		for i := range 6 {
+			c.summons[16013+i] = nil
+			c.summons[21824+i] = nil
 		}
 		for _, item := range []int{6643, 6644, 7546, 4039, 4040, 4041, 4042, 4043, 4044} {
 			items[item] = true
@@ -202,6 +208,11 @@ func (p *gamePack) loadCareers(root, dir string) error {
 		}
 		if c.summons[id] == nil {
 			return fmt.Errorf("missing summon %d", id)
+		}
+	}
+	if p.dwarves != nil && p.report.Warsmith && p.report.BountyHunter {
+		if err := c.loadFarmSupport(root); err != nil {
+			return err
 		}
 	}
 	for _, id := range []int{wolfScroll, 3391, 3415, 57, 1341, 1904, 1936, 1940, 1943, 1946, 2030, 2918, 2927, 3026, 3027, 3028, 3029} {

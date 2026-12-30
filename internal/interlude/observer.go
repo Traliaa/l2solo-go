@@ -63,6 +63,9 @@ func (g *Game) Observe() WorldSnapshot {
 	// The spawn index is immutable after load. Read the current position of each mobile.
 	for _, group := range g.npcs {
 		for _, n := range group {
+			if !n.inPeriod(out.Minutes < 360) {
+				continue
+			}
 			c := cell(n.location())
 			if !n.monster() {
 				c.NPCs++

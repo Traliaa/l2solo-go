@@ -30,7 +30,10 @@ func (w *arrivalSink) Write(b []byte) (int, error) {
 }
 
 func TestTeleportAppearing(t *testing.T) {
-	root := os.Getenv("TEST_CT0_0127")
+	root := os.Getenv("TEST_CT0_TRAVEL")
+	if root == "" {
+		root = os.Getenv("TEST_CT0_0127")
+	}
 	if root == "" || os.Getenv("TEST_QUEST404_DB") == "" {
 		t.Skip("requires complete CT0 and disposable PostgreSQL")
 	}
@@ -47,6 +50,14 @@ func TestTeleportAppearing(t *testing.T) {
 	}
 	_, err = db.ExecContext(ctx, "UPDATE interlude_characters SET pos_x=-84108,pos_y=244604,pos_z=-3728 WHERE object_id=$1", c.id)
 	must(err)
+	var ids [2]int32
+	hasScroll := os.Getenv("TEST_CT0_TRAVEL") != "" || p.dwarves != nil && p.dwarves.pages[45] != nil
+	if hasScroll {
+		for i := range ids {
+			must(db.QueryRowContext(ctx, "INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,7554,1) RETURNING object_id", c.id).Scan(&ids[i]))
+		}
+	}
+	next := 0
 	w := &arrivalSink{seen: map[int32]int{}}
 	s := &play{game: &Game{gamePack: p, db: db, q: storage.New(db), reference: time.Now()}, user: c.owner, ctx: ctx, stream: &stream{Conn: w}}
 	defer s.leave()
@@ -93,13 +104,25 @@ func TestTeleportAppearing(t *testing.T) {
 		}
 		t.Fatal("missing Roxxy")
 	}
-	// This release has no home scroll handler. Exercise the same arrival
-	// path through travelNear, also used by party summons.
 	back := func() { must(s.travelNear(point{-84200, 244566, -3728}, 0)) }
 	check("gate", 0, gate)
 	check("travelNear", 250*time.Millisecond, back)
 	check("gate", 250*time.Millisecond, gate)
 	check("travelNear", 0, back)
+	if hasScroll {
+		scroll := func() {
+			send(packet{0x14}.ints(ids[next], 0))
+			next++
+			if len(s.pending) == 0 {
+				t.Fatal("no cast")
+			}
+			must(s.tick(s.pending[0].at))
+		}
+		check("gate", 0, gate)
+		check("scroll", 250*time.Millisecond, scroll)
+		check("gate", 250*time.Millisecond, gate)
+		check("scroll", 0, scroll)
+	}
 	at := position(s.selected)
 	check("same", 0, func() { must(s.travelTo(at, 0)) })
 	adjacent := at

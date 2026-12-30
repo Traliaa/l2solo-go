@@ -268,39 +268,95 @@ func (s *play) syncPartyLoot() error {
 	if s.actor == nil || !s.actor.lootDirty.Swap(false) {
 		return nil
 	}
-	seal, craft := s.actor.seal.Load(), s.actor.craftsman.Load()
-	if seal != nil && !seal.dirty.Swap(false) {
-		seal = nil
-	}
+	craft := s.actor.craftsman.Load()
 	if craft != nil && !craft.dirty.Swap(false) {
 		craft = nil
+	}
+	// Snapshot notifications before the inventory read. A concurrent grant
+	// that arrives later sets lootDirty again for the next tick.
+	pending := [6 + len(baitRoutes) + len(s.actor.formal)]struct {
+		id    int32
+		run   *sealRun
+		ready bool
+	}{{3, s.actor.seal.Load(), false}, {32, s.actor.herbs.Load(), false}}
+	for i := range s.actor.bait {
+		pending[i+2].id = int32(50 + i)
+		pending[i+2].run = s.actor.bait[i].Load()
+	}
+	for _, d := range formalHunts {
+		p := &pending[2+len(baitRoutes)+int(d.quest-34)]
+		p.id = d.quest
+		p.run = s.actor.formal[d.quest-34].Load()
+	}
+	pending[len(pending)-4].id, pending[len(pending)-4].run = 117, s.actor.ocean.Load()
+	pending[len(pending)-3].id, pending[len(pending)-3].run = 111, s.actor.elrokian.Load()
+	pending[len(pending)-2].id, pending[len(pending)-2].run = 38, s.actor.fangs.Load()
+	pending[len(pending)-1].id, pending[len(pending)-1].run = 39, s.actor.invaders.Load()
+	for i, v := range pending {
+		if v.run == nil || !v.run.dirty.Swap(false) {
+			pending[i].run = nil
+			continue
+		}
+		pending[i].ready = v.run.ready.Load()
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
 	defer cancel()
 	if err := s.loadBags(ctx); err != nil {
-		if seal != nil {
-			seal.dirty.Store(true)
-		}
 		if craft != nil {
 			craft.dirty.Store(true)
+		}
+		for _, v := range pending {
+			if v.run != nil {
+				v.run.dirty.Store(true)
+			}
 		}
 		s.actor.lootDirty.Store(true)
 		return err
 	}
-	msgs := []packet{s.bag().list(0), s.info()}
-	if seal != nil && s.actor.seal.Load() == seal && s.journal[3] == 1 {
-		msgs = append(msgs, darkSound(false))
-		if seal.ready.Load() {
-			s.journal[3] = 2
-			msgs = append(msgs, s.journal.list(), darkSound(true))
+	var msgs []packet
+	if craft != nil && s.actor.craftsman.Load() == craft && s.journal[103] > 0 {
+		sound := "ItemSound.quest_itemget"
+		if s.journal[103] != craft.stage {
+			s.journal[103] = craft.stage
+			sound = "ItemSound.quest_middle"
+		}
+		msgs = append(msgs, packet{0x98}.ints(0).text(sound).zero(24))
+	}
+	for _, v := range pending {
+		if v.run == nil {
+			continue
+		}
+		stage := int32(1)
+		if v.id == 38 || v.id == 39 || v.id == 117 || v.id == 111 {
+			stage = v.run.stage
+		}
+		if v.id == 32 {
+			stage = 3
+		}
+		for _, d := range formalHunts {
+			if v.id == d.quest {
+				stage = d.stage
+				break
+			}
+		}
+		if (v.id != 117 && v.id != 111 && v.id != 39 && v.id != 32 && (v.id < 34 || v.id > 36)) || !v.ready {
+			msgs = append(msgs, packet{0x98}.ints(0).text("ItemSound.quest_itemget").zero(24))
+		}
+		if v.ready && s.journal[v.id] == stage {
+			s.journal[v.id] = stage + 1
+			if v.id == 117 {
+				s.actor.ocean.CompareAndSwap(v.run, nil)
+			}
+			if v.id == 111 {
+				s.actor.elrokian.CompareAndSwap(v.run, &sealRun{stage: stage + 1})
+			}
+			msgs = append(msgs, packet{0x98}.ints(0).text("ItemSound.quest_middle").zero(24))
 		}
 	}
-	if craft != nil && s.actor.craftsman.Load() == craft && s.journal[103] > 0 {
-		msgs = append(msgs, darkSound(s.journal[103] != craft.stage))
-		s.journal[103] = craft.stage
-		msgs = append(msgs, s.journal.list())
+	if len(msgs) > 0 {
+		return s.send(append(msgs, s.journal.list(), s.bag().list(0), s.info())...)
 	}
-	return s.send(msgs...)
+	return s.send(s.bag().list(0), s.info())
 }
 func (s *play) partyPickup(r *partyRoster, v *pile, source int32) error {
 	err := s.shareDrop(r, map[int32]int32{v.item: v.count}, position(s.selected), false, v)

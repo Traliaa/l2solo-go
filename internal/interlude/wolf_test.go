@@ -21,6 +21,9 @@ func TestWolfWorld(t *testing.T) {
 	if err != nil || p.wolf == nil {
 		t.Fatal(err)
 	}
+	if (os.Getenv("CT0_PROFESSIONS_DIR") != "") != (p.careers != nil) {
+		t.Fatal("unexpected professions mode")
+	}
 	if p.wolf.correct != [14]int32{4, 2, 2, 1, 3, 5, 4, 1, 5, 3, 4, 2, 4, 3} {
 		t.Fatal("answer mapping", p.wolf.correct)
 	}
@@ -76,6 +79,9 @@ func TestWolfWorld(t *testing.T) {
 					visitQuestNPC(t, s, id)
 				}
 				click("Script")
+				if id == 30091 && hasBypass(s.page, wolfScript+"talk") {
+					answer("talk")
+				}
 				for _, step := range steps {
 					answer(step)
 				}
@@ -187,12 +193,61 @@ func TestWolfWorld(t *testing.T) {
 				t.Fatal("dismiss")
 			}
 			must(s.process(ctx, use))
+			persistent := p.careers != nil || p.gludio != nil
+			var hp int32
+			if persistent {
+				hp = checkStoredWolf(t, s, collar)
+			}
 			login()
-			if s.itemObject(collarID) != collar || (p.gludio != nil && (s.pet.id == 0 || s.petControl != collar || s.companion.hp <= 0)) || (p.gludio == nil && s.pet.id != 0) {
-				t.Fatal("pet persistence")
+			if s.itemObject(collarID) != collar || s.count(collarID) != 1 {
+				t.Fatal("collar changed")
+			}
+			if persistent {
+				if restored := checkStoredWolf(t, s, collar); restored != hp {
+					t.Fatal("wolf HP changed", hp, restored)
+				}
+				checkWolfReconnect(t, s, collar, func() *play {
+					s = nil // The disconnect already ran leave.
+					login()
+					return s
+				})
+			} else if s.pet.id != 0 || s.petControl != 0 {
+				t.Fatal("unexpected persistent pet")
 			}
 		})
 	}
+}
+
+// Select the expected model from the pack, never from whichever HP is positive.
+func checkStoredWolf(t *testing.T, s *play, collar int32) int32 {
+	t.Helper()
+	if collar == 0 || s.pet.id == 0 || s.pet.dead || s.petControl != collar || s.pet.template != s.game.petFor(collarID) || !s.hasPetControl() {
+		t.Fatal("invalid active wolf or collar", s.pet.id, s.petControl, collar)
+	}
+	r, err := s.game.q.ActivePet(s.ctx, storage.ActivePetParams{CharacterID: s.selected.ObjectID, OwnerName: s.user})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.Active || r.ItemID != collarID || r.ControlID != collar || r.CharacterID != s.actor.id || r.OwnerName != s.user || r.Hp <= 0 {
+		t.Fatal("invalid stored wolf", r.ControlID, r.CharacterID, r.Hp)
+	}
+	hp := s.companion.hp
+	if s.game.careers != nil {
+		if s.career == nil {
+			t.Fatal("missing career")
+		}
+		v := s.career.pet.actor
+		if v == nil || v.id != s.pet.id || v.master != s.actor || v.here.Load() == nil {
+			t.Fatal("detached career pet")
+		}
+		hp = s.career.pet.hp
+	} else if s.career != nil || s.companion.stored.ControlID != collar {
+		t.Fatal("wrong companion")
+	}
+	if hp != r.Hp {
+		t.Fatal("wolf HP differs from database", hp, r.Hp)
+	}
+	return hp
 }
 
 // Ellie stands behind a counter. The service handler checks proximity,

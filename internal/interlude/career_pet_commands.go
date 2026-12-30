@@ -107,6 +107,22 @@ func (s *play) loadPetTimers(ctx context.Context) error {
 		if !now.Before(until) {
 			continue
 		}
+		if greaterHeal(r.SkillID) {
+			h := s.game.effectCatalog()[[2]int32{r.SkillID, r.SkillRank}]
+			if h.id == r.SkillID && h.period > 0 && until.Sub(now) <= h.duration && until.After(p.ailments[h.group].until) {
+				h.next = now.Add(h.period)
+				h.until = until
+				p.ailments[h.group] = h
+			}
+			continue
+		}
+		if farmDebuff(r.SkillID) {
+			if h, ok := s.game.effectCatalog()[[2]int32{r.SkillID, r.SkillRank}]; ok {
+				h.until = until
+				p.ailments[h.group] = h
+			}
+			continue
+		}
 		if w := s.game.dots[[2]int32{r.SkillID, r.SkillRank}]; w != nil && w.area > 0 && w.curse != nil {
 			h := w.dotEffect(now)
 			h.until = until

@@ -219,10 +219,43 @@ func sagaMeat(t *testing.T, s *play) {
 	if s.count(6643) != 3 {
 		t.Fatal("no spice")
 	}
+	beast := findFarmBeast(t, s)
+	s.pathDraw = func(int) int { return 0 }
+	defer func() { s.pathDraw = nil }()
+	for _, id := range []int32{21452, 21460} {
+		a := position(s.selected)
+		send(packet{4}.ints(beast.id, a.x, a.y, a.z).bytes(0))
+		if s.target != beast.id {
+			t.Fatal("cannot target", beast.data.ID)
+		}
+		send(packet{0x14}.ints(s.findItem(6643).ObjectID, 0))
+		for n := range s.career.objects {
+			if n.data.ID == id {
+				beast = n
+			}
+		}
+		if beast.data.ID != id {
+			t.Fatal("growth", id, s.count(6643))
+		}
+	}
+	careerStrike(t, s, 21460, true)
+	if s.count(7546) != 1 || s.count(6643) != 1 {
+		t.Fatal("farm drop", s.count(7546))
+	}
+}
+
+func liveFarmBeast(n *npc) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.hp > 0
+}
+
+func findFarmBeast(t *testing.T, s *play) *npc {
+	t.Helper()
 	var beast *npc
 	for _, cell := range s.game.npcs {
 		for _, n := range cell {
-			if n.data.ID != 21451 {
+			if n.data.ID != 21451 || !liveFarmBeast(n) {
 				continue
 			}
 			h, ok := s.game.geo.nearest(n.location())
@@ -249,26 +282,5 @@ func sagaMeat(t *testing.T, s *play) {
 	if beast == nil {
 		t.Fatal("no accessible beast")
 	}
-	s.pathDraw = func(int) int { return 0 }
-	defer func() { s.pathDraw = nil }()
-	for _, id := range []int32{21452, 21460} {
-		a := position(s.selected)
-		send(packet{4}.ints(beast.id, a.x, a.y, a.z).bytes(0))
-		if s.target != beast.id {
-			t.Fatal("cannot target", beast.data.ID)
-		}
-		send(packet{0x14}.ints(s.findItem(6643).ObjectID, 0))
-		for n := range s.career.objects {
-			if n.data.ID == id {
-				beast = n
-			}
-		}
-		if beast.data.ID != id {
-			t.Fatal("growth", id, s.count(6643))
-		}
-	}
-	careerStrike(t, s, 21460, true)
-	if s.count(7546) != 1 || s.count(6643) != 1 {
-		t.Fatal("farm drop", s.count(7546))
-	}
+	return beast
 }

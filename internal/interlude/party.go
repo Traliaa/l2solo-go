@@ -257,6 +257,9 @@ func (g *Game) partyRequestLocked(a *participant, b packet, now time.Time) bool 
 }
 
 func (s *play) partyTick(now time.Time) error {
+	if err := s.receiveMeatKills(now); err != nil {
+		return err
+	}
 	a, g := s.actor, s.game
 	if a.pendingInvite.Load() {
 		g.mu.Lock()

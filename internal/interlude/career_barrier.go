@@ -13,8 +13,11 @@ func requiredForce(id int32) int32 {
 	return restorationForce(id)
 }
 func (s *play) invincible(now time.Time) bool {
+	return invulnerableEffects(s.boosts, now)
+}
+func invulnerableEffects(effects map[int32]herbEffect, now time.Time) bool {
 	for _, id := range [...]int32{367, 442, 443, 1427} {
-		if now.Before(s.boosts[id].until) {
+		if now.Before(effects[id].until) {
 			return true
 		}
 	}

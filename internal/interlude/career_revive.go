@@ -150,8 +150,7 @@ func (s *play) beginWolfCast(now time.Time) error {
 	r.due = now.Add(15 * time.Second)
 	return s.send(s.bag().list(0),
 		packet{0x48}.ints(c.ObjectID, pet.id, 2179, 1, 15000, 0, c.PosX, c.PosY, c.PosZ, 0, to.x, to.y, to.z),
-		packet{0x76}.ints(c.ObjectID, 2179, 1, 1, pet.id),
-		packet{0x6d}.ints(0, 15000, 15000))
+		packet{0x76}.ints(c.ObjectID, 2179, 1, 1, pet.id))
 }
 func (s *play) cancelWolfRevival() error {
 	if s.career == nil || s.career.revival.body == nil {

@@ -150,7 +150,7 @@ func (t *template) calculate(hit float64, baseSpeed int32) {
 	critical := 1.0
 	var runBonus int32
 	t.pass.blow, t.pass.magicCost, t.pass.reuse = 1, 1, 1
-	t.pass.poleBonus = 0
+	t.pass.poleBonus, t.pass.manaCharge = 0, 0
 	t.pass.masterySelector, t.pass.masteryMultiplier = 0, 1
 	for _, s := range t.skills {
 		for _, op := range s.passive {
@@ -205,6 +205,8 @@ func (t *template) calculate(hit float64, baseSpeed int32) {
 				t.pass.magicCost *= v
 			case "regHp":
 				t.pass.hpRegen += v
+			case "manaCharge":
+				t.pass.manaCharge += v
 			case "regMp":
 				if op.multiply {
 					t.mpFactor *= v

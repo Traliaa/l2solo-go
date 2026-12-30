@@ -50,6 +50,7 @@ func professionListenerPack(t *testing.T) gamePack {
 	if g.report.ProfessionTrials != 20 || g.report.ProfessionSagas != 29 || g.advanced != nil {
 		t.Fatal("unexpected gameplay pack", g.report)
 	}
+	checkModifierRoster(t, g.gamePack, true)
 	for _, tier := range []bool{false, true} {
 		total, bound := 0, 0
 		missing := map[int32]int{}
@@ -79,7 +80,20 @@ func professionListenerPack(t *testing.T) gamePack {
 }
 
 func checkProfessionTraining(t *testing.T, p gamePack) {
+	t.Run("craftAndCombat", func(t *testing.T) { checkCraftAndCombat(t, p) })
+	t.Run("greaterHealing", func(t *testing.T) { checkGreaterLessons(t, p) })
+	t.Run("recoveryTraining", func(t *testing.T) { checkRecoveryLessons(t, p) })
+	t.Run("skillAudit", func(t *testing.T) { auditSkillBindings(t, p) })
+	t.Run("boonRestart", func(t *testing.T) { checkBoonRestart(t, p) })
+	t.Run("servitorRestart", func(t *testing.T) { checkServitorRestart(t, p) })
+	t.Run("deflectAndStun", func(t *testing.T) { checkDeflectAndStun(t, p) })
+	t.Run("knightAggression", func(t *testing.T) { checkKnightAggression(t, p) })
+	t.Run("firstCombat", func(t *testing.T) { checkFirstCombat(t, p) })
+	t.Run("firstMagic", func(t *testing.T) { checkFirstMagic(t, p) })
+	t.Run("firstControl", func(t *testing.T) { checkFirstControl(t, p) })
+	t.Run("firstBoons", func(t *testing.T) { checkFirstBoons(t, p) })
 	t.Run("second", func(t *testing.T) { checkSecondClasses(t, p) })
+	t.Run("boonEnchant", func(t *testing.T) { checkBoonEnchant(t, p) })
 	t.Run("buffRoutes", func(t *testing.T) { checkBuffRoutes(t, p) })
 	t.Run("masteries", func(t *testing.T) { checkMasteryPack(t, p) })
 	if m := p.gludio; m != nil {
@@ -368,6 +382,9 @@ func checkProfessionTraining(t *testing.T, p gamePack) {
 				}
 				if reactionSkill(v.ID) && (v.Required != 79 || v.Cost != 80000000 || v.Level != 1 || len(v.Books) != 0 || map[int32]int32{91: 439, 101: 446, 108: 447}[id] != v.ID) {
 					t.Fatal("reaction lesson", id, v.ID)
+				}
+				if id == 4 && v.ID == 28 { // Purchased separately after relog below.
+					continue
 				}
 				if v.ID == toggle || fighterSelf(v.ID) || fighterStrike(v.ID) || energySkill(v.ID) || hateAura(v.ID) {
 					continue
@@ -719,6 +736,33 @@ func checkProfessionTraining(t *testing.T, p gamePack) {
 					checkGround(t, s, d)
 				}
 			}
+			if id == 4 {
+				visitClassTeacher(t, s)
+				before := s.selected.Sp
+				request := func(op byte, rank int32) { must(s.process(ctx, packet{op}.ints(28, rank, 0))) }
+				request(0x6b, 1)
+				request(0x6c, 2)
+				_, err = db.ExecContext(ctx, "UPDATE interlude_characters SET sp=3299 WHERE object_id=$1", c.id)
+				must(err)
+				request(0x6c, 1)
+				var sp, count int32
+				must(db.QueryRowContext(ctx, "SELECT sp,(SELECT count(*) FROM interlude_training WHERE character_id=$1 AND skill_id=28) FROM interlude_characters WHERE object_id=$1", c.id).Scan(&sp, &count))
+				if sp != 3299 || count != 0 || s.selected.Sp != before {
+					t.Fatal("failed Aggression purchase changed state")
+				}
+				_, err = db.ExecContext(ctx, "UPDATE interlude_characters SET sp=$2 WHERE object_id=$1", c.id, before)
+				must(err)
+				for _, rank := range []int32{1, 1, 2, 2} {
+					request(0x6c, rank)
+				}
+				s.leave()
+				s = login()
+				if s.selected.Sp != before-6600 || !slices.ContainsFunc(s.learned, func(d skillDefinition) bool {
+					return d.ID == 28 && d.DisplayLevel == 2 && d.Attack != nil && d.Attack.hate == 2261
+				}) {
+					t.Fatal("Aggression rank, effect or SP after relog")
+				}
+			}
 			if id == 88 || id == 114 || id == 92 || id == 102 || id == 109 || id == 113 || id == 93 || id == 101 || id == 108 {
 				s.ready = time.Time{}
 				checkDuelTraining(t, s)
@@ -751,5 +795,221 @@ func checkProfessionTraining(t *testing.T, p gamePack) {
 			}
 			t.Logf("npc %d rank %d/%d SP %d", teacher, choice.ID, choice.Level, spent)
 		})
+	}
+}
+
+func checkFirstControl(t *testing.T, p gamePack) {
+	s := play{game: &Game{gamePack: p}}
+	total := 0
+	for class, prices := range map[int32][3]int32{
+		11: {1800, 3500, 5900}, 15: {2300, 4400, 7300}, 26: {2000, 3900, 6900},
+		29: {2200, 4100, 6900}, 39: {1900, 3700, 6200}, 42: {2200, 3900, 7700}, 50: {},
+	} {
+		tpl := p.classes[class]
+		for _, id := range []int32{1069, 1201} {
+			legal := class != 50 && (id == 1069 || class == 15 || class == 29 || class == 42)
+			for rank := int32(1); rank <= 9; rank++ {
+				idx := (rank - 1) / 3
+				tpl.level = 25 + idx*5
+				find := func(known int32) []skillLearn {
+					return slices.DeleteFunc(s.lessons(tpl, map[int32]int32{id: known}), func(v skillLearn) bool { return v.ID != id || v.Level != rank })
+				}
+				list := find(rank - 1)
+				if !legal {
+					if len(list) != 0 {
+						t.Fatal("wrong class", class, id)
+					}
+					continue
+				}
+				if len(list) != 1 || list[0].Cost != prices[idx] || list[0].Required != tpl.level || len(find(rank)) != 0 || rank > 1 && len(find(rank-2)) != 0 {
+					t.Fatal("lesson", class, id, rank)
+				}
+				tpl.level--
+				if len(find(rank-1)) != 0 {
+					t.Fatal("early", class, id, rank)
+				}
+				if rank == 1 {
+					v := list[0]
+					v.Books = nil
+					bad := tpl
+					bad.training = []skillLearn{v}
+					if len(s.lessons(bad, nil)) != 0 {
+						t.Fatal("missing spellbook", id)
+					}
+					if class == 15 {
+						checkOffense(t, &s, list[0].Def)
+					}
+				}
+				total++
+			}
+		}
+	}
+	if total != 81 {
+		t.Fatal(total)
+	}
+}
+
+func checkFirstCombat(t *testing.T, p gamePack) {
+	s := play{game: &Game{gamePack: p}}
+	for _, tc := range []struct {
+		class, id, count int32
+		prices           [5]int32
+	}{
+		{1, 255, 15, [5]int32{1200, 2100, 4000, 6100, 10000}},
+		{45, 255, 15, [5]int32{1100, 1800, 3600, 5600, 8600}},
+		{19, 15, 15, [5]int32{1400, 2900, 5000, 8300, 13000}},
+		{22, 15, 15, [5]int32{950, 1700, 3100, 5100, 8600}},
+		{32, 223, 12, [5]int32{0, 2900, 4400, 7400, 9000}},
+		{35, 223, 12, [5]int32{0, 1700, 2900, 4800, 7400}},
+		{1, 312, 5, [5]int32{3700, 6400, 12000, 18000, 31000}},
+		{7, 312, 5, [5]int32{3400, 5900, 11000, 18000, 31000}},
+		{22, 312, 5, [5]int32{2800, 5000, 9200, 15000, 26000}},
+		{35, 312, 5, [5]int32{2800, 5000, 8500, 14000, 22000}},
+		{45, 312, 5, [5]int32{3400, 5300, 11000, 17000, 17000}},
+	} {
+		tpl := p.classes[tc.class]
+		seen := map[int32]bool{}
+		for _, v := range s.lessons(tpl, nil) {
+			if v.ID != tc.id {
+				continue
+			}
+			i := v.Level - 1
+			idx := i / 3
+			if v.ID == 223 {
+				idx++
+			}
+			if v.ID == 312 {
+				idx = i
+			}
+			if i < 0 || i >= tc.count || seen[v.Level] || v.Required != 20+4*idx || v.Cost != tc.prices[idx] {
+				t.Fatal(tc, v.Level)
+			}
+			seen[v.Level] = true
+			one := template{class: tc.class, level: v.Required, training: []skillLearn{v}}
+			offers := func(rank int32) int { return len(s.lessons(one, map[int32]int32{v.ID: rank})) }
+			if offers(i) != 1 || offers(i+1) != 0 || i > 0 && offers(i-1) != 0 {
+				t.Fatal("rank gate", tc, v.Level)
+			}
+			one.class = 4
+			if offers(i) != 0 {
+				t.Fatal("class gate", tc)
+			}
+			w := v.Def.Attack
+			switch v.ID {
+			case 255:
+				if !slices.Equal(w.weapons, []string{"SWORD", "BLUNT"}) || !w.follow || !w.overHit || w.cool != 720 || w.hit != 1080 || w.reuse != 13000 || w.reach != 40 || w.escape != 400 || w.power != [15]int32{90, 97, 105, 123, 132, 143, 165, 177, 191, 219, 235, 251, 287, 306, 326}[i] || w.cost != [15]int32{22, 22, 22, 23, 24, 25, 27, 29, 30, 31, 31, 33, 35, 36, 37}[i] {
+					t.Fatal("Power Smash", w)
+				}
+				if i == 14 {
+					checkStrike(t, v.Def)
+				}
+			case 15:
+				if w.hate <= 0 || w.dealsPhysicalDamage() || i == 0 && (w.hate != 132 || w.initial != 2 || w.cost != 8) {
+					t.Fatal("Charm", w)
+				}
+			case 223:
+				if !slices.Equal(w.weapons, []string{"SWORD", "DAGGER", "DUAL"}) || w.curse == nil || w.curse.value != [2]float64{39, 51}[i/6] || w.curse.group != "BLEEDING" {
+					t.Fatal("Sting", w)
+				}
+			case 312:
+				a := v.Def.stance
+				if a.critical != [5]float64{35, 48, 64, 84, 109}[i] || a.cost != [5]int32{4, 5, 5, 6, 7}[i] {
+					t.Fatal("Vicious Stance", a)
+				}
+			}
+		}
+		if len(seen) != int(tc.count) {
+			t.Fatal(tc, len(seen))
+		}
+	}
+}
+
+func checkFirstMagic(t *testing.T, p gamePack) {
+	s := play{game: &Game{gamePack: p}}
+	for class, prices := range map[int32][4]int32{
+		11: {1400, 2800, 5300, 8800}, 26: {1600, 3100, 5800, 10000}, 39: {1600, 2900, 5500, 9300},
+		15: {1600, 3400, 6600, 11000}, 29: {1600, 3200, 6200, 10000}, 42: {1600, 3200, 5800, 12000},
+	} {
+		id, book, reach, hit, reuse, elem := int32(1172), int32(1411), int32(150), int32(1500), int32(2500), int32(-1)
+		if class == 15 || class == 29 || class == 42 {
+			id, book, reach, hit, reuse, elem = 1031, 1386, 400, 2500, 4000, 4
+		}
+		seen := map[int32]bool{}
+		for _, v := range s.lessons(p.classes[class], nil) {
+			if v.ID != 1172 && v.ID != 1031 {
+				continue
+			}
+			i, w := v.Level-1, v.Def.Attack
+			if v.ID != id || i < 0 || i >= 8 || seen[i] || v.Required != 20+i/2*5 || v.Cost != prices[i/2] || i == 0 && (len(v.Books) != 1 || v.Books[0].ID != book) {
+				t.Fatal("lesson", class, v.ID, v.Level)
+			}
+			seen[i] = true
+			if w.power != [8]int32{19, 21, 24, 25, 28, 30, 33, 36}[i] || w.initial != [8]int32{4, 4, 5, 5, 5, 6, 6, 6}[i] || w.cost != [8]int32{14, 16, 17, 18, 20, 21, 23, 24}[i] || w.reach != reach || w.escape != reach+500 || w.hit != hit || w.reuse != reuse || w.element != elem {
+				t.Fatal(id, w)
+			}
+			if i == 0 {
+				checkOffense(t, &s, v.Def)
+			}
+		}
+		if len(seen) != 8 {
+			t.Fatal(class, len(seen))
+		}
+	}
+}
+
+// Direct XML rows only. Inherited ranks are checked separately by the
+// existing passive and dwarf-tree tests.
+func checkCraftAndCombat(t *testing.T, p gamePack) {
+	s := play{game: &Game{gamePack: p}}
+	for _, tc := range []struct{ class, id, first, last, sp int32 }{
+		{11, 285, 1, 8, 36600}, {26, 285, 1, 8, 41000}, {39, 285, 1, 8, 38600},
+		{12, 285, 9, 27, 4326000}, {13, 285, 9, 27, 3302000}, {27, 285, 9, 27, 3855000}, {40, 285, 9, 27, 3837000},
+		{3, 320, 1, 10, 4920000}, {46, 320, 1, 10, 4340000}, {55, 320, 1, 10, 6040000}, {57, 320, 1, 10, 5860000},
+		{54, 302, 1, 2, 48000}, {55, 302, 3, 9, 4657000},
+		{56, 248, 1, 1, 3700}, {57, 248, 2, 5, 1443000},
+	} {
+		seen := map[int32]bool{}
+		var sp int32
+		for _, v := range s.lessons(p.classes[tc.class], nil) {
+			if v.ID != tc.id || v.Level < tc.first {
+				continue
+			}
+			if seen[v.Level] || v.Level > tc.last || v.Cost <= 0 || len(v.Books) > 0 || !v.NPC || v.Auto {
+				t.Fatal(tc, v.Level)
+			}
+			seen[v.Level] = true
+			sp += v.Cost
+			one := template{class: tc.class, level: v.Required, training: []skillLearn{v}}
+			offers := func(rank int32) int { return len(s.lessons(one, map[int32]int32{v.ID: rank})) }
+			if offers(v.Level-1) != 1 || offers(v.Level) != 0 || v.Level > 1 && offers(v.Level-2) != 0 {
+				t.Fatal("rank", tc, v.Level)
+			}
+			one.level--
+			if offers(v.Level-1) != 0 {
+				t.Fatal("early", tc, v.Level)
+			}
+			w, i := v.Def.Attack, v.Level-1
+			switch v.ID {
+			case 285:
+				if len(v.Def.passive) != 1 || v.Def.passive[0].value != [27]float64{22, 24, 28, 29, 31, 32, 38, 39, 41, 42, 48, 49, 50, 52, 53, 59, 61, 62, 64, 66, 72, 73, 75, 76, 78, 79, 81}[i] {
+					t.Fatal("manaCharge", tc, v.Level)
+				}
+			case 320:
+				if w == nil || w.cpPercent != [10]int32{7, 10, 12, 15, 17, 20, 22, 25, 27, 30}[i] || w.dealsPhysicalDamage() || w.reuse != 120000 || !slices.Equal(w.weapons, []string{"POLE"}) {
+					t.Fatal("Wrath", tc, v.Level)
+				}
+			case 302:
+				if w == nil || w.cost != [9]int32{73, 93, 113, 131, 150, 172, 183, 194, 204}[i] || w.area != 200 || !w.follow || w.reuse != 10000 {
+					t.Fatal("Spoil Festival", tc, v.Level)
+				}
+			case 248:
+				if v.Required != [5]int32{20, 40, 52, 60, 70}[i] || v.Def.Mode != "P" {
+					t.Fatal("Crystallize", tc, v.Level)
+				}
+			}
+		}
+		if len(seen) != int(tc.last-tc.first+1) || sp != tc.sp {
+			t.Fatal(tc, seen, sp)
+		}
 	}
 }

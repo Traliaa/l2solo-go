@@ -95,7 +95,7 @@ func (s *play) shotTalk(n *npc, cmd string) error {
 	name := strings.TrimPrefix(cmd, shotScript)
 	active := s.journal[426] == 1
 	switch name {
-	case "Script":
+	case "Script", "talk":
 		name = "01.htm"
 		if active {
 			name = "04.htm"

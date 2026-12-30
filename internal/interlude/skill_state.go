@@ -20,7 +20,8 @@ type skillStamp struct {
 // A zero duration means reuse only. Offline time advances EndMS, never Seconds.
 type savedSkill struct {
 	skillStamp
-	Seconds int32
+	Seconds  int32
+	Servitor *savedServitor `json:",omitempty"`
 }
 
 func (s *play) liveStamps(now time.Time) []skillStamp {
@@ -85,7 +86,7 @@ func (s *play) snapshotSkills(now time.Time) ([]savedSkill, savedSkill) {
 		rows = append(rows, v)
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
-	return rows, fishing
+	return s.appendServitors(rows, now), fishing
 }
 
 func (s *play) saveSkillState(parent context.Context, now time.Time) error {
@@ -134,6 +135,18 @@ func (s *play) saveSkillState(parent context.Context, now time.Time) error {
 func (g *Game) effectCatalog() map[[2]int32]herbEffect {
 	g.indexEffects.Do(func() {
 		index := make(map[[2]int32]herbEffect)
+		if g.careers != nil {
+			for _, d := range g.careers.summons {
+				if d != nil && d.farm != nil {
+					for _, w := range d.farm.attacks {
+						index[[2]int32{w.id, w.level}] = w.herbEffect
+					}
+					for _, w := range d.farm.buffs {
+						index[[2]int32{w.id, w.level}] = w.herbEffect
+					}
+				}
+			}
+		}
 		add := func(d *skillDefinition) {
 			key := [2]int32{d.ID, d.DisplayLevel}
 			if partyForce(d.ID) && d.Attack != nil {
@@ -144,6 +157,9 @@ func (g *Game) effectCatalog() map[[2]int32]herbEffect {
 			}
 			if _, ok := index[key]; !ok {
 				index[key] = herbEffect{}
+			}
+			if d.Attack != nil && greaterHeal(d.ID) {
+				index[key] = d.Attack.greaterEffect(time.Time{})
 			}
 			if d.Attack != nil && d.ID == 368 {
 				index[key] = vengeanceEffect(time.Time{})
@@ -225,6 +241,12 @@ func (s *play) resumeSkills(rows []savedSkill, now time.Time) error {
 	for _, v := range rows {
 		if v.ID <= 0 || v.Rank <= 0 || v.Seconds < 0 || v.ReuseMS < 0 {
 			return errors.New("invalid offline skill")
+		}
+		if v.Servitor != nil {
+			if s.game.gludio != nil && s.game.gludio.bySkill[[2]int32{v.ID, v.Rank}] != nil && v.Servitor.Slot >= 0 && v.Servitor.Slot <= 3 {
+				s.rememberServitor(v)
+			}
+			continue
 		}
 		if v.ID == 5076 && v.Rank <= 15 {
 			s.raidPenalty = v.Rank
@@ -334,6 +356,7 @@ func (s *play) restoreSkillState(parent context.Context, now time.Time) error {
 	if err = tx.Commit(); err != nil {
 		return err
 	}
+	s.pausedServitors = staged.pausedServitors
 	s.raidPenalty = staged.raidPenalty
 	s.boosts, s.potion = staged.boosts, staged.potion
 	s.skillReuse, s.timestamps = staged.skillReuse, staged.timestamps

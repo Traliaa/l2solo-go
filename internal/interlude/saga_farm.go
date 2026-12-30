@@ -1,10 +1,11 @@
-// CT0 0.1.27 Q00631 and FeedableBeasts, through the meat-bearing stage.
+// CT0 0.1.27 Q00631, Q00020 and FeedableBeasts. See NOTICE.
 package interlude
 
 import (
 	"context"
-	"l2solo/internal/storage"
 	"time"
+
+	"l2solo/internal/storage"
 )
 
 func meatChance(id int32) int {
@@ -79,12 +80,22 @@ func farmGrowth(id, food int32, owner bool, roll func(int) int) int32 {
 	if age > 8 || !owner || (age > 4) != (food == 6644) || roll(100) >= 40 {
 		return 0
 	}
+	// Buffalo_1_Gold_2 in FeedableBeasts has 21481, not 21480.
+	if id == 21472 || id == 21474 {
+		return 21481 + int32(roll(2))
+	}
 	return id - age + 9 + 4*(food-6643) + (age-1)%2 + 2*int32(roll(2))
 }
 
 func (s *play) feedFarm(item *held) error {
 	n := s.visible[s.target]
-	if n == nil || n.data.Type != "FeedableBeast" || meatChance(n.data.ID) > 0 || s.health <= 0 || item.EquippedSlot >= 0 {
+	if n == nil || !s.ownsCharacter() || item.EquippedSlot >= 0 {
+		return s.send(packet{37})
+	}
+	// BeastSpice accepts TamedBeast (a FeedableBeast subclass), but the
+	// growth script excludes it: manual spice cannot renew or grant a jewel.
+	trained := n.data.farm != nil
+	if !trained && (n.data.Type != "FeedableBeast" || n.data.ID < 21451 || n.data.ID > 21505 || (n.data.ID-21451)%19 > 16) {
 		return s.send(packet{37})
 	}
 	at, p := position(s.selected), n.location()
@@ -100,12 +111,47 @@ func (s *play) feedFarm(item *held) error {
 	}
 	n.resolving = true
 	n.mu.Unlock()
-	err := s.exchange(func(ctx context.Context, q *storage.Queries) error { return s.spend(ctx, q, item, 1) })
+	next := farmGrowth(n.data.ID, item.ItemID, own, s.pathRoll)
+	if meatChance(n.data.ID) > 0 {
+		next = farmAdult(n.data.ID, item.ItemID, own, s.selected.ClassID, s.pathRoll)
+	}
+	jewel := tamedFarm(next) && s.journal[20] == 1 && s.pathRoll(100) < 5 && s.count(jewelOfInnocence) == 0
+	err := s.exchange(func(ctx context.Context, q *storage.Queries) error {
+		if jewel {
+			id := s.actor.id
+			if _, err := q.LockQuestActor(ctx, storage.LockQuestActorParams{OwnerName: s.user, ObjectID: id}); err != nil {
+				return err
+			}
+			stock, err := q.LockDwarfStock(ctx, id)
+			if err != nil {
+				return err
+			}
+			for _, v := range stock {
+				if v.ItemID == jewelOfInnocence {
+					return errRefused
+				}
+			}
+			changed, err := q.AdvanceCharacterQuest(ctx, storage.AdvanceCharacterQuestParams{OwnerName: s.user, ObjectID: id, QuestID: 20, PreviousStage: 1, NextStage: 2})
+			if err != nil {
+				return err
+			}
+			if changed != 1 {
+				return errRefused
+			}
+		}
+		if err := s.spend(ctx, q, item, 1); err != nil {
+			return err
+		}
+		if jewel {
+			return s.give(ctx, q, jewelOfInnocence, 1)
+		}
+		return nil
+	})
 	n.mu.Lock()
 	n.resolving = false
-	var next int32
-	if err == nil {
-		next = farmGrowth(n.data.ID, item.ItemID, own, s.pathRoll)
+	if err != nil {
+		n.mu.Unlock()
+		return s.exchangeResult(err)
 	}
 	if next != 0 {
 		n.hp = 0
@@ -118,16 +164,92 @@ func (s *play) feedFarm(item *held) error {
 		if own {
 			s.removeCareerNPC(n)
 		}
-		grown := s.spawnCareer(631, int(next), p, time.Time{})
-		grown.mu.Lock()
-		if grown.hate == nil {
-			grown.hate = map[*participant]int64{}
-		}
-		grown.hate[s.actor] += 99999
-		grown.mu.Unlock()
+		s.spawnFarm(next, p, now)
 		if err := s.syncNPCs(); err != nil {
 			return err
 		}
 	}
-	return s.exchangeResult(err)
+	if jewel {
+		s.journal[20] = 2
+		if err := s.send(s.journal.list()); err != nil {
+			return err
+		}
+	}
+	return s.exchangeResult(nil)
+}
+
+func tamedFarm(id int32) bool { return id >= 16013 && id <= 16018 }
+
+func farmAdult(id, food int32, owner bool, class int32, roll func(int) int) int32 {
+	if !owner || meatChance(id) == 0 {
+		return 0
+	}
+	species, variant := (id-21451)/19, (id-21451)%19-9
+	if food != 6643+variant/4 || roll(100) >= 25 {
+		return 0
+	}
+	if roll(2) == 0 {
+		tame := [...]int32{16017, 16013, 16015}[species]
+		if class >= 10 && class <= 17 || class >= 25 && class <= 30 ||
+			class >= 38 && class <= 43 || class >= 49 && class <= 52 ||
+			class >= 94 && class <= 98 || class >= 103 && class <= 105 ||
+			class >= 110 && class <= 112 || class == 115 || class == 116 {
+			tame++
+		}
+		return tame
+	}
+	if roll(5) == 0 {
+		return 21824 + 2*species + variant%2
+	}
+	return 21468 + 19*species + variant%2
+}
+
+func (s *play) spawnFarm(id int32, p point, now time.Time) {
+	if tamedFarm(id) {
+		s.trainBeast(id, p, now)
+		return
+	}
+	grown := s.spawnCareer(631, int(id), p, time.Time{})
+	grown.mu.Lock()
+	if grown.hate == nil {
+		grown.hate = map[*participant]int64{}
+	}
+	grown.hate[s.actor] += 99999
+	grown.mu.Unlock()
+	if id >= 21824 && id <= 21829 {
+		if s.career.farmMorph == nil {
+			s.career.farmMorph = map[*npc]time.Time{}
+		}
+		s.career.farmMorph[grown] = now.Add(10 * time.Second)
+	}
+}
+
+func (s *play) tickFarm(now time.Time) error {
+	if err := s.tickTrained(now); err != nil {
+		return err
+	}
+	changed := false
+	for n, due := range s.career.farmMorph {
+		if now.Before(due) {
+			continue
+		}
+		n.mu.Lock()
+		if n.resolving {
+			n.mu.Unlock()
+			continue
+		}
+		alive := n.hp > 0
+		n.hp = 0
+		n.mu.Unlock()
+		s.removeCareerNPC(n)
+		if alive {
+			k := n.data.ID - 21824
+			s.spawnFarm(21468+19*(k/2)+k%2, n.location(), now)
+		}
+		changed = true
+	}
+	if changed {
+		return s.syncNPCs()
+	}
+	return nil
 }

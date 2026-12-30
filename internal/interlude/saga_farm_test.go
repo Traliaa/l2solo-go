@@ -23,7 +23,11 @@ func TestFarmGrowthAndMeat(t *testing.T) {
 						}
 						return pick
 					})
-					if adult != first+8+i%2+int32(2*pick) || meatChance(adult) == 0 || farmGrowth(adult, food, true, zero) != 0 {
+					want := first + 8 + i%2 + int32(2*pick)
+					if id == 21472 || id == 21474 {
+						want = 21481 + int32(pick)
+					}
+					if adult != want || meatChance(adult) == 0 || farmGrowth(adult, food, true, zero) != 0 {
 						t.Fatal("meat stage", adult)
 					}
 				}

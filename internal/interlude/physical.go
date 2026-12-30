@@ -10,7 +10,7 @@ import (
 )
 
 func (w *attackSkill) physical() bool {
-	return daggerThreat(w.id) || w.id == 28 || fighterStrike(w.id) || energySkill(w.id) || hateAura(w.id) || w.id == 3 || w.id == 29 || w.id == 16 || w.id == 56
+	return w.id == 320 || w.id == 302 || daggerThreat(w.id) || w.id == 28 || fighterStrike(w.id) || energySkill(w.id) || hateAura(w.id) || w.id == 3 || w.id == 29 || w.id == 16 || w.id == 56
 }
 
 func (s *play) canUsePhysical(now time.Time, w *attackSkill) bool {
@@ -34,7 +34,7 @@ func (s *play) canUsePhysical(now time.Time, w *attackSkill) bool {
 			return false
 		}
 	}
-	if w.id == 28 || w.id == 412 || singleHold(w.id) || w.id == 254 || w.id == 407 {
+	if w.id == 28 || w.id == 412 || singleHold(w.id) || w.id == 254 || w.id == 302 || w.id == 407 {
 		return true
 	}
 	for _, v := range s.bag() {
@@ -62,8 +62,20 @@ func (s *play) castPhysical(now time.Time, n *npc, t template, w *attackSkill) e
 		c := s.selected
 		return s.send(packet{0x48}.ints(c.ObjectID, c.ObjectID, w.id, w.rank, duration, reuse, c.PosX, c.PosY, c.PosZ, 0, c.PosX, c.PosY, c.PosZ))
 	}
-	if daggerThreat(w.id) || w.id == 28 || w.id == 245 || rangedArea(w.id) || fighterStrike(w.id) || energySkill(w.id) {
-		s.pending[0].targets = s.spellTargets(n, w, now, rand.IntN)
+	if w.id == 320 || w.id == 302 || daggerThreat(w.id) || w.id == 28 || w.id == 245 || rangedArea(w.id) || fighterStrike(w.id) || energySkill(w.id) {
+		if w.id == 320 {
+			limit := w.minTargets + rand.IntN(w.extraTargets)
+			targets := s.spellTargets(n, w, now, func(int) int { return limit - w.minTargets })
+			s.pending[0].targets = targets
+			if len(targets) < limit {
+				p := s.wrathPeer(w)
+				if p.actor != nil && distance3(n.location(), p.view.point) <= float64(w.area)+n.data.Radius.Value+p.view.radius && inWrathFront(position(s.selected), n.location(), p.view.point) {
+					s.pending[0].recipient = p
+				}
+			}
+		} else {
+			s.pending[0].targets = s.spellTargets(n, w, now, rand.IntN)
+		}
 	}
 	if w.id == 254 {
 		s.pending[0].at = s.ready

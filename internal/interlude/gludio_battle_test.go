@@ -378,10 +378,9 @@ func TestDestinyMultiCastle(t *testing.T) {
 	command := func(s *play, id int32) { t.Helper(); must(s.process(ctx, packet{0x45}.ints(id, 0).bytes(0))) }
 	summonPet := func(s *play) {
 		t.Helper()
-		must(s.process(ctx, packet{0x14}.ints(s.itemObject(collarID), 0)))
-		if s.pet.id == 0 || s.companion.hp <= 0 {
-			t.Fatal("missing wolf", s.pet, s.companion.hp)
-		}
+		collar := s.itemObject(collarID)
+		must(s.process(ctx, packet{0x14}.ints(collar, 0)))
+		checkStoredWolf(t, s, collar)
 	}
 	set(c, point{-18100, 110000, -2800})
 	c.ready = time.Time{}
@@ -444,11 +443,15 @@ func TestDestinyMultiCastle(t *testing.T) {
 	a.visible[mobile.id] = mobile
 	a.target = mobile.id
 	command(a, 16)
-	if a.companion.target != mobile {
+	if a.career != nil {
+		if a.career.attack.target != mobile || a.career.attack.pet != a.pet.id {
+			t.Fatal("career pet attack")
+		}
+	} else if a.companion.target != mobile {
 		t.Fatal("pet attack")
 	}
 	command(a, 17)
-	if a.companion.field != nil {
+	if a.companion.field != nil || a.career != nil && a.career.attack.target != nil {
 		t.Fatal("pet stop")
 	}
 	command(a, 19)
@@ -464,7 +467,7 @@ func TestDestinyMultiCastle(t *testing.T) {
 	}
 	a0, b0, c0 := a.health, b.health, c.health
 	golemHP := c.companion.hp
-	wolfHP := b.companion.hp
+	wolfHP := checkStoredWolf(t, b, b.petControl)
 	summonPet(a)
 	oldWolf := a.pet.id
 
@@ -477,7 +480,7 @@ func TestDestinyMultiCastle(t *testing.T) {
 	if oldWolf == a.pet.id {
 		t.Fatal("wolf identity")
 	}
-	newHP := a.companion.hp
+	newHP := checkStoredWolf(t, a, a.petControl)
 
 	hit := mage.casting.finish
 	for _, s := range []*play{a, b, c} {
@@ -486,7 +489,7 @@ func TestDestinyMultiCastle(t *testing.T) {
 	if a.health >= a0 || c.health >= c0 || b.health != b0 {
 		t.Fatal("area", a0, a.health, b0, b.health, c0, c.health)
 	}
-	if c.companion.hp >= golemHP || b.companion.hp != wolfHP || a.companion.hp != newHP {
+	if c.companion.hp >= golemHP || checkStoredWolf(t, b, b.petControl) != wolfHP || checkStoredWolf(t, a, a.petControl) != newHP {
 		t.Fatal("companion area", golemHP, c.companion.hp, b.companion.hp, a.companion.hp)
 	}
 	// A summoned target is addressed by its world ID, not merely by its owner.
@@ -531,13 +534,51 @@ func TestDestinyMultiCastle(t *testing.T) {
 	if mobile.petBlow != a.pet.id {
 		t.Fatal("missing wolf target")
 	}
+	oldWolf, collar := a.pet.id, a.petControl
+	oldHP := checkStoredWolf(t, a, collar)
+	recalled, replaced := siegeWolfFlame(a, mage, hit), siegeWolfFlame(a, mage, hit)
 	command(a, 19)
+	if a.pet.id != 0 {
+		t.Fatal("wolf not recalled")
+	}
+	checkMissedWolfFlame(t, a, recalled, hit, roll)
 	summonPet(a)
-	replacementHP := a.companion.hp
+	if a.pet.id == oldWolf {
+		t.Fatal("wolf object reused")
+	}
+	checkMissedWolfFlame(t, a, replaced, hit, roll)
+	replacementHP := checkStoredWolf(t, a, collar)
+	if replacementHP != oldHP {
+		t.Fatal("old flame hit replacement", oldHP, replacementHP)
+	}
 	must(a.respondWithRoll(mobile, mobile.hit, roll))
-	if a.companion.hp != replacementHP || mobile.petBlow != 0 {
+	if checkStoredWolf(t, a, a.petControl) != replacementHP || mobile.petBlow != 0 {
 		t.Fatal("old melee hit on replacement pet")
 	}
+	// Resolve one real swing against the replacement, limiting the hit so
+	// the same wolf remains available for the threat/recall checks.
+	mobile.forgetGuardTarget()
+	mobile.ready = time.Time{}
+	a.pet.pos = mobile.location()
+	a.publishPeer()
+	a.chooseGuardTarget(mobile, hit)
+	wolfKey := guardFocus{a.actor, a.pet.id}
+	if mobile.threats[wolfKey].hate == 0 {
+		t.Fatal("live wolf ignored by auto aggro")
+	}
+	mobile.guardAggro(wolfKey, 0, 10)
+	must(a.respondWithRoll(mobile, hit, roll))
+	if mobile.petBlow != a.pet.id || mobile.amount <= 0 {
+		t.Fatal("missing live wolf blow", mobile.amount)
+	}
+	mobile.amount = 1
+	must(a.respondWithRoll(mobile, mobile.hit, roll))
+	must(a.respondWithRoll(mobile, mobile.hit, roll))
+	if checkStoredWolf(t, a, a.petControl) != replacementHP-1 || mobile.petBlow != 0 {
+		t.Fatal("wolf hit not applied exactly once")
+	}
+	checkSiegeWolfObserver(t, a, b, mage, hit, roll)
+	checkSiegeWolfMagic(t, a, mage, hit, roll)
 	// Remove combat targets outside the home leash, even if visible in the zone.
 	set(a, point{mobile.x + 1900, mobile.y, mobile.z})
 	command(a, 19)
@@ -562,9 +603,13 @@ func TestDestinyMultiCastle(t *testing.T) {
 	mobile.forgetGuardTarget()
 	must(a.land(mobile, now, 12))
 	must(c.land(mobile, now, 25))
-	mobile.guardHit(now, 40, guardFocus{a.actor, a.pet.id})
+	if a.career != nil {
+		must(a.landFrom(mobile, now, 40, false, nil, a.pet.id))
+	} else {
+		mobile.guardHit(now, 40, guardFocus{a.actor, a.pet.id})
+	}
 	a.chooseGuardTarget(mobile, now)
-	if mobile.focus.pet != a.pet.id || len(mobile.threats) != 3 || mobile.threats[guardFocus{owner: c.actor}].damage != 25 {
+	if mobile.focus.pet != a.pet.id || mobile.threats[guardFocus{a.actor, a.pet.id}].damage != 40 || len(mobile.threats) != 3 || mobile.threats[guardFocus{owner: c.actor}].damage != 25 {
 		t.Fatal("creature hate", mobile.focus, mobile.threats)
 	}
 	command(a, 19)
@@ -652,6 +697,12 @@ func TestDestinyMultiCastle(t *testing.T) {
 			if skill.Target == "AREA_CORPSE_MOB" {
 				c.visible[999] = &npc{id: 999, data: &npcData{Type: "Monster"}, point: at, revive: time.Now().Add(time.Hour)}
 				c.target = 999
+			}
+			if c.career != nil && !c.pet.servitor() {
+				checkSiegePetPower(t, c, dummy, action, skill)
+				battle.guards = prev
+				delete(c.visible, dummy.id)
+				continue
 			}
 			c.companion.ready = time.Time{}
 			if c.pet.servitor() {
@@ -773,11 +824,11 @@ func TestDestinyMultiCastle(t *testing.T) {
 			t.Fatal("hatchling", flute)
 		}
 		checkPowers()
-		mp := c.companion.mp
+		mp := siegePetMP(c)
 		command(c, 19)
 		must(c.process(ctx, use))
-		if c.pet.id == 0 || c.companion.mp != mp {
-			t.Fatal("restored mana", mp, c.companion.mp)
+		if c.pet.id == 0 || siegePetMP(c) != mp {
+			t.Fatal("restored mana", mp, siegePetMP(c))
 		}
 		command(c, 19)
 	}
@@ -850,44 +901,74 @@ func TestDestinyMultiCastle(t *testing.T) {
 	b.leave()
 	b = login(cb)
 	summonPet(b)
-	naked := b.companionStats(now)
+	naked := siegeWolfStats(b, now)
 	giveGear := func(item int32) int32 {
 		must(b.exchange(func(ctx context.Context, q *storage.Queries) error { return b.give(ctx, q, item, 1) }))
 		obj := b.itemObject(item)
 		for range 2 {
 			must(b.process(ctx, packet{0x8b}.ints(obj, 1)))
 		}
+		if b.career != nil {
+			for _, v := range b.career.pet.bag {
+				if v.ItemID == item {
+					obj = v.ObjectID
+					break
+				}
+			}
+		}
 		must(b.process(ctx, packet{0x8a}.ints(obj)))
 		return obj
 	}
 	weapon, armor, wrong := giveGear(2505), giveGear(2506), giveGear(3912)
-	dressed := b.companionStats(now)
-	if b.itemObject(3912) != wrong || len(b.companion.gear) != 2 || math.Abs(dressed.attack-4*factor(&p.mods.str, b.pet.template.npc.Stats.Str)*float64(b.pet.template.npc.Level+89)/100) > 1e-8 || dressed.defence <= naked.defence {
-		t.Fatal("gear", naked, dressed, b.companion.gear.gear(), weapon, armor, wrong)
+	dressed := siegeWolfStats(b, now)
+	// The profession inventory accepts other species in the bag, but
+	// must reject equipping their armor. The siege bag rejects the transfer.
+	if b.career == nil {
+		if b.itemObject(3912) != wrong || len(siegeWolfBag(b)) != 2 {
+			t.Fatal("wrong species transfer")
+		}
+	} else {
+		if b.itemObject(3912) != 0 || len(siegeWolfBag(b)) != 3 || siegeWolfBag(b).gear() != [2]int32{2505, 2506} {
+			t.Fatal("pet inventory", b.itemObject(3912), len(siegeWolfBag(b)))
+		}
+		must(b.process(ctx, packet{0x8c}.ints(wrong, 1, 0)))
+		if b.count(3912) != 1 || len(siegeWolfBag(b)) != 2 {
+			t.Fatal("wrong species return")
+		}
+	}
+	if siegeWolfBag(b).gear() != [2]int32{2505, 2506} || math.Abs(dressed.attack-4*factor(&p.mods.str, b.pet.template.npc.Stats.Str)*float64(b.pet.template.npc.Level+89)/100) > 1e-8 || dressed.defence <= naked.defence {
+		t.Fatal("gear", naked, dressed, siegeWolfBag(b).gear(), weapon, armor, wrong)
 	}
 	control := b.petControl
-	maxHP := b.companion.hp
+	maxHP := checkStoredWolf(t, b, control)
+	hitWolf := func(s *play, damage int32) {
+		t.Helper()
+		if s.career != nil {
+			must(s.damageDuelPet(mobile, now, damage))
+			return
+		}
+		s.damageCompanion(damage)
+		must(s.persistPet(now, true))
+	}
 	now = time.Now()
-	b.damageCompanion(7)
-	must(b.persistPet(now, true))
+	hitWolf(b, 7)
 	oldID := b.pet.id
 	b.leave()
 	b = login(cb)
-	if b.petControl != control || b.pet.id == oldID || b.companion.hp != maxHP-7 {
+	if b.petControl != control || b.pet.id == oldID || checkStoredWolf(t, b, control) != maxHP-7 {
 		t.Fatal("lost injury", b.companion.hp, maxHP)
 	}
-	if b.companion.gear.gear() != [2]int32{2505, 2506} {
+	if siegeWolfBag(b).gear() != [2]int32{2505, 2506} {
 		t.Fatal("lost equipment")
 	}
 	for range 2 {
 		must(b.process(ctx, packet{0x8c}.ints(weapon, 1, 0)))
 	}
-	if b.count(2505) != 1 || b.itemObject(2505) != weapon || b.companionStats(now).attack != naked.attack {
+	if b.count(2505) != 1 || !returnedSiegeItem(b, 2505, weapon) || siegeWolfStats(b, now).attack != naked.attack {
 		t.Fatal("weapon return")
 	}
-	b.damageCompanion(maxHP)
-	must(b.persistPet(now, true))
-	until := b.companion.stored.UntilMs
+	hitWolf(b, maxHP)
+	until := siegeWolfDeadline(b)
 	if until != now.Add(24*time.Hour).UnixMilli() {
 		t.Fatal("corpse lifetime", until)
 	}
@@ -895,41 +976,53 @@ func TestDestinyMultiCastle(t *testing.T) {
 		t.Fatal("sold dead pet", err)
 	}
 	command(b, 19)
-	if !b.pet.dead {
+	if !b.pet.dead && !b.petDead() {
 		t.Fatal("dismissed dead pet")
 	}
 	b.leave()
 	b = login(cb)
-	if !b.pet.dead || b.companion.hp != 0 || b.companion.stored.UntilMs != until {
+	if (!b.pet.dead && !b.petDead()) || b.companion.hp != 0 || siegeWolfDeadline(b) != until || b.petControl != control {
 		t.Fatal("dead after login")
 	}
 	must(b.process(ctx, packet{4}.ints(b.pet.id, 0, 0, 0).bytes(0)))
 	scroll := packet{0x14}.ints(b.itemObject(6387), 0)
 	must(b.process(ctx, scroll))
 	must(b.process(ctx, scroll))
-	if len(b.pending) != 1 || b.count(6387) != 1 {
-		t.Fatal("scroll", len(b.pending), b.target, b.pet.id, b.count(6387))
+	if b.career != nil {
+		due := b.career.revival.due
+		if due.IsZero() || b.count(6387) != 1 {
+			t.Fatal("wolf scroll", due, b.count(6387), b.target, b.pet.id)
+		}
+		must(b.tickWolfRevival(due))
+		must(b.process(ctx, packet{0xc5}.ints(revivePrompt, 1, 0)))
+	} else {
+		if len(b.pending) != 1 || b.count(6387) != 1 {
+			t.Fatal("scroll", len(b.pending), b.target, b.pet.id, b.count(6387))
+		}
+		must(b.tick(b.ready))
 	}
-	must(b.tick(b.ready))
-	if b.pet.dead || b.companion.hp != maxHP*65/100 {
+	if checkStoredWolf(t, b, control) != maxHP*65/100 {
 		t.Fatal("revive", b.companion.hp)
 	}
-	b.damageCompanion(maxHP)
-	must(b.persistPet(now, true))
-	must(b.decayPet(time.UnixMilli(until - 1)))
+	hitWolf(b, maxHP)
+	decay := b.decayPet
+	if b.career != nil {
+		decay = b.wolfDecay
+		until++ // Career corpses survive the exact deadline.
+	}
+	must(decay(time.UnixMilli(until - 1)))
 	if b.pet.id == 0 {
 		t.Fatal("early decay")
 	}
-	must(b.decayPet(time.UnixMilli(until)))
-	if b.pet.id != 0 || b.count(collarID) != 0 || b.itemObject(2506) != armor || b.count(2506) != 1 {
+	must(decay(time.UnixMilli(until)))
+	if b.pet.id != 0 || b.count(collarID) != 0 || !returnedSiegeItem(b, 2506, armor) || b.count(2506) != 1 {
 		t.Fatal("expired pet")
 	}
 	// Expired pets are also retired with no session running.
 	a.leave()
 	a = login(ca)
 	summonPet(a)
-	a.damageCompanion(a.companion.hp)
-	must(a.persistPet(now, true))
+	hitWolf(a, checkStoredWolf(t, a, a.petControl))
 	a.leave()
 	g.active = map[string]bool{ca.owner: true}
 	must(g.decayOfflinePets(ctx, time.UnixMilli(until)))

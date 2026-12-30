@@ -64,6 +64,13 @@ rowsLoop:
 					d := v.Def
 					d.DisplayLevel = r.price.Rank
 					d.Attack = &r.attack
+					if d.ID == 302 {
+						d.Debuff, d.Mode = "true", "A2"
+					}
+					if enchantableBoon(d.ID) || d.ID == 112 || d.ID == 28 || d.ID == 302 || d.ID == 320 {
+						d.Modifier = r.attack.modifier
+						d.Initial, d.Cost = r.attack.initial, r.attack.cost
+					}
 					s.learned = append(s.learned, d)
 					continue rowsLoop
 				}
@@ -103,17 +110,27 @@ func (s *play) available() []skillLearn {
 	return s.lessons(t, known)
 }
 
+func combatBook(v skillLearn) bool {
+	if v.Level != 1 {
+		return len(v.Books) == 0
+	}
+	id := map[int32]int32{15: 1513, 1069: 1394, 1201: 1415, 1031: 1386, 1172: 1411, 1217: 3429, 1219: 3431, 1013: 1385, 1020: 3068, 1401: 8401, 1402: 8402}[v.ID]
+	return len(v.Books) == 1 && v.Books[0].ID == id && v.Books[0].Count == 1
+}
+
 // A nil rank map lists supported lessons for the GM catalog without
 // restricting the learner to the next rank or a minimum character level.
 func (s *play) lessons(t template, known map[int32]int32) []skillLearn {
 	var list []skillLearn
-	advanced := s.game.careers != nil && profession.IsAdvanced(int(t.class))
+	advancedClass := s.game.careers != nil && profession.IsAdvanced(int(t.class))
+	dwarf := s.game.careers != nil && advancedDwarf(t.class)
 	training := t.training
 	if s.worldBot && t.class == 15 {
 		training = slices.Concat(training, s.game.partyRevival)
 	}
 	for _, v := range training {
-		if advanced && (v.Def.ID != v.ID || v.Def.DisplayLevel != v.Level || v.Auto || !v.NPC || v.Cost <= 0) {
+		advanced := advancedClass || dwarf && dwarfCombatSkill(v.ID)
+		if (advanced || secondBoon(v.ID).ranks > 0) && (v.Def.ID != v.ID || v.Def.DisplayLevel != v.Level || v.Auto || !v.NPC || v.Cost <= 0) {
 			continue
 		}
 		if promotedFighter(t.class) && t.class != 4 && t.class != 5 && v.Def.ID == 0 {
@@ -121,12 +138,43 @@ func (s *play) lessons(t template, known map[int32]int32) []skillLearn {
 		}
 		// Only offer ranks whose effects are executable. Never charge for a placeholder.
 		switch v.ID {
+		case 248:
+			if s.game.careers == nil || !(t.class == 56 && v.Level == 1 || (t.class == 57 || t.class == 118) && v.Level >= 1 && v.Level <= 5) || v.Def.ID != 248 || v.Def.DisplayLevel != v.Level || v.Def.Mode != "P" || !v.NPC || v.Auto || v.Cost <= 0 || len(v.Books) != 0 {
+				continue
+			}
+		case 312:
+			if s.game.careers == nil || (!advanced && !firstCombatSkill(t.class, v.ID, v.Level)) ||
+				v.Def.ID != v.ID || v.Def.DisplayLevel != v.Level || v.Def.stance == nil ||
+				!v.NPC || v.Auto || v.Cost <= 0 || len(v.Books) != 0 {
+				continue
+			}
+		case 15, 1031, 1069, 1172, 1201:
+			w := v.Def.Attack
+			if s.game.careers == nil || (!advanced && !firstCombatSkill(t.class, v.ID, v.Level)) ||
+				v.Def.ID != v.ID || v.Def.DisplayLevel != v.Level || w == nil || w.id != v.ID || w.rank != v.Level || ((v.ID == 1069 || v.ID == 1201) && w.curse == nil) ||
+				!v.NPC || v.Auto || v.Cost <= 0 || !combatBook(v) {
+				continue
+			}
+		case 28, 100, 112, 223, 255, 302, 320:
+			w := v.Def.Attack
+			if s.game.careers == nil || (!advanced && !firstCombatSkill(t.class, v.ID, v.Level)) ||
+				v.Def.ID != v.ID || v.Def.DisplayLevel != v.Level || w == nil || w.id != v.ID || w.rank != v.Level ||
+				!v.NPC || v.Auto || v.Cost <= 0 || len(v.Books) != 0 {
+				continue
+			}
 		case 13, 25, 283, 299, 301, 448, 1111, 1128, 1129, 1154, 1225, 1226, 1227, 1228, 1276, 1277, 1278, 1331, 1332, 1333, 1334, 1406, 1407, 1408:
 			if s.game.gludio == nil || v.Def.ID != v.ID || s.game.gludio.bySkill[[2]int32{v.ID, v.Level}] == nil {
 				continue
 			}
 		case 147, 153, 217, 232, 318, 322:
 			if !promotedFighter(t.class) && !advanced || v.Def.ID != v.ID || v.Def.DisplayLevel != v.Level || !v.NPC || v.Auto || v.Cost <= 0 {
+				continue
+			}
+		case 1036, 1059, 1077, 1085, 1086, 1087, 1182, 1189, 1191, 1240, 1242:
+			if !advanced && (s.game.careers == nil || !firstBoonRank(t.class, v.ID, v.Level)) {
+				continue
+			}
+			if !v.Def.Attack.peerShield() {
 				continue
 			}
 		case 1010, 1040, 1068, 1164, 1304:
@@ -160,6 +208,14 @@ func (s *play) lessons(t template, known map[int32]int32) []skillLearn {
 			if v.Def.Attack == nil || v.Cost <= 0 || v.Auto || !v.NPC {
 				continue
 			}
+		case 1013, 1020, 1401, 1402:
+			if s.game.careers == nil || !recoveryLesson(t.class, v) {
+				continue
+			}
+		case 1217, 1219:
+			if !advanced || !greaterLesson(t.class, v) {
+				continue
+			}
 		case 262, 1218, 1275:
 			if !advanced || v.Def.Attack == nil {
 				continue
@@ -172,7 +228,10 @@ func (s *play) lessons(t template, known map[int32]int32) []skillLearn {
 		default:
 			toggle := professionToggle(v.ID) && v.Def.stance != nil
 			spell := (fighterSelf(v.ID) || elementalSpell(v.ID)) && v.Def.Attack != nil
-			firstLesson := spell && firstFighterSkill(t.class, v.ID)
+			firstLesson := spell && firstCombatSkill(t.class, v.ID, v.Level)
+			if s.game.careers != nil && firstProfession(t.class) && firstPassive(&v) && v.Def.ID == v.ID && v.Def.DisplayLevel == v.Level && v.Def.Mode == "P" && len(v.Def.passive) > 0 {
+				firstLesson = true
+			}
 			if !firstLesson && (!advanced || len(v.Def.passive) == 0 && !toggle && !spell) {
 				continue
 			}
@@ -225,15 +284,33 @@ func (s *play) learn(b []byte) error {
 		var gain storage.SpendSPRow
 		before := s.actor.progress.Load()
 		err := s.exchange(func(ctx context.Context, q *storage.Queries) error {
-			if s.worldBot && (s.game.experience == nil || v.Required < 1 || int(v.Required) >= len(s.game.experience.ToLevel)) {
-				return errRefused
-			}
-			if s.worldBot || profession.IsAdvanced(int(c.ClassID)) || promotedFighter(c.ClassID) || v.ID == 172 || s.game.gludio != nil && s.game.gludio.bySkill[[2]int32{v.ID, v.Level}] != nil {
+			if s.worldBot || firstBoonRank(c.ClassID, v.ID, v.Level) || firstCombatSkill(c.ClassID, v.ID, v.Level) || firstPassive(&v) || profession.IsAdvanced(int(c.ClassID)) || promotedFighter(c.ClassID) || v.ID == 172 || s.game.gludio != nil && s.game.gludio.bySkill[[2]int32{v.ID, v.Level}] != nil {
+				if s.game.experience == nil || v.Required < 1 || int(v.Required) >= len(s.game.experience.ToLevel) {
+					return errRefused
+				}
 				class, e := q.LockFighterTraining(ctx, storage.LockFighterTrainingParams{OwnerName: s.user, ObjectID: c.ObjectID, MinXp: s.game.experience.ToLevel[v.Required]})
 				if e != nil {
 					return e
 				}
 				if class != c.ClassID {
+					return errRefused
+				}
+			}
+			// TrainSkill checks the previous rank on UPDATE only. These lines
+			// have no innate rank, so a missing row cannot start above one.
+			requiresPrevious := firstPassive(&v) || advancedDwarf(c.ClassID) && dwarfCombatSkill(v.ID)
+			switch v.ID {
+			case 15, 28, 100, 112, 223, 245, 248, 255, 285, 302, 312, 320, 1031, 1069, 1172, 1201, 1217, 1219, 1013, 1020, 1401, 1402:
+				requiresPrevious = true
+			}
+			if requiresPrevious && v.Level > 1 {
+				rows, e := q.LearnedSkills(ctx, storage.LearnedSkillsParams{OwnerName: s.user, ObjectID: c.ObjectID})
+				if e != nil {
+					return e
+				}
+				if !slices.ContainsFunc(rows, func(row storage.InterludeTraining) bool {
+					return row.SkillID == v.ID && row.SkillLevel == v.Level-1
+				}) {
 					return errRefused
 				}
 			}
@@ -259,6 +336,9 @@ func (s *play) learn(b []byte) error {
 		s.actor.progress.CompareAndSwap(before, &storage.AwardInterludeRow{Xp: gain.Xp, Sp: gain.Sp})
 		if err = s.resumeTraining(s.ctx); err != nil {
 			return err
+		}
+		if v.ID == 1013 {
+			s.publishPeer()
 		}
 		if err = s.send(packet{0x8e}, s.bag().list(0), s.info(), s.base().skillList()); err != nil {
 			return err

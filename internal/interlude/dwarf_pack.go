@@ -2,7 +2,9 @@
 package interlude
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -14,6 +16,20 @@ type dwarfQuest struct {
 }
 
 var dwarfQuests = []dwarfQuest{
+	{101, 30008, "Q00101_SwordOfSolidarity"},
+	{102, 30284, "Q00102_SeaOfSporesFever"},
+	{103, 30307, "Q00103_SpiritOfCraftsman"},
+	{104, 30017, "Q00104_SpiritOfMirrors"},
+	{105, 30218, "Q00105_SkirmishWithOrcs"},
+	{106, 30358, "Q00106_ForgottenTruth"},
+	{107, 30568, "Q00107_MercilessPunishment"},
+	{108, 30523, "Q00108_JumbleTumbleDiamondFuss"},
+	{109, 31553, "Q00109_InSearchOfTheNest"},
+	{110, 31338, "Q00110_ToThePrimevalIsle"},
+	{111, 32113, "Q00111_ElrokianHuntersProof"},
+	{115, 32020, "Q00115_TheOtherSideOfTruth"},
+	{116, 30535, "Q00116_BeyondTheHillsOfWinter"},
+	{117, 32053, "Q00117_TheOceanOfDistantStars"},
 	{348, 30864, "Q00348_AnArrogantSearch"}, {234, 31002, "Q00234_FatesWhisper"},
 	{235, 30721, "Q00235_MimirsElixir"},
 	{373, 30166, "Q00373_SupplierOfReagents"},
@@ -27,6 +43,43 @@ var dwarfQuests = []dwarfQuest{
 	{231, 30531, "Q00231_TestOfTheMaestro"},
 	{99, 31594, "Q00099_SagaOfTheFortuneSeeker"},
 	{100, 31592, "Q00100_SagaOfTheMaestro"},
+	{11, cadmon, "Q00011_SecretMeetingWithKetraOrcs"},
+	{12, cadmon, "Q00012_SecretMeetingWithVarkaSilenos"},
+	{13, 31274, "Q00013_ParcelDelivery"},
+	{14, 31263, "Q00014_WhereaboutsOfTheArchaeologist"},
+	{15, vladimir, "Q00015_SweetWhispers"}, {16, hierarch, "Q00016_TheComingDarkness"},
+	{17, hierarch, "Q00017_LightAndDarkness"},
+	{18, donal, "Q00018_MeetingWithTheGoldenRam"},
+	{19, vladimir, "Q00019_GoToThePastureland"},
+	{20, tunatun, "Q00020_BringUpWithLove"},
+	{21, 31522, "Q00021_HiddenTruth"},
+	{22, 31334, "Q00022_TragedyInVonHellmannForest"},
+	{23, 31328, "Q00023_LidiasHeart"},
+	{24, 31389, "Q00024_InhabitantsOfTheForestOfTheDead"},
+	{25, 31349, "Q00025_HidingBehindTheTruth"},
+	{45, 30097, "Q00045_ToTalkingIsland"},
+	{46, 30097, "Q00046_OnceMoreInTheArmsOfTheMotherTree"},
+	{47, 30097, "Q00047_IntoTheDarkElvenForest"},
+	{48, 30097, "Q00048_ToTheImmortalPlateau"},
+	{49, 30097, "Q00049_TheRoadHome"},
+	{44, 30827, "Q00044_HelpTheSon"},
+	{42, 30828, "Q00042_HelpTheUncle"}, {43, 30829, "Q00043_HelpTheSister"},
+	{38, 30386, "Q00038_DragonFangs"}, {39, 30334, "Q00039_RedEyedInvaders"},
+	{37, 30842, "Q00037_MakeFormalWear"},
+	{33, 30838, "Q00033_MakeAPairOfDressShoes"},
+	{34, 30088, "Q00034_InSearchOfCloth"},
+	{35, 30091, "Q00035_FindGlitteringJewelry"},
+	{36, 30847, "Q00036_MakeASewingKit"},
+	{31, 31555, "Q00031_SecretBuriedInTheSwamp"},
+	{32, 30120, "Q00032_AnObviousLie"},
+	{50, 31570, "Q00050_LanoscosSpecialBait"},
+	{51, 31572, "Q00051_OFullesSpecialBait"},
+	{52, 31574, "Q00052_WilliesSpecialBait"},
+	{53, 31577, "Q00053_LinnaeusSpecialBait"},
+	{29, 31574, "Q00029_ChestCaughtWithABaitOfEarth"},
+	{30, 31577, "Q00030_ChestCaughtWithABaitOfFire"},
+	{27, 31570, "Q00027_ChestCaughtWithABaitOfWind"},
+	{28, 31572, "Q00028_ChestCaughtWithABaitOfIcyAir"},
 	{605, 31371, "Q00605_AllianceWithKetraOrcs"},
 	{611, 31378, "Q00611_AllianceWithVarkaSilenos"},
 	{609, 31371, "Q00609_MagicalPowerOfWaterPart1"},
@@ -36,11 +89,17 @@ var dwarfQuests = []dwarfQuest{
 }
 
 type dwarfPack struct {
-	destiny  bool
-	alliance map[int32][3]string
-	pages    map[int32]map[string]string
-	talks    map[int32]map[int32]bool
-	summons  map[int32]*npcData
+	hellmann    *raidParty
+	babies      map[int32]*petTemplate
+	petManagers map[int32]bool
+	ticketList  packet
+	forestLines map[int32][]string
+	destiny     bool
+	abercrombie [3]string
+	alliance    map[int32][3]string
+	pages       map[int32]map[string]string
+	talks       map[int32]map[int32]bool
+	summons     map[int32]*npcData
 }
 
 func dwarfHunt(id int32) bool {
@@ -57,29 +116,43 @@ func dwarfField(id int32) bool {
 	}
 	return dwarfHunt(id)
 }
-func (p *gamePack) loadDwarfQuests(root string) error {
-	if !p.report.Warsmith || !p.report.BountyHunter {
-		return nil
-	}
-	d := &dwarfPack{hasDestiny(root), map[int32][3]string{}, map[int32]map[string]string{}, map[int32]map[int32]bool{}, map[int32]*npcData{}}
+func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
+	full := p.report.Warsmith && p.report.BountyHunter
+	d := &dwarfPack{forestLines: map[int32][]string{}, destiny: full && hasDestiny(root), alliance: map[int32][3]string{}, pages: map[int32]map[string]string{}, talks: map[int32]map[int32]bool{}, summons: map[int32]*npcData{}}
 	dir := filepath.Join(root, "data")
-	for id, folder := range map[int32]string{31371: "KetraOrcOutpust/KetraOrcSupport", 31378: "VarkaSilenosBarracks/VarkaSilenosSupport"} {
-		for offset, names := range [2][3]string{{"no", "friend", "friend"}, {"03", "01", "04"}} {
-			npcID := id + int32(offset)
-			var pages [3]string
-			for k, name := range names {
-				h, err := pathHTML(filepath.Join(dir, "scripts/ai/areas", folder, fmt.Sprintf("%d-%s.html", npcID, name)))
-				if err != nil {
-					return err
+	if full {
+		for id, folder := range map[int32]string{31371: "KetraOrcOutpust/KetraOrcSupport", 31378: "VarkaSilenosBarracks/VarkaSilenosSupport"} {
+			for offset, names := range [2][3]string{{"no", "friend", "friend"}, {"03", "01", "04"}} {
+				npcID := id + int32(offset)
+				var pages [3]string
+				for k, name := range names {
+					h, err := pathHTML(filepath.Join(dir, "scripts/ai/areas", folder, fmt.Sprintf("%d-%s.html", npcID, name)))
+					if err != nil {
+						return err
+					}
+					pages[k] = h
 				}
-				pages[k] = h
+				d.alliance[npcID] = pages
 			}
-			d.alliance[npcID] = pages
 		}
 	}
+	var tunatunMenu string
+	extraNPCs := map[int32]bool{}
 	for _, q := range dwarfQuests {
-		if q.id == 631 || destinyQuest(q.id) && !d.destiny {
+		if !full && !villageOrIsland(q.id) {
 			continue
+		}
+		if q.id == 631 || q.id == 20 && !farm || destinyQuest(q.id) && !d.destiny {
+			continue
+		}
+		route, meeting := meetings[q.id]
+		delivery, isDelivery := deliveries[q.id]
+		if q.id >= 11 && q.id <= 25 || q.id >= 31 && q.id <= 39 || familyRoutes[q.id] != nil || homeQuest(q.id) || villageOrIsland(q.id) || baitFor(q.id) != nil {
+			if _, err := os.Stat(filepath.Join(dir, "scripts/quests", q.name)); os.IsNotExist(err) {
+				continue
+			} else if err != nil {
+				return err
+			}
 		}
 		pages := map[string]string{}
 		talk := map[int32]bool{}
@@ -87,18 +160,20 @@ func (p *gamePack) loadDwarfQuests(root string) error {
 		if err != nil {
 			return err
 		}
-		if len(files) != map[int32]int{348: 98, 234: 58, 235: 34, 241: 59, 242: 37, 246: 15, 247: 12, 373: 57, 216: 52, 221: 109, 225: 54, 231: 40, 99: 72, 100: 72, 605: 28, 611: 28, 609: 13, 615: 13, 624: 7}[q.id] {
+		if len(files) != map[int32]int{11: 9, 12: 9, 13: 5, 14: 5, 15: 9, 16: 23, 17: 23, 18: 9, 19: 7, 20: 12, 21: 44, 22: 77, 23: 55, 24: 69, 25: 80, 27: 12, 28: 12, 29: 12, 30: 12, 31: 25, 32: 25, 33: 19, 34: 20, 35: 13, 36: 10, 37: 24, 38: 22, 39: 12, 42: 15, 43: 15, 44: 15, 45: 22, 46: 22, 47: 22, 48: 22, 49: 22, 50: 7, 51: 7, 52: 7, 53: 7, 101: 18, 102: 18, 103: 17, 104: 9, 105: 9, 106: 11, 108: 34, 107: 12, 109: 10, 110: 10, 111: 38, 115: 39, 116: 9, 117: 24, 348: 98, 234: 58, 235: 34, 241: 59, 242: 37, 246: 15, 247: 12, 373: 57, 216: 52, 221: 109, 225: 54, 231: 40, 99: 72, 100: 72, 605: 28, 611: 28, 609: 13, 615: 13, 624: 7}[q.id] {
 			return fmt.Errorf("incomplete dwarf pages %d: %d", q.id, len(files))
 		}
 		for _, f := range files {
 			name := filepath.Base(f)
-			prefix, _, _ := strings.Cut(name, "-")
-			id, err := strconv.Atoi(prefix)
-			if err != nil {
-				return err
-			}
-			if q.id >= 200 {
-				talk[int32(id)] = true
+			if (q.id != 16 || name != "altar_nocrystal.htm") && !(q.id == 115 && strings.HasPrefix(name, "Sculpture-")) {
+				prefix, _, _ := strings.Cut(name, "-")
+				id, err := strconv.Atoi(prefix)
+				if err != nil {
+					return err
+				}
+				if q.id >= 200 || q.id >= 11 && q.id <= 25 || q.id >= 31 && q.id <= 39 || familyRoutes[q.id] != nil || homeQuest(q.id) || villageOrIsland(q.id) || baitFor(q.id) != nil {
+					talk[int32(id)] = true
+				}
 			}
 			h, err := pathHTML(f)
 			if err != nil {
@@ -108,6 +183,222 @@ func (p *gamePack) loadDwarfQuests(root string) error {
 				h = strings.Split(h, `<a action="bypass Script Q00348_AnArrogantSearch 30864-37.htm"`)[0] + "</body></html>"
 			}
 			pages[name] = h
+		}
+		if q.id == 115 {
+			for id := range iceSculptures {
+				talk[id] = true
+			}
+			raw, err := os.ReadFile(filepath.Join(dir, "scripts/quests", q.name, "speech.json"))
+			if err != nil {
+				return err
+			}
+			var lines []string
+			if json.Unmarshal(raw, &lines) != nil || len(lines) != 4 {
+				return fmt.Errorf("invalid Rafforty speech")
+			}
+			d.forestLines[115] = lines
+		}
+		if villageOrIsland(q.id) {
+			if err := p.loadVillageWeapon(root, q, pages, extraNPCs); err != nil {
+				return err
+			}
+		}
+		if homeQuest(q.id) {
+			if err := p.loadHome(root, q, pages, extraNPCs); err != nil {
+				return err
+			}
+		}
+		if route := familyRoutes[q.id]; route != nil {
+			if err := p.loadFamily(root, d, q, pages, extraNPCs); err != nil {
+				return err
+			}
+		}
+		if formalSteps[q.id] != nil {
+			if q.id != 37 && d.pages[37] == nil {
+				return fmt.Errorf("quest %d missing formal wear", q.id)
+			}
+			if err := p.loadFormal(root, q, pages, extraNPCs); err != nil {
+				return err
+			}
+		}
+		if q.id == 31 || q.id == 32 || q.id == 38 || q.id == 39 {
+			items := []int32{7252}
+			if q.id == 32 {
+				items = []int32{7165, 7166, 3031, 1866, 1868, 6843, 7680, 7683}
+				extraNPCs[20135] = true
+			}
+			if q.id == 38 {
+				items = []int32{7173, 7174, 7175, 7176, 7177, 45, 627, 1123, 605}
+			}
+			if q.id == 39 {
+				items = []int32{7178, 7179, 7180, 7181, 6521, 6529, 6535}
+			}
+			for _, id := range gludioMobs[q.id] {
+				extraNPCs[id] = true
+			}
+			for id := range talk {
+				extraNPCs[id] = true
+			}
+			for _, id := range items {
+				if _, ok := p.defs[id]; ok {
+					continue
+				}
+				item, err := p.readItem(root, id)
+				if err != nil {
+					return err
+				}
+				p.defs[id] = item
+			}
+			if err := checkCollectionPages(q, pages); err != nil {
+				return err
+			}
+		}
+		if r := baitFor(q.id); r != nil {
+			if err := r.checkPages(q, pages); err != nil {
+				return err
+			}
+			extraNPCs[r.fisherman] = true
+			items := []int32{r.lure, r.material}
+			if q.id == r.delivery {
+				if d.pages[r.prerequisite] == nil {
+					return fmt.Errorf("quest %d missing special bait quest", q.id)
+				}
+				extraNPCs[r.customer] = true
+				items = []int32{r.chest, r.parcel, r.reward}
+			} else {
+				extraNPCs[r.monster] = true
+			}
+			for _, id := range items {
+				if _, ok := p.defs[id]; ok {
+					continue
+				}
+				item, err := p.readItem(root, id)
+				if err != nil {
+					return err
+				}
+				p.defs[id] = item
+			}
+		}
+		if meeting || isDelivery {
+			itemID, validate := route.box, route.validate
+			if isDelivery {
+				itemID, validate = delivery.item, delivery.validate
+				extraNPCs[delivery.recipient] = true
+			}
+			if err := validate(q, pages); err != nil {
+				return err
+			}
+			item, err := p.readItem(root, itemID)
+			if err != nil {
+				return err
+			}
+			p.defs[itemID] = item
+		}
+		if q.id >= 21 && q.id <= 25 {
+			items := []int32{7140, 7141}
+			lineCount := 5
+			if q.id > 21 && d.pages[q.id-1] == nil {
+				return fmt.Errorf("quest %d missing prequel", q.id)
+			}
+			switch q.id {
+			case 25:
+				items = []int32{7066, 7155, 7157, 7158, 874, 905, 936}
+				lineCount = 2
+			case 23:
+				items = []int32{7063, 7064, 7148, 7149, 7150}
+				lineCount = 1
+			case 24:
+				items = []int32{7065, 7151, 7152, 7153, 7154, 7156}
+				lineCount = 1
+				for id := int32(21557); id <= 21567; id++ {
+					if totemMob(id) {
+						extraNPCs[id] = true
+					}
+				}
+			case 22:
+				items = []int32{7142, 7143, 7144, 7145, 7146, 7147}
+				lineCount = 2
+				for id := int32(21553); id <= 21561; id++ {
+					if skullMob(id) {
+						extraNPCs[id] = true
+					}
+				}
+			}
+			for id := range talk {
+				if id != 31524 && id != 31525 && id != 31528 && id != 31536 {
+					extraNPCs[id] = true
+				}
+			}
+			for _, id := range items {
+				item, err := p.readItem(root, id)
+				if err != nil {
+					return err
+				}
+				p.defs[id] = item
+			}
+			raw, err := os.ReadFile(filepath.Join(dir, "scripts/quests", q.name, "speech.json"))
+			if err != nil {
+				return err
+			}
+			var lines []string
+			if json.Unmarshal(raw, &lines) != nil || len(lines) != lineCount {
+				return fmt.Errorf("invalid quest %d speech", q.id)
+			}
+			d.forestLines[q.id] = lines
+			if err := validateForest(q, pages); err != nil {
+				return err
+			}
+		}
+		if q.id == 19 || q.id == 20 {
+			if err := validateFarmPages(q, pages); err != nil {
+				return err
+			}
+			if tunatunMenu == "" {
+				tunatunMenu, err = pathHTML(filepath.Join(dir, "scripts/ai/areas/BeastFarm/Tunatun/31537.html"))
+				if err != nil {
+					return err
+				}
+				if !hasBypass(tunatunMenu, "Script") {
+					return fmt.Errorf("missing Tunatun quest menu")
+				}
+				extraNPCs[tunatun] = true
+			}
+			id := int32(youngMeat)
+			if q.id == 20 {
+				id = jewelOfInnocence
+			}
+			item, err := p.readItem(root, id)
+			if err != nil {
+				return err
+			}
+			p.defs[id] = item
+		}
+		if q.id >= 15 && q.id <= 18 {
+			if err := validateRunePages(q, pages); err != nil {
+				return err
+			}
+			if q.id == 18 {
+				for i, file := range []string{"31555-09.html", "31555-01.html", "31555-07.html"} {
+					h, err := pathHTML(filepath.Join(dir, "scripts/ai/others/Abercrombie", file))
+					if err != nil {
+						return err
+					}
+					if !hasBypass(h, "Script") {
+						return fmt.Errorf("missing quest menu in %s", file)
+					}
+					d.abercrombie[i] = h
+				}
+			}
+			for npcID := range talk {
+				extraNPCs[npcID] = true
+			}
+			for _, itemID := range map[int32][]int32{16: {sealCrystal}, 17: {saintBlood}, 18: {supplyBox, 7246, 7247}}[q.id] {
+				item, err := p.readItem(root, itemID)
+				if err != nil {
+					return err
+				}
+				p.defs[itemID] = item
+			}
 		}
 		if q.id == 99 {
 			for _, id := range []int32{31594, 31623, 31600, 31601, 31646, 31649, 31650, 31654, 31655, 31657} {
@@ -122,16 +413,21 @@ func (p *gamePack) loadDwarfQuests(root string) error {
 		d.pages[q.id] = pages
 		d.talks[q.id] = talk
 	}
-	for _, pair := range [][2]int32{{1661, 1661}, {7202, 7205}, {7211, 7216}, {7221, 7226}, {7237, 7238}, {7242, 7243}, {2784, 2809}, {2864, 2878}, {2916, 2916}, {3023, 3025}, {3030, 3030}, {3119, 3139}, {3238, 3275}, {3428, 3428}, {7562, 7562}, {1867, 1867}, {6622, 6622}, {7080, 7081}, {7108, 7109}, {7297, 7298}, {7328, 7329}, {7359, 7360}, {7390, 7391}, {7421, 7422}, {7452, 7453}, {7514, 7515}, {7607, 7608}} {
-		for id := pair[0]; id <= pair[1]; id++ {
-			if _, ok := p.defs[id]; ok {
-				continue
+	if len(d.pages) == 0 {
+		return nil
+	}
+	if full {
+		for _, pair := range [][2]int32{{1661, 1661}, {7202, 7205}, {7211, 7216}, {7221, 7226}, {7237, 7238}, {7242, 7243}, {2784, 2809}, {2864, 2878}, {2916, 2916}, {3023, 3025}, {3030, 3030}, {3119, 3139}, {3238, 3275}, {3428, 3428}, {7562, 7562}, {1867, 1867}, {6622, 6622}, {7080, 7081}, {7108, 7109}, {7297, 7298}, {7328, 7329}, {7359, 7360}, {7390, 7391}, {7421, 7422}, {7452, 7453}, {7514, 7515}, {7607, 7608}} {
+			for id := pair[0]; id <= pair[1]; id++ {
+				if _, ok := p.defs[id]; ok {
+					continue
+				}
+				item, err := p.readItem(root, id)
+				if err != nil {
+					return err
+				}
+				p.defs[id] = item
 			}
-			item, err := p.readItem(root, id)
-			if err != nil {
-				return err
-			}
-			p.defs[id] = item
 		}
 	}
 	if d.destiny {
@@ -139,11 +435,20 @@ func (p *gamePack) loadDwarfQuests(root string) error {
 			return err
 		}
 	}
+	if err := p.appendProfessionSpawns(root, extraNPCs); err != nil {
+		return err
+	}
 	seen := map[int32]bool{30556: p.tomaData != nil}
 	for _, cell := range p.npcs {
 		for _, n := range cell {
 			id := n.data.ID
 			seen[id] = true
+			if id == tunatun && tunatunMenu != "" {
+				n.data.pages = map[int]string{0: tunatunMenu}
+			}
+			if id == abercrombie && d.pages[18] != nil {
+				n.data.pages = map[int]string{0: d.abercrombie[0]}
+			}
 			if pages, ok := d.alliance[id]; ok {
 				n.data.pages = map[int]string{0: pages[1]}
 			}
@@ -151,7 +456,29 @@ func (p *gamePack) loadDwarfQuests(root string) error {
 				if !talk[id] || hasBypass(n.data.pages[0], "Script") {
 					continue
 				}
-				for _, folder := range []string{"default", "merchant", "warehouse", "trainer", "villagemaster", "guard"} {
+				if id == 32020 && d.pages[115] != nil {
+					h, err := pathHTML(filepath.Join(dir, "scripts/ai/areas/FrozenLabyrinth/Rafforty/32020.html"))
+					if err != nil {
+						return err
+					}
+					n.data.pages = map[int]string{0: h}
+				}
+				if id == 30144 && d.pages[103] != nil {
+					h, err := pathHTML(filepath.Join(dir, "scripts/ai/others/HealerTrainer/30144.html"))
+					if err != nil {
+						return err
+					}
+					if n.data.pages == nil {
+						n.data.pages = map[int]string{}
+					}
+					n.data.pages[0] = h
+				}
+				if id == 30116 {
+					if err := loadDustinMenu(dir, n); err != nil {
+						return err
+					}
+				}
+				for _, folder := range []string{"default", "fisherman", "merchant", "warehouse", "trainer", "villagemaster", "guard", "petmanager"} {
 					f := filepath.Join(dir, "html", folder, fmt.Sprint(id)+".htm")
 					if h, err := pathHTML(f); err == nil && hasBypass(h, "Script") {
 						if n.data.pages == nil {
@@ -173,7 +500,23 @@ func (p *gamePack) loadDwarfQuests(root string) error {
 			}
 		}
 	}
-	for _, id := range []int32{20150, 27092, 30628, 27259, 27248, 27309, 27260, 27249, 27308, 31601, 31596} {
+	var summons []int32
+	if full {
+		summons = []int32{20150, 27092, 30628, 27259, 27248, 27309, 27260, 27249, 27308, 31601, 31596}
+	}
+	if d.pages[21] != nil {
+		summons = append(summons, 31524, 31525)
+	}
+	if d.pages[22] != nil {
+		summons = append(summons, 31528, 27217)
+	}
+	if d.pages[25] != nil {
+		summons = append(summons, 31536, 27218)
+	}
+	if d.pages[115] != nil {
+		summons = append(summons, 32019)
+	}
+	for _, id := range summons {
 		lo := id / 100 * 100
 		rows, err := readXMLNPCBatch(filepath.Join(dir, "stats/npcs", fmt.Sprintf("%05d-%05d.xml", lo, lo+99)))
 		if err != nil {
@@ -184,7 +527,7 @@ func (p *gamePack) loadDwarfQuests(root string) error {
 				continue
 			}
 			if id < 30000 {
-				if def.Type != "Monster" || !def.validMonster() {
+				if def.Type != "Monster" || !def.validateCombat(id == 27217 || id == 27218) {
 					return fmt.Errorf("invalid dwarf summon %d %s", id, def.Type)
 				}
 				def.armed, err = p.monsterArmed(root, def.Equipment.RightHand)
@@ -193,6 +536,9 @@ func (p *gamePack) loadDwarfQuests(root string) error {
 				}
 			} else if err = def.loadPages(dir); err != nil {
 				return err
+			}
+			if (id == 31524 || id == 31525 || id == 31528 || id == 31536) && !hasBypass(def.pages[0], "Script") {
+				return fmt.Errorf("missing forest menu %d", id)
 			}
 			d.summons[id] = def
 			seen[id] = true
@@ -210,12 +556,88 @@ func (p *gamePack) loadDwarfQuests(root string) error {
 		}
 	}
 	for id := int32(20000); id < 30000; id++ {
-		if dwarfHunt(id) && !seen[id] {
+		if full && dwarfHunt(id) && !seen[id] {
 			missing[id] = true
+		}
+	}
+	if d.pages[22] != nil {
+		var day, night bool
+		for _, mob := range p.mobiles {
+			if skullMob(mob.data.ID) {
+				day = day || mob.inPeriod(false)
+				night = night || mob.inPeriod(true)
+			}
+		}
+		if !day || !night {
+			return fmt.Errorf("missing forest skull monsters: day=%t night=%t", day, night)
+		}
+	}
+	if d.pages[117] != nil {
+		for _, id := range []int32{22023, 22024} {
+			if !seen[id] {
+				missing[id] = true
+			}
+		}
+	}
+	if d.pages[111] != nil {
+		sources := map[int32]bool{}
+		for mob, drop := range elrokianDrops {
+			if seen[mob] {
+				sources[drop.item] = true
+			}
+		}
+		for _, item := range []int32{8768, 8770, 8771, 8772} {
+			if !sources[item] {
+				return fmt.Errorf("quest 111 missing monster for %d", item)
+			}
+		}
+	}
+	for mob, q := range villageKills {
+		if d.pages[q] != nil && !seen[mob] {
+			missing[mob] = true
+		}
+	}
+	for q, r := range familyRoutes {
+		if d.pages[q] != nil {
+			for _, id := range r.mobs {
+				if !seen[id] {
+					missing[id] = true
+				}
+			}
+		}
+	}
+	for q, mobs := range gludioMobs {
+		for _, id := range mobs {
+			if d.pages[q] != nil && !seen[id] {
+				missing[id] = true
+			}
+		}
+	}
+	for npc, drop := range formalHunts {
+		if d.pages[drop.quest] != nil && !seen[npc] {
+			missing[npc] = true
+		}
+	}
+	if d.pages[32] != nil && !seen[20135] {
+		missing[20135] = true
+	}
+	for _, r := range baitRoutes {
+		if d.pages[r.prerequisite] != nil && !seen[r.monster] {
+			missing[r.monster] = true
 		}
 	}
 	if len(missing) > 0 {
 		return fmt.Errorf("missing dwarf spawns %v", missing)
+	}
+	if d.pages[24] != nil {
+		if err := p.loadHellmann(root, d); err != nil {
+			return err
+		}
+	}
+	if len(d.babies) > 0 {
+		if err := p.loadTickets(root, d); err != nil {
+			return err
+		}
 	}
 	p.dwarves = d
 	return nil

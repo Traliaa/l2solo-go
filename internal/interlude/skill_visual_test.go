@@ -54,8 +54,8 @@ func TestSkillVisual(t *testing.T) {
 	if err := w.flushAnimations(); err != nil {
 		t.Fatal(err)
 	}
-	got := peerPackets(t, s, 0x48, 0x6d, 0x76)
-	if !bytes.Equal(got[1], packet{0x6d}.ints(0, 1250, 1250)) {
+	got := peerPackets(t, s, 0x48, 0x76, 0x6d)
+	if !bytes.Equal(got[2], packet{0x6d}.ints(0, 1250, 1250)) {
 		t.Fatal("wrong gauge")
 	}
 	seen := peerPackets(t, w, 0x48, 0x76)
@@ -76,4 +76,129 @@ func TestSkillVisual(t *testing.T) {
 		t.Fatal(err)
 	}
 	peerPackets(t, s, 0x48)
+}
+
+func TestCastGaugeSession(t *testing.T) {
+	for _, name := range []string{"complete", "cancel"} {
+		t.Run(name, func(t *testing.T) {
+			s, w, n := animationFixture(t)
+			cls := s.game.classes[0]
+			cls.mSpeed = 333
+			cls.skills = []skillDefinition{{ID: 1216, DisplayID: 1216, DisplayLevel: 1, Hit: 2000, Delay: 4000, MagicKind: "1", Initial: 2, Cost: 5}}
+			s.game.classes[0] = cls
+			s.mp, s.health, s.target = 50, 50, n.id
+			now := time.Now()
+			if err := s.processAt(s.ctx, packet{0x2f}.ints(1216, 0).bytes(0), now); err != nil {
+				t.Fatal(err)
+			}
+			if err := w.flushAnimations(); err != nil {
+				t.Fatal(err)
+			}
+			seen := peerPackets(t, w, 0x48, 0x76)
+			own := peerPackets(t, s, 0x48, 0x76, 0x6d, 14)
+			ms := int32(s.ready.Sub(now).Milliseconds())
+			if !bytes.Equal(own[0], seen[0]) || !bytes.Equal(own[1], seen[1]) ||
+				!bytes.Equal(own[1], packet{0x76}.ints(s.actor.id, 1216, 1, 1, s.actor.id)) {
+				t.Fatal("heal launch")
+			}
+			if ms <= 0 || s.mp != 48 || int32(le.Uint32(own[0][17:])) != ms || !bytes.Equal(own[2], packet{0x6d}.ints(0, ms, ms)) {
+				t.Fatal("cast", ms, s.mp)
+			}
+			if name == "cancel" {
+				if err := s.processAt(s.ctx, packet{0x37}.short(0), now.Add(time.Millisecond*100)); err != nil {
+					t.Fatal(err)
+				}
+				if err := w.flushAnimations(); err != nil {
+					t.Fatal(err)
+				}
+				own = peerPackets(t, s, 0x49, 0x25, 0x2a)
+				seen = peerPackets(t, w, 0x49)
+				if !bytes.Equal(own[0], seen[0]) || len(s.pending) != 0 || s.target != 0 || s.mp != 48 || !s.skillReuse[1216].After(now) {
+					t.Fatal("abort")
+				}
+				return
+			}
+			if err := s.tick(s.ready); err != nil {
+				t.Fatal(err)
+			}
+			if err := w.flushAnimations(); err != nil {
+				t.Fatal(err)
+			}
+			peerPackets(t, w)
+			peerPackets(t, s, 14, 14)
+			if s.mp != 43 {
+				t.Fatal(s.mp)
+			}
+		})
+	}
+}
+
+func TestCastGaugeShield(t *testing.T) {
+	a, b := shieldPair(t, shieldSkill(1040), 100)
+	a.Conn.(*packetSink).buf.Reset()
+	b.Conn.(*packetSink).buf.Reset()
+	a.watchAnimations()
+	b.watchAnimations()
+	now := time.Now()
+	for _, target := range []*play{b, a} {
+		a.target = target.actor.id
+		now = now.Add(6 * time.Second)
+		castShield(t, a, now)
+		if err := b.flushAnimations(); err != nil {
+			t.Fatal(err)
+		}
+		own := peerPackets(t, a, 0x48, 0x76, 0x6d, 14)
+		seen := peerPackets(t, b, 0x48, 0x76)
+		if !bytes.Equal(own[0], seen[0]) || !bytes.Equal(own[1], seen[1]) || !bytes.Equal(own[1], packet{0x76}.ints(a.actor.id, 1040, 1, 1, target.actor.id)) || len(target.boosts) != 0 {
+			t.Fatal("shield start")
+		}
+		tickShield(t, a, a.ready)
+		tickShield(t, b, a.ready)
+		if err := b.flushAnimations(); err != nil {
+			t.Fatal(err)
+		}
+		if len(target.boosts) != 1 {
+			t.Fatal("shield effect")
+		}
+		if target == b {
+			peerPackets(t, a, 14)
+			peerPackets(t, b, 0x7f, 4)
+		} else {
+			peerPackets(t, a, 14, 14, 0x7f, 4)
+			peerPackets(t, b)
+		}
+	}
+}
+
+func TestCastGaugeWindStrike(t *testing.T) {
+	s, w, n := animationFixture(t)
+	cls := s.game.classes[0]
+	cls.mSpeed, cls.magic = 333, 10
+	cls.skills = []skillDefinition{{ID: 1177, DisplayID: 1177, DisplayLevel: 1, Attack: &attackSkill{id: 1177, rank: 1, hit: 2000, reuse: 4000, initial: 2, cost: 5, power: 4, magicLevel: 1, reach: 600}}}
+	s.game.classes[0] = cls
+	n.data.Stats.Defence.Magic = 100
+	s.mp, s.health, s.target = 50, 50, n.id
+	now := time.Now()
+	if err := s.processAt(s.ctx, packet{0x2f}.ints(1177, 0).bytes(0), now); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.flushAnimations(); err != nil {
+		t.Fatal(err)
+	}
+	seen := peerPackets(t, w, 0x48, 0x76)
+	own := peerPackets(t, s, 0x48, 0x76, 0x6d, 14)
+	if !bytes.Equal(own[0], seen[0]) || !bytes.Equal(own[1], seen[1]) || !bytes.Equal(own[1], packet{0x76}.ints(s.actor.id, 1177, 1, 1, n.id)) || s.mp != 48 || n.hp != 100 {
+		t.Fatal("wind strike start")
+	}
+	// Keep the NPC on cooldown through impact. Its counterattack would
+	// otherwise add an unrelated Attack packet to the observer's stream.
+	n.ready = s.ready.Add(time.Second)
+	tickShield(t, s, s.ready)
+	if err := w.flushAnimations(); err != nil {
+		t.Fatal(err)
+	}
+	peerPackets(t, w)
+	if s.mp != 43 || len(s.pending) != 0 {
+		t.Fatal("wind strike impact", s.mp, len(s.pending))
+	}
 }

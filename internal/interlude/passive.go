@@ -13,10 +13,10 @@ import (
 // CT0 0.1.27. Only complete reviewed Buff layouts are teachable. Every
 // value (including the multipliers) is read from the selected skill rank.
 var passiveLayouts = map[int32]string{
-	428: "*danceMpConsumeRate", 164: "*mReuse", 216: "+pAtk/POLE +atkCountMax/POLE",
+	285: "+manaCharge", 428: "*danceMpConsumeRate", 164: "*mReuse", 216: "+pAtk/POLE +atkCountMax/POLE",
 	113: "+pAtkRange/BOW", 137: "*critRate", 144: "+pAtk/DUAL", 148: "+regHp/resting +regMp/resting",
 	168: "*pAtkSpd", 169: "+runSpd", 171: "+regHp/running +regMp/running", 191: "+regMp",
-	193: "+critDmgAdd", 198: "+rEvas", 208: "+pAtk/BOW", 209: "+pAtk/DAGGER",
+	193: "+critDmgAdd", 198: "+rEvas", 205: "+pAtk/BLUNT", 208: "+pAtk/BOW", 209: "+pAtk/DAGGER",
 	210: "+pAtk/FIST,DUALFIST", 211: "+maxHp", 212: "+regHp", 213: "+maxMp", 225: "+rEvas/running",
 	227: "+pDef/LIGHT +rEvas/LIGHT", 228: "*mAtkSpd", 229: "+regMp", 231: "+pDef/HEAVY",
 	233: "+pDef/LIGHT +rEvas/LIGHT", 234: "+pDef/MAGIC", 235: "+pDef/MAGIC",
@@ -157,15 +157,15 @@ func (d *skillDefinition) bindPassive(effects []passiveNode) error {
 }
 
 type passiveState struct {
-	poleBonus                                int32
-	rhythm                                   float64
-	masterySelector                          int32
-	masteryMultiplier                        float64
-	shield                                   bool
-	currentHP                                float64
-	weapon                                   string
-	twoHand, lowHP, moving, running, resting bool
-	reuse, hpRegen, mpRegen, magicCost, blow float64
+	poleBonus                                            int32
+	rhythm                                               float64
+	masterySelector                                      int32
+	masteryMultiplier                                    float64
+	shield                                               bool
+	currentHP                                            float64
+	weapon                                               string
+	twoHand, lowHP, moving, running, resting             bool
+	manaCharge, reuse, hpRegen, mpRegen, magicCost, blow float64
 }
 
 func (v passiveOp) enabled(t *template) bool {

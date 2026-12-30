@@ -20,6 +20,9 @@ type wingPack struct {
 }
 
 func (p *gamePack) petFor(id int32) *petTemplate {
+	if p.dwarves != nil && p.dwarves.babies[id] != nil {
+		return p.dwarves.babies[id]
+	}
 	if id == manacles && p.repent != nil {
 		return &p.repent.pet
 	}

@@ -62,7 +62,7 @@ INSERT INTO interlude_profession_pet_skills(control_id,skill_id,until_ms) VALUES
 ON CONFLICT(control_id,skill_id) DO UPDATE SET paused_ms=0,until_ms=excluded.until_ms;
 
 -- name: ClearPetArea :exec
-DELETE FROM interlude_profession_pet_skills WHERE control_id=$1 AND skill_id IN (4036,4172,4182,4183,4184,4197,5117);
+DELETE FROM interlude_profession_pet_skills WHERE control_id=$1 AND skill_id IN (4036,4172,4182,4183,4184,4197,5117,5196,5197,5198,5199);
 
 -- name: StorePetArea :exec
 INSERT INTO interlude_profession_pet_skills(control_id,skill_id,skill_rank,until_ms) VALUES($1,$2,$3,$4)

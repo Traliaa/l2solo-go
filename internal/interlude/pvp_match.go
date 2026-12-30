@@ -21,6 +21,7 @@ type matchSeat struct {
 	hits     chan matchHit
 }
 type matchHit struct {
+	cpPercent  int32
 	touchDeath *attackSkill
 	control    controlHit
 	lethal     lethalResult
@@ -162,6 +163,12 @@ func (s *play) matchTickAt(now time.Time) error {
 			if s.invincible(now) {
 				continue
 			}
+			if h.cpPercent > 0 {
+				if err := s.applyWrath(h.cpPercent, now, rand.Int32N); err != nil {
+					return err
+				}
+				continue
+			}
 			if h.damage > 0 {
 				delete(s.boosts, 441)
 			}
@@ -220,6 +227,13 @@ func (s *play) matchTickAt(now time.Time) error {
 				s.game.mu.Unlock()
 				if err := s.send(h.lethal.notice(true)); err != nil {
 					return err
+				}
+			}
+			if h.damage > 0 && s.actor.match.Load() == seat {
+				if out := s.farmRetaliate(seat.opponent, now); len(out) > 0 {
+					if err := s.send(out...); err != nil {
+						return err
+					}
 				}
 			}
 			if h.debuff != nil {

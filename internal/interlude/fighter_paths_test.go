@@ -136,6 +136,9 @@ func TestFighterPathsWorld(t *testing.T) {
 			t.Helper()
 			visit(id)
 			click("Script")
+			if id == 30334 && hasBypass(s.page, elfScoutScript+"talk") {
+				click(elfScoutScript + "talk")
+			}
 			if s.page == beziqueMenu {
 				click(rogueScript + "start")
 			}

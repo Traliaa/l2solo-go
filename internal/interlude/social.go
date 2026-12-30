@@ -217,6 +217,7 @@ func (d *npcData) loadPagesFrom(root, dir string) error {
 
 func (s *play) talk(n *npc, page int) error {
 	s.fishVendor = 0
+	s.petVendor = 0
 	s.shotVendor = 0
 	s.smith = 0
 	s.page = ""
@@ -245,6 +246,15 @@ func (s *play) talk(n *npc, page int) error {
 	}
 	html := n.data.pages[page]
 	if page == 0 && s.game.dwarves != nil {
+		if n.data.ID == abercrombie && s.game.dwarves.pages[18] != nil {
+			pages := s.game.dwarves.abercrombie
+			switch {
+			case s.count(7247) > 0:
+				html = pages[2]
+			case s.count(7246) > 0:
+				html = pages[1]
+			}
+		}
 		if pages, ok := s.game.dwarves.alliance[n.data.ID]; ok {
 			mark := int32(7211)
 			if n.data.ID >= 31378 {
@@ -321,6 +331,7 @@ func (s *play) showPage(n *npc, html string) error {
 	if html == "" || len(msg) > 16384 {
 		return s.send(packet{37})
 	}
+	s.petVendor = 0
 	s.shotVendor = 0
 	s.smith = 0
 	s.pageSource = n
@@ -352,6 +363,11 @@ func (s *play) bypass(b []byte) error {
 	if len(rest) == 0 && (strings.HasPrefix(cmd, "_bbs") || cmd == "bbs_add_fav") {
 		return s.community(cmd)
 	}
+	if len(rest) == 0 && (cmd == "Script" || strings.HasPrefix(cmd, "Script Q000")) {
+		if handled, err := s.travelDialog(cmd); handled {
+			return err
+		}
+	}
 	if len(rest) == 0 && len(s.game.hunts) > 0 && (cmd == "Script" || strings.HasPrefix(cmd, "Script Q00")) {
 		if handled, err := s.huntDialog(cmd); handled {
 			return err
@@ -359,6 +375,11 @@ func (s *play) bypass(b []byte) error {
 	}
 	if len(rest) == 0 && s.game.report.QuestForFishingShot && (cmd == "Script" || strings.HasPrefix(cmd, shotScript)) {
 		if n := s.visible[s.target]; n != nil && n.data != nil && n.data.Type == "Fisherman" {
+			if cmd == "Script" && s.game.dwarves != nil && baitFisherman(n.data.ID) {
+				if handled, err := s.dwarfDialog(cmd); handled {
+					return err
+				}
+			}
 			return s.shotTalk(n, cmd)
 		}
 	}
@@ -392,6 +413,11 @@ func (s *play) bypass(b []byte) error {
 		if handled, err := s.darkDialog(cmd); handled {
 			return err
 		}
+	}
+	// Some village NPCs also offer profession quests. Resolve the current
+	// collection before dispatching their shared Script action.
+	if len(rest) == 0 && cmd == "Script" && s.activeCollection() {
+		return s.storyAction(cmd)
 	}
 	if len(rest) == 0 && s.game.dwarves != nil && strings.HasPrefix(cmd, "Script") {
 		if handled, err := s.dwarfDialog(cmd); handled {
@@ -488,7 +514,7 @@ func (s *play) bypass(b []byte) error {
 	if len(rest) == 0 && strings.HasPrefix(cmd, levianScript) && s.game.levian != nil {
 		return s.levianMenu(cmd)
 	}
-	if len(rest) == 0 && (cmd == "Script" || strings.HasPrefix(cmd, "Script "+letters+" ") || strings.HasPrefix(cmd, "Script "+women+" ") || strings.HasPrefix(cmd, "Script "+paagrio+" ")) {
+	if len(rest) == 0 && (cmd == "Script" || cmd == sealAccept || cmd == sealDetails || strings.HasPrefix(cmd, "Script "+minersFavor+" ") || strings.HasPrefix(cmd, "Script "+letters+" ") || strings.HasPrefix(cmd, "Script "+women+" ") || strings.HasPrefix(cmd, "Script "+paagrio+" ")) {
 		return s.storyAction(cmd)
 	}
 	if len(rest) == 0 && strings.HasPrefix(cmd, "npc_") && !strings.Contains(cmd, "_Chat ") {

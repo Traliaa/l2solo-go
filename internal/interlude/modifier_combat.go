@@ -43,6 +43,9 @@ func (n *npc) attackPower(power float64, now time.Time) float64 {
 }
 
 func (w *attackSkill) selfBuff() bool {
+	if secondBoon(w.id).ranks > 0 {
+		return w.peerShield()
+	}
 	return resurrectionBlessing(w.id) || w.id == 341 || w.id == 1409 || w.modifier != nil && (w.selfOnly() || memberBlessing(w.id) || protection(w.id) || seedSpell(w.id) || w.id == 1323 || w.id == 1010 || w.id == 1040 || w.id == 1068 || w.id == 1243 || w.id == 1304)
 }
 
@@ -55,13 +58,14 @@ func (s *play) castModifier(now time.Time, n *npc, t template, w *attackSkill) e
 	return s.castAt(now, n, t, w, knownPeer{})
 }
 func (s *play) castAt(now time.Time, n *npc, t template, w *attackSkill, peer knownPeer) error {
-	if !s.canCastModifier(now, t, w) {
+	ownServitor := servitorOne(w.id) && s.target != 0 && s.target == s.pet.id && peer.actor == nil && n == nil
+	if w.id == 1013 && peer.actor == nil && !ownServitor || ownServitor && !s.validPetCast(s.target, w, now) || !s.canCastModifier(now, t, w) {
 		return s.send(packet{37})
 	}
 	if err := s.stopAttack(); err != nil {
 		return err
 	}
-	if w.consumeID != 0 && (resurrectionBlessing(w.id) || w.id == 1409 || memberBlessing(w.id)) {
+	if w.consumeID != 0 && (w.id == 1401 || w.id == 1402 || resurrectionBlessing(w.id) || w.id == 1409 || memberBlessing(w.id)) {
 		if ok, err := s.consumeBlessing(w); !ok || err != nil {
 			return err
 		}
@@ -76,6 +80,8 @@ func (s *play) castAt(now time.Time, n *npc, t template, w *attackSkill, peer kn
 		id, to = n.id, n.location()
 	} else if peer.actor != nil {
 		id, to = peer.actor.id, peer.view.point
+	} else if ownServitor {
+		id, to = s.pet.id, s.pet.pos
 	}
 	hit, shot := s.magicCharge(int32(float64(w.hit) * 333 / float64(t.mSpeed)))
 	reuse := int32(float32(w.reuse) * 333 / float32(t.mSpeed))
@@ -91,7 +97,14 @@ func (s *play) castAt(now time.Time, n *npc, t template, w *attackSkill, peer kn
 	s.mp -= w.initial
 	s.ready = now.Add(time.Duration(hit) * time.Millisecond)
 	h := impact{recipient: peer, target: n, at: s.ready, spell: w, shot: shot}
-	if peer.actor != nil {
+	if id != c.ObjectID && peer.actor == nil && n == nil {
+		h.servitorID = id
+		h.charged = shot > 1
+	}
+	if partyHeal(w.id) {
+		s.capturePartyHeal(&h, now)
+	}
+	if peer.actor != nil || h.servitorID != 0 || partyHeal(w.id) {
 		h.at = s.ready.Add(-shieldFlight)
 		h.launch = true
 		h.checkSight = hit > 550
@@ -101,7 +114,20 @@ func (s *play) castAt(now time.Time, n *npc, t template, w *attackSkill, peer kn
 	if id != c.ObjectID {
 		c.Heading = combatHeading(position(c), to)
 	}
-	return s.send(s.partyMagic(packet{0x48}.ints(c.ObjectID, id, w.id, w.rank, hit, reuse, c.PosX, c.PosY, c.PosZ, 0, to.x, to.y, to.z)), s.mana())
+	return s.sendCastStart(&s.pending[0], id, to, hit, reuse)
+}
+
+func (s *play) sendCastStart(h *impact, id int32, to point, hit, reuse int32) error {
+	c, w := s.selected, h.spell
+	use := s.partyMagic(packet{0x48}.ints(c.ObjectID, id, w.id, w.rank, hit, reuse, c.PosX, c.PosY, c.PosZ, 0, to.x, to.y, to.z))
+	// These paths have one fixed target. Other casts build their
+	// launch list at a later stage or have a dedicated delivery path.
+	if s.actor != nil && !s.actor.mapBot && s.seat == nil && h.servitorID == 0 && !partyHeal(w.id) &&
+		(h.target != nil || w.modifier != nil || w.heal > 0 || w.cure > 0) {
+		h.announced = true
+		return s.send(use, packet{0x76}.ints(c.ObjectID, w.id, w.rank, 1, id), s.mana())
+	}
+	return s.send(use, s.mana())
 }
 
 func (s *play) modifierImpact(now time.Time, h impact, roll int) error {
@@ -110,6 +136,12 @@ func (s *play) modifierImpact(now time.Time, h impact, roll int) error {
 	cancel := func() error { return s.send(packet{0x49}.ints(c.ObjectID)) }
 	if s.actor == nil || s.health <= 0 || s.mp < w.cost {
 		return cancel()
+	}
+	if h.servitorID != 0 {
+		if secondBoon(w.id).ranks == 0 || !w.peerShield() || s.target != h.servitorID || !s.liveServitor(h.servitorID, now) {
+			return cancel()
+		}
+		return s.servitorImpact(h, now)
 	}
 	if w.id == 341 && s.health <= float64(w.hpCost) {
 		return cancel()
@@ -146,7 +178,11 @@ func (s *play) modifierImpact(now time.Time, h impact, roll int) error {
 			return err
 		}
 	}
-	out := []packet{packet{0x76}.ints(c.ObjectID, w.id, w.rank, 1, id), s.mana()}
+	var out []packet
+	if !h.announced {
+		out = append(out, packet{0x76}.ints(c.ObjectID, w.id, w.rank, 1, id))
+	}
+	out = append(out, s.mana())
 	if w.id == 341 {
 		out = append(out, s.vitals())
 	}
@@ -176,7 +212,7 @@ func (w *attackSkill) buff(now time.Time) herbEffect {
 	case 341:
 		period = 5 * 666 * time.Millisecond
 	}
-	return herbEffect{period: period, spirit: m.spirit, pvpPhysical: m.pvpPhysical, stealable: w.id != 1164, magicLevel: w.magicLevel, group: m.group, id: w.id, level: w.rank, priority: m.priority, stat: modifierStat(w.id), amount: m.factor, until: now.Add(m.duration)}
+	return herbEffect{shieldScale: m.shieldScale, period: period, spirit: m.spirit, pvpPhysical: m.pvpPhysical, stealable: w.id != 1164, magicLevel: w.magicLevel, group: m.group, id: w.id, level: w.rank, priority: m.priority, stat: modifierStat(w.id), amount: m.factor, until: now.Add(m.duration)}
 }
 
 func (s *play) applyModifier(now time.Time, b herbEffect) bool {

@@ -10,17 +10,21 @@ import (
 // Keep one winner per abnormal group until
 // the recipient's next tick. No foreign session writes its boosts or stream.
 type shieldDelivery struct {
-	gate    *partyCall
-	mirage  int32
-	balance *lifeDelta
-	restore int32
-	hit     *areaImpact
+	recharge *attackSkill
+	petHeal  *summonHealing
+	gate     *partyCall
+	mirage   int32
+	balance  *lifeDelta
+	restore  int32
+	hit      *areaImpact
 	herbEffect
-	from int32
+	from      int32
+	announced bool
 }
 type shieldInbox struct {
 	launch  []packet
 	mu      sync.Mutex
+	bleed   int32
 	cure    int32
 	healing float64
 	pending []shieldDelivery
@@ -35,6 +39,7 @@ func (a *participant) publishView(v *peerView) {
 		a.shields.pending = nil
 		a.shields.healing = 0
 		a.shields.cure = 0
+		a.shields.bleed = 0
 	}
 	a.view.Store(v)
 	if v == nil || !v.dead {
@@ -50,8 +55,9 @@ func (q *shieldInbox) take() ([]packet, []shieldDelivery) {
 }
 
 type shieldApproach struct {
-	peer  knownPeer
-	spell *attackSkill
+	servitorID int32
+	peer       knownPeer
+	spell      *attackSkill
 }
 
 func (w *attackSkill) peerShield() bool {
@@ -59,10 +65,10 @@ func (w *attackSkill) peerShield() bool {
 		return false
 	}
 	if w.cure > 0 {
-		return w.id == 1012
+		return w.id == 1012 || w.id == 1020
 	}
 	if w.heal > 0 {
-		return w.id == 1011 || w.id == 1015 || w.id == 1218 || w.id == 262
+		return w.id == 1013 || w.id == 1401 || w.id == 1011 || w.id == 1015 || w.id == 1217 || w.id == 1218 || w.id == 262
 	}
 	if w.id == 1410 || w.id == 341 || w.id == 1409 {
 		return w.rank == 1
@@ -78,6 +84,10 @@ func (w *attackSkill) peerShield() bool {
 	}
 	if seedSpell(w.id) {
 		return w.rank == 1 && w.modifier.group == "HOLY_ATTACK"
+	}
+	if line := secondBoon(w.id); line.ranks > 0 {
+		enchanted := enchantableBoon(w.id) && (w.rank >= 101 && w.rank <= 130 || w.rank >= 141 && w.rank <= 170)
+		return (w.rank <= line.ranks || enchanted) && w.modifier.group == line.group
 	}
 	switch w.id {
 	case 1323:
@@ -107,7 +117,7 @@ func (s *play) shieldView(peer knownPeer, w *attackSkill) *peerView {
 		}
 	}
 	v := peer.actor.view.Load()
-	if !v.selectable(position(s.selected)) || v.generation != peer.view.generation {
+	if !v.selectable(position(s.selected)) || v.generation != peer.view.generation || w.id == 1013 && v.knowsRecharge {
 		return nil
 	}
 	return v
@@ -125,7 +135,7 @@ func (s *play) startPeerShield(now time.Time, t template, w *attackSkill, peer k
 	reach := float64(w.reach) + t.radius[s.selected.Sex] + v.radius
 	if distance2(from, v.point) >= reach {
 		if move := s.approach(v.point, math.Nextafter(reach, 0), true, now); move != nil {
-			s.shieldWalk = &shieldApproach{peer, w}
+			s.shieldWalk = &shieldApproach{peer: peer, spell: w}
 			s.destination = v.point
 			return s.send(move)
 		}
@@ -142,6 +152,17 @@ func (s *play) startPeerShield(now time.Time, t template, w *attackSkill, peer k
 
 func (s *play) followShield(now time.Time) error {
 	walk := s.shieldWalk
+	if walk.servitorID != 0 {
+		t, _, _ := s.attributes()
+		for _, d := range t.skills {
+			if !d.disabled && d.ID == walk.spell.id && d.Attack != nil && d.Attack.rank == walk.spell.rank {
+				walk.spell = t.castDefinition(d).Attack
+				return s.startServitorBoon(now, t, walk, true)
+			}
+		}
+		s.shieldWalk = nil
+		return s.send(s.stopMoving(), packet{37})
+	}
 	v := s.shieldView(walk.peer, walk.spell)
 	if v == nil || s.health <= 0 {
 		s.shieldWalk = nil
@@ -193,7 +214,7 @@ func (s *play) deliverShield(now time.Time, h impact) bool {
 	if h.spell.id == 1410 {
 		b.reviver = s.selected.Name
 	}
-	return q.enqueue(now, shieldDelivery{herbEffect: b, from: s.selected.ObjectID})
+	return q.enqueue(now, shieldDelivery{herbEffect: b, from: s.selected.ObjectID, announced: h.announced})
 }
 
 // Caller holds q.mu. Effects from NPCs and players share stacking rules.
@@ -201,7 +222,7 @@ func (q *shieldInbox) enqueue(now time.Time, next shieldDelivery) bool {
 	b := next.herbEffect
 	for i := len(q.pending) - 1; i >= 0; i-- {
 		old := q.pending[i]
-		if old.gate != nil || old.mirage != 0 || old.hit != nil || old.restore != 0 || old.balance != nil {
+		if old.petHeal != nil || old.recharge != nil || old.gate != nil || old.mirage != 0 || old.hit != nil || old.restore != 0 || old.balance != nil {
 			break
 		}
 		if seedSpell(b.id) || old.group != b.group {

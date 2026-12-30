@@ -213,7 +213,11 @@ func (s *play) wolfDialog(cmd string) (bool, error) {
 	if n != s.pageSource || s.serviceNPC() != n || n.id != s.target || !hasBypass(s.page, cmd) {
 		return true, s.send(packet{37})
 	}
-	return true, s.wolfEvent(n, wolfEvent{npc: n.data.ID, action: strings.TrimPrefix(cmd, wolfScript)})
+	action := strings.TrimPrefix(cmd, wolfScript)
+	if n.data.ID == 30091 && action == "talk" && s.journal[419] >= 2 {
+		action = "Script"
+	}
+	return true, s.wolfEvent(n, wolfEvent{npc: n.data.ID, action: action})
 }
 
 func (s *play) wolfEvent(n *npc, e wolfEvent) error {

@@ -38,7 +38,9 @@ func (s *play) validShot(w *siegeShot, wall int32) bool {
 
 // All commands and incoming hits run on the owner's game connection.
 type siegeCompanion struct {
+	recovery         herbEffect
 	blessing         herbEffect
+	boons            map[int32]herbEffect
 	gear             petBag
 	mp               int32
 	defend, reflect  time.Time
@@ -133,6 +135,11 @@ func (s *play) commandCompanion(cmd uint32, now time.Time) error {
 func (s *play) companionTick(now time.Time) error {
 	if s.pet.id == 0 {
 		return nil
+	}
+	if s.companion.recovery.id != 0 {
+		if err := s.tickCollarHeal(now); err != nil {
+			return err
+		}
 	}
 	if s.expireServitor(now) {
 		if err := s.send(s.petInfo()); err != nil {
@@ -308,7 +315,7 @@ func (s *play) companionTick(now time.Time) error {
 			flags = 128
 			c.damage = 0
 		} else {
-			crit, mult := float64(stats.critical), 2.0
+			crit, mult := float64(stats.critical), 2.0*s.servitorBonus(1242, now, 1)
 			if effect := s.servitorEffect(now); effect == 1349 {
 				mult *= 1.2 // Final Servitor already scales critical chance in companionStats.
 			} else if effect == 1348 && bonus == 1.2 {

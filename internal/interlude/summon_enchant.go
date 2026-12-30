@@ -21,6 +21,31 @@ func (s *play) enchantLink(n *npc, page string) string {
 func (s *play) summonOptions() []*summonSpec {
 	var out []*summonSpec
 	for _, d := range s.learned {
+		if d.ID == 112 || d.ID == 28 || d.ID == 302 || d.ID == 320 {
+			if s.selected == nil || s.selected.ClassID < 88 || !slices.ContainsFunc(s.game.classes[s.selected.ClassID].training, func(v skillLearn) bool {
+				if v.ID != d.ID || v.Def.Attack == nil {
+					return false
+				}
+				if d.ID == 302 || d.ID == 320 {
+					w := v.Def.Attack
+					return w.id == d.ID && w.rank == v.Level && (d.ID == 302 && v.Level == 9 || d.ID == 320 && v.Level == 10)
+				}
+				if d.ID == 28 {
+					return v.Level == 49
+				}
+				return v.Level == 4 && v.Def.Attack.modifier != nil
+			}) {
+				continue
+			}
+		}
+		if enchantableBoon(d.ID) {
+			// GM-granted ranks alone do not make a class eligible for this route.
+			if s.selected == nil || s.selected.ClassID < 88 || !slices.ContainsFunc(s.game.classes[s.selected.ClassID].training, func(v skillLearn) bool {
+				return v.ID == d.ID && v.Level == secondBoon(d.ID).ranks && v.Def.Attack.peerShield()
+			}) {
+				continue
+			}
+		}
 		next := max(101, d.DisplayLevel+1)
 		if d.Attack != nil {
 			add := func(rank int32) {

@@ -107,6 +107,7 @@ func (s *play) movement(b []byte, now time.Time) []packet {
 			return []packet{packet{0x47}.ints(c.ObjectID, from.x, from.y, from.z, c.Heading), {0x25}}
 		}
 		if s.mount == 12621 {
+			s.summonSpawnUntil = time.Time{}
 			return s.fly(from, target, now)
 		}
 		destinations := s.game.geo.destinations(from, target)
@@ -116,6 +117,7 @@ func (s *play) movement(b []byte, now time.Time) []packet {
 		s.move.clickTail = nil
 		s.move.remaining = destinations
 		if next := s.beginSegment(now, !s.worldBot && !s.localMapBot && le.Uint32(b[25:]) == 1); next != nil {
+			s.summonSpawnUntil = time.Time{}
 			return []packet{next}
 		}
 		return reject()

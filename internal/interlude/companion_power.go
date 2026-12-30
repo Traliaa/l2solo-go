@@ -168,6 +168,9 @@ func (s *play) finishCompanion(now time.Time, roll func(int) int) error {
 	out := []packet{packet{0x76}.ints(s.pet.id, w.ID, w.Rank, 1, id)}
 	switch w.ID {
 	case 4025:
+		if s.blocksInstantRecovery(now) {
+			break
+		}
 		factor := max(0, 100-10*max(0, s.base().level-w.MagicLevel-5))
 		s.setMana(min(s.base().mp, float64(s.mp)+w.Stats["power"]*float64(factor)/100))
 		out = append(out, s.mana())
@@ -176,11 +179,16 @@ func (s *play) finishCompanion(now time.Time, roll func(int) int) error {
 	case 4711:
 		p.defend = now.Add(time.Duration(w.AbnormalTime) * time.Second)
 	case 4713:
+		if s.blocksServitorRecovery(now) {
+			break
+		}
 		p.hp = min(s.pet.template.stats["org_hp"], p.hp+int32(w.Stats["power"]+math.Sqrt(x.magic)))
 	case 4707:
 		heal := w.Stats["power"] + math.Sqrt(x.magic)
 		if c.ally == s.actor {
-			s.health = s.recoverHP(s.base().hp, s.healAmount(heal))
+			if !s.blocksInstantRecovery(now) {
+				s.health = s.recoverHP(s.base().hp, s.healAmount(heal))
+			}
 			out = append(out, s.vitals())
 		} else {
 			q := &c.ally.shields

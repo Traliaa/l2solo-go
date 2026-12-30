@@ -224,10 +224,6 @@ func buildGamePack(root, dir string, catalog *gamedata.Catalog) (gamePack, error
 	if err := p.classes.loadSkills(root); err != nil {
 		return p, err
 	}
-	p.report.AttackModifierRanks, err = p.classes.checkAttackModifiers()
-	if err != nil {
-		return p, err
-	}
 	if err := p.loadEquipment(root); err != nil {
 		return p, err
 	}
@@ -435,13 +431,18 @@ func buildGamePack(root, dir string, catalog *gamedata.Catalog) (gamePack, error
 	if err = p.loadDarkVillage(root); err != nil {
 		return p, err
 	}
-	if err = p.loadDwarfQuests(root); err != nil {
+	if err = p.loadDwarfQuests(root, professions != ""); err != nil {
 		return p, err
 	}
 	if professions != "" {
 		if err = p.loadCareers(root, professions); err != nil {
 			return p, err
 		}
+	}
+	// Count each skill once, including lessons bound by the optional career trees.
+	p.report.AttackModifierRanks, err = p.classes.checkAttackModifiers()
+	if err != nil {
+		return p, err
 	}
 	if err = p.loadServices(root); err != nil {
 		return p, err

@@ -52,6 +52,15 @@ func (p *gamePack) loadStories(root string) error {
 		}
 		p.defs[id] = d
 	}
+	if err := p.loadSeal(root, dir); err != nil {
+		return err
+	}
+	if err := p.loadMinersFavor(root, dir); err != nil {
+		return err
+	}
+	if err := p.loadTravelQuests(root, dir); err != nil {
+		return err
+	}
 	return p.loadPaagrio(root, dir)
 }
 
@@ -86,6 +95,7 @@ func (s *play) resumeStories(ctx context.Context) error {
 			}
 			s.journal[r.QuestID] = r.Stage
 			s.actor.darkRun(r.QuestID, r.Stage)
+			continue
 		}
 		if q := s.game.darkRepeat[r.QuestID]; q != nil {
 			if !q.valid(r.Stage) {
@@ -120,6 +130,9 @@ func (s *play) resumeStories(ctx context.Context) error {
 		if s.game.dwarves != nil {
 			for _, q := range dwarfQuests {
 				if r.QuestID == q.id {
+					if (q.id >= 11 && q.id <= 25 || q.id >= 31 && q.id <= 39 || familyRoutes[q.id] != nil || homeQuest(q.id) || villageOrIsland(q.id) || baitFor(q.id) != nil) && s.game.dwarves.pages[q.id] == nil {
+						continue
+					}
 					if (q.id == 609 || q.id == 615) && r.Stage == 102 {
 						s.wisdomAlert = q.id
 					}
@@ -130,11 +143,17 @@ func (s *play) resumeStories(ctx context.Context) error {
 						s.maestroAccepted = r.Stage == 101
 					}
 					stage := dwarfCond(q.id, r.Stage)
-					if stage < -1 || stage > map[int32]int32{348: 24, 234: 10, 235: 8, 241: 21, 242: 11, 246: 6, 247: 2, 373: 1, 216: 6, 221: 9, 225: 19, 231: 2, 99: 20, 100: 20, 605: 2, 611: 2, 609: 3, 615: 3, 624: 2, 631: 2}[q.id] {
+					if stage < -1 || stage > map[int32]int32{11: 2, 12: 2, 13: 1, 14: 1, 15: 2, 16: 6, 17: 5, 18: 2, 19: 1, 20: 2, 21: 7, 22: 16, 23: 10, 24: 11, 25: 18, 27: 2, 28: 2, 29: 2, 30: 2, 31: 7, 32: 8, 33: 5, 34: 6, 35: 4, 36: 3, 37: 7, 38: 7, 39: 5, 42: 5, 43: 5, 44: 5, 45: 6, 46: 6, 47: 6, 48: 6, 49: 6, 50: 2, 51: 2, 52: 2, 53: 2, 101: 5, 102: 6, 103: 8, 104: 3, 105: 4, 106: 4, 108: 12, 107: 7, 109: 3, 110: 1, 111: 12, 115: 12, 116: 2, 117: 10, 348: 24, 234: 10, 235: 8, 241: 21, 242: 11, 246: 6, 247: 2, 373: 1, 216: 6, 221: 9, 225: 19, 231: 2, 99: 20, 100: 20, 605: 2, 611: 2, 609: 3, 615: 3, 624: 2, 631: 2}[q.id] {
 						return fmt.Errorf("invalid dwarf stage %d/%d", q.id, stage)
 					}
 					s.journal[q.id] = stage
+					if q.id == 631 {
+						s.publishMeatQuest()
+					}
 					s.rememberDestiny(q.id, r.Stage)
+					if q.id == 117 || q.id == 103 || q.id == 111 || q.id == 38 || q.id == 39 || q.id == 32 || q.id >= 34 && q.id <= 36 || q.id >= 50 && q.id <= 53 {
+						s.actor.rememberCollection(q.id, stage)
+					}
 				}
 			}
 		}
@@ -170,6 +189,30 @@ func (s *play) resumeStories(ctx context.Context) error {
 				return fmt.Errorf("invalid quest 404 stage %d", r.Stage)
 			}
 			s.journal[404] = r.Stage
+		}
+		if r.QuestID == 3 && s.game.stories["30141-00.htm"] != "" {
+			if r.Stage < -1 || r.Stage > 2 {
+				return fmt.Errorf("invalid quest 3 stage %d", r.Stage)
+			}
+			s.journal[3] = r.Stage
+			if r.Stage == 1 {
+				s.actor.seal.Store(&sealRun{})
+			}
+		}
+		if r.QuestID >= 6 && r.QuestID <= 10 {
+			q := travelQuests[r.QuestID-6]
+			if s.game.stories[q.entry()] != "" {
+				if r.Stage < -1 || r.Stage > q.lastStage() {
+					return fmt.Errorf("invalid quest %d stage %d", r.QuestID, r.Stage)
+				}
+				s.journal[r.QuestID] = r.Stage
+			}
+		}
+		if r.QuestID == 5 && s.game.stories["30554-01"] != "" {
+			if r.Stage < -1 || r.Stage > 2 {
+				return fmt.Errorf("invalid quest 5 stage %d", r.Stage)
+			}
+			s.journal[5] = r.Stage
 		}
 		if r.QuestID == 1 || r.QuestID == 2 || r.QuestID == 4 && s.game.stories["30578-00"] != "" {
 			s.journal[r.QuestID] = r.Stage
@@ -317,6 +360,22 @@ func storyTalk(id, npc, stage, level, race int32, event string) storyStep {
 	return storyPage("noquest")
 }
 
+func (s *play) activeCollection() bool {
+	n := s.serviceNPC()
+	if n == nil || n != s.pageSource || !s.ownsCharacter() {
+		return false
+	}
+	switch n.data.ID {
+	case 30517:
+		return s.journal[5] > 0 && (s.count(boomPowder) == 0 || s.journal[221] <= 0 && s.journal[417] <= 0)
+	case 30585:
+		return s.journal[4] > 0 && (s.count(1542) == 0 || s.journal[416] <= 0 && s.base().level < 19)
+	case 30587:
+		return s.journal[4] > 0 && (s.count(1546) == 0 || s.journal[415] <= 0 && s.base().level < 19)
+	}
+	return false
+}
+
 func (s *play) storyAction(cmd string) error {
 	n := s.serviceNPC()
 	if n == nil || s.game.stories == nil {
@@ -342,6 +401,16 @@ func (s *play) storyAction(cmd string) error {
 			return s.send(packet{37})
 		}
 		id, name = 4, paagrio
+	case talloth:
+		if s.game.stories["30141-00.htm"] == "" {
+			return s.send(packet{37})
+		}
+		id = 3
+	case bolter, brunon, 30517, 30518, 30520:
+		if s.game.stories["30554-01"] == "" {
+			return s.send(packet{37})
+		}
+		id, name = 5, minersFavor
 	case 30048, 30006, 30033:
 		id, name = 1, letters
 	case 30223, 30146, 30150, 30157:
@@ -349,8 +418,15 @@ func (s *play) storyAction(cmd string) error {
 	default:
 		return s.send(packet{37})
 	}
+	if id >= 3 {
+		if !s.ownsCharacter() || n != s.pageSource || !hasBypass(s.page, cmd) {
+			return s.send(packet{37})
+		}
+	} else if !strings.Contains(s.page, `"bypass `+cmd+`"`) {
+		return s.send(packet{37})
+	}
 	event := ""
-	if cmd != "Script" {
+	if id != 3 && cmd != "Script" {
 		var ok bool
 		event, ok = strings.CutPrefix(cmd, "Script "+name+" ")
 		if !ok || !strings.HasSuffix(event, ".htm") {
@@ -360,12 +436,22 @@ func (s *play) storyAction(cmd string) error {
 	}
 	t := s.base()
 	var step storyStep
-	if id == 4 {
+	switch id {
+	case 3:
+		step = sealTalk(s.journal[3], t.level, t.race, cmd)
+	case 4:
 		step = s.paagrioTalk(n.data.ID, t.level, t.race, event)
-	} else {
+	case 5:
+		step = s.minersTalk(n.data.ID, t.level, event)
+	default:
 		step = storyTalk(id, n.data.ID, s.journal[id], t.level, t.race, event)
 	}
+	return s.applyStoryStep(n, id, step)
+}
+
+func (s *play) applyStoryStep(n *npc, id int32, step storyStep) error {
 	if step.next != 0 {
+		starting := s.journal[id] == 0
 		if err := s.advanceStory(id, step); err != nil {
 			return s.exchangeResult(err)
 		}
@@ -373,7 +459,7 @@ func (s *play) storyAction(cmd string) error {
 		switch step.next {
 		case 1:
 			sound = "accept"
-			if id == 4 && step.give != 0 {
+			if (id == 4 || id == 5) && !starting {
 				sound = "itemget"
 			}
 		case -1:
@@ -403,14 +489,65 @@ func (s *play) advanceStory(id int32, v storyStep) error {
 		if count != 1 {
 			return errRefused
 		}
-		if id == 4 {
-			if err := s.checkPaagrioBag(ctx, q, v.next); err != nil {
+		if id == 3 {
+			if err := s.checkSeal(ctx, q, v.next); err != nil {
 				return err
 			}
+		}
+		if id == 4 || id == 5 {
+			if err := s.checkCollectionBag(ctx, q, id, v.next); err != nil {
+				return err
+			}
+			if id == 5 && prev == 0 {
+				if err := s.give(ctx, q, bolterSocks, 1); err != nil {
+					return err
+				}
+			}
+		}
+		if (id >= 6 && id <= 8 || id == 10) && v.next == 0 {
+			// Cancellation must work even when the registered letter is missing.
+			letter := travelQuests[id-6].letter
+			rows, err := q.ListInterludeItems(ctx, s.user)
+			if err != nil {
+				return err
+			}
+			for _, row := range rows {
+				if row.CharacterID == c.ObjectID && row.ItemID == letter {
+					if err := s.spend(ctx, q, &held{InterludeItem: row}, row.Quantity); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		if (id == 7 || id == 8 || id == 10) && v.next == 3 {
+			// Java takeItems succeeds with an empty inventory. Read after the
+			// conditional stage update so stale session inventory cannot decide.
+			if prev != 2 || v.take != travelQuests[id-6].letter {
+				return errRefused
+			}
+			rows, err := q.ListInterludeItems(ctx, s.user)
+			if err != nil {
+				return err
+			}
+			for _, row := range rows {
+				if row.CharacterID == c.ObjectID && row.ItemID == v.take {
+					return s.spend(ctx, q, &held{InterludeItem: row}, 1)
+				}
+			}
+			return nil
 		}
 		if v.take != 0 {
 			if e = s.spend(ctx, q, s.findItem(v.take), 1); e != nil {
 				return e
+			}
+		}
+		if id >= 6 && id <= 10 && v.next == -1 {
+			first := int32(travelerMark)
+			if id == 10 {
+				first = giranScroll
+			}
+			if err := s.give(ctx, q, first, 1); err != nil {
+				return err
 			}
 		}
 		if v.give != 0 {
@@ -420,6 +557,13 @@ func (s *play) advanceStory(id int32, v storyStep) error {
 	})
 	if err == nil {
 		s.journal[id] = v.next
+		if id == 3 {
+			if v.next == 1 {
+				s.actor.seal.Store(&sealRun{})
+			} else {
+				s.actor.seal.Store(nil)
+			}
+		}
 	}
 	return err
 }
@@ -428,9 +572,12 @@ func (s *play) abortStory(b []byte) error {
 		return errPacket
 	}
 	id := int32(le.Uint32(b[1:]))
-	if (s.game.darkPages[id] != nil || s.game.dwarves != nil && darkVillage[id].start == 0) && s.ownsCharacter() && dwarfClass(id, s.selected.ClassID) && s.journal[id] > 0 {
+	if (s.game.darkPages[id] != nil || s.game.dwarves != nil && (darkVillage[id].start == 0 || s.game.dwarves.pages[id] != nil)) && s.ownsCharacter() && dwarfClass(id, s.selected.ClassID) && s.journal[id] > 0 {
 		s.page = ""
 		err := s.runDwarf(&dwarfStep{q: id, action: "abort"})
+		if id == 22 && s.forestActive && s.journal[id] == 0 {
+			s.leaveForest()
+		}
 		if err == errRefused {
 			return s.send(packet{37})
 		}
@@ -493,10 +640,10 @@ func (s *play) abortStory(b []byte) error {
 	if id == 402 && s.knight != nil && s.journal[402] > 0 {
 		return s.abandonKnight()
 	}
-	if (id != 1 && id != 2 && id != 4) || s.journal[id] <= 0 {
+	if id < 1 || id > 10 || s.journal[id] <= 0 || id >= 3 && !s.ownsCharacter() {
 		return s.send(packet{37})
 	}
-	items := [][]int32{nil, {0, 687, 688, 1079, 1080}, {0, 1092, 1093, 1094, 689, 693}, nil, {0, 0, 0}}
+	items := [][]int32{nil, {0, 687, 688, 1079, 1080}, {0, 1092, 1093, 1094, 689, 693}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0}, {0, 0, 0, 0, 0}}
 	stage := s.journal[id]
 	if int(stage) >= len(items[id]) {
 		return s.send(packet{37})

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"testing"
+	"time"
 
 	"l2solo/internal/storage"
 )
@@ -311,6 +312,34 @@ func TestEnchantAudit(t *testing.T) {
 			}
 		}
 	}
+	// Exercise the real protocol with the previous overflow still present.
+	o := insert(69, 3, 1)
+	must(s.loadBags(ctx))
+	req := packet{0x72}.ints(o, 1)
+	send(req, packet{0x64}.ints(562, 0))
+	_, e = db.ExecContext(ctx, "INSERT INTO interlude_training(character_id,skill_id,skill_level) VALUES($1,248,1)", c.id)
+	must(e)
+	s.learned = append(s.learned, skillDefinition{ID: 248, Mode: "P", DisplayLevel: 1})
+	send(packet{0x14}.ints(o, 0), nil)
+	send(req, packet{37})
+	if s.crystalReady.IsZero() || lookup(o) == nil || lookup(o).EquippedSlot != 7 {
+		t.Fatal("crystallize rollback")
+	}
+	_, e = db.ExecContext(ctx, "UPDATE interlude_items SET quantity=1 WHERE character_id=$1 AND item_id=1458", c.id)
+	must(e)
+	must(s.loadBags(ctx))
+	s.crystalReady = s.commandTime().Add(time.Minute)
+	send(req, packet{37})
+	s.crystalReady = time.Time{}
+	send(req.ints(0), packet{37})
+	send(packet{0x72}.ints(o, 0), packet{37})
+	send(req, packet{0x64}.ints(1258, 1, 3, 69))
+	s.crystalReady = time.Time{}
+	send(req, packet{37})
+	login()
+	if lookup(o) != nil || s.count(1458) != 1441 {
+		t.Fatal("crystallize replay", s.count(1458))
+	}
 }
 
 func checkEnchantBonuses(t *testing.T, p *gamePack) {
@@ -413,6 +442,33 @@ func TestEnchantInstanceBonuses(t *testing.T) {
 					t.Fatal(tc.grade, k, level, data)
 				}
 			}
+		}
+	}
+}
+
+func TestCrystalYield(t *testing.T) {
+	for i, grade := range []string{"D", "C", "B", "A", "S"} {
+		h := held{def: itemDef{grade: grade, crystalBase: 100}}
+		h.Quantity, h.ItemID, h.EnchantLevel = 1, 69, 4
+		for _, slot := range []int32{6, 7} {
+			h.def.slot = slot
+			id, n, need := h.crystalYield()
+			want := 100 + 6*crystalGrades[grade].armor
+			if slot == 7 {
+				want = 100 + 5*crystalGrades[grade].weapon
+			}
+			if id != 1458+int32(i) || n != want || need != int32(i+1) {
+				t.Fatal(grade, id, n, need)
+			}
+		}
+		h.def.temporary = true
+		if _, n, _ := h.crystalYield(); n != 0 {
+			t.Fatal("temporary item")
+		}
+		h.def.temporary = false
+		h.ItemID = 6611
+		if _, n, _ := h.crystalYield(); n != 0 {
+			t.Fatal("hero item")
 		}
 	}
 }

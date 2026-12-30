@@ -116,6 +116,10 @@ func (t template) blockStats(d *itemDef) (float64, int32, int32) {
 	}
 	for _, b := range t.boosts {
 		switch b.stat {
+		case "bowDefence":
+			if b.shieldScale > 0 {
+				defence *= b.shieldScale
+			}
 		case "rShld":
 			rate *= b.amount
 		case "sDef":

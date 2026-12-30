@@ -95,19 +95,7 @@ func TestPeerShieldInterrupted(t *testing.T) {
 			case "range":
 				b.selected.PosX = a.selected.PosX + 900
 			case "wall":
-				block := []byte{1}
-				for i := range 64 {
-					var z int16
-					if i == 8 {
-						z = 56
-					}
-					block = cell(block, z, 15)
-				}
-				geo, err := parseRegion(append(block, flatMap(0)[3:]...))
-				if err != nil {
-					t.Fatal(err)
-				}
-				a.game.geo = geo
+				a.game.geo = shieldWall(t)
 			case "deselect":
 				if err := a.action(packet{0x37, 0, 0}, time.Now()); err != nil {
 					t.Fatal(err)
@@ -262,4 +250,21 @@ func TestPeerShieldLaunchWindow(t *testing.T) {
 			t.Fatal("distance rechecked after launch")
 		}
 	}
+}
+
+func shieldWall(t *testing.T) *region {
+	t.Helper()
+	block := []byte{1}
+	for i := range 64 {
+		var z int16
+		if i == 8 {
+			z = 56
+		}
+		block = cell(block, z, 15)
+	}
+	geo, err := parseRegion(append(block, flatMap(0)[3:]...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return geo
 }

@@ -247,7 +247,7 @@ func (d skillDefinition) monsterDot(spec monsterDotSpec) (*attackSkill, error) {
 	if err != nil || secs <= 0 {
 		return nil, fmt.Errorf("invalid duration")
 	}
-	if stat := map[string]string{"PA_DOWN": "pAtk", "ATTACK_TIME_UP": "pAtkSpd", "SPEED_DOWN": "runSpd"}[d.Group]; stat != "" {
+	if stat := map[string]string{"PD_DOWN": "pDef", "MD_DOWN": "mDef", "PA_DOWN": "pAtk", "ATTACK_TIME_UP": "pAtkSpd", "SPEED_DOWN": "runSpd"}[d.Group]; stat != "" {
 		name := "Debuff"
 		if d.ID == 4183 {
 			name = "Buff"

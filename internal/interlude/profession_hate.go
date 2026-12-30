@@ -143,12 +143,11 @@ func (s *play) hateImpact(n *npc, w *attackSkill, now time.Time, roll func(int) 
 		}
 	}
 	assist := false
-	if w.id == 18 || w.id == 28 {
+	if (w.id == 18 || w.id == 28) && !n.stone(now) {
 		targetMe := roll(100) < int(w.activation)
 		assist = roll(100) < int(w.activation)
-		if (targetMe || assist) && !n.castleGuard && n.enemy() != s.actor && n.fleeOnce == nil {
-			n.running = false
-			n.step = time.Time{}
+		if targetMe || assist {
+			n.attackIntention(s.actor, now)
 		}
 	}
 	s.addSkillHate(n, w)
@@ -164,7 +163,7 @@ func (s *play) hateImpact(n *npc, w *attackSkill, now time.Time, roll func(int) 
 		}
 		ally.mu.Lock()
 		ally.tickCurses(now)
-		if ally.hp > 0 && !ally.resolving && !ally.rooted() && ally.curses["STUN"].npcCurse == nil && ally.curses["SLEEP"].npcCurse == nil && ally.curses["PARALYZE"].npcCurse == nil {
+		if ally.hp > 0 && !ally.resolving && !ally.stone(now) && !ally.rooted() && ally.curses["STUN"].npcCurse == nil && ally.curses["SLEEP"].npcCurse == nil && ally.curses["PARALYZE"].npcCurse == nil {
 			if ally.castleGuard {
 				ally.guardAggro(guardFocus{owner: s.actor}, 1, 200)
 			} else {
@@ -176,9 +175,30 @@ func (s *play) hateImpact(n *npc, w *attackSkill, now time.Time, roll func(int) 
 				}
 				ally.hate[s.actor] += 200
 				ally.damage[s.actor]++
+				ally.attackIntention(s.actor, now)
 			}
 		}
 		ally.mu.Unlock()
+	}
+}
+
+// Caller holds n.mu. CreatureAI.onIntentionAttack stops following and
+// synchronously calls AttackableAI.thinkAttack. That selects getMostHated
+// before attacking. Only playable targets get a TargetMe lock. Never move a
+// pending swing to a new victim or manufacture extra hate for the caster.
+func (n *npc) attackIntention(a *participant, now time.Time) {
+	if n.castleGuard || n.fleeOnce != nil || n.magic != nil && (n.magic.target != nil || len(n.magic.targets) != 0) {
+		return
+	}
+	for _, group := range []string{"TURN_FLEE", "STUN", "SLEEP", "PARALYZE"} {
+		if now.Before(n.curses[group].until) {
+			return
+		}
+	}
+	if n.enemy() != a {
+		n.running = false
+		n.step = time.Time{}
+		n.travel = 0
 	}
 }
 

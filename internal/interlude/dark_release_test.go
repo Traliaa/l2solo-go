@@ -1,6 +1,7 @@
 package interlude
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -45,9 +46,17 @@ func TestDarkSharedMenu(t *testing.T) {
 	n := &npc{id: 700, data: &npcData{ID: 30144}, point: position(s.selected)}
 	s.visible = map[int32]*npc{n.id: n}
 	s.target, s.pageSource, s.page = n.id, n, `<a action="bypass Script">`
-	handled, err := s.darkDialog("Script")
-	if !handled || err != nil || !hasBypass(s.page, "Script "+darkVillage[8].name+" talk") || !hasBypass(s.page, "Script "+darkVillage[103].name+" talk") {
-		t.Fatal(handled, err, s.page)
+	// In the combined package both generic loaders also know these quests.
+	s.game.stories = stories{travelQuests[2].entry(): "available"}
+	s.game.dwarves = &dwarfPack{talks: map[int32]map[int32]bool{103: {30144: true}}}
+	if err := s.bypass(packet{}.text("Script")); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int32{8, 103} {
+		cmd := "Script " + darkVillage[id].name + " talk"
+		if !hasBypass(s.page, cmd) || strings.Count(s.page, cmd) != 1 {
+			t.Fatal(id, s.page)
+		}
 	}
 	if handled, _ := s.darkDialog("Script " + darkVillage[103].name + " 30307-05.htm"); handled {
 		t.Fatal("unadvertised command")

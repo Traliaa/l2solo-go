@@ -42,6 +42,17 @@ func (s *play) duelControlItem() *held {
 	return nil
 }
 
+// Quest-only templates have no level bases for petHP. Match the control
+// registry used by callPet, then validate the exact object in duelControlItem.
+func (s *play) carriesPetControl() bool {
+	for _, item := range s.bag() {
+		if w := s.game.petFor(item.ItemID); w != nil && len(w.base) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *play) resumeWolf(ctx context.Context, now time.Time) ([]packet, error) {
 	if s.career == nil {
 		return nil, nil
@@ -55,7 +66,7 @@ func (s *play) resumeWolf(ctx context.Context, now time.Time) ([]packet, error) 
 		defer wolf.mu.Unlock()
 	}
 	// The offline timer can run between character selection and EnterWorld.
-	if wolf == nil && s.findItem(collarID) == nil && s.findItem(3500) == nil && s.findItem(3501) == nil && s.findItem(3502) == nil {
+	if wolf == nil && !s.carriesPetControl() {
 		return nil, nil
 	}
 	query, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -83,7 +94,7 @@ func (s *play) resumeWolf(ctx context.Context, now time.Time) ([]packet, error) 
 			s.pet.pos = point{r.X, r.Y, r.Z}
 		}
 	}
-	if s.duelControlItem() == nil {
+	if s.duelControlItem() == nil || len(s.pet.template.base) == 0 {
 		s.pet, s.petControl = petView{}, 0
 		return nil, errRefused
 	}

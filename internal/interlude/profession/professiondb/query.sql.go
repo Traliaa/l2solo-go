@@ -106,7 +106,7 @@ func (q *Queries) CallPet(ctx context.Context, arg CallPetParams) (InterludeProf
 }
 
 const clearPetArea = `-- name: ClearPetArea :exec
-DELETE FROM interlude_profession_pet_skills WHERE control_id=$1 AND skill_id IN (4036,4172,4182,4183,4184,4197,5117)
+DELETE FROM interlude_profession_pet_skills WHERE control_id=$1 AND skill_id IN (4036,4172,4182,4183,4184,4197,5117,5196,5197,5198,5199)
 `
 
 func (q *Queries) ClearPetArea(ctx context.Context, controlID int32) error {

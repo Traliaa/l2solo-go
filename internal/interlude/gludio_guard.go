@@ -87,6 +87,56 @@ func (k guardFocus) objectID() int32 {
 	}
 	return k.owner.id
 }
+func (s *play) guardCareerPet() bool {
+	return s.career != nil && s.career.pet.actor != nil && s.career.pet.actor.id == s.pet.id && s.career.pet.actor.master == s.actor
+}
+
+func (s *play) guardPetAlive() bool {
+	if s.pet.id == 0 || s.pet.dead {
+		return false
+	}
+	if s.career != nil && !s.pet.servitor() {
+		return s.guardCareerPet() && s.career.pet.hp > 0 && s.career.pet.actor.here.Load() != nil
+	}
+	return s.companion.hp > 0
+}
+
+// Resolve the hit under the guard lock, then let the owner persist it
+// after unlocking. Never transfer an in-flight hit to a replacement.
+type guardPetHit struct {
+	id, damage int32
+	launch     packet
+}
+
+func (s *play) guardDamage(hit *guardPetHit, amount int32) []packet {
+	if s.guardCareerPet() {
+		hit.id, hit.damage = s.pet.id, amount
+		return nil
+	}
+	return s.damageCompanion(amount)
+}
+
+func (s *play) finishGuardHit(n *npc, now time.Time, hit guardPetHit, out []packet) error {
+	if hit.id != 0 {
+		if hit.id == s.pet.id && s.guardCareerPet() {
+			status, err := s.applyDuelPetDamage(n, now, hit.damage)
+			if err != nil {
+				return err
+			}
+			out = append(status, out...)
+		}
+	} else if err := s.persistPet(now, true); err != nil {
+		return err
+	}
+	if hit.launch != nil {
+		out = append([]packet{hit.launch}, out...)
+	}
+	if len(out) > 0 {
+		return s.send(out...)
+	}
+	return nil
+}
+
 func (s *play) chooseGuardTarget(n *npc, now time.Time) {
 	f := s.battlefield
 	from := n.location()
@@ -108,7 +158,7 @@ func (s *play) chooseGuardTarget(n *npc, now time.Time) {
 		if !now.Before(s.boosts[366].until) || n.raid != nil {
 			add(guardFocus{owner: s.actor}, pos)
 		}
-		if s.pet.id != 0 && s.companion.hp > 0 && (distance3(from, pos) > 1000 || s.game.geo.canSeeTarget(from, pos)) {
+		if s.guardPetAlive() && (distance3(from, pos) > 1000 || s.game.geo.canSeeTarget(from, pos)) {
 			add(guardFocus{s.actor, s.pet.id}, s.pet.pos)
 		}
 	}
@@ -134,7 +184,7 @@ func (s *play) chooseGuardTarget(n *npc, now time.Time) {
 			pos, pet = position(s.selected), s.pet
 		}
 		if k.pet != 0 {
-			if pet.id != k.pet || pet.dead {
+			if pet.id != k.pet || (a == s.actor && !s.guardPetAlive()) || (a != s.actor && (pet.dead || view.petDead)) {
 				delete(n.threats, k)
 				continue
 			}
@@ -167,21 +217,25 @@ func (s *play) damageCompanion(amount int32) []packet {
 		return []packet{packet{14}.ints(id, 1, 9, s.companion.hp)}
 	}
 	if s.companion.stored.ControlID != 0 {
+		s.companion.recovery = herbEffect{}
 		s.pet.dead = true
 		s.companion.stop()
 		s.publishPeer()
 		return []packet{packet{14}.ints(id, 1, 9, 0), packet{6}.ints(id).zero(24), packet{0x64}.ints(1519, 0)}
 	}
 	kind := s.pet.kind()
+	if s.pet.servitor() && s.target == id {
+		s.target = 0
+	}
 	s.pet = petView{}
 	s.petControl = 0
 	s.companion = siegeCompanion{}
 	s.publishPeer()
 	return []packet{packet{6}.ints(id).zero(24), packet{0xb6}.ints(kind, id), packet{0x12}.ints(id, 0)}
 }
-func (s *play) guardVsPet(n *npc, now time.Time, roll func(int32) int32) []packet {
+func (s *play) guardVsPet(n *npc, now time.Time, roll func(int32) int32, hit *guardPetHit) []packet {
 	pet := s.pet
-	if pet.id == 0 || pet.id != n.focus.pet || s.companion.hp <= 0 {
+	if pet.id != n.focus.pet || !s.guardPetAlive() {
 		return nil
 	}
 	from, to := n.location(), pet.pos
@@ -194,10 +248,10 @@ func (s *play) guardVsPet(n *npc, now time.Time, roll func(int32) int32) []packe
 		id := n.petBlow
 		n.petBlow = 0
 		if id == pet.id && distance3(from, to) <= reach {
-			if now.Before(s.companion.reflect) && n.amount > 0 {
+			if !s.guardCareerPet() && now.Before(s.companion.reflect) && n.amount > 0 {
 				n.guardHitLocked(now, min(n.amount, s.companion.hp)/5, n.focus)
 			}
-			return s.damageCompanion(n.amount)
+			return s.guardDamage(hit, n.amount)
 		}
 		return nil
 	}
@@ -222,14 +276,24 @@ func (s *play) guardVsPet(n *npc, now time.Time, roll func(int32) int32) []packe
 	n.amount = 0
 	flags := byte(0)
 	mod, bonus := s.game.bonus.condition(from, &npc{point: to}, gameMinutes(s.game.reference, now) < 360)
-	if hitRate(accuracy(a.Dex, n.data.Level, a.Attack.Hit), accuracy(d.Stats.Dex, d.Level, 0)+s.servitorEvasion(now), mod) < int(roll(1000)) {
+	evasion := accuracy(d.Stats.Dex, d.Level, 0) + s.servitorEvasion(now)
+	var def float64
+	if s.guardCareerPet() {
+		stats := s.petStats(now)
+		evasion, def = stats.evasion, stats.defence
+	} else {
+		def = s.companionStats(now).defence
+	}
+	if hitRate(accuracy(a.Dex, n.data.Level, a.Attack.Hit), evasion, mod) < int(roll(1000)) {
 		flags = 128
 	} else {
 		power := math.Trunc(a.Attack.Power) * factor(&s.game.mods.str, a.Str) * float64(n.data.Level+89) / 100
-		def := s.companionStats(now).defence
 		if float64(roll(1000)) < float64(a.Attack.Critical)*dex*10 {
 			flags = 32
 			bonus *= 2
+		}
+		if pet.servitor() {
+			bonus *= s.servitorElementFactor(n.data.attackPowers(), nil, now)
 		}
 		n.amount = physicalSkillDamage(n.attackPower(power, now), 0, bonus, def, 1, false)
 	}

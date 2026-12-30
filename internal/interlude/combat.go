@@ -26,8 +26,10 @@ type hitBonus struct {
 type impact struct {
 	servitorID    int32
 	melee         bool
+	announced     bool
 	poleSecondary bool
 	allies        []knownPeer
+	healPets      []knownPeer
 	center        point
 	channel       *spellChannel
 	targets       []*npc
@@ -96,7 +98,9 @@ func (s *play) applyHeal(to *play, t template, capHP float64, d *skillDefinition
 			return err
 		}
 	}
-	to.health = min(capHP, to.health+to.healAmount(d.Bonus+bonus+math.Sqrt(mul*t.magic)))
+	if !to.blocksInstantRecovery(s.commandTime()) {
+		to.health = min(capHP, to.health+to.healAmount(d.Bonus+bonus+math.Sqrt(mul*t.magic)))
+	}
 	return nil
 }
 
@@ -163,6 +167,19 @@ func (s *play) tickWithNPCs(now time.Time, observe func(*play, time.Time) error)
 		s.bugbears = time.Time{}
 		if s.journal[231] > 0 {
 			s.spawnDwarf(20150)
+		}
+	}
+	if !s.digUntil.IsZero() || s.journal[24] == 3 {
+		if err := s.lidiaTick(now); err != nil {
+			return err
+		}
+	}
+	if s.forestActive {
+		s.forestTick(now)
+	}
+	if s.guide.page != nil {
+		if err := s.guideTick(now); err != nil {
+			return err
 		}
 	}
 	if err := s.careerTick(now); err != nil {
@@ -252,7 +269,7 @@ func (s *play) tickWithNPCs(now time.Time, observe func(*play, time.Time) error)
 			if err := s.applyHeal(s, t, t.hp, d, h.charged); err != nil {
 				return err
 			}
-			out = append(out, packet{0x76}.ints(s.selected.ObjectID, d.ID, 1, 1, s.selected.ObjectID), s.vitals())
+			out = append(out, s.vitals())
 			continue
 		}
 		n := h.target
@@ -299,7 +316,10 @@ func (s *play) tickWithNPCs(now time.Time, observe func(*play, time.Time) error)
 					return err
 				}
 			}
-			out = append(out, packet{0x76}.ints(s.selected.ObjectID, h.spell.id, h.spell.rank, 1, n.id), s.mana())
+			if !h.announced {
+				out = append(out, packet{0x76}.ints(s.selected.ObjectID, h.spell.id, h.spell.rank, 1, n.id))
+			}
+			out = append(out, s.mana())
 		}
 		var applied int32
 		if err := s.landMeasured(n, now, h.damage, false, &applied); err != nil {
@@ -307,6 +327,10 @@ func (s *play) tickWithNPCs(now time.Time, observe func(*play, time.Time) error)
 		}
 		if h.melee && applied > 0 && s.health > 0 && now.Before(s.boosts[1357].until) && h.damage >= 20 {
 			s.health = s.recoverHP(s.base().hp, float64(h.damage/20))
+			out = append(out, s.vitals())
+		}
+		if buff := s.boosts[5187]; h.melee && applied > 0 && s.health > 0 && now.Before(buff.until) {
+			s.health = s.recoverHP(s.base().hp, math.Trunc(float64(applied)*buff.amount/100))
 			out = append(out, s.vitals())
 		}
 		if applied > 0 && h.spell != nil && h.spell.drain > 0 && s.health > 0 {
@@ -663,7 +687,14 @@ func (s *play) castPoint(now time.Time, n *npc, t template, w *attackSkill, arme
 		if !w.aura {
 			c.Heading = combatHeading(position(c), loc)
 		}
-		return s.send(packet{0x48}.ints(c.ObjectID, id, w.id, w.rank, hit, reuse, c.PosX, c.PosY, c.PosZ, 0, loc.x, loc.y, loc.z), s.mana())
+		use := packet{0x48}.ints(c.ObjectID, id, w.id, w.rank, hit, reuse, c.PosX, c.PosY, c.PosZ, 0, loc.x, loc.y, loc.z)
+		// Creature.beginCast uses the original target list. Channels, fields,
+		// summons and party effects resolve targets through their own paths.
+		if s.inside && s.actor != nil && !s.actor.mapBot && s.seat == nil && w.fixedAreaMagic() && (n != nil || w.aura) {
+			s.pending[0].announced = true
+			return s.sendWithArea(&s.pending[0], use, s.mana())
+		}
+		return s.send(use, s.mana())
 	}
 	def := n.spellDefence(now) * math.Trunc(n.data.Stats.Defence.Magic) * factor(&t.mods.men, n.data.Stats.Men) * (float64(n.data.Level+89) / 100)
 	d := 91 * math.Sqrt(mult*t.magic) * float64(w.power) / def
@@ -689,11 +720,33 @@ func (s *play) castPoint(now time.Time, n *npc, t template, w *attackSkill, arme
 	c := s.selected
 	loc := n.location()
 	c.Heading = combatHeading(position(c), loc)
-	return s.send(s.partyMagic(packet{0x48}.ints(c.ObjectID, n.id, w.id, w.rank, hit, reuse, c.PosX, c.PosY, c.PosZ, 0, loc.x, loc.y, loc.z)), s.mana())
+	return s.sendCastStart(&s.pending[0], n.id, loc, hit, reuse)
 }
-func (s *play) action(b []byte, now time.Time) error { return s.skillAction(b, now, nil) }
+func (s *play) action(b []byte, now time.Time) error {
+	if len(b) == 18 && (b[0] == 4 || b[0] == 10) && now.Before(s.summonSpawnUntil) && s.actionTargetExists(int32(le.Uint32(b[1:])), b[0] == 4, now) {
+		s.summonSpawnUntil = time.Time{}
+	}
+	// RequestMagicSkillUse resolves the skill before onActionRequest.
+	if len(b) == 10 && b[0] == 0x2f && now.Before(s.summonSpawnUntil) && s.selected != nil && s.health > 0 {
+		id := int32(le.Uint32(b[1:]))
+		for _, d := range s.base().shownSkills() {
+			if id > 0 && (d.ID == id || d.DisplayID == id) && (d.Mode != "T" || s.mount == 0) {
+				s.summonSpawnUntil = time.Time{}
+				break
+			}
+		}
+	}
+	return s.skillAction(b, now, nil)
+}
 func (s *play) skillAction(b []byte, now time.Time, center *point) error {
 	if center != nil && (len(b) != 10 || !groundMagic(int32(le.Uint32(b[1:])))) {
+		return s.send(packet{37})
+	}
+	if len(b) > 0 && b[0] == 0x2f && s.selected != nil && s.bag().dressed() {
+		if len(b) == 10 && s.health > 0 && len(s.pending) == 0 && !s.controlled(now, false) &&
+			s.formalSkillBlocked(int32(le.Uint32(b[1:])), center != nil) {
+			return s.send(packet{0x64}.ints(1604, 0))
+		}
 		return s.send(packet{37})
 	}
 	c := s.selected
@@ -724,6 +777,16 @@ func (s *play) skillAction(b []byte, now time.Time, center *point) error {
 	if err := s.syncCastle(now); err != nil {
 		return err
 	}
+	if b[0] == 4 && len(b) == 18 && b[17] == 0 && s.liveRecoveryPet(int32(le.Uint32(b[1:])), now) {
+		if len(s.pending) > 0 {
+			return fail()
+		}
+		if err := s.stopAttack(); err != nil {
+			return err
+		}
+		s.target = s.pet.id
+		return s.send(packet{0xa6}.ints(s.pet.id).short(0).ints(0), packet{0x29}.ints(c.ObjectID, s.pet.id, c.PosX, c.PosY, c.PosZ, 0))
+	}
 	if b[0] == 4 && len(b) == 18 && s.pet.dead && int32(le.Uint32(b[1:])) == s.pet.id {
 		s.target = s.pet.id
 		return s.send(packet{0xa6}.ints(s.pet.id).short(0))
@@ -734,6 +797,13 @@ func (s *play) skillAction(b []byte, now time.Time, center *point) error {
 		}
 		if err := s.stopAttack(); err != nil {
 			return err
+		}
+		// The session already discards pending actions on deselection.
+		// Notify clients when that actually cancels a spell, just as on movement.
+		if len(s.pending) > 0 && (s.pending[0].spell != nil || s.pending[0].heal != nil) {
+			if err := s.send(packet{0x49}.ints(c.ObjectID), packet{0x25}); err != nil {
+				return err
+			}
 		}
 		s.pending = nil
 		s.target = 0
@@ -865,6 +935,9 @@ func (s *play) skillAction(b []byte, now time.Time, center *point) error {
 				if w != nil && (w.selfBuff() || w.heal > 0 || w.cure > 0) {
 					if w.selfOnly() {
 						return s.castModifier(now, nil, t, w)
+					}
+					if servitorOne(w.id) && s.target != 0 && s.target == s.pet.id {
+						return s.startServitorBoon(now, t, &shieldApproach{servitorID: s.target, spell: w}, false)
 					}
 					if s.target != c.ObjectID {
 						return s.startPeerShield(now, t, w, s.peers[s.target])

@@ -103,14 +103,18 @@ func (s *play) paagrioTalk(npc, level, race int32, event string) storyStep {
 
 // Called after the quest row update locks this character's progress. The first
 // five gifts keep stage 1, so a stage comparison alone cannot reject stale bags.
-func (s *play) checkPaagrioBag(ctx context.Context, q *storage.Queries, next int32) error {
+func (s *play) checkCollectionBag(ctx context.Context, q *storage.Queries, id, next int32) error {
+	first := int32(1541)
+	if id == 5 {
+		first = bolterList
+	}
 	rows, err := q.ListInterludeItems(ctx, s.user)
 	if err != nil {
 		return err
 	}
 	var gifts [len(giftNPCs)]*held
 	for _, row := range rows {
-		i := row.ItemID - 1541
+		i := row.ItemID - first
 		if row.CharacterID != s.selected.ObjectID || i < 0 || i >= int32(len(gifts)) {
 			continue
 		}
@@ -120,7 +124,10 @@ func (s *play) checkPaagrioBag(ctx context.Context, q *storage.Queries, next int
 		gifts[i] = &held{InterludeItem: row}
 	}
 	for i, gift := range gifts {
-		if (gift != nil) != (s.count(int32(1541+i)) > 0) || next == -1 && gift == nil {
+		item := first + int32(i)
+		// At turn-in Bolter needs the list and four supplies. Brunon already took the socks.
+		required := id == 4 || item != bolterSocks
+		if (gift != nil) != (s.count(item) > 0) || next == -1 && (gift != nil) != required || s.journal[id] == 0 && gift != nil {
 			return errRefused
 		}
 		if next <= 0 && gift != nil {

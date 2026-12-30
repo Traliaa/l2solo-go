@@ -159,6 +159,11 @@ func (p *gamePack) checkWolf(root string) error {
 }
 
 func (p *gamePack) loadPet(root string, control, npcID, start int32, file string, w *petTemplate) error {
+	baby := control >= 6648 && control <= 6650
+	kind := "Pet"
+	if baby {
+		kind = "BabyPet"
+	}
 	w.controlID = control
 	w.stats = map[string]int32{}
 	d, err := p.readItem(root, control)
@@ -174,7 +179,7 @@ func (p *gamePack) loadPet(root string, control, npcID, start int32, file string
 		return err
 	}
 	for _, n := range rows {
-		if n.ID == npcID && n.Type == "Pet" && n.Level == start {
+		if n.ID == npcID && n.Type == kind && n.Level == start {
 			w.npc = n
 		}
 	}
@@ -207,7 +212,7 @@ func (p *gamePack) loadPet(root string, control, npcID, start int32, file string
 		return errors.New("invalid collar link")
 	}
 	for _, attr := range doc.Pets[0].Sets {
-		if (control == collarID || control >= 3500 && control <= 3502) && (attr.Name == "food" || attr.Name == "hungry_limit") {
+		if (baby || control == collarID || control >= 3500 && control <= 3502) && (attr.Name == "food" || attr.Name == "hungry_limit") {
 			v, err := strconv.ParseInt(attr.Value, 10, 32)
 			if err != nil {
 				return err
@@ -226,7 +231,7 @@ func (p *gamePack) loadPet(root string, control, npcID, start int32, file string
 			w.stats["load"] = int32(v)
 		}
 	}
-	if control != collarID && (control < 3500 || control > 3502) {
+	if !baby && control != collarID && (control < 3500 || control > 3502) {
 		if control == manacles {
 			start = 1
 		}

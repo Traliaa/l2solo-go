@@ -117,6 +117,7 @@ func (s *play) spawnCompanion(t *petTemplate, control int32, now time.Time) erro
 	if s.pet.servitor() {
 		s.companion.upkeep = now.Add(t.summon.interval())
 		s.companion.expires = now.Add(time.Duration(t.summon.LifeTime) * time.Second)
+		s.restoreServitorEffects(now)
 	}
 	if s.sinEater() {
 		if s.journal[422] != 16 {
@@ -167,7 +168,11 @@ func (s *play) dismissPet() error {
 			return err
 		}
 	}
+	s.rememberServitor(s.snapshotServitor(s.commandTime(), false))
 	kind := s.pet.kind()
+	if s.target == id {
+		s.target = 0
+	}
 	s.companion = siegeCompanion{}
 	if s.actor != nil {
 		s.actor.penance.Store(nil)

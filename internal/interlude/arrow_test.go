@@ -152,7 +152,7 @@ func TestBowArrowPostgres(t *testing.T) {
 		if s.pending[0].at.Sub(now) != time.Second || s.autoNext.Sub(now) != 1999*time.Millisecond || s.bowReady.Sub(now) != 1900*time.Millisecond {
 			t.Fatal("bow timers")
 		}
-		if !bytes.Contains(s.Conn.(*packetSink).buf.Bytes(), packet{0x6d}.ints(1, 1999, 1999)) {
+		if bytes.Count(s.Conn.(*packetSink).buf.Bytes(), packet{0x6d}.ints(1, 1999, 1999)) != 1 || bytes.Contains(s.Conn.(*packetSink).buf.Bytes(), packet{0x6d}.ints(0)) {
 			t.Fatal("missing bow gauge")
 		}
 		if i == 0 {

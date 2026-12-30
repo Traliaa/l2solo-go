@@ -73,6 +73,10 @@ func (s *play) tickDots(now time.Time) bool {
 		if h.period <= 0 || h.next.IsZero() || now.Before(h.next) {
 			continue
 		}
+		if greaterHeal(id) {
+			s.greaterTick(now, h)
+			continue
+		}
 		damage := h.amount * float64(float32(h.period.Milliseconds())/1000)
 		for !h.next.After(now) && h.next.Before(h.until) {
 			delete(s.boosts, 441)
@@ -232,7 +236,7 @@ func (w *attackSkill) monsterChanceWithPower(d *npcData, mods *statMods, t templ
 		return 100
 	}
 	stat := t.con
-	if monsterDotSpecs[w.id].property == "MEN" {
+	if farmDebuff(w.id) || monsterDotSpecs[w.id].property == "MEN" {
 		stat = t.men
 	}
 	base := float64((w.magicLevel-t.level+3)*w.levelBonus+w.activation+30-stat) * t.professionResistance(w.trait) * t.traits.elementFactor(d.attackPowers(), w)

@@ -41,10 +41,16 @@ func (s *play) restoreChant(id int32, now time.Time) {
 	case 1426:
 		s.health = s.recoverHP(t.hp, t.hp)
 	case 1428:
-		// The CT0 skill and player cap are both 80. The level penalty starts at +6.
-		mp := float64(s.mp) + s.mpPart
-		if mp < t.mp {
-			s.setMana(min(t.mp, mp+1500))
+		if !s.blocksInstantRecovery(now) {
+			s.restoreManaByLevel(t, 1500, 80)
 		}
+	}
+}
+
+// CT0 ManaHealByLevel applies the recipient's bonus before the level penalty.
+func (s *play) restoreManaByLevel(t template, amount float64, magicLevel int32) {
+	mp := float64(s.mp) + s.mpPart
+	if mp < t.mp {
+		s.setMana(mp + min(t.mp-mp, max(0, manaByLevel(amount+t.pass.manaCharge, t.level, magicLevel))))
 	}
 }

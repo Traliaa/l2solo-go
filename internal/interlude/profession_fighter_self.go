@@ -8,7 +8,7 @@ import (
 )
 
 func fighterSelf(id int32) bool {
-	return id == 445 || chargeDefence(id) || id == 440 || fighterSpirit(id) || detectWeakness(id) || id == 78 || id == 297 || id == 451 || id == 461
+	return id == 112 || id == 445 || chargeDefence(id) || id == 440 || fighterSpirit(id) || detectWeakness(id) || id == 78 || id == 297 || id == 451 || id == 461
 }
 
 func (d skillDefinition) bindFighterSelf(w *attackSkill, p map[*int32]string) error {
@@ -19,7 +19,11 @@ func (d skillDefinition) bindFighterSelf(w *attackSkill, p map[*int32]string) er
 		return d.bindSpirit(w, p)
 	}
 	bad := fmt.Errorf("unexpected fighter self skill %d/%d", d.ID, w.rank)
-	if w.rank < 1 || w.rank > 2 || d.TargetKind != "SELF" || d.MagicKind != "" || len(d.Effects) != 1 || d.Reagent != "" {
+	limit := int32(2)
+	if d.ID == 112 {
+		limit = 4
+	}
+	if w.rank < 1 || w.rank > limit || d.TargetKind != "SELF" || d.MagicKind != "" || len(d.Effects) != 1 || d.Reagent != "" {
 		return bad
 	}
 	delete(p, &w.reach)
@@ -61,6 +65,16 @@ func (d skillDefinition) bindFighterSelf(w *attackSkill, p map[*int32]string) er
 	m := &attackModifier{duration: time.Minute, priority: w.rank, group: d.Group}
 	w.modifier = m
 	switch d.ID {
+	case 112:
+		if d.Ranks != "4" || d.Group != "PD_UP_BOW" || d.Lifetime != "1200" || e.Name != "DefenceTrait" || e.ResistBow != "#trait_bow" {
+			return bad
+		}
+		pct, err := d.scalar(e.ResistBow)
+		if err != nil || pct != float64(8+8*w.rank) {
+			return bad
+		}
+		m.factor = float64((float32(pct) + 100) / 100)
+		m.duration = 20 * time.Minute
 	case 75, 80, 87, 88, 104, 359, 360:
 		m.priority = want
 		for _, i := range weaknessTraits[d.ID] {

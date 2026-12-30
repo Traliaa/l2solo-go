@@ -20,6 +20,9 @@ type peerLook struct {
 	walking                                          bool
 }
 type peerView struct {
+	knowsRecharge                 bool
+	farmProtected                 bool
+	farmExpiry                    [4]int64
 	balance                       lifeShare
 	stock                         *stockBook
 	maxLoad                       int32
@@ -31,6 +34,7 @@ type peerView struct {
 	monsterTarget                 *npc
 	partyMP, partyMax             int32
 	bowGuard                      bool
+	bowDeflect                    float64
 	cancelVulnerability           int32
 	traits                        professionTraits
 	blockRate                     float64
@@ -75,6 +79,8 @@ func (s *play) publishPeer() {
 			v.forceEnd = ch.end.UnixNano()
 		}
 	}
+	v.knowsRecharge = t.knowsRecharge()
+	v.bowDeflect = s.boosts[112].amount
 	if s.boosts[327].id != 0 {
 		v.cancelVulnerability = -100
 	} else if v.bowGuard {
@@ -139,7 +145,11 @@ func (s *play) publishPeer() {
 			v.target = n.id
 		}
 	}
+	v.farmProtected = s.invincible(s.commandTime())
 	for _, effect := range s.boosts {
+		if farmDebuff(effect.id) {
+			v.farmExpiry[effect.id-5196] = effect.until.UnixNano()
+		}
 		switch effect.group {
 		case "PA_UP":
 			v.partyAttackUp = true

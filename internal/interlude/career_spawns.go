@@ -38,6 +38,13 @@ func (s *play) removeCareerNPC(n *npc) {
 			s.clearFight(attacker)
 		}
 	}
+	if b := s.career.trained; b != nil && b.n == n {
+		s.career.trained = nil
+		n.mu.Lock()
+		n.hp = 0
+		n.mu.Unlock()
+	}
+	delete(s.career.farmMorph, n)
 	delete(s.career.objects, n)
 	delete(s.career.flags, n)
 }
@@ -96,6 +103,9 @@ func (s *play) careerTick(now time.Time) error {
 		if !s.careerOwns(n, id, now) {
 			s.removeCareerNPC(n)
 		}
+	}
+	if err := s.tickFarm(now); err != nil {
+		return err
 	}
 	if err := s.scriptFights(now); err != nil {
 		return err

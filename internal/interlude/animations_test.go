@@ -242,3 +242,44 @@ func TestAnimationIdleSession(t *testing.T) {
 		t.Fatalf("observer packet %x want %x (%v)", got, want, err)
 	}
 }
+
+func TestAnimationGuardPetVisibility(t *testing.T) {
+	s, w, n := animationFixture(t)
+	const pet = 0x28000001
+	n.castleGuard = true
+	live := &peerView{pet: petView{id: pet}}
+	for _, tc := range []struct {
+		name           string
+		known, current *peerView
+		hideGuard      bool
+	}{
+		{"present", live, live, false},
+		{"unknown", &peerView{}, live, false},
+		{"recalled", live, &peerView{}, false},
+		{"replaced", live, &peerView{pet: petView{id: pet + 1}}, false},
+		{"dead", live, &peerView{pet: petView{id: pet}, petDead: true}, false},
+		{"known dead", &peerView{pet: petView{id: pet}, petDead: true}, live, false},
+		{"hidden guard", live, live, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s.game.visibility.publish(s.actor, live)
+			w.peers[s.actor.id] = knownPeer{s.actor, tc.known}
+			s.queueVisualAt(n.point, n.point, &animation{mob: n, guardPet: pet, msg: packet{0x48}.ints(n.id, pet, 4026), launch: packet{0x76}.ints(n.id, 4026, 1, 1, pet)})
+			s.game.visibility.publish(s.actor, tc.current)
+			if tc.hideGuard {
+				delete(w.visible, n.id)
+				defer func() { w.visible[n.id] = n }()
+			}
+			for _, p := range []*play{s, w} {
+				if err := p.flushAnimations(); err != nil {
+					t.Fatal(err)
+				}
+				if p == w && tc.name == "present" {
+					peerPackets(t, p, 0x48, 0x76)
+				} else {
+					peerPackets(t, p)
+				}
+			}
+		})
+	}
+}

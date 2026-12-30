@@ -106,19 +106,32 @@ func (s *play) exchangeTx(fn func(context.Context, *storage.Queries, *sql.Tx) er
 }
 
 func (s *play) commitExchange(ctx context.Context, fn func(context.Context, *storage.Queries, *sql.Tx) error) error {
+	_, err := s.tryExchange(ctx, fn)
+	return err
+}
+
+// rolledBack is true only for rejection in the callback followed by a
+// successful rollback. Even a server error from Commit is never classified.
+func (s *play) tryExchange(ctx context.Context, fn func(context.Context, *storage.Queries, *sql.Tx) error) (rolledBack bool, err error) {
 	tx, err := s.game.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
-	defer func() { _ = tx.Rollback() }()
+	committing := false
+	defer func() {
+		if !committing {
+			rolledBack = tx.Rollback() == nil
+		}
+	}()
 	err = fn(ctx, s.game.q.WithTx(tx), tx)
 	if errors.Is(err, sql.ErrNoRows) {
-		return errRefused
+		return false, errRefused
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
-	return tx.Commit()
+	committing = true
+	return false, tx.Commit()
 }
 
 func (s *play) exchangeResult(err error) error {

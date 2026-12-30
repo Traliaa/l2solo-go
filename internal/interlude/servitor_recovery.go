@@ -29,8 +29,11 @@ func manaByLevel(amount float64, target, magicLevel int32) float64 {
 }
 
 func (s *play) recoverServitor(w *attackSkill, now time.Time, magic, shot float64) {
+	if s.blocksServitorRecovery(now) {
+		return
+	}
 	c := &s.companion
-	if w.id == 1126 {
+	if w.id == 1126 || w.id == 1013 {
 		amount := manaByLevel(w.heal, s.pet.template.npc.Level, w.magicLevel)
 		c.mp += min(max(0, s.pet.template.stats["org_mp"]-c.mp), int32(amount))
 	} else {

@@ -16,6 +16,7 @@ import (
 )
 
 type npcData struct {
+	farm           *farmSupport
 	Race           string `xml:"race"`
 	elementDefence [6]int32
 	PetSkills      []struct {
@@ -103,6 +104,8 @@ type npcData struct {
 	} `xml:"collision>height"`
 }
 type npc struct {
+	forestPeriod string
+
 	fieldOwner  int32
 	spawnSlot   string
 	guardSkill  *attackSkill
@@ -565,7 +568,8 @@ func (p *gamePack) loadSpawnSet(root string, include func(int32) bool, missing m
 				}
 				trialNPC := p.trials != nil && (row.ID == 30674 || row.ID == 30665)
 				additional := extra && !pathZone && !clericZone && include != nil && include(row.ID)
-				if dutyZone && !dutyHunt(row.ID) || row.Period != "" || extra && !pathZone && !clericZone && !trialNPC && !quest404Spawn(row.ID) && !additional {
+				forestSpawn := missing != nil && (row.ID == 32053 || row.ID == 32055 || row.ID == 32018 || skullMob(row.ID) || totemMob(row.ID) || row.ID == 31386 || row.ID == 31389 || row.ID == 31532) && (row.Period == "day" || row.Period == "night")
+				if dutyZone && !dutyHunt(row.ID) || row.Period != "" && !forestSpawn || extra && !pathZone && !clericZone && !trialNPC && !quest404Spawn(row.ID) && !additional {
 					continue
 				}
 				if data[row.ID] == nil {
@@ -622,7 +626,13 @@ func (p *gamePack) loadSpawnSet(root string, include func(int32) bool, missing m
 						return fmt.Errorf("invalid dwarf spawn %d", d.ID)
 					}
 				} else if missing != nil {
-					if row.Delay <= 0 || d.Type != "FeedableBeast" && d.Type != "Monster" && d.Type != "Folk" && d.Type != "VillageMaster" && d.Type != "Merchant" && !darkSpawn(row.ID, d.Type) {
+					trainer := d.Type == "Trainer" && (row.ID == 30526 || row.ID == 30116 || row.ID == 30156 || row.ID == 30144)
+					sentinel := d.Type == "Guard" && (row.ID == 30580 || row.ID == 30218 || row.ID == 30284 || medicineFor[row.ID] != 0 || mirrorGuard(row.ID))
+					thifiell := d.Type == "VillageMasterDElf" && row.ID == 30358
+					drikus := d.Type == "VillageMasterOrc" && row.ID == 30505
+					petVendor := d.Type == "PetManager" && (row.ID >= 30827 && row.ID <= 30829)
+					baitVendor := d.Type == "Fisherman" && baitFisherman(row.ID)
+					if row.Delay <= 0 || d.Type != "FeedableBeast" && d.Type != "Monster" && d.Type != "Folk" && d.Type != "VillageMaster" && d.Type != "Merchant" && !(d.Type == "Warehouse" && (row.ID == 30521 || row.ID == 30522)) && !baitVendor && !petVendor && !drikus && !thifiell && !trainer && !darkSpawn(row.ID, d.Type) && !sentinel {
 						continue
 					}
 				} else if field && !extra && !dutyZone && !trialZone {
@@ -689,7 +699,7 @@ func (p *gamePack) loadSpawnSet(root string, include func(int32) bool, missing m
 					return fmt.Errorf("invalid spawn count %d", row.Count)
 				}
 				for slot := range max(row.Count, 1) {
-					n := &npc{id: 0x20000000 + int32(p.report.NPCs), data: d, heading: row.Heading, respawn: time.Duration(row.Delay) * time.Second}
+					n := &npc{forestPeriod: row.Period, id: 0x20000000 + int32(p.report.NPCs), data: d, heading: row.Heading, respawn: time.Duration(row.Delay) * time.Second}
 					if row.X != nil && row.Y != nil && row.Z != nil {
 						n.point = point{*row.X, *row.Y, *row.Z}
 						if extra {
@@ -747,11 +757,11 @@ func (p *gamePack) loadSpawnSet(root string, include func(int32) bool, missing m
 	return p.loadLocalRaid(root, read)
 }
 func (n *npc) combatResponder() bool {
-	return n.monster() || n.data.Type == "RaidBoss" && n.data.hasDots()
+	return n.data.farm == nil && n.monster() || n.data.Type == "RaidBoss" && n.data.hasDots()
 }
 func (d *npcData) hasDots() bool { return len(d.dotSkills[0])+len(d.dotSkills[1]) > 0 }
 func (n *npc) monster() bool {
-	return n.castleTower || n.castleGuard || n.data.Type == "Monster" || n.data.Type == "FeedableBeast" || n.raid != nil
+	return n.data.farm != nil || n.castleTower || n.castleGuard || n.data.Type == "Monster" || n.data.Type == "FeedableBeast" || n.raid != nil
 }
 func (n *npc) info(m *statMods) packet { return n.infoGear(m, [2]int32{}) }
 func (n *npc) infoGear(m *statMods, gear [2]int32) packet {
@@ -777,6 +787,13 @@ func (n *npc) infoGear(m *statMods, gear [2]int32) packet {
 	p = p.doubles(dex, float64(float32(1.1*float64(atk)/float64(speed))), d.Radius.Value, d.Height.Value).ints(gear[0], gear[1], 0).bytes(1, 0, 0, 0, 0).text("").text(d.Title)
 	return p.zero(34).doubles(d.Radius.Value, d.Height.Value).zero(8)
 }
+func (n *npc) inPeriod(night bool) bool {
+	if n.forestPeriod == "night" && n.raid != nil {
+		return night || n.raid.dawnCheck.Load() != 0
+	}
+	return n.forestPeriod == "" || (n.forestPeriod == "night") == night
+}
+
 func (s *play) syncNPCs() error {
 	if !s.inside || len(s.game.npcs) == 0 {
 		return nil
@@ -794,8 +811,12 @@ func (s *play) syncNPCs() error {
 		s.arrival = nil
 	}
 	k := cellID(position(s.selected))
+	night := gameMinutes(s.game.reference, now) < 360
+	if d := s.game.dwarves; d != nil && d.hellmann != nil {
+		d.hellmann.hellmannCycle(s.game.reference, now, night)
+	}
 	var ghosts []*npc
-	if s.game.careers != nil || s.game.wing != nil || s.game.duty != nil || s.game.report.ElvenMystics || s.game.report.OrcPaths {
+	if s.game.dwarves != nil && (s.game.dwarves.pages[21] != nil || s.game.dwarves.pages[115] != nil) || s.game.careers != nil || s.game.wing != nil || s.game.duty != nil || s.game.report.ElvenMystics || s.game.report.OrcPaths {
 		ghosts = s.game.temporaryNPCs(time.Now())
 	}
 	if s.game.fishing != nil {
@@ -806,6 +827,14 @@ func (s *play) syncNPCs() error {
 		// A temporary spirit elsewhere must not invalidate every player's view.
 		nearby := 0
 		dirty := false
+		if s.forestNight != night {
+			s.forestNight = night
+			s.game.npcs.near(k, func(n *npc) {
+				if !n.monster() && n.forestPeriod != "" {
+					dirty = true
+				}
+			})
+		}
 		for _, n := range ghosts {
 			loc := n.location()
 			if nearCell(k, cellID(loc)) {
@@ -820,7 +849,7 @@ func (s *play) syncNPCs() error {
 		for _, n := range s.game.mobiles {
 			loc := n.location()
 			prev, seen := s.observed[n.id]
-			if nearCell(k, cellID(loc)) != seen || seen && prev != loc {
+			if (n.inPeriod(night) && nearCell(k, cellID(loc))) != seen || seen && prev != loc {
 				dirty = true
 				break
 			}
@@ -832,6 +861,9 @@ func (s *play) syncNPCs() error {
 	next := map[int32]*npc{}
 	seen := map[int32]point{}
 	for _, n := range s.game.mobiles {
+		if !n.inPeriod(night) {
+			continue
+		}
 		loc := n.location()
 		if !nearCell(k, cellID(loc)) {
 			continue
@@ -864,12 +896,13 @@ func (s *play) syncNPCs() error {
 			msgs = append(msgs, packet{1}.ints(n.id, loc.x, loc.y, loc.z, prev.x, prev.y, prev.z))
 		}
 	}
+	s.forestNight = night
 	s.observed = seen
 	s.game.npcs.near(k, func(n *npc) {
 		if s.game.wing != nil && s.game.wing.mimyu == n {
 			return
 		}
-		if n.monster() {
+		if n.monster() || !n.inPeriod(night) {
 			return
 		}
 		next[n.id] = n

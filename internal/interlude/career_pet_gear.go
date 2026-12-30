@@ -134,6 +134,15 @@ func (s *play) petStats(now time.Time) petStats {
 	if h := p.ailments["ATTACK_TIME_UP"]; now.Before(h.until) {
 		spd *= h.amount
 	}
+	if h := p.ailments["PD_DOWN"]; now.Before(h.until) {
+		v.defence *= h.amount
+	}
+	if h := p.ailments["MD_DOWN"]; now.Before(h.until) {
+		v.mDef *= h.amount
+	}
+	if h := p.ailments["SPEED_DOWN"]; now.Before(h.until) {
+		v.run = int32(float64(v.run) * h.amount)
+	}
 	if h := p.ailments["PA_DOWN"]; now.Before(h.until) {
 		v.attack *= h.amount
 	}

@@ -11,9 +11,19 @@ import (
 // Living Worlds 0.1.27 Area, Skill.getAffectLimit, Creature.onMagicLaunchedTimer,
 // Formulas.calcAttributeBonus and ManaDamOverTime. PvE against visible NPCs.
 func isVortex(id int32) bool { return id >= 1339 && id <= 1343 }
+func offensiveMagic(id int32) bool {
+	_, ok := professionOffense[id]
+	return ok || id == 1176 || id == 1295 || id == 1296
+}
+
+// 1049 uses AREA in XML but the local undead selector is caster-centred.
+// AREA_SUMMON has a separate primary object which may not be visible.
+func (w *attackSkill) fixedAreaMagic() bool {
+	return w.area > 0 && offensiveMagic(w.id) && w.id != 1049 && !summonArea(w.id)
+}
+
 func elementalSpell(id int32) bool {
-	_, extra := professionOffense[id]
-	return threatControl(id) || id == 15 || id == 28 || resurrectionBlessing(id) || id == 341 || id == 1409 || servitorTarget(id) || memberBlessing(id) || careerChant(id) || fighterStrike(id) || energySkill(id) || hateAura(id) || fieldMagic(id) || channelMagic(id) || protection(id) || seedSpell(id) || extra || isVortex(id) || id == 1176 || id == 1295 || id == 1296
+	return id == 320 || id == 302 || threatControl(id) || id == 15 || id == 28 || resurrectionBlessing(id) || id == 341 || id == 1409 || servitorTarget(id) || memberBlessing(id) || careerChant(id) || fighterStrike(id) || energySkill(id) || hateAura(id) || fieldMagic(id) || channelMagic(id) || protection(id) || seedSpell(id) || offensiveMagic(id) || isVortex(id)
 }
 
 type vortexEffect struct {
@@ -161,6 +171,9 @@ func attributeFactor(diff float64) float64 {
 }
 
 func (s *play) spellTargets(n *npc, w *attackSkill, now time.Time, roll func(int) int) []*npc {
+	return s.areaTargets(n, w, now, roll, knownPeer{})
+}
+func (s *play) areaTargets(n *npc, w *attackSkill, now time.Time, roll func(int) int, primary knownPeer) []*npc {
 	var targets []*npc
 	if n != nil {
 		targets = append(targets, n)
@@ -182,13 +195,17 @@ func (s *play) spellTargets(n *npc, w *attackSkill, now time.Time, roll func(int
 	if w.aura {
 		center = position(s.selected)
 		radius = int32(s.game.classes[s.selected.ClassID].radius[s.selected.Sex])
+	} else if primary.actor != nil {
+		center = primary.view.point
+		radius = int32(primary.view.radius)
+		limit--
 	} else if n == nil {
 		center = s.pet.pos
 		radius = int32(s.pet.template.npc.Radius.Value)
 	} else {
 		center = n.location()
 		radius = int32(n.data.Radius.Value)
-		if w.id == 1174 || w.id == 245 || w.id == 9 || w.id == 17 {
+		if w.id == 320 || w.id == 1174 || w.id == 245 || w.id == 9 || w.id == 17 {
 			s.selected.Heading = combatHeading(position(s.selected), center)
 		}
 	}
@@ -197,7 +214,7 @@ func (s *play) spellTargets(n *npc, w *attackSkill, now time.Time, roll func(int
 			continue
 		}
 		to := other.location()
-		if w.id == 1174 || w.id == 245 || w.id == 9 || w.id == 17 {
+		if w.id == 320 || w.id == 1174 || w.id == 245 || w.id == 9 || w.id == 17 {
 			diff := absDelta(combatHeading(to, position(s.selected)), s.selected.Heading)
 			if diff <= 0x6000 || diff >= 0xa000 {
 				continue
@@ -238,7 +255,7 @@ func (s *play) elementImpact(h impact, now time.Time, roll func(int) int) error 
 		return s.fieldImpact(h, now)
 	}
 	if h.launch {
-		launch := packet{0x76}.ints(s.selected.ObjectID, w.id, w.rank, 0)
+		var peerID int32
 		kept := h.targets[:0]
 		for _, n := range h.targets {
 			if s.visible[n.id] != n || n.health(now, 0) <= 0 {
@@ -249,29 +266,58 @@ func (s *play) elementImpact(h impact, now time.Time, roll func(int) int) error 
 				continue
 			}
 			kept = append(kept, n)
-			launch = launch.ints(n.id)
 		}
 		count := len(kept)
-		if (w.id == 367 || w.id == 368) && h.recipient.actor != nil {
-			if peer := s.vengeanceTarget(w); peer.actor == h.recipient.actor && peer.view.seat == h.recipient.view.seat {
+		if w.id == 320 && h.recipient.actor != nil {
+			if p := s.wrathPeer(w); p.actor == h.recipient.actor && p.view.seat == h.recipient.view.seat && p.view.generation == h.recipient.view.generation {
 				count++
-				launch = launch.ints(peer.actor.id)
+				peerID = p.actor.id
 			} else {
 				h.recipient = knownPeer{}
 			}
 		}
-		if count == 0 && w.id != 368 {
+		if (w.id == 367 || w.id == 368) && h.recipient.actor != nil {
+			if peer := s.vengeanceTarget(w); peer.actor == h.recipient.actor && peer.view.seat == h.recipient.view.seat {
+				count++
+				peerID = peer.actor.id
+			} else {
+				h.recipient = knownPeer{}
+			}
+		}
+		// Creature.onMagicLaunchedTimer permits an initially empty AURA.
+		// Losing all original targets during range or sight checks still cancels.
+		emptyAura := len(h.targets) == 0 && w.aura && w.fixedAreaMagic()
+		if count == 0 && w.id != 368 && !emptyAura {
 			return cancel()
 		}
-		le.PutUint32(launch[13:], uint32(count))
+
 		h.targets = kept
 		h.launch = false
 		h.at = h.at.Add(400 * time.Millisecond)
 		s.pending = append(s.pending, h)
+		if h.announced {
+			return nil
+		}
+		launch := areaLaunch(s.selected.ObjectID, w, kept)
+		if count > len(kept) {
+			launch = launch.ints(peerID)
+			le.PutUint32(launch[13:], uint32(count))
+		}
 		return s.send(launch)
 	}
 	if s.health <= float64(w.hpCost) {
 		return cancel()
+	}
+	// As in matchStrike, queue the opponent hit before charging MP or
+	// applying NPC threat. A saturated seat must reject the entire impact.
+	if w.id == 320 && h.recipient.actor != nil {
+		if p := s.wrathPeer(w); p.actor == h.recipient.actor && p.view.seat == h.recipient.view.seat && p.view.generation == h.recipient.view.generation {
+			select {
+			case p.view.seat.hits <- matchHit{cpPercent: w.cpPercent, animation: packet{0x76}.ints(s.actor.id, w.id, w.rank, 1, p.actor.id)}:
+			default:
+				return s.send(packet{37})
+			}
+		}
 	}
 	charges := s.energy.current(now)
 	if w.energySpend > 0 {
@@ -300,6 +346,20 @@ func (s *play) elementImpact(h impact, now time.Time, roll func(int) int) error 
 		if threatControl(w.id) {
 			power := s.attackPower(w)
 			n.applyThreatControl(s.actor, w, n.elementBonus(&power, now), roll)
+			continue
+		}
+		if w.id == 320 {
+			// CpDamPercent only affects players. Creature still adds effectPoint hate.
+			s.hateImpact(n, w, now, roll)
+			continue
+		}
+		if w.id == 302 {
+			msg := s.festivalClaim(n, w, now, roll)
+			if msg != 0 {
+				if err := s.send(packet{0x64}.ints(msg, 0)); err != nil {
+					return err
+				}
+			}
 			continue
 		}
 		if w.id == 15 {
@@ -349,7 +409,9 @@ func (s *play) elementImpact(h impact, now time.Time, roll func(int) int) error 
 		if w.power == 0 {
 			n.mu.Lock()
 			if n.hp > 0 && !n.resolving {
-				if w.id != 1049 && w.id != 1273 {
+				if (w.id == 1069 || w.id == 1201) && s.actor != nil {
+					s.addSkillHate(n, w)
+				} else if w.id != 1049 && w.id != 1273 {
 					n.provoke(s.actor)
 				}
 				if w.id == 1049 && landed && n.raid == nil {
@@ -383,6 +445,13 @@ func (s *play) elementImpact(h impact, now time.Time, roll func(int) int) error 
 		var applied int32
 		if err := s.landMeasured(n, now, damage, w.overHit, &applied); err != nil {
 			return err
+		}
+		if (w.id == 1031 || w.id == 1172) && s.actor != nil {
+			n.mu.Lock()
+			if n.hp > 0 && !n.resolving {
+				s.addSkillHate(n, w)
+			}
+			n.mu.Unlock()
 		}
 		if w.id == 1417 {
 			n.cancelTarget(w, roll(100))
@@ -430,7 +499,7 @@ func (s *play) elementImpact(h impact, now time.Time, roll func(int) int) error 
 	if err := s.send(s.vitals()); err != nil {
 		return err
 	}
-	if (w.id == 245 || fighterStrike(w.id) || energySkill(w.id)) && w.follow && h.target != nil && h.target == s.visible[s.target] && h.target.health(now, 0) > 0 {
+	if (w.id == 302 || w.id == 245 || fighterStrike(w.id) || energySkill(w.id)) && w.follow && h.target != nil && h.target == s.visible[s.target] && h.target.health(now, 0) > 0 {
 		return s.attackOrFollow(now, h.target, t, weapon, nil)
 	}
 	return nil

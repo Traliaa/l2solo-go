@@ -15,9 +15,12 @@ type rankChange struct {
 	Key  string `xml:",chardata"`
 }
 type rankEffect struct {
-	Ticks  int    `xml:"ticks,attr"`
-	Chance string `xml:"chance"`
-	Mul    []struct {
+	Bow     string `xml:"BOW"`
+	Range   string `xml:"range"`
+	Players string `xml:"affectPlayers"`
+	Ticks   int    `xml:"ticks,attr"`
+	Chance  string `xml:"chance"`
+	Mul     []struct {
 		Stat string `xml:"stat,attr"`
 		Raw  string `xml:",chardata"`
 	} `xml:"mul"`
@@ -58,13 +61,19 @@ func (p *gamePack) loadStrikeRanks(root string, batches map[int32]map[int32]skil
 	ranks := map[[2]int32]*strikeRank{}
 	for _, row := range catalog.Rows {
 		id := row.ID
-		if !enchantableBuff(id) && !fighterStrike(id) && (!energySkill(id) || id == 8 || id == 50) {
+		if id != 302 && id != 320 && id != 28 && !enchantableBuff(id) && !fighterStrike(id) && (!energySkill(id) || id == 8 || id == 50) {
 			continue
 		}
 		d := batches[id/100*100][id]
 		key := [2]int32{id, row.Rank}
 		if ranks[key] != nil || d.ID != id || d.Ranks != strconv.Itoa(int(row.Base)) || row.Base <= 0 || row.SP <= 0 || row.XP <= 0 {
 			return fmt.Errorf("invalid fighter price %v base %d/%s", key, row.Base, d.Ranks)
+		}
+		if enchantableBoon(id) {
+			d.Modifier, err = d.attackModifier(row.Base)
+			if err != nil {
+				return err
+			}
 		}
 		a, err := d.resolveAttack(row.Base)
 		if err != nil {
@@ -81,7 +90,7 @@ func (p *gamePack) loadStrikeRanks(root string, batches map[int32]map[int32]skil
 		}
 		ranks[key] = &strikeRank{price: price, attack: *a}
 	}
-	if len(ranks) != 25*60+6*30 {
+	if len(ranks) != 32*60+6*30 {
 		return fmt.Errorf("incomplete fighter enchantments: %d", len(ranks))
 	}
 	p.fighterRanks = ranks
@@ -108,6 +117,13 @@ func (d skillDefinition) applyRank(a *attackSkill, price summonSpec) error {
 	}
 	if index < 0 || index >= 30 || price.Previous != previous {
 		return bad
+	}
+	if d.ID == 302 || d.ID == 320 {
+		if a == nil || a.id != d.ID || a.rank != price.Base || !d.applyAreaEnchant(a, start, index, changes) {
+			return bad
+		}
+		a.rank = price.Rank
+		return nil
 	}
 	if enchantableBuff(d.ID) {
 		return d.enchantBuff(a, price.Rank, start, index, changes)
@@ -168,7 +184,12 @@ func (d skillDefinition) applyRank(a *attackSkill, price summonSpec) error {
 		case "activateRate":
 			a.activation, activation = value, true
 		case "power":
-			a.power, power = value, true
+			// Aggression has a Power route but its effects read effectPoint.
+			// Positive combat power would incorrectly dispatch a physical hit.
+			if d.ID != 28 {
+				a.power = value
+			}
+			power = true
 		case "hpConsume":
 			a.hpCost, hp = value, true
 		case "mpConsume":
@@ -211,7 +232,17 @@ func (d skillDefinition) applyRank(a *attackSkill, price summonSpec) error {
 	if !magic || hp != (start == 141 && d.ID == 81) || cost != (start == 141 && d.ID != 81) {
 		return bad
 	}
-	if d.ID == 95 {
+	if d.ID == 28 {
+		if price.Base != 49 || len(changes) != 2 || power != (start == 101) || a.dealsPhysicalDamage() || a.hate != 6542 || a.activation != 60 {
+			return bad
+		}
+		if start == 141 {
+			e := d.EnchantCostEffects
+			if len(e) != 2 || e[0].Name != "TargetMe" || e[0].Chance != "60" || e[1].Name != "GetAgro" || e[1].Chance != "60" || e[1].Range != "500" || e[1].Players != "true" {
+				return bad
+			}
+		}
+	} else if d.ID == 95 {
 		if power || activation != (start == 101) {
 			return bad
 		}
@@ -233,12 +264,15 @@ func (d skillDefinition) applyRank(a *attackSkill, price summonSpec) error {
 	return nil
 }
 
-func enchantableBuff(id int32) bool { return id == 99 || id == 111 || id == 130 || id == 131 }
+func enchantableBoon(id int32) bool { return id == 1077 || id == 1085 || id == 1086 }
+func enchantableBuff(id int32) bool {
+	return enchantableBoon(id) || id == 112 || id == 99 || id == 111 || id == 130 || id == 131
+}
 
 func (d skillDefinition) enchantBuff(a *attackSkill, rank, start, index int32, changes []rankChange) error {
 	bad := fmt.Errorf("invalid buff enchantment %d/%d", d.ID, rank)
 	d.DisplayLevel = index + 1
-	if start == 141 && d.ID != 99 && d.ID != 111 {
+	if a.modifier == nil || start == 141 && d.ID != 112 && d.ID != 99 && d.ID != 111 && !enchantableBoon(d.ID) {
 		return bad
 	}
 	var keys []string
@@ -265,6 +299,20 @@ func (d skillDefinition) enchantBuff(a *attackSkill, rank, start, index int32, c
 	}
 	layout := "abnormalTime magicLevel"
 	switch {
+	case d.ID == 112 && start == 141:
+		layout = "magicLevel mpConsume"
+		if len(d.EnchantCostEffects) != 1 {
+			return bad
+		}
+		effect := d.EnchantCostEffects[0]
+		if effect.Name != "DefenceTrait" || effect.Bow != "40" || len(effect.Mul) != 1 || effect.Mul[0].Stat != "sDef" || effect.Mul[0].Raw != "#ench2sDef" {
+			return bad
+		}
+		scale, err := d.scalar(effect.Mul[0].Raw)
+		if err != nil || scale < 1.01 || scale > 1.10 {
+			return bad
+		}
+		a.modifier.shieldScale = scale
 	case d.ID == 130:
 		// Labelled Cost in the tree. The skill changes only the movement penalty.
 		layout = "magicLevel"
@@ -283,7 +331,7 @@ func (d skillDefinition) enchantBuff(a *attackSkill, rank, start, index int32, c
 			}
 			rules[i].value = v
 		}
-	case start == 141 && d.ID == 99:
+	case start == 141 && (d.ID == 99 || enchantableBoon(d.ID)):
 		layout = "magicLevel mpConsume mpInitialConsume"
 	case start == 141 && d.ID == 111:
 		layout = "magicLevel reuseDelay"

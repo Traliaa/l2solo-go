@@ -8,14 +8,14 @@ import (
 	"time"
 )
 
-func stunStrike(id int32) bool     { return id == 101 || id == 260 || id == 281 || id == 362 }
+func stunStrike(id int32) bool     { return id == 100 || id == 101 || id == 260 || id == 281 || id == 362 }
 func chargingStrike(id int32) bool { return id == 345 || id == 346 }
 
 // CT0 PhysicalDamage includes P.Atk even when the XML has no power term.
 func (w *attackSkill) dealsPhysicalDamage() bool { return w.power > 0 || w.focusLimit > 0 }
 func singleHold(id int32) bool                   { return id == 402 || id == 403 }
 func fighterStrike(id int32) bool {
-	return secondPhysical(id) || singleHold(id) || id == 342 || controlStrike(id) || lethalSkill(id) || bowStrike(id) || chargingStrike(id) || id == 81 || id == 95 || stunStrike(id) || id == 1 || id == 190 || id == 280
+	return secondPhysical(id) || singleHold(id) || id == 342 || controlStrike(id) || lethalSkill(id) || bowStrike(id) || chargingStrike(id) || id == 81 || id == 95 || stunStrike(id) || id == 1 || id == 190 || id == 255 || id == 280
 }
 func (d skillDefinition) bindStrike(w *attackSkill, p map[*int32]string) error {
 	if secondPhysical(d.ID) {
@@ -37,9 +37,9 @@ func (d skillDefinition) bindStrike(w *attackSkill, p map[*int32]string) error {
 	switch d.ID {
 	case 362:
 		kind = "BLUNT,SWORD"
-	case 190:
+	case 190, 255:
 		kind = "SWORD,BLUNT"
-	case 260:
+	case 100, 260:
 		kind = "BLUNT"
 	case 81, 280, 281, 346:
 		kind = "DUALFIST"
@@ -87,7 +87,14 @@ func (d skillDefinition) bindStrike(w *attackSkill, p map[*int32]string) error {
 		w.trait = d.Trait
 		p[&w.activation], p[&w.levelBonus] = d.Activation, d.LevelBonus
 	}
-	if d.Mode != mode || d.TargetKind != "ONE" || d.MagicKind != "" || d.OverHit != "true" || d.NextAttack != "true" || d.IgnoreShield != "true" || d.Conditions.Using.Kind != kind || d.Reagent != "" || d.ChargeConsume != "" {
+	ignoreShield := "true"
+	if d.ID == 255 && (len(d.Effects) != 1 || d.Effects[0].Name != "PhysicalDamage" || len(d.SelfEffects) != 0) {
+		return fmt.Errorf("invalid Power Smash effect")
+	}
+	if d.ID == 100 || d.ID == 255 {
+		ignoreShield = ""
+	}
+	if d.Mode != mode || d.TargetKind != "ONE" || d.MagicKind != "" || d.OverHit != "true" || d.NextAttack != "true" || d.IgnoreShield != ignoreShield || d.Conditions.Using.Kind != kind || d.Reagent != "" || d.ChargeConsume != "" {
 		return fmt.Errorf("invalid fighter strike %d", d.ID)
 	}
 	w.weapons = strings.Split(kind, ",")
@@ -126,6 +133,10 @@ func (s *play) matchStrike(peer knownPeer, v *peerView, t template, w *attackSki
 		}
 		return current
 	}
+	var secondary []*npc
+	if w.id == 320 {
+		secondary = s.areaTargets(nil, w, now, rand.IntN, knownPeer{actor: peer.actor, view: v})
+	}
 	land := func(at time.Time) error {
 		current := valid()
 		if current == nil {
@@ -140,10 +151,7 @@ func (s *play) matchStrike(peer knownPeer, v *peerView, t template, w *attackSki
 		if w.dealsPhysicalDamage() {
 			dmg, flags = s.matchDamage(at, t, current, w, pvpPhysical, shot, mult, rand.Int32N)
 		}
-		if bowStrike(w.id) && current.bowGuard && dmg > 0 {
-			dmg = max(1, dmg/5)
-		}
-		hit := matchHit{damage: dmg, animation: anim, attempt: s.physicalAttempt(t, w, flags)}
+		hit := matchHit{cpPercent: w.cpPercent, damage: dmg, animation: anim, attempt: s.physicalAttempt(t, w, flags)}
 		// A failed Backstab still rolls Lethal, but cannot provoke a
 		// physical reaction when no direct hit passed the position check.
 		if w.id == 30 && dmg == 0 {
@@ -172,6 +180,11 @@ func (s *play) matchStrike(peer knownPeer, v *peerView, t template, w *attackSki
 		default:
 			return fail()
 		}
+		for _, n := range secondary {
+			if s.visible[n.id] == n && (!n.castleGuard || s.guardHostile(n)) {
+				s.hateImpact(n, w, at, rand.IntN)
+			}
+		}
 		s.mp -= w.initial + w.cost
 		s.health -= float64(w.hpCost)
 		if n := s.energy.current(at); w.energySpend > 0 && n >= w.energySpend {
@@ -199,19 +212,32 @@ func (s *play) matchStrike(peer knownPeer, v *peerView, t template, w *attackSki
 		}
 		return s.send(s.vitals(), s.penaltyStatus())
 	}
-	s.pending = []impact{{at: s.ready.Add(-400 * time.Millisecond), support: func(time.Time) error {
+	s.pending = []impact{{at: s.ready.Add(-400 * time.Millisecond), support: func(launchAt time.Time) error {
 		current := valid()
 		from := position(s.selected)
 		if current == nil || distance3(from, current.point) >= float64(w.escape)+math.Trunc(t.radius[s.selected.Sex]) || duration > 550 && !s.game.geo.canSeeTarget(from, current.point) {
 			return fail()
 		}
 		s.pending = append(s.pending, impact{at: s.ready, support: land})
-		return s.send(packet{0x76}.ints(id, w.id, w.rank, 1, target))
+		if w.id == 320 {
+			kept := secondary[:0]
+			for _, n := range secondary {
+				if s.visible[n.id] == n && n.health(launchAt, 0) > 0 && distance3(from, n.location()) < float64(w.escape)+math.Trunc(t.radius[s.selected.Sex]) && s.game.geo.canSeeTarget(from, n.location()) {
+					kept = append(kept, n)
+				}
+			}
+			secondary = kept
+		}
+		launch := packet{0x76}.ints(id, w.id, w.rank, int32(1+len(secondary)), target)
+		for _, n := range secondary {
+			launch = launch.ints(n.id)
+		}
+		return s.send(launch)
 	}}}
 	return s.send(anim)
 }
 
-// Both supported stun strikes and Cripple are physical debuffs with
+// Stun strikes and Cripple are physical debuffs with
 // explicit activation rates. Redirect once, then test the recipient's stats.
 // The match queue must accept the direct hit before either effect is applied.
 func (w *attackSkill) strikeDebuff(target *peerView, caster template, roll func(int) int) (landed, reflected bool) {

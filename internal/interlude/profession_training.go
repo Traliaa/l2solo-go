@@ -10,7 +10,90 @@ import (
 	"l2solo/internal/interlude/profession"
 )
 
-func firstFighterSkill(class, skill int32) bool {
+// These class trees come from loadWarsmith, outside the saga routes.
+func advancedDwarf(class int32) bool {
+	return class == 55 || class == 57 || class == 117 || class == 118
+}
+
+func dwarfCombatSkill(id int32) bool {
+	switch id {
+	case 36, 100, 245, 248, 260, 302, 320, 328, 329, 339, 340, 347, 362, 422, 424, 440:
+		return true
+	}
+	return passiveLayouts[id] != ""
+}
+
+func firstCaster(class int32) bool {
+	switch class {
+	case 11, 15, 26, 29, 39, 42, 50:
+		return true
+	}
+	return false
+}
+
+func firstProfession(class int32) bool {
+	switch class {
+	case 1, 4, 7, 19, 22, 32, 35, 45, 47, 54, 56:
+		return true
+	}
+	return firstCaster(class)
+}
+
+// The class tree supplies membership. Restrict the first tier to NPC ranks
+// with reviewed passive layouts, before the second transfer at level 40.
+func firstPassive(v *skillLearn) bool {
+	return passiveLayouts[v.ID] != "" && v.Required >= 20 && v.Required < 40 && v.Level > 0 && v.NPC && !v.Auto && v.Cost > 0 && len(v.Books) == 0
+}
+
+func firstKnight(class int32) bool {
+	return class == 4 || class == 19 || class == 32
+}
+
+func firstCombatSkill(class, skill, rank int32) bool {
+	switch skill {
+	case 1013:
+		return (class == 29 || class == 42) && rank >= 1 && rank <= 4
+	case 302:
+		return class == 54 && rank >= 1 && rank <= 2
+	case 248:
+		return class == 56 && rank == 1
+	case 15:
+		return (class == 19 || class == 22) && rank >= 1 && rank <= 15
+	case 1172:
+		return (class == 11 || class == 26 || class == 39) && rank >= 1 && rank <= 8
+	case 1031:
+		return (class == 15 || class == 29 || class == 42) && rank >= 1 && rank <= 8
+	case 255:
+		return (class == 1 || class == 45) && rank >= 1 && rank <= 15
+	case 223:
+		return (class == 32 || class == 35) && rank >= 1 && rank <= 12
+	case 312:
+		return (class == 1 || class == 7 || class == 22 || class == 35 || class == 45) && rank >= 1 && rank <= 5
+	}
+	if skill == 1069 || skill == 1201 {
+		if rank < 1 || rank > 9 {
+			return false
+		}
+		switch class {
+		case 15, 29, 42:
+			return true
+		case 11, 26, 39:
+			return skill == 1069
+		}
+		return false
+	}
+	if skill == 245 && (class == 54 || class == 56) {
+		return rank >= 1 && rank <= 15
+	}
+	if skill == 112 {
+		return firstKnight(class) && rank >= 1 && rank <= 2
+	}
+	if skill == 100 {
+		return rank >= 1 && (class == 50 && rank <= 12 || (class == 1 || class == 45 || class == 54 || class == 56) && rank <= 15)
+	}
+	if skill == 28 {
+		return firstKnight(class) && rank >= 1 && rank <= 12
+	}
 	switch class {
 	case 4:
 		return skill == 82
@@ -20,6 +103,21 @@ func firstFighterSkill(class, skill int32) bool {
 		return class == 1 && skill == 75 || class == 45 && (skill == 94 || skill == 139 || skill == 176) || skill == 287 || skill == 245 || class == 1 && skill == 78
 	case 47:
 		return skill == 76 || skill == 83 || skill == 95 || skill == 50 || skill == 54 || skill == 284
+	}
+	return false
+}
+
+// Only ranks from the first class's own XML tree can be bought before transfer.
+func firstBoonRank(class, id, rank int32) bool {
+	switch class {
+	case 15:
+		return id == 1085 && (rank == 1 || rank == 2) || (id == 1077 || id == 1191) && rank == 1
+	case 26:
+		return id == 1182 && rank == 1
+	case 29:
+		return id == 1087 && rank == 1
+	case 42:
+		return (id == 1077 || id == 1059 || id == 1189) && rank == 1
 	}
 	return false
 }
@@ -40,16 +138,25 @@ func (p *gamePack) bindProfessionTraining(root string) error {
 	forceChecked := map[int32]bool{}
 	batches := map[int32]map[int32]skillDefinition{}
 	for id, t := range p.classes {
-		first := id == 1 || id == 45 || id == 47 || id == 4 || id == 7 || id == 22 || id == 35
-		if !first && !profession.IsAdvanced(int(id)) {
+		firstMystic := firstCaster(id)
+		first := firstProfession(id)
+		dwarf := advancedDwarf(id)
+		if !first && !dwarf && !profession.IsAdvanced(int(id)) {
 			continue
 		}
 		parent := profession.Parent(int(id))
 		if profession.IsAdvanced(parent) {
 			parent = profession.Parent(parent)
 		}
+		if firstMystic {
+			parent = int(id)
+			t.training = slices.Clone(t.training)
+		}
 		if ranks := parents[parent]; len(ranks) > 0 {
 			for _, lesson := range ranks {
+				if firstMystic && !firstCombatSkill(id, lesson.ID, lesson.Level) && !firstPassive(&lesson) && !firstBoonRank(id, lesson.ID, lesson.Level) {
+					continue
+				}
 				if !slices.ContainsFunc(t.training, func(v skillLearn) bool {
 					return v.ID == lesson.ID && v.Level == lesson.Level
 				}) {
@@ -59,16 +166,19 @@ func (p *gamePack) bindProfessionTraining(root string) error {
 		}
 		for i := range t.training {
 			v := &t.training[i]
-			if first && !firstFighterSkill(id, v.ID) {
+			if dwarf && !dwarfCombatSkill(v.ID) {
+				continue
+			}
+			if first && !firstPassive(v) && !firstCombatSkill(id, v.ID, v.Level) && !firstBoonRank(id, v.ID, v.Level) {
 				continue
 			}
 			if (v.Def.ID != 0 && passiveLayouts[v.ID] == "") || !v.NPC || v.Auto || v.Cost <= 0 {
 				continue
 			}
 			switch v.ID {
-			case 1040, 1068, 1164, 1304, 1275, 146, 150, 249, 250, 251, 252, 253, 1001, 328, 329:
+			case 248, 1275, 146, 150, 249, 250, 251, 252, 253, 1001, 328, 329:
 			default:
-				if !fighterSelf(v.ID) && !elementalSpell(v.ID) && !starterAttack(v.ID) && !professionToggle(v.ID) && passiveLayouts[v.ID] == "" {
+				if !advancedModifier(v.ID) && !fighterSelf(v.ID) && !elementalSpell(v.ID) && !starterAttack(v.ID) && !professionToggle(v.ID) && passiveLayouts[v.ID] == "" {
 					continue
 				}
 			}
@@ -234,7 +344,7 @@ func (t template) professionResistance(trait string) float64 {
 }
 
 // These first professions inherit only starter lessons in the legacy
-// template loader. Complete the chain on advanced classes only.
+// template loader. Resolve their own lessons and the ranks inherited by advanced classes.
 func inheritedProfessionLessons(root string) (map[int][]skillLearn, error) {
 	out := map[int][]skillLearn{}
 	for _, src := range []struct {
@@ -266,7 +376,7 @@ func inheritedProfessionLessons(root string) (map[int][]skillLearn, error) {
 			return nil, fmt.Errorf("unexpected tree %s", src.name)
 		}
 		for _, v := range doc.Trees[0].Skills {
-			if (src.id == 1 || src.id == 45) && v.ID != 216 || src.id == 4 && v.ID != 28 && v.ID != 92 {
+			if (src.id == 1 || src.id == 45) && v.ID != 216 && v.ID != 255 || src.id == 4 && v.ID != 28 && v.ID != 92 {
 				continue
 			}
 			if src.id == 7 && v.ID != 101 {
@@ -280,7 +390,7 @@ func inheritedProfessionLessons(root string) (map[int][]skillLearn, error) {
 			if (src.id == 19 || src.id == 22) && v.ID != 102 && v.ID != 101 && v.ID != 15 && v.ID != 28 {
 				continue
 			}
-			if passiveLayouts[v.ID] != "" || elementalSpell(v.ID) || advancedModifier(v.ID) {
+			if v.ID == 1013 || passiveLayouts[v.ID] != "" || elementalSpell(v.ID) || advancedModifier(v.ID) {
 				if v.Required < 20 || v.Required >= 40 || v.Auto || !v.NPC || v.Cost <= 0 {
 					return nil, fmt.Errorf("unexpected lesson %d/%d for %s", v.ID, v.Level, src.name)
 				}

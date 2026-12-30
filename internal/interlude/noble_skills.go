@@ -164,6 +164,7 @@ func (s *play) saveNobleTimers(ctx context.Context, q *storage.Queries) error {
 			rows = append(rows, savedSkill{skillStamp: stamp})
 		}
 	}
+	rows = s.appendServitors(rows, time.Now())
 	if len(rows) == 0 {
 		return nil
 	}

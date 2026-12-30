@@ -58,12 +58,34 @@ func (r professionTraits) debuffFactor() float64 {
 
 type elements [6]int32
 
+// CT0 element order is fire, water, wind. Each ward occupies a separate slot.
+func elementalWard(element int32) int32 {
+	switch element {
+	case 0:
+		return 1191
+	case 1:
+		return 1182
+	case 2:
+		return 1189
+	}
+	return 0
+}
+
+func (s *play) servitorElementFactor(a elements, w *attackSkill, now time.Time) float64 {
+	element, power := a.attack(w)
+	res := s.servitorBonus(elementalWard(element), now, 0)
+	return attributeFactor(float64(power) - res)
+}
+
 func (t *template) applyProtections(fireMultiplier float64, wards elements) {
 	r := &t.traits
 	r.resistance = t.baseRes
 	r.resistance[0] = t.baseFireRes
 	for i, v := range wards {
 		r.resistance[i] += v
+	}
+	for i := range int32(3) {
+		r.resistance[i] += int32(t.boosts[elementalWard(i)].amount)
 	}
 	if t.boosts[1352].id == 1352 {
 		for i, v := range [...]int32{30, 20, 20, 20} {
@@ -142,12 +164,18 @@ func (t template) weaponFactor(kind string) float64 {
 			return 2 - float64(float32(1.06))
 		}
 	case "BOW":
-		if siegeGuard(t.boosts) {
-			return 2 - float64(float32(1.8))
-		}
+		return bowDefenceFactor(t.boosts[112].amount, siegeGuard(t.boosts))
 	}
 	return 1
 }
+func bowDefenceFactor(deflect float64, siege bool) float64 {
+	defence := max(float32(1), float32(deflect))
+	if siege {
+		defence *= 1.8
+	}
+	return bowResistance(float64(defence) - 1).multiplier()
+}
+
 func (t template) counterBonus(kind string, a elements, w *attackSkill) float64 {
 	return t.weaponFactor(kind) * t.professionResistance(w.trait) * t.traits.elementFactor(a, w)
 }

@@ -14,13 +14,15 @@ import (
 const animationLimit = 4096
 
 type animation struct {
-	recipient  *participant
-	other      *npc
-	player     *participant
-	mob        *npc
-	generation uint64
-	at         time.Time
-	msg        packet
+	recipient   *participant
+	other       *npc
+	player      *participant
+	mob         *npc
+	guardPet    int32
+	generation  uint64
+	at          time.Time
+	msg, launch packet
+	targets     []*npc
 }
 
 type spectator struct {
@@ -123,15 +125,16 @@ func (s *play) queueAttack(n, other *npc, a, b point, msg packet) {
 	if n == nil || s.actor == nil || len(msg) == 0 || msg[0] != 5 {
 		return
 	}
-	s.queueVisualAt(n, other, nil, a, b, msg)
+	s.queueVisualAt(a, b, &animation{mob: n, other: other, msg: msg})
 }
 
-func (s *play) queueVisual(msg packet, n *npc, recipient *participant) {
+func (s *play) queueVisual(msg, launch packet, n *npc, recipient *participant) {
 	at := position(s.selected)
-	s.queueVisualAt(n, nil, recipient, at, at, msg)
+	s.queueVisualAt(at, at, &animation{mob: n, recipient: recipient, msg: msg, launch: launch})
 }
 
-func (s *play) queueVisualAt(n, other *npc, recipient *participant, a, b point, msg packet) {
+func (s *play) queueVisualAt(a, b point, e *animation) {
+	msg, other := e.msg, e.other
 	v := s.actor.view.Load()
 	if other == nil && (v == nil || v.dead) {
 		return
@@ -159,7 +162,7 @@ func (s *play) queueVisualAt(n, other *npc, recipient *participant, a, b point, 
 	if len(h.groups) == 0 {
 		return
 	}
-	e := &animation{recipient: recipient, player: s.actor, mob: n, other: other, at: time.Now(), msg: msg}
+	e.player, e.at = s.actor, time.Now()
 	if other == nil {
 		e.generation = v.generation
 	}
@@ -225,13 +228,17 @@ func (s *play) flushAnimations() error {
 			if s.visible[e.mob.id] != e.mob {
 				continue
 			}
-			if hp, known := s.hp[e.mob.id]; known && hp == 0 {
+			if hp, known := s.hp[e.mob.id]; known && (hp == 0 || hp < 0 && e.targets != nil) {
 				continue
 			}
 		}
 		if r := e.recipient; r != nil {
-			if r == s.actor {
-				// Successful buffs already deliver MagicSkillLaunched to the recipient.
+			if r.master != nil {
+				if !s.visibleFarmPet(r) {
+					continue
+				}
+			} else if r == s.actor {
+				// Standalone launches are delivered by the effect inbox.
 				if e.msg[0] == 0x76 {
 					continue
 				}
@@ -252,6 +259,9 @@ func (s *play) flushAnimations() error {
 			if current == nil || current.generation != e.generation || current.dead {
 				continue
 			}
+			if id := e.guardPet; id != 0 && (peer.view.pet.id != id || current.pet.id != id || peer.view.petDead || current.petDead) {
+				continue
+			}
 			// Attack may reference the owner's temporary pet in either direction.
 			if len(e.msg) >= 9 && e.msg[0] == 5 {
 				src, dst := int32(le.Uint32(e.msg[1:])), int32(le.Uint32(e.msg[5:]))
@@ -260,11 +270,16 @@ func (s *play) flushAnimations() error {
 				}
 			}
 		}
-		buf = le.AppendUint16(buf, uint16(len(e.msg)+2))
-		start := len(buf)
-		buf = append(buf, e.msg...)
-		if s.out[15] != 0 {
-			s.out.apply(buf[start:], true)
+		for _, msg := range [...]packet{e.msg, s.visibleLaunch(e)} {
+			if msg == nil {
+				continue
+			}
+			buf = le.AppendUint16(buf, uint16(len(msg)+2))
+			start := len(buf)
+			buf = append(buf, msg...)
+			if s.out[15] != 0 {
+				s.out.apply(buf[start:], true)
+			}
 		}
 	}
 	clear(events)
@@ -284,4 +299,24 @@ func visiblePetEndpoint(id int32, known, current *peerView) bool {
 		return true
 	}
 	return known.pet.id == id && current.pet.id == id && !known.petDead && !current.petDead
+}
+
+// Keep the shared event immutable. A viewer can know fewer NPCs than the
+// caster, or already know a different spawn with the same object ID.
+func (s *play) visibleLaunch(e *animation) packet {
+	for i, n := range e.targets {
+		if hp, known := s.hp[n.id]; s.visible[n.id] == n && (!known || hp > 0) {
+			continue
+		}
+		out := make(packet, 17+4*i, len(e.launch))
+		copy(out, e.launch)
+		for _, other := range e.targets[i+1:] {
+			if hp, known := s.hp[other.id]; s.visible[other.id] == other && (!known || hp > 0) {
+				out = out.ints(other.id)
+			}
+		}
+		le.PutUint32(out[13:], uint32((len(out)-17)/4))
+		return out
+	}
+	return e.launch
 }

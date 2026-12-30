@@ -41,7 +41,9 @@ func checkWolfRevival(t *testing.T, s *play) {
 	if !s.career.revival.due.IsZero() || s.count(wolfScroll) != 4 {
 		t.Fatal("out of range")
 	}
+	s.Conn.(*packetSink).buf.Reset()
 	send(use)
+	peerPackets(t, s, 0x1b, 0x48, 0x76, 0x6d)
 	send(use)
 	if s.career.revival.due.IsZero() || s.count(wolfScroll) != 3 {
 		t.Fatal("first cast", s.count(wolfScroll), s.pet.pos, position(s.selected))

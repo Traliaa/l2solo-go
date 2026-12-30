@@ -10,6 +10,7 @@ import (
 type offenseSpec struct{ element, group string }
 
 var professionOffense = map[int32]offenseSpec{
+	1031: {"4", ""}, 1172: {"", ""},
 	49: {"4", ""}, 1028: {"4", ""}, 289: {"", ""}, 1245: {"", ""},
 	1069: {"", "SLEEP"}, 1394: {"", "SLEEP"}, 1201: {"", "ROOT_MAGICALLY"},
 	1042: {"", "PARALYZE"}, 1170: {"", "PARALYZE"}, 1064: {"", "SILENCE"},
@@ -62,6 +63,10 @@ func (d skillDefinition) bindOffense(w *attackSkill, spec offenseSpec, params ma
 		}
 	}
 	params[&w.escape] = d.RawEffectRange
+	switch d.ID {
+	case 1031, 1069, 1172, 1201:
+		params[&w.hate] = d.EffectPoints
+	}
 	// Seal of Flame omits magicLevel. Skill defaults to zero, not the caster level.
 	if d.ID == 1108 && d.RawMagic == "" {
 		delete(params, &w.magicLevel)

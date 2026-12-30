@@ -76,7 +76,7 @@ func (t template) regenHPFactor() float64 {
 	if t.boosts[1356].id == 1356 {
 		factor = 1.2
 	}
-	for _, id := range [...]int32{1044, 265} {
+	for _, id := range [...]int32{1044, 265, 5188} {
 		if h, ok := t.boosts[id]; ok {
 			factor *= h.amount
 		}

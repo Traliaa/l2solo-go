@@ -37,9 +37,17 @@ func (s *play) petCombatant(n *npc) *participant {
 	return s.career.pet.actor
 }
 func (s *play) damageDuelPet(n *npc, now time.Time, damage int32) error {
+	out, err := s.applyDuelPetDamage(n, now, damage)
+	if err != nil || len(out) == 0 {
+		return err
+	}
+	return s.send(out...)
+}
+
+func (s *play) applyDuelPetDamage(n *npc, now time.Time, damage int32) ([]packet, error) {
 	p := &s.career.pet
 	if now.Before(p.effects[4515]) || p.actor == nil || p.hp <= 0 || damage <= 0 || !s.hasPetControl() {
-		return nil
+		return nil, nil
 	}
 	if err := s.changePet(func(r *petRow) error {
 		if r.Hp == 0 {
@@ -62,7 +70,7 @@ func (s *play) damageDuelPet(n *npc, now time.Time, damage int32) error {
 		}
 		return nil
 	}); err != nil {
-		return err
+		return nil, err
 	}
 	id := p.actor.id
 	out := []packet{packet{14}.ints(id, 2, 9, p.hp, 10, p.maxHP)}
@@ -81,8 +89,8 @@ func (s *play) damageDuelPet(n *npc, now time.Time, damage int32) error {
 		s.publishPeer()
 		out = append(out, packet{6}.ints(id).zero(24), packet{0x64}.ints(1519, 0))
 		if err := s.duelLoss(n, now); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return s.send(out...)
+	return out, nil
 }

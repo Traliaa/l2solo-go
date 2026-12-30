@@ -76,6 +76,7 @@ func (d *npcData) rollRated(level int32, random func() float64, multiplier float
 }
 
 type herbEffect struct {
+	shieldScale           float64
 	reviver               string
 	cleansable            bool
 	spirit                *spiritSpec

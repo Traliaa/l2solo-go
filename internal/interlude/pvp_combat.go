@@ -30,10 +30,10 @@ func (s *play) startMatchAttack(now time.Time, peer knownPeer, t template, w *at
 	pos := position(s.selected)
 	reach := t.reach
 	if w != nil {
-		if (energySkill(w.id) || fighterStrike(w.id)) && !s.canUsePhysical(now, w) {
+		if (w.id == 320 || energySkill(w.id) || fighterStrike(w.id)) && !s.canUsePhysical(now, w) {
 			return fail()
 		}
-		if !w.dealsPhysicalDamage() && w.id != 342 && w.id != 95 && !controlStrike(w.id) || w.modifier != nil || w.curse != nil && !fighterStrike(w.id) || w.area > 0 && !energySkill(w.id) || w.heal > 0 || w.cure > 0 || w.id == 42 || w.id == 254 || now.Before(s.skillReuse[w.id]) || s.mp < w.initial+w.cost {
+		if w.id != 320 && !w.dealsPhysicalDamage() && w.id != 342 && w.id != 95 && !controlStrike(w.id) || w.modifier != nil || w.curse != nil && !fighterStrike(w.id) || w.area > 0 && w.id != 320 && !energySkill(w.id) || w.heal > 0 || w.cure > 0 || w.id == 42 || w.id == 254 || now.Before(s.skillReuse[w.id]) || s.mp < w.initial+w.cost {
 			return fail()
 		}
 		reach = w.reach
@@ -53,6 +53,8 @@ func (s *play) startMatchAttack(now time.Time, peer knownPeer, t template, w *at
 	}
 	if weapon == nil {
 		t.spread = 5 + int32(math.Sqrt(float64(t.level)))
+	} else if weapon.def.bow {
+		t.pass.weapon = "BOW"
 	}
 	if w == nil && weapon != nil && weapon.def.bow {
 		if ok, e := s.prepareBow(now, *weapon, t.pSpeed, rand.Int32N); e != nil || !ok {
@@ -89,7 +91,7 @@ func (s *play) startMatchAttack(now time.Time, peer knownPeer, t template, w *at
 	delay := duration
 	if w != nil {
 		s.startReuse(w.id, w.rank, now, reuse)
-		if energySkill(w.id) || fighterStrike(w.id) {
+		if w.id == 320 || energySkill(w.id) || fighterStrike(w.id) {
 			return s.matchStrike(peer, v, t, w, duration, reuse, b.pvpFactor(kind), now)
 		}
 		s.mp -= w.initial + w.cost
@@ -98,9 +100,6 @@ func (s *play) startMatchAttack(now time.Time, peer knownPeer, t template, w *at
 	}
 	s.ready = now.Add(time.Duration(duration) * time.Millisecond)
 	dmg, flags := s.matchDamage(now, t, v, w, kind, power, b.pvpFactor(kind), rand.Int32N)
-	if v.bowGuard && weapon != nil && weapon.def.bow && kind != pvpMagic && dmg > 0 {
-		dmg = max(1, dmg/5)
-	}
 	if power > 1 && flags&0x80 == 0 {
 		if w == nil {
 			flags |= 0x10 | shotGrade[s.game.defs[s.shots.loaded[1]].grade]
@@ -173,7 +172,7 @@ func (s *play) matchDamage(now time.Time, t template, v *peerView, w *attackSkil
 		return 0, 0
 	}
 	def := math.Max(1, v.defence)
-	ignore := w != nil && (fighterStrike(w.id) && w.focusLimit == 0 && !lethalSkill(w.id) && !bowStrike(w.id) || w.id == 261 || w.id == 284)
+	ignore := w != nil && (fighterStrike(w.id) && w.id != 100 && w.id != 255 && w.focusLimit == 0 && !lethalSkill(w.id) && !bowStrike(w.id) || w.id == 261 || w.id == 284)
 	if !ignore && v.blockRate > 0 && shieldSector(combatDirection(v.point, pos), v.heading, v.blockAngle) {
 		if roll(100) > 90 {
 			if backstab && w.physicalCritical(t, draw(1000)) {
@@ -227,11 +226,14 @@ func (s *play) matchDamage(now time.Time, t template, v *peerView, w *attackSkil
 		d = d*2*max(1, t.traits.criticalDamage)*t.criticalPosition(proximity)*s.powerStat(4699, "critDmg", 1) + t.critAdd*77/def
 		flags = 0x20
 	}
+	if w == nil && t.autoCritical(proximity, roll(1000)) {
+		flags = 0x20
+		d = d*2*max(1, t.traits.criticalDamage)*t.criticalPosition(proximity) + t.critAdd*77/def
+	}
+	if t.pass.weapon == "BOW" || w != nil && (bowStrike(w.id) || w.id == 56) {
+		d *= bowDefenceFactor(v.bowDeflect, v.bowGuard)
+	}
 	if w == nil {
-		if t.autoCritical(proximity, roll(1000)) {
-			flags = 0x20
-			d = d*2*max(1, t.traits.criticalDamage)*t.criticalPosition(proximity) + t.critAdd*77/def
-		}
 		d *= rollFactor(t.spread, roll)
 	}
 	d *= rollFactor(t.spread, roll)

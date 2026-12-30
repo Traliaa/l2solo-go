@@ -58,6 +58,9 @@ func (s *play) dutyDialog(cmd string) (bool, error) {
 	if !r.owns(s) || n != r.source || !strings.Contains(s.page, `"bypass `+cmd+`"`) {
 		return reject()
 	}
+	if id == q.Dustin && cmd == dutyScript+"talk" {
+		cmd = "Script"
+	}
 	e := dutyEvent{npc: id}
 	if cmd != "Script" {
 		e.current, e.next = r.page, strings.TrimPrefix(cmd, dutyScript)

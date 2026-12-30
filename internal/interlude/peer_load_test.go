@@ -161,8 +161,12 @@ func TestPeerShieldLoad(t *testing.T) {
 			}
 		}
 		// Start the next wave only after every announced cooldown.
-		for _, c := range clients[:pairs] {
+		for i, c := range clients[:pairs] {
 			cast := c.expect(t, 0x48)
+			want := packet{0x76}.ints(c.id, c.skill, 1, 1, target(i).id)
+			if got := c.expect(t, 0x76).packet; !bytes.Equal(got, want) {
+				t.Fatalf("caster launch %x want %x", got, want)
+			}
 			ms := int32(le.Uint32(cast.packet[17:]))
 			if gauge := c.expect(t, 0x6d); ms <= 0 || !bytes.Equal(gauge.packet, packet{0x6d}.ints(0, ms, ms)) {
 				t.Fatal("wrong cast duration", ms)
@@ -181,10 +185,8 @@ func TestPeerShieldLoad(t *testing.T) {
 				t.Fatalf("recipient got %x", got)
 			}
 			want := packet{0x76}.ints(c.id, c.skill, 1, 1, dst.id)
-			for _, peer := range []loadPeer{c, dst} {
-				if got := peer.expect(t, 0x76).packet; !bytes.Equal(got, want) {
-					t.Fatalf("peer %d received %x want %x", peer.id, got, want)
-				}
+			if got := dst.expect(t, 0x76).packet; !bytes.Equal(got, want) {
+				t.Fatalf("target launch %x want %x", got, want)
 			}
 			e := dst.expect(t, 0x7f)
 			if len(e.packet) != 13 || !bytes.Equal(e.packet[:9], packet{0x7f}.short(1).ints(c.skill).short(1)) {

@@ -291,6 +291,21 @@ func TestDwarfProfessionsWorld(t *testing.T) {
 				q = 231
 				path, script, third = warsmithPath, warsmithScript, 118
 				talk(30531, "04")
+				if p.stories[intoWorld+"/30533-01"] != "" {
+					stage(1)
+					visit(30533)
+					click("Script")
+					click("Script " + intoWorld + " talk")
+					if s.page != p.stories[intoWorld+"/30533-01"] {
+						t.Fatal("missing Into the World offer")
+					}
+					click("Script " + intoWorld + " 30533-02.htm")
+					login()
+					stage(1)
+					if s.journal[10] != 1 {
+						t.Fatal("lost Into the World while Maestro was active")
+					}
+				}
 				talk(30533, "02")
 				login()
 				talk(30671, "02")

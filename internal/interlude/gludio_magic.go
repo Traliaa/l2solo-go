@@ -23,7 +23,7 @@ func (m *castleMap) guardSkill(d *npcData) *attackSkill {
 	}
 	return nil
 }
-func (s *play) guardMagic(n *npc, now time.Time, roll func(int32) int32) (bool, []packet) {
+func (s *play) guardMagic(n *npc, now time.Time, roll func(int32) int32, hit *guardPetHit) (bool, []packet) {
 	w, f := n.guardSkill, s.battlefield
 	if w == nil || f == nil || n.hp <= 0 || s.game.geo == nil || f.retired.Load() {
 		return false, nil
@@ -64,9 +64,9 @@ func (s *play) guardMagic(n *npc, now time.Time, roll func(int32) int32) (bool, 
 				return distance3(from, pos) <= float64(w.escape) && s.game.geo.canSeeTarget(from, pos)
 			}
 			var out []packet
-			if victim.pet != 0 && !s.pet.dead && s.pet.id == victim.pet && visible(s.pet.pos) {
-				out = append(out, packet{0x76}.ints(n.id, w.id, 1, 1, s.pet.id))
-				out = append(out, s.damageCompanion(s.flamePetDamage(n, w, roll, now))...)
+			if victim.pet != 0 && s.guardPetAlive() && s.pet.id == victim.pet && visible(s.pet.pos) {
+				hit.launch = packet{0x76}.ints(n.id, w.id, 1, 1, s.pet.id)
+				out = append(out, s.guardDamage(hit, s.flamePetDamage(n, w, roll, now))...)
 			}
 			if !victim.player || !visible(to) {
 				return true, out
@@ -74,7 +74,9 @@ func (s *play) guardMagic(n *npc, now time.Time, roll func(int32) int32) (bool, 
 			t, _, _ := s.attributes()
 			out = append(out, packet{0x76}.ints(n.id, w.id, 1, 1, s.actor.id))
 			if ally {
-				s.health = s.recoverHP(t.hp, guardHeal(n, w, s.game.mods))
+				if !s.blocksInstantRecovery(now) {
+					s.health = s.recoverHP(t.hp, guardHeal(n, w, s.game.mods))
+				}
 				return true, append(out, s.vitals())
 			}
 			return true, append(out, s.npcMagicHit(n, w, t, now, roll)...)
@@ -150,7 +152,13 @@ func (s *play) guardMagic(n *npc, now time.Time, roll func(int32) int32) (bool, 
 	c.finish = now.Add(time.Duration(cast) * time.Millisecond)
 	c.reuse = now.Add(time.Duration(reuse) * time.Millisecond)
 	n.ready = c.finish
-	return true, []packet{packet{0x48}.ints(n.id, target, w.id, 1, cast, reuse, from.x, from.y, from.z, 0, to.x, to.y, to.z)}
+	use := packet{0x48}.ints(n.id, target, w.id, 1, cast, reuse, from.x, from.y, from.z, 0, to.x, to.y, to.z)
+	// The owner resolves the impact separately. Observers need both
+	// packets at cast start and must never receive the owner's HP updates.
+	if w.id == 4026 && n.focus.pet != 0 && c.targets[s.actor].pet == target {
+		s.queueVisualAt(from, to, &animation{mob: n, guardPet: target, msg: use, launch: packet{0x76}.ints(n.id, w.id, 1, 1, target)})
+	}
+	return true, []packet{use}
 }
 func (n *npc) cancelGuardCast() {
 	if c := n.casting; c != nil {
@@ -184,7 +192,7 @@ func (s *play) flameTargets(from, center point, radius float64) map[*participant
 			return distance3(center, p) <= radius+r && s.game.geo.canSeeTarget(from, p)
 		}
 		t := flameVictim{generation: v.generation, player: hit(v.point, v.radius)}
-		if v.pet.id != 0 && !v.pet.dead && hit(v.pet.pos, v.pet.template.npc.Radius.Value) {
+		if v.pet.id != 0 && !v.pet.dead && !v.petDead && hit(v.pet.pos, v.pet.template.npc.Radius.Value) {
 			t.pet = v.pet.id
 		}
 		if t.player || t.pet != 0 {
@@ -201,12 +209,19 @@ func (s *play) flamePetDamage(n *npc, w *attackSkill, roll func(int32) int32, no
 	d := n.data
 	pet := s.pet.template.npc
 	magic := n.curseFactor("MA_DOWN") * math.Trunc(d.Stats.Attack.Magic) * math.Pow(factor(&s.game.mods.intel, d.Stats.Int)*float64(d.Level+89)/100, 2)
-	def := s.companionStats(now).mDef
+	var def float64
+	level := pet.Level
+	if s.guardCareerPet() {
+		def = s.petStats(now).mDef
+		level, _ = s.career.pet.xp.stats(s.pet.template)
+	} else {
+		def = s.companionStats(now).mDef
+	}
 	raw := 91 * math.Sqrt(magic) * float64(w.power) / max(1, def)
-	if float64(roll(100)) >= 100-math.Round(math.Pow(1.3, float64(pet.Level-w.magicLevel))) {
+	if float64(roll(100)) >= 100-math.Round(math.Pow(1.3, float64(level-w.magicLevel))) {
 		raw /= 2
 	} else if roll(1000) < int32(10*n.curseFactor("mCritRate")) {
 		raw *= 3
 	}
-	return int32(raw * min(1.25, 1.025+math.Sqrt(math.Pow(float64(w.elementPower), 3)/2)*.0001))
+	return int32(raw * s.servitorElementFactor(d.attackPowers(), w, now))
 }

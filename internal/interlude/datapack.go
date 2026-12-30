@@ -24,6 +24,7 @@ type levelGain struct {
 	CPRegen float64 `xml:"cpRegen"`
 }
 type template struct {
+	formalWear                                      bool
 	focus                                           focusFactors
 	baseRes, basePower                              elements
 	chainMail                                       bool

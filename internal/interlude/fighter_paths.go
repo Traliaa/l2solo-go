@@ -567,6 +567,9 @@ func (s *play) fighterDialog(cmd string) (bool, error) {
 	if n.id != s.target || n != s.pageSource || !s.ownsCharacter() || s.serviceNPC() != n || !strings.Contains(s.page, `"bypass `+cmd+`"`) {
 		return true, s.send(packet{37})
 	}
+	if n.data.ID == 30334 && cmd == elfScoutScript+"talk" {
+		cmd = "Script"
+	}
 	if n.data.ID == 30379 && s.knight != nil && s.journal[402] > 0 {
 		if cmd == "Script" {
 			if s.page == beziqueMenu {

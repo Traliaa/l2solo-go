@@ -63,6 +63,10 @@ func (s *play) settlePlayerHit(attacker, victim *participant, generation uint64,
 		s.triggerMirage(attacker, now, rand.IntN)
 	}
 	out := s.takeDamageAt(damage, now)
+	if damage > 0 {
+		out = append(out, s.farmRetaliate(attacker, now)...)
+		out = append(out, s.farmRescue(now)...)
+	}
 	s.publishPeer()
 	return s.send(out...)
 }

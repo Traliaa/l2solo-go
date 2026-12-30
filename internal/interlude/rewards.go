@@ -27,9 +27,17 @@ type presence struct {
 	level int32
 }
 type participant struct {
-	seal, craftsman atomic.Pointer[sealRun]
-	questDwarf      bool
+	meat            atomic.Pointer[meatInbox]
+	formal          [3]atomic.Pointer[sealRun]
+	herbs           atomic.Pointer[sealRun]
+	fangs, invaders atomic.Pointer[sealRun]
+	craftsman       atomic.Pointer[sealRun]
+	elrokian        atomic.Pointer[sealRun]
+	ocean           atomic.Pointer[sealRun]
 	questRadius     int
+	questDwarf      bool
+	bait            [len(baitRoutes)]atomic.Pointer[sealRun]
+	seal            atomic.Pointer[sealRun]
 	raise           atomic.Pointer[partyRaise]
 	gmRequests      chan gmRequest
 	offenseUntil    atomic.Int64 // Unix nanoseconds. Concurrent hits can only extend combat.

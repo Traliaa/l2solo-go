@@ -16,6 +16,7 @@ type homeLeg struct {
 }
 
 type battle struct {
+	farmAggressor           *knownPeer
 	scriptedHate            int64
 	fleeOnce                *point
 	corpseToken             string
@@ -122,6 +123,9 @@ func (s *play) landCombined(n *npc, now time.Time, damage int32, overHit bool, a
 	return s.landResolved(n, now, damage, overHit, applied, pet, dragon, life, noLethal)
 }
 func (s *play) landResolved(n *npc, now time.Time, damage int32, overHit bool, applied *int32, pet int32, dragon dragonHit, life *monsterMagic, lethal lethalResult) error {
+	if n.forestPeriod != "" && !n.inPeriod(gameMinutes(s.game.reference, now) < 360) {
+		return nil
+	}
 	if life != nil {
 		n.mu.Lock()
 		valid := n.magic == life && n.hp > 0 && !n.resolving
@@ -146,7 +150,7 @@ func (s *play) landResolved(n *npc, now time.Time, damage int32, overHit bool, a
 	}
 	if n.castleGuard {
 		if s.guardHostile(n) && damage > 0 {
-			n.guardHit(now, damage, guardFocus{owner: s.actor})
+			n.guardHit(now, damage, guardFocus{owner: s.actor, pet: pet})
 		}
 		return nil
 	}
@@ -253,6 +257,10 @@ func (s *play) landResolved(n *npc, now time.Time, damage int32, overHit bool, a
 			n.travel = 0
 		}
 		n.hp = lethal.npcHP(n.hp - damage)
+		if n.data.farm != nil && damage > 0 && dragon.control == 0 && n.enemy() == threat &&
+			(pet == 0 || threat.master == s.actor && threat.id == pet && pet == s.pet.id) {
+			n.farmAggressor = &knownPeer{actor: threat, view: threat.view.Load()}
+		}
 		n.mu.Unlock()
 		if lethal != noLethal {
 			if err := s.send(lethal.notice(false)); err != nil {
@@ -266,6 +274,11 @@ func (s *play) landResolved(n *npc, now time.Time, damage int32, overHit bool, a
 		}
 		if fairyTree(n.data.ID) {
 			s.protectTree(n, now, false)
+		}
+		if n.data.ID == 27217 {
+			if err := s.hitWell(n, now, false); err != nil {
+				return err
+			}
 		}
 		s.game.catchSpeech(n, 1, "")
 		if s.career != nil {
@@ -364,6 +377,11 @@ func (s *play) landResolved(n *npc, now time.Time, damage int32, overHit bool, a
 			n.revive = now.Add(n.respawn)
 		}
 		n.mu.Unlock()
+		if n.data.ID == 27217 {
+			if err := s.hitWell(n, now, true); err != nil {
+				return err
+			}
+		}
 		s.factionCall(n, threat)
 		s.dispatchLoot(drops)
 		if hunt != nil {
@@ -414,6 +432,11 @@ func (s *play) landResolved(n *npc, now time.Time, damage int32, overHit bool, a
 		}
 		if s.knight != nil && s.journal[402] > 0 && s.selected.ClassID == 0 && knightHunt(n.data.ID) {
 			s.knight.pending = append(s.knight.pending, knightKill{now.Add(2500 * time.Millisecond), n.data.ID})
+		}
+		if item := sealDrops[n.data.ID]; item != 0 && s.game.darkPages[3] == nil {
+			if err := s.sealKill(item); err != nil {
+				return err
+			}
 		}
 		if q := s.game.huntFor(n.data.ID); q != nil && s.journal[q.id] == 1 && s.pathRoll(100) < q.targets[n.data.ID] {
 			if err := s.changeHunt(q, huntDrop); err != nil {
@@ -556,15 +579,10 @@ func (s *play) respondWithRoll(n *npc, now time.Time, roll func(int32) int32) er
 		}
 		s.chooseGuardTarget(n, now)
 		s.notifyGuard(n, now)
-		if used, out := s.guardMagic(n, now, roll); used {
+		var hit guardPetHit
+		if used, out := s.guardMagic(n, now, roll, &hit); used {
 			n.mu.Unlock()
-			if e := s.persistPet(now, true); e != nil {
-				return e
-			}
-			if len(out) > 0 {
-				return s.send(out...)
-			}
-			return nil
+			return s.finishGuardHit(n, now, hit, out)
 		}
 		if n.focus.owner == nil && n.mobileHire {
 			s.walkHome(n, now)
@@ -574,15 +592,9 @@ func (s *play) respondWithRoll(n *npc, now time.Time, roll func(int32) int32) er
 			return nil
 		}
 		if n.focus.pet != 0 {
-			out := s.guardVsPet(n, now, roll)
+			out := s.guardVsPet(n, now, roll, &hit)
 			n.mu.Unlock()
-			if e := s.persistPet(now, true); e != nil {
-				return e
-			}
-			if len(out) > 0 {
-				return s.send(out...)
-			}
-			return nil
+			return s.finishGuardHit(n, now, hit, out)
 		}
 		if (!n.mobileHire || n.rooted() || absDelta(n.location().z, position(s.selected).z) >= 170) && distance3(n.location(), position(s.selected)) > float64(n.data.Stats.Attack.Reach)+n.data.Radius.Value+s.base().radius[s.selected.Sex] {
 			n.mu.Unlock()
@@ -863,6 +875,10 @@ func (s *play) swingAt(n *npc, now time.Time, roll func(int32) int32, target mel
 			damage := 76 * n.attackPower(power, now) * bonus / math.Max(1, t.defence+float64(shield.defence))
 			if flags&32 != 0 {
 				damage *= 2 * n.curseFactor("critDmg")
+			}
+			// A pet target borrows the owner's template, not their buffs.
+			if target.block && t.boosts[112].id == 112 && s.game.npcWeaponKind(n) == "BOW" {
+				damage *= t.weaponFactor("BOW")
 			}
 			// CT0 0.1.27 Creature.getRandomDamageMultiplier. An armed NPC
 			// has no inventory stat functions, so unmodified RANDOM_DAMAGE is

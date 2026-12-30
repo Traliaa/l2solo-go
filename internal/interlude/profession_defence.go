@@ -55,7 +55,7 @@ func (s *play) riposteHit(n *npc, damage int32) int32 {
 func (n *npc) acceptDebuff(w *attackSkill, t template, mods *statMods, now time.Time, roll func(int32) int32) bool {
 	// Formulas.calcBuffDebuffReflection adds the matching stat to Riposte.
 	chance := t.traits.reflect
-	if monsterDotSpecs[w.id].magic {
+	if farmDebuff(w.id) || monsterDotSpecs[w.id].magic {
 		chance += t.traits.mirrorMagic
 	} else {
 		chance += t.traits.mirrorPhys

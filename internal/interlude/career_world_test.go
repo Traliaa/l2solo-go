@@ -24,7 +24,12 @@ func TestCareerWorld(t *testing.T) {
 	t.Setenv("CT0_QUEST212_DIR", os.Getenv("TEST_QUEST212_PAGES"))
 	t.Setenv("CT0_QUEST402_DIR", os.Getenv("TEST_QUEST402_PAGES"))
 	p := professionListenerPack(t)
+	if p.dwarves != nil && p.dwarves.pages[15] != nil && p.dwarves.pages[19] != nil && p.dwarves.pages[20] != nil {
+		t.Run("pasture", func(t *testing.T) { checkPasture(t, p) })
+	}
 	t.Run("training", func(t *testing.T) { checkProfessionTraining(t, p) })
+	t.Run("destroyItem", func(t *testing.T) { checkDestroyItem(t, p) })
+	t.Run("partyMeat", func(t *testing.T) { checkPartyMeat(t, p) })
 	t.Run("partyWorld", func(t *testing.T) { checkPartyWorld(t, p) })
 	t.Run("petBattle", func(t *testing.T) { checkPetBattle(t, p) })
 	t.Run("petCare", func(t *testing.T) { checkPetCare(t, p) })
@@ -64,6 +69,9 @@ func TestCareerWorld(t *testing.T) {
 			pos := p.classes[0].points[0]
 			_, err := db.ExecContext(ctx, "UPDATE interlude_characters SET xp=$2,class_id=$6,pos_x=$3,pos_y=$4,pos_z=$5 WHERE object_id=$1", c.id, p.experience.ToLevel[level], pos.x, pos.y, pos.z, class)
 			must(err)
+			if key == 5 {
+				seedTravelOverlap(t, ctx, db, c.id, p)
+			}
 			conn := open()
 			g := &Game{db: conn, q: storage.New(conn), gamePack: p, reference: time.Now()}
 			var s *play
@@ -145,6 +153,9 @@ func TestCareerWorld(t *testing.T) {
 					case "onTalk", "onEvent":
 						cmd := "Script " + p.careers.scripts[id]
 						if kind == "onTalk" {
+							if key == 5 && (id == 212 && npcID == 30311 && s.journal[6] == 2 || id == 217 && npcID == 30154 && s.journal[7] == 2) {
+								checkTravelOverlap(t, s, npcID)
+							}
 							careerVisit(t, s, npcID)
 						} else {
 							cmd += " " + action

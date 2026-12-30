@@ -13,9 +13,10 @@ import (
 	"l2solo/internal/storage"
 )
 
-var secondLines = []int32{2, 11, 12, 15, 19, 28, 30, 49, 65, 92, 101, 102, 115, 122, 127, 129, 164, 216, 223, 263, 289, 402, 403, 412, 1028, 1040, 1042, 1064, 1068, 1069, 1075, 1126, 1127, 1160, 1164, 1169, 1170, 1201, 1222, 1245, 1263, 1269, 1304, 1386, 1394}
+var secondLines = []int32{2, 11, 12, 15, 19, 28, 30, 49, 65, 92, 101, 102, 115, 122, 127, 129, 164, 216, 223, 263, 289, 402, 403, 412, 1028, 1036, 1040, 1042, 1059, 1064, 1068, 1069, 1075, 1077, 1085, 1086, 1087, 1126, 1127, 1160, 1164, 1169, 1170, 1182, 1189, 1191, 1201, 1222, 1240, 1242, 1245, 1263, 1269, 1304, 1386, 1394}
 
 func checkSecondClasses(t *testing.T, p gamePack) {
+	checkSecondBoons(t, p)
 	for id, extra := range map[int32]int32{15: 4, 4834: 0} {
 		weapon, err := p.readItem(os.Getenv("TEST_CT0_0127"), id)
 		if err != nil || !weapon.pole || weapon.poleAngle != 120 || weapon.poleExtra != extra {
@@ -64,19 +65,7 @@ func checkSecondClasses(t *testing.T, p gamePack) {
 			}
 			s := login()
 			defer func() { s.leave() }()
-			var teacher int32
-			for _, cell := range p.npcs {
-				for _, n := range cell {
-					if slices.Contains(p.teachers[n.data.ID], id) && strings.Contains(n.data.pages[0], "_SkillList") && (teacher == 0 || teacher > n.data.ID) {
-						teacher = n.data.ID
-					}
-				}
-			}
-			if teacher == 0 {
-				t.Fatal("missing teacher")
-			}
-			careerVisit(t, s, teacher)
-			must(s.process(ctx, packet{0x21}.text(fmt.Sprintf("npc_%d_SkillList", s.pageSource.id))))
+			visitClassTeacher(t, s)
 			ranks := map[int32]int32{}
 			for _, v := range lessons {
 				if v.Level != ranks[v.ID]+1 {
@@ -88,12 +77,12 @@ func checkSecondClasses(t *testing.T, p gamePack) {
 				}
 				buy := func(rank int32) { must(s.process(ctx, packet{0x6c}.ints(v.ID, rank, 0))) }
 				before := s.selected.Sp
-				if v.ID == 19 && v.Level == 1 {
+				if v.ID == 19 && v.Level == 1 || secondBoon(v.ID).ranks > 0 && v.Level == 2 {
 					for _, col := range []string{"sp", "xp", "class_id"} {
 						_, err = db.ExecContext(ctx, "UPDATE interlude_characters SET "+col+"=0 WHERE object_id=$1", c.id)
 						must(err)
 						buy(v.Level)
-						if s.selected.Sp != before || slices.ContainsFunc(s.learned, func(d skillDefinition) bool { return d.ID == v.ID }) {
+						if s.selected.Sp != before || slices.ContainsFunc(s.learned, func(d skillDefinition) bool { return d.ID == v.ID && d.DisplayLevel >= v.Level }) {
 							t.Fatal("unexpected lesson", col)
 						}
 						_, err = db.ExecContext(ctx, "UPDATE interlude_characters SET sp=$2,xp=$3,class_id=$4 WHERE object_id=$1", c.id, before, p.experience.ToLevel[75], id)
@@ -284,5 +273,25 @@ func checkAdvancedBuff(t *testing.T, d skillDefinition) {
 	tickShield(t, b, h.until)
 	if len(b.boosts) != 0 {
 		t.Fatal("expiry", d.ID)
+	}
+}
+
+func visitClassTeacher(t *testing.T, s *play) {
+	t.Helper()
+	id := s.selected.ClassID
+	var teacher int32
+	for _, cell := range s.game.npcs {
+		for _, n := range cell {
+			if slices.Contains(s.game.teachers[n.data.ID], id) && strings.Contains(n.data.pages[0], "_SkillList") && (teacher == 0 || teacher > n.data.ID) {
+				teacher = n.data.ID
+			}
+		}
+	}
+	if teacher == 0 {
+		t.Fatal("missing teacher")
+	}
+	careerVisit(t, s, teacher)
+	if err := s.process(s.ctx, packet{0x21}.text(fmt.Sprintf("npc_%d_SkillList", s.pageSource.id))); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -26,6 +26,8 @@ type pass struct {
 }
 
 type Game struct {
+	forest forestWorld
+
 	autoLoot      bool
 	dialogue      chan botQuestion
 	stopPetDecay  func()
@@ -400,14 +402,19 @@ type pendingPotion struct {
 	at   time.Time
 }
 type play struct {
-	baseClasses map[int32]int32
-	enchantDraw func() float64
-	career      *career
-	spectator   spectator
-	writes      *pulseWrites
-	knight      *route402
-	duty        *dutyRoute
-	spiritCount int
+	hidingNPC    *npc
+	forestActive bool
+	digUntil     time.Time
+	forestNight  bool
+	guide        forestGuide
+	baseClasses  map[int32]int32
+	enchantDraw  func() float64
+	career       *career
+	spectator    spectator
+	writes       *pulseWrites
+	knight       *route402
+	duty         *dutyRoute
+	spiritCount  int
 	social
 	observed map[int32]point
 	ctx      context.Context
@@ -545,7 +552,7 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
 			return s.answerPartyRaise(b)
 		}
 		if s.actor != nil && s.health <= 0 && b[0] != 0x46 && b[0] != 0x0f {
-			return s.send(packet{37})
+			return s.rejectInventory(b, "dead")
 		}
 		if s.actor != nil && s.actor.goods != nil {
 			switch b[0] {
@@ -561,7 +568,7 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
 				switch b[0] {
 				case 0x46, 0x0f, 0x38, 0x30, 0x3f, 0x9d, 0x57, 0x48:
 				default:
-					return s.send(packet{37})
+					return s.rejectInventory(b, "trade")
 				}
 			}
 			if s.store != nil {
@@ -580,7 +587,7 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
 					return s.send(packet{37})
 				case 0x46, 0x0f, 0x38, 0x30, 0x3f, 0x9d, 0x57:
 				default:
-					return s.send(packet{37})
+					return s.rejectInventory(b, "store")
 				}
 			}
 		}
@@ -596,7 +603,7 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
 				return s.send(packet{37})
 			case 0x46, 0x0f, 0x38, 0x30, 0x48, 0x3f, 0x9d:
 			default:
-				return s.send(packet{37})
+				return s.rejectInventory(b, "workshop")
 			}
 		}
 		if b[0] >= 0xb5 && b[0] <= 0xb7 {
@@ -617,6 +624,15 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
 				}
 			}
 		}
+		// A cancelled escape must not leave the player locked until the old deadline.
+		if len(s.pending) == 1 && s.pending[0].spell != nil && s.pending[0].spell.id == 2214 {
+			switch b[0] {
+			case 1, 0x37:
+				s.ready = time.Time{}
+			case 4, 10, 0x2f, 0x21, 0x45:
+				return s.send(packet{37})
+			}
+		}
 		if s.controlled(s.commandTime(), false) {
 			switch b[0] {
 			case 4, 10, 0x37, 0x2f, 0x58, 0x14, 0x11, 1, 0x45:
@@ -624,9 +640,11 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
 			}
 		}
 		if s.fishingSession != nil && !s.fishingCommand(b) {
-			return s.send(packet{37})
+			return s.rejectInventory(b, "fishing")
 		}
 		switch b[0] {
+		case 0x72:
+			return s.crystallize(b)
 		case 0x12, 0x59:
 			return s.removeGoods(b)
 		case 0x73, 0x74, 0x76, 0x77, 0x79, 0x90, 0x91, 0x93, 0x94, 0x96:
@@ -691,6 +709,9 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
 			}
 			return s.toggleShot(b)
 		case 0xa7:
+			if len(b) == 13 && le.Uint32(b[1:]) == 101 {
+				return s.redeemPet(b)
+			}
 			if len(b) == 13 && le.Uint32(b[1:]) == 1004 && s.game.repent != nil {
 				return s.pushkinChoose(b)
 			}
@@ -883,6 +904,7 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
 		}
 		s.inside = true
 		s.enter()
+		s.summonSpawnUntil = s.entered.Add(600 * time.Second)
 		if err := s.resumeClan(); err != nil {
 			return err
 		}
@@ -942,7 +964,10 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
 		if err := s.send(out...); err != nil {
 			return err
 		}
-		return s.resumePet(now)
+		if err := s.resumePet(now); err != nil {
+			return err
+		}
+		return s.resumeServitor(now)
 	}
 	switch b[0] {
 	case 14:

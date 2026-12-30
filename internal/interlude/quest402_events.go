@@ -154,6 +154,9 @@ func (r *route402) dialog(s *play, cmd string) (bool, error) {
 	}
 	var page int
 	var e q402.Event
+	if id == 30332 && cmd == knightScript+"talk" {
+		cmd = "Script"
+	}
 	if cmd == "Script" {
 		if id == 30653 && r.saved.Count(q402.Esquire) > 0 {
 			return true, s.showPage(n, r.pages["30653-01.htm"])

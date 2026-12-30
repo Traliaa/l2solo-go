@@ -32,18 +32,19 @@ func (s skillLearn) initial() bool {
 }
 
 type skillDefinition struct {
-	spirit          *spiritXML
-	EnchantPower    []rankChange `xml:"enchant1"`
-	EnchantCost     []rankChange `xml:"enchant2"`
-	EnchantEffects  []rankEffect `xml:"enchant1effects>effect"`
-	EffectPoints    string       `xml:"effectPoint"`
-	BlockedOlympiad string       `xml:"blockedInOlympiad"`
-	ChannelID       string       `xml:"channelingSkillId"`
-	ChannelCost     string       `xml:"mpPerChanneling"`
-	ChannelPeriod   string       `xml:"channelingTickInterval"`
-	ChannelDelay    string       `xml:"channelingTickInitialDelay"`
-	StaticReuse     string       `xml:"staticReuse"`
-	SelfEffects     []struct {
+	EnchantCostEffects []rankEffect `xml:"enchant2effects>effect"`
+	spirit             *spiritXML
+	EnchantPower       []rankChange `xml:"enchant1"`
+	EnchantCost        []rankChange `xml:"enchant2"`
+	EnchantEffects     []rankEffect `xml:"enchant1effects>effect"`
+	EffectPoints       string       `xml:"effectPoint"`
+	BlockedOlympiad    string       `xml:"blockedInOlympiad"`
+	ChannelID          string       `xml:"channelingSkillId"`
+	ChannelCost        string       `xml:"mpPerChanneling"`
+	ChannelPeriod      string       `xml:"channelingTickInterval"`
+	ChannelDelay       string       `xml:"channelingTickInitialDelay"`
+	StaticReuse        string       `xml:"staticReuse"`
+	SelfEffects        []struct {
 		Name   string `xml:"name,attr"`
 		Charge string `xml:"charge"`
 		Sub    struct {
@@ -107,6 +108,9 @@ type skillDefinition struct {
 			} `xml:"player"`
 		} `xml:"and"`
 		Not struct {
+			Target struct {
+				Active string `xml:"active_skill_id,attr"`
+			} `xml:"target"`
 			Player struct {
 				ZoneIDs string `xml:"insideZoneId,attr"`
 				Charges string `xml:"Charges,attr"`
@@ -147,6 +151,7 @@ type skillDefinition struct {
 		FieldNPC       string `xml:"npcId"`
 		FieldCount     string `xml:"npcCount"`
 		Element        string `xml:"element"`
+		ResistBow      string `xml:"BOW"`
 		ResistShock    string `xml:"SHOCK"`
 		ResistParalyze string `xml:"PARALYZE"`
 		ResistHold     string `xml:"HOLD"`
@@ -353,7 +358,7 @@ func (t template) skillList() packet {
 			passive = 1
 		}
 		disabled := byte(0)
-		if s.disabled {
+		if s.disabled || t.formalWear && passive == 0 {
 			disabled = 1
 		}
 		p = p.ints(passive, s.DisplayLevel, s.DisplayID).bytes(disabled)
@@ -362,6 +367,9 @@ func (t template) skillList() packet {
 }
 
 type attackSkill struct {
+	hot                                                                         float64
+	wrathPower                                                                  int32
+	cpPercent                                                                   int32
 	cleansable                                                                  bool
 	turnRate, forgetRate                                                        int32
 	fullLethal, halfLethal                                                      int32
@@ -395,7 +403,24 @@ func (d skillDefinition) resolveAttack(rank int32) (*attackSkill, error) {
 	w := &attackSkill{id: d.ID, rank: rank, element: -1}
 	params := map[*int32]string{&w.magicLevel: d.RawMagic, &w.power: d.RawPower, &w.cost: d.RawCost, &w.reach: d.RawRange, &w.hit: d.RawHit, &w.reuse: d.RawDelay}
 	effect := "MagicalDamage"
-	if threatControl(d.ID) {
+	if d.ID == 320 {
+		if d.Mode != "A1" || d.TargetKind != "FRONT_AREA" || d.AffectLimit != "5-12" || d.AreaRange != "80" || d.MagicKind != "" || d.Conditions.Using.Kind != "POLE" || d.Reagent != "" || len(d.Effects) != 1 || d.Effects[0].Power != "#power" {
+			return nil, fmt.Errorf("invalid Wrath")
+		}
+		effect = "CpDamPercent"
+		delete(params, &w.power)
+		w.minTargets, w.extraTargets, w.weapons = 5, 12, []string{"POLE"}
+		params[&w.area], params[&w.escape], params[&w.hate] = d.AreaRange, d.RawEffectRange, d.EffectPoints
+		params[&w.cpPercent], params[&w.cool] = d.Effects[0].Power, d.RawCool
+	} else if d.ID == 302 {
+		if d.Mode != "A1" || d.TargetKind != "AREA" || d.AffectLimit != "9-10" || d.AreaRange != "200" || d.NextAttack != "true" || d.MagicKind != "" || d.Conditions.Using.Kind != "" || d.Reagent != "" || len(d.Effects) != 1 {
+			return nil, fmt.Errorf("invalid Spoil Festival")
+		}
+		effect = "Spoil"
+		delete(params, &w.power)
+		w.minTargets, w.extraTargets, w.follow = 9, 10, true
+		params[&w.area], params[&w.escape], params[&w.hate] = d.AreaRange, d.RawEffectRange, d.EffectPoints
+	} else if threatControl(d.ID) {
 		if err := d.bindThreatControl(w, params); err != nil {
 			return nil, err
 		}
@@ -420,7 +445,7 @@ func (d skillDefinition) resolveAttack(rank int32) (*attackSkill, error) {
 		if d.ID == 440 {
 			effect = "CpHeal"
 		}
-		if d.ID == 287 {
+		if d.ID == 287 || d.ID == 112 {
 			effect = "DefenceTrait"
 		}
 		if detectWeakness(d.ID) {
@@ -552,6 +577,10 @@ func (d skillDefinition) resolveAttack(rank int32) (*attackSkill, error) {
 			return nil, fmt.Errorf("unsupported modifier cast %d", d.ID)
 		}
 		w.modifier = d.Modifier
+		// Skill.java defaults an omitted magicLevel to zero for these buffs.
+		if (d.ID == 1077 || d.ID == 1085 || d.ID == 1086 || d.ID == 1087 || d.ID == 1182 || d.ID == 1189 || d.ID == 1191) && d.RawMagic == "" {
+			delete(params, &w.magicLevel)
+		}
 		delete(params, &w.power)
 		params[&w.initial] = d.RawInitial
 		if w.selfOnly() {
@@ -589,6 +618,14 @@ func (d skillDefinition) resolveAttack(rank int32) (*attackSkill, error) {
 		delete(params, &w.power)
 		params[&w.initial] = d.RawInitial
 		params[&w.escape] = d.RawEffectRange
+	} else if recoverySkill(d.ID) {
+		if err := d.bindRecovery(w, params); err != nil {
+			return nil, err
+		}
+	} else if greaterHeal(d.ID) {
+		if err := d.bindGreater(w, params); err != nil {
+			return nil, err
+		}
 	} else if restorative(d.ID) {
 		effect = "Heal"
 		if len(d.Effects) != 1 {
@@ -651,7 +688,7 @@ func (d skillDefinition) resolveAttack(rank int32) (*attackSkill, error) {
 	if w.id == 42 && (len(d.Effects) != 2 || d.Effects[1].Name != "ConsumeBody") {
 		return nil, fmt.Errorf("invalid sweeper")
 	}
-	if !threatControl(w.id) && w.id != 28 && w.id != 342 && w.id != 341 && !chargeDefence(w.id) && !careerChant(w.id) && !lethalSkill(w.id) && !energySkill(w.id) && !hateAura(w.id) && !areaInstant(w.id) && w.id != 1417 && !channelMagic(w.id) && !seedSpell(w.id) && w.curse == nil && (len(d.Effects) == 0 || d.Effects[0].Name != effect || w.id != 42 && w.id != 287 && len(d.Effects) != 1) {
+	if !recoverySkill(w.id) && !greaterHeal(w.id) && !threatControl(w.id) && w.id != 28 && w.id != 342 && w.id != 341 && !chargeDefence(w.id) && !careerChant(w.id) && !lethalSkill(w.id) && !energySkill(w.id) && !hateAura(w.id) && !areaInstant(w.id) && w.id != 1417 && !channelMagic(w.id) && !seedSpell(w.id) && w.curse == nil && (len(d.Effects) == 0 || d.Effects[0].Name != effect || w.id != 42 && w.id != 287 && len(d.Effects) != 1) {
 		return nil, fmt.Errorf("invalid effect for skill %d", d.ID)
 	}
 	for dst, key := range params {
@@ -674,6 +711,12 @@ func (d skillDefinition) resolveAttack(rank int32) (*attackSkill, error) {
 			return nil, fmt.Errorf("invalid skill %d parameter %q", d.ID, key)
 		}
 		*dst = int32(n)
+	}
+	if w.id == 320 {
+		w.wrathPower = w.cpPercent
+	}
+	if w.cpPercent > 100 {
+		return nil, fmt.Errorf("invalid CP percentage %d", w.cpPercent)
 	}
 	if w.heal > 0 {
 		w.healShotCost = w.cost

@@ -2,6 +2,7 @@ package interlude
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"time"
 )
@@ -58,9 +59,19 @@ func (s *play) servitorMaxHP(now time.Time) int32 {
 	return hp
 }
 func (s *play) expireServitor(now time.Time) bool {
+	changed := false
+	for id, h := range s.companion.boons {
+		if greaterHeal(id) && s.summonHealTick(now, h) {
+			changed = true
+		}
+		if !now.Before(h.until) {
+			delete(s.companion.boons, id)
+			changed = true
+		}
+	}
 	b := &s.companion.blessing
 	if b.id == 0 || now.Before(b.until) {
-		return false
+		return changed
 	}
 	*b = herbEffect{}
 	if s.pet.servitor() {
@@ -82,7 +93,7 @@ func (s *play) applyServitor(id int32, now time.Time) {
 }
 func (s *play) servitorImpact(h impact, now time.Time) error {
 	w := h.spell
-	if h.servitorID == 0 || s.pet.id != h.servitorID || !s.pet.servitor() || s.pet.dead || s.companion.hp <= 0 || distance3(position(s.selected), s.pet.pos) > float64(w.escape) || h.checkSight && !s.game.geo.canSeeTarget(position(s.selected), s.pet.pos) {
+	if h.servitorID == 0 || s.pet.id != h.servitorID || !s.pet.servitor() || s.pet.dead || s.companion.hp <= 0 || !s.servitorInRange(h) {
 		return s.send(packet{0x49}.ints(s.selected.ObjectID))
 	}
 	if h.launch {
@@ -92,7 +103,26 @@ func (s *play) servitorImpact(h impact, now time.Time) error {
 		return s.send(packet{0x76}.ints(s.selected.ObjectID, w.id, w.rank, 1, s.pet.id))
 	}
 	s.mp -= w.cost
-	if servitorRecovery(w.id) {
+	if secondBoon(w.id).ranks > 0 {
+		if s.companion.boons == nil {
+			s.companion.boons = make(map[int32]herbEffect)
+		}
+		old := s.companion.boons[w.id]
+		if !now.Before(old.until) || old.priority <= w.modifier.priority {
+			s.companion.boons[w.id] = w.buff(now)
+		}
+	} else if directServitorRecovery(w.id) {
+		if w.id == 1013 {
+			s.recoverServitor(w, now, 0, 1)
+		} else {
+			t, _, _ := s.attributes()
+			v := summonHealing{id: h.servitorID, amount: w.restoration(t.magic, h.shot)}
+			if w.id == 1217 {
+				v.effect = w.greaterEffect(now)
+			}
+			s.healSummon(v, now)
+		}
+	} else if servitorRecovery(w.id) {
 		t, _, _ := s.attributes()
 		s.recoverServitor(w, now, t.magic, h.shot)
 	} else {
@@ -126,30 +156,106 @@ func (s *play) scaleServitor(x *companionStats, now time.Time) {
 	if id == 1349 {
 		x.critical = x.critical * 12 / 10
 	}
+	x.magic *= s.servitorBonus(1059, now, 1)
+	x.mDef *= s.servitorBonus(1036, now, 1)
+	x.speed = int32(math.Round(float64(x.speed) * s.servitorBonus(1086, now, 1)))
+	x.critical = int32(math.Round(float64(x.critical) * s.servitorBonus(1077, now, 1)))
 }
 func (s *play) servitorAccuracy(now time.Time) int32 {
+	bonus := int32(s.servitorBonus(1240, now, 0))
 	switch s.servitorEffect(now) {
 	case 1346, 1348, 1349:
-		return 4
+		return bonus + 4
 	}
-	return 0
+	return bonus
 }
 func (s *play) servitorEvasion(now time.Time) int32 {
+	bonus := int32(s.servitorBonus(1087, now, 0))
 	if s.servitorEffect(now) == 1348 {
-		return 4
+		return bonus + 4
 	}
-	return 0
+	return bonus
 }
 func (s *play) servitorCasting(now time.Time) float64 {
+	bonus := s.servitorBonus(1085, now, 1)
 	switch s.servitorEffect(now) {
 	case 1347, 1349:
-		return 1.2
+		return bonus * 1.2
 	}
-	return 1
+	return bonus
 }
 func (s *play) servitorMagicCritical(now time.Time) int {
 	if s.servitorEffect(now) == 1347 {
 		return 12
 	}
 	return 10
+}
+
+func (s *play) liveServitor(id int32, now time.Time) bool {
+	return id != 0 && id == s.pet.id && s.ownsCharacter() && s.pet.servitor() && !s.pet.dead && s.companion.hp > 0 && now.Before(s.companion.expires)
+}
+
+// Creature.onMagicLaunchedTimer checks ONE buffs once, before the flight.
+// SERVITOR spells retain their separate checks at both stages.
+func (s *play) servitorInRange(h impact) bool {
+	from := position(s.selected)
+	limit := float64(h.spell.escape)
+	if servitorOne(h.spell.id) {
+		if !h.launch {
+			return true
+		}
+		limit = math.Nextafter(limit+math.Trunc(s.game.classes[s.selected.ClassID].radius[0]), 0)
+	}
+	return distance3(from, s.pet.pos) <= limit && (!h.checkSight || s.game.geo != nil && s.game.geo.canSeeTarget(from, s.pet.pos))
+}
+
+func (s *play) startServitorBoon(now time.Time, t template, walk *shieldApproach, following bool) error {
+	s.shieldWalk = nil
+	from, to := position(s.selected), s.pet.pos
+	w := walk.spell
+	if s.target != walk.servitorID || !s.validPetCast(walk.servitorID, w, now) ||
+		s.sitting || s.controlled(now, false) || !s.canCastModifier(now, t, w) ||
+		s.game.geo == nil || !s.game.geo.canSeeTarget(from, to) {
+		if following {
+			return s.send(s.stopMoving(), packet{37})
+		}
+		return s.send(packet{37})
+	}
+	// CreatureAI.maybeMoveToPawn uses integer template radii, with
+	// additional tolerance only after following has begun.
+	reach := float64(w.reach) + math.Trunc(t.radius[0]) + math.Trunc(float64(float32(s.pet.template.npc.Radius.Value)))
+	moving := len(s.move.path) > 0 || len(s.move.remaining) > 0
+	distance := distance2(from, to)
+	threshold := reach
+	if following {
+		threshold += 100
+	}
+	if distance >= threshold {
+		if following && moving && s.destination == to {
+			s.shieldWalk = walk
+			return nil
+		}
+		if err := s.stopAttack(); err != nil {
+			return err
+		}
+		if move := s.approach(to, math.Nextafter(reach, 0), true, now); move != nil {
+			s.shieldWalk = walk
+			s.destination = to
+			return s.send(move)
+		}
+		return s.send(s.stopMoving(), packet{37})
+	}
+	if moving {
+		if err := s.send(s.stopMoving()); err != nil {
+			return err
+		}
+	}
+	return s.castModifier(now, nil, t, w)
+}
+
+func (s *play) servitorBonus(id int32, now time.Time, base float64) float64 {
+	if h, ok := s.companion.boons[id]; ok && s.pet.servitor() && !s.pet.dead && now.Before(h.until) {
+		return h.amount
+	}
+	return base
 }

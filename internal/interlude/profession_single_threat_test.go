@@ -20,7 +20,7 @@ func checkSingleThreat(t *testing.T, d skillDefinition) {
 		reach, hate, cost := int32(800), int32(6542), int32(68)
 		if w.rank == 12 {
 			reach, hate, cost = 400, 3403, 31
-		} else if w.rank != 49 {
+		} else if w.rank != 49 && w.rank != 101 && w.rank != 141 {
 			t.Fatal("unexpected rank", w.rank)
 		}
 		if w.reach != reach || w.escape != reach+500 || w.hate != hate || w.initial != 0 || w.cost != cost || w.hit != 1000 || w.reuse != 3000 || w.activation != 60 || !w.physical() {
@@ -110,5 +110,87 @@ func TestSingleThreatAggression(t *testing.T) {
 		if ally.hate[s.actor] != want || ally.hp != 10000 {
 			t.Fatal("GetAgro", pair, ally.hate)
 		}
+	}
+}
+
+func TestAggressionCompetingHate(t *testing.T) {
+	s := spellFixture(t, skillDefinition{}, 2)
+	n, ally := s.visible[29], s.visible[30]
+	now := time.Now()
+	rival := &participant{id: 92}
+	rival.here.Store(&presence{point: n.location()})
+	for _, mob := range []*npc{n, ally} {
+		mob.data.AI.Clans = []string{"GOBLIN"}
+		mob.data.AI.HelpRange = 300
+		mob.provoke(rival)
+		mob.hate[rival] = 3000
+		mob.running, mob.step, mob.travel = true, now, 0.5
+	}
+	n.victim, n.amount = rival, 24
+	w := &attackSkill{id: 28, activation: 60, hate: 2183}
+	s.hateImpact(n, w, now, func(int) int { return 59 })
+	if n.enemy() != rival || n.hate[s.actor] != 2184 || n.hate[rival] != 3000 || n.victim != rival || n.amount != 24 {
+		t.Fatal("forced hit or altered hate", n.hate)
+	}
+	if ally.enemy() != rival || ally.hate[s.actor] != 200 || ally.damage[s.actor] != 1 {
+		t.Fatal("helper hate", ally.hate)
+	}
+	for _, mob := range []*npc{n, ally} {
+		if mob.running || !mob.step.IsZero() || mob.travel != 0 {
+			t.Fatal("old follow survived", mob.id)
+		}
+	}
+	s.hateImpact(n, w, now, func(int) int { return 60 })
+	if n.enemy() != s.actor || n.hate[s.actor] != 4367 || n.victim != rival || ally.hate[s.actor] != 200 {
+		t.Fatal("failed rolls still add effectPoint", n.hate)
+	}
+	s.actor.here.Store(nil)
+	if n.enemy() != rival || ally.enemy() != rival {
+		t.Fatal("lost target retained")
+	}
+}
+
+func TestAggressionIntentionBlocked(t *testing.T) {
+	for _, group := range []string{"TURN_STONE", "TURN_FLEE", "STUN", "SLEEP", "PARALYZE", "casting"} {
+		t.Run(group, func(t *testing.T) {
+			s := spellFixture(t, skillDefinition{}, 2)
+			n, ally := s.visible[29], s.visible[30]
+			now := time.Now()
+			n.running, n.step, n.travel = true, now, 0.75
+			n.data.AI.Clans = []string{"GOBLIN"}
+			ally.data.AI.Clans = n.data.AI.Clans
+			n.data.AI.HelpRange = 300
+			ally.provoke(s.actor)
+			if group == "casting" {
+				n.magic = &monsterMagic{target: s.actor}
+			} else {
+				n.curses = map[string]appliedCurse{group: {npcCurse: &npcCurse{group: group}, until: now.Add(time.Minute)}}
+			}
+			s.hateImpact(n, &attackSkill{id: 28, activation: 60, hate: 2183}, now, func(int) int { return 0 })
+			if !n.running || n.step != now || n.travel != 0.75 || n.hate[s.actor] != 2184 {
+				t.Fatal("blocked intention changed movement or effectPoint")
+			}
+			if group == "TURN_STONE" && ally.hate[s.actor] != 1 {
+				t.Fatal("invulnerable target called GetAgro")
+			}
+		})
+	}
+}
+
+func TestGetAgroCreditsBeforeAttack(t *testing.T) {
+	s := spellFixture(t, skillDefinition{}, 2)
+	n, helper := s.visible[29], s.visible[30]
+	now := time.Now()
+	rival := &participant{id: 92}
+	rival.here.Store(&presence{point: n.location()})
+	n.data.AI.Clans = []string{"GOBLIN"}
+	n.data.AI.HelpRange = 300
+	helper.data.AI.Clans = n.data.AI.Clans
+	helper.provoke(rival)
+	helper.hate[rival] = 100
+	helper.running, helper.step, helper.travel = true, now, 0.5
+	s.hateImpact(n, &attackSkill{id: 28, activation: 60, hate: 2183}, now, func(int) int { return 0 })
+	if helper.enemy() != s.actor || helper.hate[s.actor] != 200 || helper.damage[s.actor] != 1 || !helper.running || helper.step != now || helper.travel != 0.5 {
+		t.Fatal("helper evaluated pre-credit threat", helper.hate, helper.step)
 	}
 }

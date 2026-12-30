@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"math"
 	"time"
 
+	"golang.org/x/time/rate"
 	"l2solo/internal/storage"
 )
 
@@ -21,11 +23,11 @@ func (s *play) marketItem(object int32, qty int32, op byte) *held {
 			continue
 		}
 		d, id := h.def, h.ItemID
-		if qty <= 0 || qty > h.Quantity || (!d.stackable && (qty != 1 || h.Quantity != 1)) || h.EquippedSlot >= 0 || d.category == 3 || len(d.herb) > 0 || h.ObjectID == s.petControl || id == collarID || id == manacles || id >= 3500 && id <= 3502 || id >= 4422 && id <= 4424 || s.game.petFor(id) != nil || d.etcType == "PET_COLLAR" {
+		if qty <= 0 || qty > h.Quantity || (!d.stackable && (qty != 1 || h.Quantity != 1)) || (h.EquippedSlot >= 0 && op != 0x72) || d.category == 3 || len(d.herb) > 0 || h.ObjectID == s.petControl || id == collarID || id == manacles || id >= 3500 && id <= 3502 || id >= 4422 && id <= 4424 || s.game.petFor(id) != nil || d.etcType == "PET_COLLAR" {
 			return nil
 		}
 		switch op {
-		case 0x59:
+		case 0x59, 0x72:
 			if d.noDestroy || id == 57 {
 				return nil
 			}
@@ -61,15 +63,77 @@ func (s *play) takeGoods(ctx context.Context, q *storage.Queries, h *held, qty i
 	return nil
 }
 
+var destroyDiagnostics = rate.NewLimiter(2, 8)
+
+func (s *play) rejectInventory(b packet, reason string) error {
+	if len(b) == 0 || b[0] != 0x59 {
+		return s.send(packet{37})
+	}
+	if destroyDiagnostics.Allow() {
+		slog.Info("CT0 destroy refused", "server", s.game.server.ID, "length", len(b), "reason", reason)
+	}
+	msg := int32(98)
+	switch reason {
+	case "trade", "store", "workshop":
+		msg = 1065
+	case "quantity":
+		msg = 163
+	}
+	return s.send(packet{0x64}.ints(msg, 0), packet{37})
+}
+
 func (s *play) removeGoods(b packet) error {
-	fail := func() error { return s.send(packet{37}) }
-	if !s.shopIdle() || s.actor.match.Load() != nil || s.sitting || s.mount != 0 || s.stall != nil || s.store != nil || s.worldBot || s.localMapBot || (b[0] == 0x12 && len(b) != 21) || (b[0] == 0x59 && len(b) != 9) {
-		return fail()
+	fail := func(reason string) error { return s.rejectInventory(b, reason) }
+	if len(b) == 0 {
+		return fail("length")
+	}
+	switch b[0] {
+	case 0x12:
+		if len(b) != 21 || !s.shopIdle() || s.sitting {
+			return fail("drop")
+		}
+	case 0x59:
+		// RequestDestroyItem is exactly two int32 fields after the opcode.
+		if len(b) != 9 {
+			return fail("length")
+		}
+		if !s.ownsCharacter() {
+			return fail("owner")
+		}
+		// Destroying a bag item is not a shop operation. Walking, sitting
+		// and a completed cast's recovery do not reserve inventory.
+		if s.auto != nil || len(s.pending) != 0 || s.fishingSession != nil || s.controlled(time.Now(), false) {
+			return fail("busy")
+		}
+		if s.managing || s.storeMenu != 0 {
+			return fail("store")
+		}
+	default:
+		return fail("opcode")
+	}
+	if s.actor.match.Load() != nil || s.mount != 0 || s.stall != nil || s.store != nil || s.worldBot || s.localMapBot {
+		return fail("state")
 	}
 	qty := int32(le.Uint32(b[5:]))
-	h := s.marketItem(int32(le.Uint32(b[1:])), qty, b[0])
+	if qty <= 0 {
+		return fail("quantity")
+	}
+	object := int32(le.Uint32(b[1:]))
+	h := s.marketItem(object, qty, b[0])
 	if h == nil {
-		return fail()
+		for _, v := range s.bag() {
+			if v.ObjectID != object {
+				continue
+			}
+			if qty > v.Quantity || !v.def.stackable && qty != 1 {
+				return fail("quantity")
+			}
+			if v.EquippedSlot >= 0 {
+				return fail("equipped")
+			}
+			return fail("protected")
+		}
+		return fail("missing")
 	}
 	var drops []*pile
 	if b[0] == 0x12 {
@@ -82,8 +146,10 @@ func (s *play) removeGoods(b packet) error {
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
 	defer cancel()
+	stale := false
 	err := s.commitExchange(ctx, func(ctx context.Context, q *storage.Queries, _ *sql.Tx) error {
 		if err := s.lockGoods(ctx, q); err != nil {
+			stale = errors.Is(err, errRefused)
 			return err
 		}
 		if err := s.takeGoods(ctx, q, h, qty); err != nil {
@@ -92,19 +158,58 @@ func (s *play) removeGoods(b packet) error {
 		return saveKillDrops(ctx, q, drops)
 	})
 	if err != nil {
+		if b[0] == 0x59 && goodsRejected(err) {
+			if stale {
+				// Refresh on mismatch, never replay a destructive request.
+				if e := s.reloadGoods(); e != nil {
+					return e
+				}
+				return fail("stale_bag")
+			}
+			return fail("protected")
+		}
+		if b[0] == 0x59 && destroyDiagnostics.Allow() {
+			slog.Warn("CT0 destroy transaction failed", "server", s.game.server.ID)
+		}
 		return s.exchangeResult(err)
 	}
-	// A committed drop must be visible even if the subsequent bag refresh fails.
-	if drops != nil {
-		s.game.ground.publish(drops)
+	if drops == nil {
+		err = s.destroyUpdate(*h, qty)
+		if err != nil && destroyDiagnostics.Allow() {
+			slog.Warn("CT0 destroy refresh failed after commit", "server", s.game.server.ID)
+		}
+		return err
 	}
+	// A committed drop must be visible even if the subsequent bag refresh fails.
+	s.game.ground.publish(drops)
 	if err = s.reloadGoods(); err != nil {
 		return err
 	}
-	if drops != nil {
-		return s.syncLoot(time.Now())
+	return s.syncLoot(time.Now())
+}
+
+func (s *play) destroyUpdate(item held, qty int32) error {
+	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
+	defer cancel()
+	if err := s.loadBags(ctx); err != nil {
+		return err
 	}
-	return nil
+	item.Quantity -= qty
+	change := uint16(2)
+	if item.Quantity == 0 {
+		change = 3
+	}
+	update := item.appendInventoryItem(packet{0x27}.short(1).short(change))
+	_, load, _ := s.attributes()
+	msg := packet{0x64}.ints(302, 1, 3, item.ItemID)
+	if qty > 1 {
+		msg = packet{0x64}.ints(301, 2, 3, item.ItemID, 1, qty)
+	}
+	if err := s.send(update, packet{0x0e}.ints(s.selected.ObjectID, 1, 14, load), msg); err != nil {
+		return err
+	}
+	// Keep the full refresh for encumbrance, bindings and concurrent grants.
+	return s.goodsUpdate()
 }
 
 func (s *play) goodsUpdate() error {

@@ -1,4 +1,4 @@
-"""Run the CT0 quest 4 integration test on a disposable, socket-only cluster."""
+"""Run the CT0 quests 4 through 18 integration tests on a disposable, socket-only cluster."""
 import argparse
 import hashlib
 import os
@@ -46,12 +46,14 @@ def check(archive, root):
         subprocess.run(cmd, check=True, env=env, **kwargs)
 
     pack = root / "game"
-    run(sys.executable, "scripts/import-ct0.py", archive, pack)
-    # Private fixture only. Do not edit an existing pack or the importer.
+    run(sys.executable, "scripts/convert_datapack.py", archive, pack)
     folder = pack / "data/scripts/quests" / QUEST
-    folder.mkdir()
     for name, body in pages.items():
-        (folder / name).write_bytes(body)
+        if (folder / name).read_bytes() != body:
+            raise ValueError(f"altered quest 4 page: {name}")
+    env["CT0_REQUIRE_JSON"] = "1"
+    if os.getenv("CT0_ITEMS_JSON"):
+        env["CT0_ITEMS_JSON"] = os.environ["CT0_ITEMS_JSON"]
 
     db = root / "pg"
     run("initdb", "-D", db, "-A", "trust", "-U", "postgres", "-E", "UTF8",
@@ -59,13 +61,22 @@ def check(archive, root):
     run("pg_ctl", "-D", db, "-l", root / "pg.log", "-o", f"-k {root} -h ''", "-w", "start")
     try:
         dsn = f"host={root} user=postgres dbname=postgres sslmode=disable"
-        for number in range(1, 16):
-            path, = Path("migrations").glob(f"{number:03}_*.sql")
+        for path in sorted(Path("migrations").glob("[0-9]*_*.sql")):
             sql = path.read_bytes().split(b"-- +goose Down")[0]
-            run("psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", dsn, input=sql)
+            run("psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-1", "-f", "-", dsn, input=sql)
         env["TEST_CT0_PAAGRIO_STAND"] = str(root)
+        env["TEST_CT0_RUNE"] = str(pack)
+        env["TEST_CT0_RUNE_FAILURE"] = "1"
+        env["TEST_CT0_DELIVERIES"] = str(pack)
+        env["TEST_CT0_DELIVERY_FAILURE"] = "1"
+        env["TEST_CT0_MEETINGS"] = str(pack)
+        env["TEST_CT0_MEETING_FAILURE"] = "1"
+        env["TEST_CT0_TRAVEL"] = str(pack)
+        env["TEST_CT0_TRAVEL_FAILURE"] = "1"
+        env["TEST_CT0_MINERS"] = str(pack)
+        env["TEST_QUEST404_DB"] = dsn
         run("go", "test", "-race", "-v", "-count=1", "-run",
-            "^TestPaagrioDialogsPostgres$", "./internal/interlude")
+            "^(TestPaagrioDialogsPostgres|TestMinersFavorPostgres|TestMinersFavorProsperityPostgres|TestMinersProsperityMaestroPostgres|TestTravelQuestPostgres|TestSecretMeetingPostgres|TestGoddardDeliveryPostgres|TestRuneQuestsPostgres|TestRuneLightAndRamPostgres|TestForestPostgres)$", "./internal/interlude")
     finally:
         run("pg_ctl", "-D", db, "-w", "stop")
 
