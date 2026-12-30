@@ -13,7 +13,7 @@ func TestQASecondMaster(t *testing.T) {
 	for i, path := range qaPaths {
 		t.Run(path.name, func(t *testing.T) {
 			s := qaMidHunter(t, path)
-			master := [...]int32{30109, 30109, 30474, 30513, 30512}[i]
+			master := [...]int32{30109, 30109, 30474, 30513, 30677}[i]
 			action := [...]int{5, 20, 0, 46, 57}[i]
 			proofs := [...][3]int32{{2633, 2734, 2820}, {2633, 3140, 2820}, {2633, 3172, 3307}, {2627, 3203, 3276}, {3119, 3238, 2867}}[i]
 			m := &courseMap{racial: true, populationSecond: true, byID: map[int32][]*npc{master: {{data: &npcData{ID: master}}}}}
@@ -58,6 +58,9 @@ func TestQASecondMaster(t *testing.T) {
 			step := s.careerStep(m)
 			if step.npc != master || len(step.commands) < 2 || step.commands[len(step.commands)-1] != fmt.Sprintf("%s %d", script, action) {
 				t.Fatal("promotion", step)
+			}
+			if path.first == 56 && step.commands[1] != warsmithScript+" 30512-03.htm" {
+				t.Fatal("shared blacksmith dialogue", step)
 			}
 			s.selected.ClassID = path.second
 			s.bags[1] = s.bags[1][:1]

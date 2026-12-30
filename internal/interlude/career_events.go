@@ -127,6 +127,14 @@ func (s *play) careerDialog(cmd string) (bool, error) {
 		}
 		return true, s.showPage(n, page)
 	}
+	if name := pr.RevisitPage(int(n.data.ID), int(s.selected.ClassID), script, arg); name != "" {
+		if script == "DarkElfChange2" && s.activeSlot > 0 {
+			return true, s.showPage(n, s.game.stories["noquest"])
+		}
+		if page := pages[name]; page != "" {
+			return true, s.showPage(n, page)
+		}
+	}
 	return refuse()
 }
 

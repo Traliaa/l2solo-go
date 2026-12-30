@@ -20,6 +20,29 @@ func wearableGrade(grade string, level int32) bool {
 	return false
 }
 
+// CT0 checks the right hand on Herod and the unicorn's death, and on
+// attacks against Zeruel during the second encounter only.
+func (s *play) qaTrialWeapon() int32 {
+	if !s.qaPilot || s.career == nil {
+		return 0
+	}
+	class := s.selected.ClassID
+	switch {
+	case s.journal[212] == 2 && (class == 4 || class == 19 || class == 32):
+		return 3027
+	case s.journal[218] == 18 && class == 19:
+		return 3026
+	case s.journal[229] == 9 && class == 32:
+		return 3029
+	}
+	return 0
+}
+
+func (s *play) qaNeedsTrialWeapon() bool {
+	id := s.qaTrialWeapon()
+	return id != 0 && s.dutyHand() != id && s.findItem(id) != nil
+}
+
 // Score only usable pieces in the character's own bag. Account for other
 // slots the normal UseItem command would clear.
 func (s *play) gearUpgrade() int32 {
@@ -28,6 +51,12 @@ func (s *play) gearUpgrade() int32 {
 		return 0
 	}
 	if s.journal[234] == 7 && s.dutyHand() == 4665 {
+		return 0
+	}
+	if id := s.qaTrialWeapon(); id != 0 {
+		if v := s.findItem(id); v != nil && v.def.slot == 7 && s.dutyHand() != id {
+			return v.ObjectID
+		}
 		return 0
 	}
 	// The quest evaluator checks the weapon actually worn at the hit.

@@ -118,10 +118,12 @@ func (a *qaActor) secondRoute(g *Game, m *courseMap) error {
 				return fmt.Errorf("missing Warsmith trial %d", id)
 			}
 		}
-		if len(m.byID[30512]) == 0 {
-			return fmt.Errorf("missing Warsmith master 30512")
+		for _, id := range warsmithPath.masters {
+			if len(m.byID[id]) > 0 {
+				return nil
+			}
 		}
-		return nil
+		return fmt.Errorf("missing Warsmith master")
 	}
 	for _, route := range pr.Routes(int(r.first)) {
 		if route.Class != int(r.second) {
@@ -149,8 +151,8 @@ func (a *qaActor) secondRoute(g *Game, m *courseMap) error {
 		if len(route.TransferPath(g.careers.pages[route.Script()])) == 0 {
 			return fmt.Errorf("missing %s transfer dialogue", route.Script())
 		}
-		for id := range m.byID {
-			if route.Master(int(id)) {
+		for id, spawns := range m.byID {
+			if len(spawns) > 0 && route.Master(int(id)) {
 				return nil
 			}
 		}

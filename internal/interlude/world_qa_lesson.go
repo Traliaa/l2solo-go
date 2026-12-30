@@ -9,13 +9,13 @@ import (
 // the class, minimum level, next rank and implemented server handlers.
 func qaStarterLesson(class, id int32) bool {
 	switch class {
-	case 18, 19:
+	case 18, 19, 20:
 		return id == 58 || id == 77 || id == 91
-	case 31, 32:
+	case 31, 32, 33:
 		return id == 77 || id == 91 || id == 294
-	case 44, 45:
+	case 44, 45, 46:
 		return id == 295
-	case 53, 56:
+	case 53, 56, 57:
 		return id == 150
 	}
 	return false
@@ -23,10 +23,11 @@ func qaStarterLesson(class, id int32) bool {
 
 func qaFirstLesson(class, id int32) bool {
 	switch class {
-	case 4, 19, 32:
-		return id == 147
-	case 45, 56:
-		return id == 100 || id == 211
+	case 4, 19, 32, 5, 20, 33:
+		return id == 147 || id == 217 || id == 232
+	case 45, 56, 46, 57:
+		return id == 100 || id == 211 || id == 212 || id == 227 || id == 231 ||
+			id == 205 && (class == 56 || class == 57) || id == 257 && (class == 45 || class == 46)
 	}
 	return false
 }
@@ -35,7 +36,19 @@ func (s *play) qaLessonFits(v skillLearn) bool {
 	switch v.ID {
 	case 147:
 		return v.Def.Mode == "P" && v.Def.Bonus > 0
-	case 211:
+	case 217, 232:
+		if v.Def.Mode != "P" || v.Def.Bonus <= 0 {
+			return false
+		}
+		t, _, _ := s.bag().attributes(s.base())
+		return v.ID == 217 && t.swordOrBlunt || v.ID == 232 && t.heavyArmor
+	case 205, 227, 231, 257:
+		if v.Def.Mode != "P" || len(v.Def.passive) == 0 {
+			return false
+		}
+		t, _, _ := s.bag().attributes(s.base())
+		return slices.ContainsFunc(v.Def.passive, func(op passiveOp) bool { return op.enabled(&t) })
+	case 211, 212:
 		return v.Def.Mode == "P" && len(v.Def.passive) > 0
 	case 150:
 		return v.Def.Bonus > 1

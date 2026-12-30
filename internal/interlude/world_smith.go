@@ -25,7 +25,11 @@ func dwarfVisit(q, id int32, pages string) courseStep {
 	return courseStep{}
 }
 
-func (s *play) smithStep(level int32) courseStep {
+func warsmithMaster(id int) bool {
+	return slices.Contains(warsmithPath.masters, int32(id))
+}
+
+func (s *play) smithStep(m *courseMap, level int32) courseStep {
 	if s.game.dwarves == nil || !s.game.report.Warsmith {
 		return courseStep{}
 	}
@@ -43,7 +47,15 @@ func (s *play) smithStep(level int32) courseStep {
 	if level < 40 {
 		return courseStep{}
 	}
-	return dialog(30512, warsmithScript, warsmithScript+" 30512-03.htm", warsmithScript+" 57")
+	master := int32(30512)
+	if s.qaPilot {
+		master = m.nearestMaster(s, warsmithMaster)
+		if master == 0 {
+			return courseStep{}
+		}
+	}
+	// All eight CT0 blacksmiths share the same 30512 dialogue pages.
+	return dialog(master, warsmithScript, warsmithScript+" 30512-03.htm", warsmithScript+" 57")
 }
 func (s *play) smithObjective(q, k, lv int32) courseStep {
 	c := s.count

@@ -36,15 +36,17 @@ type qaGoal struct {
 }
 
 func (g qaGoal) advances(old qaGoal) bool {
-	// Smith markers 3127, 3129 and 3135 follow the order in smithObjective.
-	if g.target != old.target {
-		return g.target > old.target
-	}
 	if g.proof != old.proof {
 		return g.proof
 	}
+	// Bright and the Maestro trial replace an active list with a receipt.
+	// Its disappearance alone is not progress, the receipt is.
 	if g.completed != old.completed {
 		return g.completed > old.completed
+	}
+	// Smith markers 3127, 3129 and 3135 follow the order in smithObjective.
+	if g.target != old.target {
+		return g.target > old.target
 	}
 	return g.accepted > old.accepted || g.collected > old.collected
 }
@@ -76,9 +78,8 @@ func qaObjective(quest, stage int32, count func(int32) int32) qaGoal {
 		}
 	case 221:
 		switch {
-		case stage == 1 && count(3264) > 0:
-			g.target = 3264
-			g.collected = min(20, count(3265)) + min(10, count(3266))
+		case stage == 1:
+			return qaSmithAssignments(quest, count)
 		case stage == 8:
 			g.completed = min(1, count(3030))
 			g.collected = min(10, count(1458))
@@ -86,9 +87,8 @@ func qaObjective(quest, stage int32, count func(int32) int32) qaGoal {
 			g.collected = min(20, count(3273)) + min(10, count(3274)) + min(10, count(3275))
 		}
 	case 231:
-		if stage == 1 && count(2875) > 0 {
-			g.target = 2875
-			g.collected = min(10, count(2876)) + min(10, count(2877)) + min(10, count(2878))
+		if stage == 1 {
+			return qaSmithAssignments(quest, count)
 		}
 	case 402:
 		if count(1161) > 0 {

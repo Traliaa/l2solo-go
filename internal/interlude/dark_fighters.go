@@ -281,7 +281,7 @@ func (p *gamePack) loadDarkMasters(root string) error {
 			return fmt.Errorf("missing dark master menu %d", id)
 		}
 		pages[""] = html
-		numbers := []int{1, 2, 3, 4, 5, 6, 7, 15, 16, 17, 18, 19, 20, 21, 22, 32, 33}
+		numbers := []int{1, 2, 3, 4, 5, 6, 7, 15, 16, 17, 18, 19, 20, 21, 22, 31, 32, 33}
 		choices := []int{2, 5}
 		if p.report.DarkMystics {
 			numbers = append(numbers, 8, 9, 10, 11, 12, 13, 14, 23, 24, 25, 26, 27, 28, 29, 30)
@@ -321,6 +321,9 @@ func (s *play) darkTransfer(cmd string) error {
 	}
 	show := func(page int) error { return s.showPage(n, pages[fmt.Sprintf("%d-%02d.html", n.data.ID, page)]) }
 	if cmd == darkScript {
+		if s.activeSlot > 0 {
+			return s.showPage(n, s.game.stories["noquest"])
+		}
 		switch s.selected.ClassID {
 		case 31:
 			return show(1)
@@ -331,6 +334,8 @@ func (s *play) darkTransfer(cmd string) error {
 			return show(8)
 		case 32, 35, 39, 42:
 			return show(32)
+		case 33, 34, 36, 37, 40, 41, 43, 106, 107, 108, 109, 110, 111, 112:
+			return show(31)
 		default:
 			return show(33)
 		}
