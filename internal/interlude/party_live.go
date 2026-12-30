@@ -89,5 +89,8 @@ func (s *play) clanMessage(text string) error {
 	if !ok {
 		return s.send(packet{37})
 	}
+	if g.bartzGuildRecruitEnabled() && guildRecruitQuestion(text) {
+		s.bartzGuildRecruit(s.commandTime())
+	}
 	return nil
 }
