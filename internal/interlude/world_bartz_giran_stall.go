@@ -57,17 +57,15 @@ func (t *worldTrio) stallList(s *play, now time.Time) (byte, []goodsLine) {
 	var lines []goodsLine
 	seen := map[int32]bool{}
 	room := int64(math.MaxInt32 - s.count(57))
-	for _, l := range t.giranLots(s, now) {
+	lots := t.giranLots(s, now)
+	pressure := t.giranPressure(s, now)
+	t.rankGiranLots(lots, pressure)
+	for _, l := range lots {
 		id, ref := l.v.ItemID, l.v.def.price
 		if seen[id] {
 			continue
 		}
-		price := min((ref*90+50)/100, t.giranCeiling(id, ref))
-		if l.product.kind == giranEquipment {
-			if p := t.peerTrade.history.prices[id]; p > 0 {
-				price = min(p, t.giranCeiling(id, ref))
-			}
-		}
+		price := t.giranAsk(id, ref, l.product.kind == giranEquipment, pressure[id])
 		value := int64(price) * int64(l.qty)
 		if price < giranFloor(ref) || value > room {
 			continue
@@ -199,7 +197,10 @@ func (t *worldTrio) bartzStalls(now time.Time) error {
 	if !enabled || t.peerTrade.pending != nil {
 		return nil
 	}
-	if len(m.quotes) > 0 && !now.Before(m.nextQuote) && t.giranCompetition() {
+	if t.giranDemandEnabled() && t.peerTrade.history.loading != nil && t.peerTrade.history.prices == nil {
+		return nil
+	}
+	if len(m.quotes) > 0 && !now.Before(m.nextQuote) && (t.giranCompetition() || t.giranDemandEnabled()) {
 		if err := t.refreshGiranQuote(now); err != nil {
 			return err
 		}
@@ -247,8 +248,9 @@ func (t *worldTrio) admitGiranStall(s *play, mode byte, lines []goodsLine, now t
 	}
 	base := lines
 	compete := t.giranCompetition() && t.giranQuoter(s)
+	demand := mode == 1 && t.giranDemandEnabled() && t.giranQuoter(s)
 	if j := m.travel.trips[s]; j != nil && j.cargo.item != 0 {
-		compete = false // A broker's fixed quote includes the fare.
+		compete, demand = false, false // A broker's fixed quote includes the fare.
 	}
 	if compete {
 		lines = t.competingLines(s, mode, lines, base, now)
@@ -261,7 +263,7 @@ func (t *worldTrio) admitGiranStall(s *play, mode byte, lines []goodsLine, now t
 			m.active = map[*play]time.Time{}
 		}
 		m.active[s] = now.Add(5 * time.Minute)
-		if compete {
+		if compete || demand {
 			if m.quotes == nil {
 				m.quotes = make(map[*play]*giranStallQuote)
 			}

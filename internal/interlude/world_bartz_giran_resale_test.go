@@ -6,18 +6,23 @@ import (
 	"time"
 )
 
+func giranBenchmarks(now time.Time, defs itemDefs, fills []giranFill) map[int32]int32 {
+	prices, _ := giranMarketStats(now, defs, fills)
+	return prices
+}
+
 func TestBartzGiranHistory(t *testing.T) {
 	now := time.Now()
 	defs := itemDefs{6105: {price: 20000}}
 	fills := []giranFill{
-		{1, 6105, 19000, 1, 95, now},
-		{2, 6105, 19000, 1, 95, now},
-		{3, 6105, 19000, 1, 95, now},
-		{1, 6105, 17000, 100, 85, now.Add(-time.Hour)},
-		{4, 6105, 15000, 1000, 75, now},
-		{5, 6105, 18000, 1, 95, now},
-		{6, 6105, 18000, 1, 90, now.Add(-73 * time.Hour)},
-		{7, 6105, 18000, 1, 90, now.Add(time.Hour)},
+		{1, 6105, 19000, 1, 95, now, "ask"},
+		{2, 6105, 19000, 1, 95, now, "ask"},
+		{3, 6105, 19000, 1, 95, now, "ask"},
+		{1, 6105, 17000, 100, 85, now.Add(-time.Hour), "ask"},
+		{4, 6105, 15000, 1000, 75, now, "ask"},
+		{5, 6105, 18000, 1, 95, now, "ask"},
+		{6, 6105, 18000, 1, 90, now.Add(-73 * time.Hour), "ask"},
+		{7, 6105, 18000, 1, 90, now.Add(time.Hour), "ask"},
 	}
 	if got := giranBenchmarks(now, defs, fills)[6105]; got != 19000 {
 		t.Fatal("outlier, false rate, stale or duplicate vote", got)
@@ -29,7 +34,7 @@ func TestBartzGiranHistory(t *testing.T) {
 	if got := giranBenchmarks(now, defs, fills[:3])[6105]; got != 0 {
 		t.Fatal("duplicate account", got)
 	}
-	fills[2] = giranFill{3, 6105, 18000, 30, 90, now}
+	fills[2] = giranFill{3, 6105, 18000, 30, 90, now, "ask"}
 	large := giranBenchmarks(now, defs, fills[:3])[6105]
 	fills[2].units = 1
 	small := giranBenchmarks(now, defs, fills[:3])[6105]
@@ -145,7 +150,7 @@ func TestBartzGiranHistoryCache(t *testing.T) {
 	if err := w.market(now); err != nil || len(w.giranStalls.travel.trips) != 0 {
 		t.Fatal("ordinary travel raced first survey", err)
 	}
-	h.loading <- []giranFill{{1, 6105, 19000, 1, 95, now}, {2, 6105, 19000, 1, 95, now}, {3, 6105, 19000, 1, 95, now}}
+	h.loading <- []giranFill{{1, 6105, 19000, 1, 95, now, "ask"}, {2, 6105, 19000, 1, 95, now, "ask"}, {3, 6105, 19000, 1, 95, now, "ask"}}
 	w.giranPricePulse(now)
 	if _, lines := w.stallList(s, now); len(lines) != 1 || lines[0].price != 19000 || !h.next.After(now) {
 		t.Fatal("fresh cache", lines)

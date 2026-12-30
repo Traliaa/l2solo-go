@@ -27,6 +27,8 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 		must(err)
 	}
 	mass := os.Getenv("TEST_TRIO_MASS") == "1"
+	coalition := os.Getenv("TEST_TRIO_COALITION") == "1"
+	supply := os.Getenv("TEST_TRIO_SUPPLY") == "1"
 	buy := os.Getenv("TEST_TRIO_RAID_BUY") == "1"
 	treasury := os.Getenv("TEST_TRIO_TREASURY") == "1"
 	kit := os.Getenv("TEST_TRIO_RAID_KIT") == "1" || buy
@@ -92,7 +94,7 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 		raidKitFixture(g)
 	}
 	g.npcs = cells{}
-	if clans || create || fund || treasury {
+	if clans || create || fund || treasury || coalition {
 		g.nobleSkills = []skillDefinition{{ID: 1323, DisplayLevel: 1}}
 	}
 	p := &huntingParty{home: home, origin: home}
@@ -118,6 +120,13 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 		must(g.db.QueryRowContext(ctx, `INSERT INTO interlude_characters(owner_name,slot,name,class_id,sex,hair,color,face,pos_x,pos_y,pos_z,xp)
  VALUES ($1,0,$2,$3,0,0,0,0,$4,$5,$6,200000) RETURNING object_id`, user, []string{"Tank", "Caster", "Healer", "Observer", "Shield", "Wizard", "Medic"}[i], class, home.x, home.y, home.z).Scan(&id))
 		exec("INSERT INTO interlude_bags(character_id) VALUES ($1)", id)
+		if coalition {
+			if i%4 == 0 {
+				leader = id
+				exec("INSERT INTO interlude_clans(leader,name,rank) VALUES ($1,$2,2)", id, []string{"Hunters", "Rangers"}[i/4])
+			}
+			exec("INSERT INTO interlude_members(member,clan) VALUES ($1,$2)", id, leader)
+		}
 		if buy && i != 3 {
 			exec("INSERT INTO interlude_items(character_id,item_id,quantity,equipped_slot) VALUES ($1,1,1,7),($1,57,100000,-1)", id)
 		} else if kit && i != 3 {
@@ -190,6 +199,10 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 	}
 	if fund {
 		testClanFundStorage(t, &w, guest, now)
+		return
+	}
+	if supply {
+		testClanSupplyStorage(t, &w, guest, now)
 		return
 	}
 	if treasury {
@@ -269,9 +282,45 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 		now = now.Add(15 * time.Second)
 	}
 	joined, walking := false, false
+	var scheduled time.Time
+	veto := coalition && os.Getenv("TEST_TRIO_VETO") == "1"
 	for i := 0; i < 900 && !r.down.Load(); i++ {
 		now = now.Add(100 * time.Millisecond)
 		must(w.partyTick(now))
+		if coalition {
+			if i == 0 {
+				c := p.raid.coalition
+				if c == nil || c.confirmed || c.start.Before(now.Add(time.Second)) || !c.start.Equal(c.start.Truncate(5*time.Second)) || c != w.parties[1].raid.coalition {
+					t.Fatal("expected shared proposal and scheduled start")
+				}
+				scheduled = c.start
+				if veto {
+					exec("INSERT INTO player_accounts(username,password_hash) VALUES ('late_guest','ordinary')")
+					exec(`WITH guest AS (INSERT INTO interlude_characters(owner_name,slot,name,class_id,sex,hair,color,face,pos_x,pos_y,pos_z)
+					VALUES ('late_guest',0,'LateGuest',0,0,0,0,0,82000,148600,-3464) RETURNING object_id)
+					INSERT INTO interlude_members(member,clan) SELECT object_id,$1 FROM guest`, w.parties[1].members[0].actor.id)
+				}
+			}
+			if veto && i > 0 {
+				for _, q := range w.parties {
+					if q.raid.coalition != nil || q.raid.plan != nil || q.raid.mass != nil || q.members[0].actor.cc != nil || r.guards[0].hp != r.guards[0].maxHP {
+						t.Fatal("mixed clan not cancelled")
+					}
+				}
+				if now.After(scheduled) {
+					t.Log("offline fourth member vetoed both teams before launch")
+					return
+				}
+			} else if i == 1 && (p.raid.coalition == nil || !p.raid.coalition.confirmed) {
+				t.Fatal("missing confirmation")
+			}
+			if now.Before(scheduled) && (p.members[0].actor.cc != nil || r.guards[0].hp != r.guards[0].maxHP) {
+				t.Fatal("early coalition combat")
+			}
+			if r.boss.rights.channel != nil || r.guards[0].rights.channel != nil {
+				t.Fatal("six hunters acquired exclusive rights")
+			}
+		}
 		if march && p.raid.travel != nil {
 			if p.members[0].actor.cc != nil || r.boss.hp != r.boss.maxHP {
 				t.Fatal("engaged before arrival")
@@ -315,6 +364,16 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 	}
 	if mass && p.members[0].count(8871) != 1 {
 		t.Fatal("guide lost")
+	}
+	if coalition {
+		for _, q := range w.parties {
+			var members int
+			must(g.db.QueryRowContext(ctx, "SELECT count(*) FROM interlude_members WHERE clan=$1", q.members[0].actor.id).Scan(&members))
+			if members != 3 || !q.clanTeam(q.members[0]) {
+				t.Fatal("clan roster changed")
+			}
+		}
+		t.Log("two clans confirmed, no exclusive rights for six characters")
 	}
 	t.Log("guard and boss defeated, respawn persisted, hunters rewarded", len(w.members))
 }
