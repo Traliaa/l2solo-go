@@ -17,11 +17,13 @@ const (
 )
 
 type bartzClanClock struct {
-	next time.Time
-	turn int
+	next     time.Time
+	turn     int
+	deferred uint8
 }
 
 type bartzClanPlans struct {
+	schedule                   bartzSupplySchedule
 	treasury, gear, expedition bartzClanClock
 	run                        *bartzClanRun
 	supply                     bartzClanClock
@@ -30,6 +32,15 @@ type bartzClanPlans struct {
 }
 
 func (w *worldTrio) tryBartzClanPlans(now time.Time) (*huntingParty, error) {
+	return w.runBartzClanPlans(now, time.Now)
+}
+
+func (w *worldTrio) runBartzClanPlans(now time.Time, clock func() time.Time) (*huntingParty, error) {
+	if w.bartzClanWorkEnabled(supplyScheduleFlag) {
+		s := &w.clanPlans.schedule
+		*s = bartzSupplySchedule{clock: clock}
+		defer func() { s.clock = nil }()
+	}
 	if p, err := w.tryBartzClanTreasury(now); p != nil || err != nil {
 		return p, err
 	}
@@ -49,6 +60,15 @@ func (w *worldTrio) tryBartzClanPlans(now time.Time) (*huntingParty, error) {
 func (w *worldTrio) clanPlan(now time.Time, flag string, c *bartzClanClock, act func(*huntingParty, *play, time.Time) (bool, error)) (*huntingParty, error) {
 	if now.Before(c.next) || !w.bartzClanWorkEnabled(flag) || w.g.db == nil || w.g.q == nil {
 		return nil, nil
+	}
+	plans := &w.clanPlans
+	if s := &plans.schedule; s.clock != nil && c != &plans.expedition {
+		// Both ledger and legacy supply discover returns inside the operation.
+		// Always run that check, then charge its time before optional restock.
+		if c != &plans.supply && !s.begin(c) {
+			return nil, nil
+		}
+		defer s.finish(s.clock())
 	}
 	c.next = now.Add(5 * time.Second)
 	for range w.parties {

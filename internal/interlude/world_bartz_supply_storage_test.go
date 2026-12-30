@@ -1,10 +1,46 @@
 package interlude
 
 import (
+	"os"
 	"slices"
 	"testing"
 	"time"
 )
+
+// Keep the full LEDGER scenario (rollback, restart, return and fee) but
+// exhaust the allowance before the ledger scan. No sleep or DB deadline.
+func scheduledLedgerTick(t *testing.T, w *worldTrio, now time.Time) (*huntingParty, error) {
+	t.Helper()
+	if os.Getenv("TEST_TRIO_SCHEDULE") != "1" {
+		return w.tryBartzClanSupply(now)
+	}
+	t.Setenv(supplyScheduleFlag, "1")
+	t.Setenv(clanTreasuryFlag, "1")
+	t.Setenv(clanGearFlag, "")
+	t.Setenv(clanRestockFlag, "1")
+	t.Setenv(clanExpeditionFlag, "")
+	base := now
+	clock := func() time.Time { at := base; base = now.Add(supplyBudget); return at }
+	prev := w.clanPlans.restock
+	p, err := w.runBartzClanPlans(now, clock)
+	plans := &w.clanPlans
+	if plans.schedule.spent != supplyBudget || !plans.supply.next.After(now) || plans.schedule.clock != nil {
+		t.Fatal("ledger did not run under exhausted budget", plans.schedule.spent, err)
+	}
+	if p == nil && err == nil {
+		if plans.restock.next != prev.next || plans.restock.turn != prev.turn || plans.restock.deferred != 1 {
+			t.Fatal("expected deferred restock with unchanged timer", plans.restock)
+		}
+		// Treasury and supply are on cooldown. Only the deferred check
+		// should run on the next pass, with a fresh allowance.
+		supply := plans.supply
+		if got, e := w.tryBartzClanPlans(now); e != nil || got != nil || plans.supply != supply || plans.restock.deferred != 0 || !plans.restock.next.After(now) {
+			t.Fatal("restock was lost or replayed supply", e, plans.restock)
+		}
+		t.Log("verified delayed restock and next-pass service after ledger scan")
+	}
+	return p, err
+}
 
 // Only called from TestWorldOneTrio on its isolated, migrated database.
 func raidKitFixture(g *Game) {
