@@ -77,25 +77,8 @@ func testResaleStorage(t *testing.T, w *worldTrio) {
 	if trader.count(57) != 84000-fee {
 		t.Fatal("journey cost", trader.count(57), fee)
 	}
-	var id int32
-	must(w.g.db.QueryRowContext(ctx, `INSERT INTO interlude_characters(owner_name,slot,name,class_id,sex,hair,color,face,pos_x,pos_y,pos_z)
-	VALUES ('customer',0,'Customer',0,0,0,0,0,$1,$2,$3) RETURNING object_id`, at.x+80, at.y, at.z).Scan(&id))
-	exec("INSERT INTO interlude_bags(character_id) VALUES ($1)", id)
-	exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,57,50000)", id)
-	b := &play{ctx: ctx, game: w.g, user: "customer", stream: &stream{Conn: &packetSink{}}}
-	must(b.list(ctx))
-	must(b.process(ctx, packet{13}.ints(0)))
-	must(b.process(ctx, packet{3}))
+	b := testGearCustomer(t, w, trader, owned, 19000, now)
 	defer b.leave()
-	b.publishPeer()
-	must(b.syncPeers())
-	must(trader.syncPeers())
-	b.target = trader.actor.id
-	must(b.selectPeer(b.peers[b.target]))
-	if b.viewedStore != trader.store {
-		t.Fatal("store not visible")
-	}
-	testStoreOrder(t, w, b, packet{0x79}.ints(trader.actor.id, 1, owned, 1, 19000), now)
 	for _, s := range []*play{src, trader, b} {
 		must(s.loadBags(ctx))
 	}
@@ -106,6 +89,38 @@ func testResaleStorage(t *testing.T, w *worldTrio) {
 		t.Fatal("resale reconciliation", count, sales, src.count(57), trader.count(57), b.count(57))
 	}
 	t.Log("bought helmet for 16000, sold for 19000, fare", fee, "net", 3000-fee)
+}
+
+func testGearCustomer(t *testing.T, w *worldTrio, trader *play, owned, price int32, now time.Time) *play {
+	t.Helper()
+	ctx := t.Context()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec := logisticsSQL(t, w)
+	at := position(trader.selected)
+	var id int32
+	must(w.g.db.QueryRowContext(ctx, `INSERT INTO interlude_characters(owner_name,slot,name,class_id,sex,hair,color,face,pos_x,pos_y,pos_z)
+	VALUES ('customer',0,'Customer',0,0,0,0,0,$1,$2,$3) RETURNING object_id`, at.x+80, at.y, at.z).Scan(&id))
+	exec("INSERT INTO interlude_bags(character_id) VALUES ($1)", id)
+	exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,57,50000)", id)
+	b := &play{ctx: ctx, game: w.g, user: "customer", stream: &stream{Conn: &packetSink{}}}
+	must(b.list(ctx))
+	must(b.process(ctx, packet{13}.ints(0)))
+	must(b.process(ctx, packet{3}))
+	b.publishPeer()
+	must(b.syncPeers())
+	must(trader.syncPeers())
+	b.target = trader.actor.id
+	must(b.selectPeer(b.peers[b.target]))
+	if b.viewedStore != trader.store {
+		t.Fatal("store not visible")
+	}
+	testStoreOrder(t, w, b, packet{0x79}.ints(trader.actor.id, 1, owned, 1, price), now)
+	return b
 }
 
 func testRaidSupplies(t *testing.T, w *worldTrio, r *raidParty, now time.Time) {

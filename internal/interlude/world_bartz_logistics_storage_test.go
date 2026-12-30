@@ -256,7 +256,16 @@ func testSpecialtyStorage(t *testing.T, w *worldTrio, at point) {
 			a.count(1867) != 12 || b.count(1867) != 0 || a.count(57) != 50360 || b.count(57) != 49640 || b.count(6105) != 1 {
 			t.Fatal("production receipt", fills, rows, object, listed, b.mp, mp, a.count(1867), b.count(1867), a.count(57), b.count(57), b.count(6105))
 		}
-		t.Log("paid 360 for four units, spent six ingredients and one MP once, listed one persisted helmet for 1800")
+		exec("INSERT INTO player_accounts(username,password_hash) VALUES ('customer','ordinary')")
+		buyer := testGearCustomer(t, w, b, object, 1800, now.Add(time.Minute))
+		defer buyer.leave()
+		must(buyer.loadBags(ctx))
+		must(b.loadBags(ctx))
+		must(g.db.QueryRowContext(ctx, `SELECT count(*) FROM bot_market_prices WHERE product=6105 AND kind='ask' AND quantity=1 AND unit_price=1800`).Scan(&fills))
+		if fills != 1 || b.store != nil || b.count(6105) != 0 || buyer.count(6105) != 1 || b.count(57) != 51440 || buyer.count(57) != 48200 {
+			t.Fatal("crafted gear settlement", fills, b.count(6105), buyer.count(6105), b.count(57), buyer.count(57))
+		}
+		t.Log("paid 360 for four units, spent six ingredients and one MP once, sold one persisted helmet for 1800")
 		return
 	}
 	if fills != 1 || a.count(1867) != 12 || b.count(1867) != 6 || a.count(57) != 50360 || b.count(57) != 49640 || b.count(6105) != 0 {
