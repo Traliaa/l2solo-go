@@ -132,7 +132,12 @@ func testBartzPeerStorage(t *testing.T, g *Game) {
 			}
 			exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,57,$2)", id, cash)
 		}
-		if resale {
+		if stalls && os.Getenv("TEST_TRIO_WORDS") == "1" {
+			t.Setenv("L2SOLO_BARTZ_GIRAN", "")
+			g.defs[2509] = itemDef{slot: -1, stackable: true, weight: 1, price: 15, handler: "SpiritShot", marketName: "Spiritshot: No Grade"}
+			g.defs[3947] = itemDef{slot: -1, stackable: true, weight: 1, price: 35, handler: "BlessedSpiritShot", marketName: "Blessed Spiritshot: No Grade"}
+			exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,2509,12),($1,3947,12),($1,57,50000)", id)
+		} else if resale {
 			t.Setenv("L2SOLO_BARTZ_GIRAN", "")
 			if i == 0 {
 				exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,6105,1),($1,6105,1)", id)
@@ -328,6 +333,10 @@ func testGiranJourney(t *testing.T, w *worldTrio, start point) {
 
 func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid bool) {
 	t.Helper()
+	if os.Getenv("TEST_TRIO_WORDS") == "1" {
+		testMarketWordsStorage(t, w, seller, buyer, bid)
+		return
+	}
 	totals := os.Getenv("TEST_TRIO_TOTALS") == "1"
 	if totals {
 		t.Setenv("L2SOLO_BARTZ_TOTALS", "1")
