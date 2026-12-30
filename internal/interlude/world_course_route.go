@@ -96,8 +96,17 @@ func (m *courseMap) index(g *Game) {
 	}
 }
 
-func (s *play) qaBathisHunt(step courseStep) bool {
-	return s.qaPilot && s.journal[402] == 1 && len(step.mobs) == 1 && step.mobs[0] == 20775
+func (s *play) qaKnightHunt(step courseStep) bool {
+	if !s.qaPilot || len(step.mobs) == 0 || step.trial != 0 {
+		return false
+	}
+	switch s.selected.ClassID {
+	case 0:
+		return s.journal[402] == 1 && len(step.mobs) == 1 && step.mobs[0] == 20775
+	case 18:
+		return s.journal[406] == 1 && slices.Equal(step.mobs, racialObjective(406, 1, s.count).mobs)
+	}
+	return false
 }
 
 func (s *play) qaDirectMob(n *npc, from, to point) bool {
@@ -106,15 +115,21 @@ func (s *play) qaDirectMob(n *npc, from, to point) bool {
 }
 
 func (m *courseMap) find(s *play, step courseStep, now time.Time) *npc {
+	return m.findTarget(s, step, now, false)
+}
+
+func (m *courseMap) findTarget(s *play, step courseStep, now time.Time, localOnly bool) *npc {
 	var best *npc
 	from := position(s.selected)
 	distance := math.Inf(1)
-	// Bathis can have several nearby spawns behind different obstacles.
 	// Keep the nearest fallback for ordinary detours and distant travel.
-	bathis := s.qaBathisHunt(step)
+	preferDirect := s.qaKnightHunt(step)
 	bestDirect := false
 	consider := func(group []*npc) {
 		for _, n := range group {
+			if localOnly && s.visible[n.id] != n {
+				continue
+			}
 			if step.npc == 30556 && s.game.dwarves != nil && n != s.game.currentToma(now) {
 				continue
 			}
@@ -130,8 +145,8 @@ func (m *courseMap) find(s *play, step courseStep, now time.Time) *npc {
 					continue
 				}
 			}
-			direct := bathis && s.qaDirectMob(n, from, to)
-			if bestDirect && !direct {
+			direct := preferDirect && s.qaDirectMob(n, from, to)
+			if (localOnly || bestDirect) && !direct {
 				continue
 			}
 			if direct == bestDirect && (d > distance || d == distance && best != nil && n.id >= best.id) {
@@ -206,17 +221,24 @@ func (m *courseMap) find(s *play, step courseStep, now time.Time) *npc {
 	return best
 }
 
-// A long walk can pass a newly respawned raider. Only break the original
+// A long walk can pass a newly respawned quest mob. Only break the original
 // route for a local attack, without extending either deadline.
-func (m *courseMap) qaBathisTarget(s *play, step courseStep, target *npc, now time.Time) *npc {
-	if !s.qaBathisHunt(step) || s.visible[target.id] == target || s.knight == nil {
+func (m *courseMap) qaKnightTarget(trip *courseTrip, now time.Time) *npc {
+	s, step, target := trip.actor, trip.step, trip.target
+	if !s.qaKnightHunt(step) || s.qaDirectMob(target, position(s.selected), target.location()) {
 		return target
 	}
-	_, _, mobs := s.knight.saved.Objective()
-	if !slices.Equal(mobs, step.mobs) {
-		return target
+	if s.selected.ClassID == 0 {
+		if s.knight == nil {
+			return target
+		}
+		if _, _, mobs := s.knight.saved.Objective(); !slices.Equal(mobs, step.mobs) {
+			return target
+		}
 	}
-	if next := m.find(s, step, now); next != nil && s.qaDirectMob(next, position(s.selected), next.location()) {
+	trip.qaScans++
+	if next := m.findTarget(s, step, now, true); next != nil && next != target {
+		trip.qaSwitches++
 		return next
 	}
 	return target
@@ -320,6 +342,9 @@ type courseTrip struct {
 	back    bool
 	last    point
 	stalled time.Time
+
+	// Diagnostic counts for this trip only. Neither indicates quest credit.
+	qaScans, qaSwitches int
 }
 
 func (t *huntingParty) chooseCourse(now time.Time) *courseTrip {
@@ -519,7 +544,7 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 	}
 	if n.monster() {
 		if s.auto == nil && s.closingOn == nil {
-			n = t.campus.qaBathisTarget(s, trip.step, n, now)
+			n = t.campus.qaKnightTarget(trip, now)
 			trip.target = n
 		}
 		if n.data.ID == 29020 && trip.step.trial == 234 {

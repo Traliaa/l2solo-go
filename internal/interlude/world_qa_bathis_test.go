@@ -49,15 +49,25 @@ func TestQABathisDirectTarget(t *testing.T) {
 	s.knight.saved.State = state
 	lost := &npc{id: 73, data: near.data, point: point{regionX + 24 + 9797, regionY + 56, -4000}, hp: 100, maxHP: 100}
 	m.byID[20775] = append(m.byID[20775], lost)
-	if m.qaBathisTarget(s, step, lost, now) != far || m.qaBathisTarget(s, step, far, now) != far {
+	trip := &courseTrip{actor: s, step: step, target: lost}
+	if m.qaKnightTarget(trip, now) != far {
 		t.Fatal("expected a stable local replacement for the unseen raider")
 	}
+	trip.target = near
+	if m.qaKnightTarget(trip, now) != far {
+		t.Fatal("visible raider behind ridge blocked local replacement")
+	}
+	trip.target = far
+	if m.qaKnightTarget(trip, now) != far || trip.qaScans != 2 || trip.qaSwitches != 2 {
+		t.Fatal("rescanned a direct target")
+	}
+	trip.target = lost
 	if state.Count(1169) != 1 || state.Kill(far.data.ID, 9).Count(1169) != 2 {
 		t.Fatal("Bathis trophy count")
 	}
 	delete(s.visible, far.id)
 	check(near)
-	if m.qaBathisTarget(s, step, lost, now) != lost {
+	if m.qaKnightTarget(trip, now) != lost {
 		t.Fatal("changed route without a direct alternative")
 	}
 	s.visible[far.id] = far
@@ -67,7 +77,7 @@ func TestQABathisDirectTarget(t *testing.T) {
 	for range 9 {
 		s.knight.saved.State = s.knight.saved.State.Kill(20775, 9)
 	}
-	if m.qaBathisTarget(s, step, lost, now) != lost {
+	if m.qaKnightTarget(trip, now) != lost {
 		t.Fatal("reacquired after quota")
 	}
 	s.qaPilot = false

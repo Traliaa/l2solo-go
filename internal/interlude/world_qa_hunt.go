@@ -110,6 +110,9 @@ func (a *qaActor) huntDetails(now time.Time) []any {
 		"moving_ticks", w.moving, "rest_ticks", w.resting, "action_ticks", w.casting, "control_ticks", w.control, "cooldown_ticks", w.cooldown, "no_target", w.none, "assigned", w.assigned, "attacks", w.started,
 		"lost_live", w.lostLive, "refusals", h.stall.refusals, "rejected_object", h.stall.rejected}
 	args = append(args, "field_x", p.home.x, "field_y", p.home.y, "field_z", p.home.z, "hunt_only", s.qaHunting(now))
+	if trip := p.trip; trip != nil && s.qaKnightHunt(trip.step) {
+		args = append(args, "trip_local_scans", trip.qaScans, "trip_local_switches", trip.qaSwitches)
+	}
 	if p.campus != nil && a.current.quest != 0 && a.current.quest == a.path.quest && s.selected.ClassID == a.path.starter {
 		step := s.careerStep(p.campus)
 		if step.npc != 0 {
