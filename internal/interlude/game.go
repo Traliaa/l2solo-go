@@ -521,6 +521,16 @@ func (s *play) process(ctx context.Context, b []byte) error {
 // Keep bot actions on the same clock as movement, attack reuse and impacts.
 func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
 	if s.inside {
+		// Consume before early returns (death, trade, fishing or a malformed
+		// reply). Position reports and read-only requests can interleave.
+		window := s.warehouse
+		if window != nil {
+			switch b[0] {
+			case 0x48, 0x0f, 0x38, 0x3f, 0x9d, 0x63:
+			default:
+				s.warehouse = nil
+			}
+		}
 		if err := s.syncMatch(); err != nil {
 			return err
 		}
@@ -645,6 +655,8 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
 			return s.rejectInventory(b, "fishing")
 		}
 		switch b[0] {
+		case 0x31, 0x32:
+			return s.answerWarehouse(window, b)
 		case 0x72:
 			return s.crystallize(b)
 		case 0x12, 0x59:

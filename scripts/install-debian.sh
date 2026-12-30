@@ -42,6 +42,8 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON interlude_characters, interlude_bags,
  interlude_items, interlude_tutorial, interlude_training, interlude_quests,
  interlude_recipes, interlude_fishing_championship, interlude_fishing_potion,
  interlude_skill_state, interlude_raid_timers TO sologin;
+GRANT SELECT, INSERT, UPDATE(quantity), DELETE ON interlude_warehouse_items TO sologin;
+GRANT USAGE ON SEQUENCE interlude_items_object_id_seq TO sologin;
 GRANT SELECT ON directory_events TO soloapp;
 GRANT SELECT, INSERT, UPDATE(xp) ON interlude_dragons TO sologin;
 GRANT SELECT, INSERT, UPDATE(control_id), DELETE ON interlude_adventure TO sologin;

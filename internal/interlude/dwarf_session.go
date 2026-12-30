@@ -982,6 +982,9 @@ func (s *play) runDwarfWith(x *dwarfStep, exchange func(func(context.Context, *s
 		s.publishPeer()
 	}
 	out := []packet{s.bag().list(0), s.journal.list(), s.info()}
+	if x.q == 165 && x.first && x.stage == 1 && x.action == "30348-03.htm" {
+		out = append(out, packet{0x98}.ints(0).text("ItemSound.quest_accept").zero(24))
+	}
 	if x.q == 111 && x.stage == 7 && x.action == "32116-003.htm" {
 		out = append(out, packet{0x98}.ints(0).text("EtcSound.elcroki_song_full").zero(24))
 	}

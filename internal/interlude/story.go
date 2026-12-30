@@ -419,8 +419,21 @@ func (s *play) activeCollection() bool {
 
 func (s *play) storyAction(cmd string) error {
 	n := s.serviceNPC()
-	if n == nil || s.game.stories == nil {
+	if n == nil || n.data == nil {
 		return s.send(packet{37})
+	}
+	// Only after the specific Script handlers have declined the request.
+	empty := func() error {
+		if cmd == "Script" && (n.data.Type == "Guard" || n.data.Type == "Warehouse") && n.id == s.target && n == s.pageSource && s.ownsCharacter() && hasBypass(s.page, cmd) {
+			if n.data.ID == 30355 {
+				return s.showPage(n, roselynNoQuest)
+			}
+			return s.showPage(n, darkGuardNoQuest)
+		}
+		return s.send(packet{37})
+	}
+	if s.game.stories == nil {
+		return empty()
 	}
 	switch n.data.ID {
 	case 31361, 30129, 30131, 30404:
@@ -431,7 +444,7 @@ func (s *play) storyAction(cmd string) error {
 		}
 		return s.send(packet{37})
 	}
-	if !strings.Contains(s.page, `"bypass `+cmd+`"`) {
+	if !hasBypass(s.page, cmd) {
 		return s.send(packet{37})
 	}
 	var id int32
@@ -439,17 +452,17 @@ func (s *play) storyAction(cmd string) error {
 	switch n.data.ID {
 	case nakusin, 30566, 30585, 30562, 30560, 30559, 30587:
 		if s.game.stories["30578-00"] == "" {
-			return s.send(packet{37})
+			return empty()
 		}
 		id, name = 4, paagrio
 	case talloth:
 		if s.game.stories["30141-00.htm"] == "" {
-			return s.send(packet{37})
+			return empty()
 		}
 		id = 3
 	case bolter, brunon, 30517, 30518, 30520:
 		if s.game.stories["30554-01"] == "" {
-			return s.send(packet{37})
+			return empty()
 		}
 		id, name = 5, minersFavor
 	case 30048, 30006, 30033:
@@ -457,7 +470,7 @@ func (s *play) storyAction(cmd string) error {
 	case 30223, 30146, 30150, 30157:
 		id, name = 2, women
 	default:
-		return s.send(packet{37})
+		return empty()
 	}
 	if id >= 3 {
 		if !s.ownsCharacter() || n != s.pageSource || !hasBypass(s.page, cmd) {

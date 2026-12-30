@@ -202,6 +202,7 @@ func (p *gamePack) loadTaxes(dir string) error {
 }
 
 type npcMenu struct {
+	warehouse                       *warehouseWindow
 	petVendor                       int32
 	shotVendor                      int32
 	smith                           int32
@@ -228,6 +229,10 @@ func (s *play) service(cmd string) error {
 		return s.send(packet{37})
 	}
 	s.npcMenu = npcMenu{}
+	switch action {
+	case "Link default/SupportMagic.htm", "Link default/BlessingOfProtection.htm", "GiveBlessing":
+		return s.newbieGuideAction(n, action)
+	}
 	if action == "multisell 101" && n == s.pageSource && s.ownsCharacter() && s.game.dwarves != nil && s.game.dwarves.petManagers[n.data.ID] && n.data.Type == "PetManager" {
 		s.petVendor = n.id
 		return s.send(slices.Clone(s.game.dwarves.ticketList))
@@ -245,6 +250,15 @@ func (s *play) service(cmd string) error {
 		return s.summonList(n)
 	}
 	switch n.data.Type {
+	case "Warehouse":
+		switch action {
+		case "DepositP", "WithdrawP", "DepositC", "WithdrawC":
+			if n != s.pageSource || !s.ownsCharacter() {
+				return s.send(packet{37})
+			}
+			s.page, s.pageSource = "", nil
+			return s.openWarehouse(n, action == "DepositC" || action == "WithdrawC", action == "WithdrawC" || action == "WithdrawP")
+		}
 	case "Fisherman":
 		if action == "multisell 426" && s.game.report.QuestForFishingShot && s.game.fishing.shots.offers(n.data.ID) && n == s.pageSource && s.journal[426] == 1 && s.ownsCharacter() {
 			s.shotVendor = n.id
