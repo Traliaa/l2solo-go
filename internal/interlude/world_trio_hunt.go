@@ -102,9 +102,13 @@ func (t *huntingParty) pulse(now time.Time) error {
 				return nil
 			}
 		}
+		if t.dispatchUnload(now) {
+			_, err := t.coursePulse(now)
+			return err
+		}
 		for _, s := range t.members {
 			for id, d := range s.seen {
-				if !s.game.autoLoot && d.owner == s.actor.id && distance3(position(s.selected), d.point) <= 800 && now.Sub(d.at) >= 500*time.Millisecond {
+				if !s.game.autoLoot && d.owner == s.actor.id && s.canReceivePile(d) && distance3(position(s.selected), d.point) <= 800 && now.Sub(d.at) >= 500*time.Millisecond {
 					return s.process(s.ctx, packet{4}.ints(id, 0, 0, 0).bytes(0))
 				}
 			}

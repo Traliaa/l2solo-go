@@ -256,6 +256,10 @@ func testSecondHunt(t *testing.T, g *Game, start int64) {
 	t.Log("level 52, purchase with 10% tax, B gear persisted, emergency potion consumed")
 	must(w.close())
 	w.campus = courseMap{}
+	if os.Getenv("TEST_TRIO_UNLOAD") == "1" {
+		testUnload(t, &w, home, spawn, equipped)
+		return
+	}
 	if os.Getenv("TEST_TRIO_TOWN") == "1" {
 		testSupplyReturn(t, &w, home, spawn)
 		return

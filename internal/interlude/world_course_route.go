@@ -10,6 +10,8 @@ import (
 // Read-only spawn lists shared by all parties in a world. NPC positions,
 // health and hostility are checked again at the time of each decision.
 type courseMap struct {
+	buyers                                       []*npc
+	ingredients                                  map[int32]bool
 	stores                                       []townStore
 	arena                                        bool
 	noble                                        bool
@@ -29,6 +31,13 @@ type courseMap struct {
 func (m *courseMap) index(g *Game) {
 	if m.byID != nil {
 		return
+	}
+	m.ingredients = make(map[int32]bool)
+	for _, r := range g.recipes {
+		m.ingredients[r.Scroll] = true
+		for _, v := range r.Materials {
+			m.ingredients[v.ID] = true
+		}
 	}
 	m.spoil = make(map[int32][]int32)
 	m.drops = make(map[int32][]int32)
@@ -67,6 +76,9 @@ func (m *courseMap) index(g *Game) {
 			}
 			if n.data.Type == "Merchant" {
 				m.indexVendor(g, n)
+				if hasBypass(n.data.pages[0], "npc_%objectId%_Sell") {
+					m.buyers = append(m.buyers, n)
+				}
 			}
 			if len(g.gates[id]) > 0 && (hasBypass(n.data.pages[0], "npc_%objectId%_showTeleports") || hasBypass(n.data.pages[0], "npc_%objectId%_showTeleports NORMAL")) {
 				m.gates = append(m.gates, n)
@@ -345,7 +357,11 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 		}
 		if distance3(from, dest) < 240 {
 			if trip.step.restock != nil {
-				s.nextSupply = now.Add(time.Minute)
+				if trip.step.sale != nil {
+					s.nextUnload = now.Add(2 * time.Minute)
+				} else {
+					s.nextSupply = now.Add(time.Minute)
+				}
 				t.nextCourse = now.Add(10 * time.Second)
 			}
 			if trip.step.lesson.ID != 0 {

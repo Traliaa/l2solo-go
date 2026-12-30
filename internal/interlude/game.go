@@ -434,6 +434,7 @@ type play struct {
 	bazaar          botBazaar
 	botQuarry       *npc
 	sweepUntil      time.Time
+	nextUnload      time.Time
 	nextSupply      time.Time
 	shotUse         [3]huntConsumption
 	localMapBot     bool // Local simulation only. Does not grant world bot gameplay privileges.

@@ -16,6 +16,7 @@ type courseStep struct {
 	key         bool
 	buy         offer
 	restock     *supplyRun
+	sale        *lootSale
 	list        int32
 	choice      string
 	trial       int
@@ -226,6 +227,9 @@ func (s *play) visitCourse(n *npc, step courseStep, now time.Time) error {
 	}
 	if step.key && s.shop == 3000400 && s.merchant == n.id && !s.selling && s.count(1661) == 0 {
 		return s.process(s.ctx, packet{0x1f}.ints(3000400, 1, 1661, 1))
+	}
+	if step.sale != nil {
+		return step.sale.execute(s, n)
 	}
 	if step.restock != nil {
 		return s.buyStock(n, step)
