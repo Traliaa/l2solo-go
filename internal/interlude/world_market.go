@@ -14,6 +14,7 @@ import (
 // order channel here would block the seller's tick.
 func (t *worldTrio) market(now time.Time) error {
 	t.giranPricePulse(now)
+	t.giranSupplyPulse(now)
 	t.giranResalePulse(now)
 	if err := t.bartzGiranTravel(now); err != nil {
 		return err
@@ -24,7 +25,7 @@ func (t *worldTrio) market(now time.Time) error {
 	if err := t.bartzPeerPulse(now); err != nil {
 		return err
 	}
-	if t.peerTrade.pending != nil {
+	if t.peerTrade.pending != nil || t.specialtyLoading() {
 		return nil
 	}
 	if t.g.server.ID != 1 || !t.g.report.Warsmith || len(t.members) == 0 || now.Before(t.nextMarket) {
