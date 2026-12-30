@@ -1,0 +1,7 @@
+# Preserve the exact bytes covered by the two SHA256SUMS manifests.
+ct0-0.1.27/LICENSE text eol=lf
+ct0-0.1.27/*.tsv text eol=lf
+ct0-0.1.27/*.xz -text
+qa-402/LICENSE text eol=lf
+qa-402/scripts/** text eol=lf
+qa-402/spawns/** text eol=lf
