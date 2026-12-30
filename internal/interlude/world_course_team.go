@@ -104,6 +104,9 @@ func (t *worldTrio) formTeams(home point, sessions []*play, previous []*huntingP
 			}
 			if remember && len(p.members) > 0 && len(pools[pick]) > 1 {
 				t.memory.prefer(p.members[0], pools[pick], at, fit)
+				if len(p.members) == 2 && len(t.meetups) != 0 && t.meetupsEnabled() {
+					t.preferMeetup(p, pools[pick], at, fit, clans)
+				}
 			}
 			if clans != nil && len(p.members) > 0 && len(pools[pick]) > 1 {
 				clans.prefer(p.members, pools[pick], at, fit)

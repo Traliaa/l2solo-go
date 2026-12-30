@@ -18,7 +18,7 @@
 "Captain.java","87b3cffa8a5c02f7fad56d52584e25ffabd9472ecea47db3915f919ed43db146","pending",
 "ChatFlow.java","8ce45de5996d03c3793c80614624940933e367f8b2e6222c53a4de2eb212acc3","partial","world_bartz_talk.go, social.go"
 "CircleAid.java","d685b3e3e5174135650ea43aa8244a03c6c7be753928b4f2dff7e8624de66d32","pending",
-"CircleClan.java","89f8b8283dc9f59eee69e20927d753850d6f18324863cf910bfa7bc50d1d020d","pending",
+"CircleClan.java","89f8b8283dc9f59eee69e20927d753850d6f18324863cf910bfa7bc50d1d020d","partial","world_bartz_clan_recruit.go, world_bartz_guild_recruit.go"
 "CircleInvite.java","a9c293cfbf13c4c8f2e63898b6fb09c95f0c679266d5f6dcf4869ade48f8aafa","pending",
 "CircleLife.java","59a422829a387e74f7dca41c49826ffdcc3df32cb903c3c936ceb08f7138b636","pending",
 "CircleReview.java","e2e458e2adbb012a8f7e8c2a3fad79ba77117d4116c65ad6a8a8c83accf0c138","pending",
@@ -100,7 +100,7 @@
 "MarketTrip.java","fb881b8a3b7352de8e5300d70410483a906460318fca0cf8728491021ae522b1","pending",
 "MarketWords.java","57d7a25c2f2186ec5e6016eff06a1d4b52b5b81bc81d0853826c9129c1ae6831","pending",
 "Match.java","50cd7341a67a52dcfe43c2c453d19817a2e18642f8f32e13ea3a4a435121d47f","partial","world_bartz_party.go"
-"Meetups.java","b920e87fc7020b75592b85a12cb681d4f84ecb946049c1b393da2684fc35a566","pending",
+"Meetups.java","b920e87fc7020b75592b85a12cb681d4f84ecb946049c1b393da2684fc35a566","partial","world_bartz_meetups.go, world_course_team.go"
 "MemberBook.java","3c579ad8fb4973afe42f7bdb2aa4eaf5235b03b9991fd59d3cfbc9de1da8c079","pending",
 "MemberCodec.java","9cf20d3f73ad19d25869b1baf0472cdc52a99f29db915f18b2798b2cf40f70cb","pending",
 "Navigator.java","02dd6d17105a0bce6977600c20eb169b1d521a4dd6bc2ce25f760bf1c9c0e812","pending",
@@ -184,8 +184,8 @@
 "Talk.java","bb4f3fdb9ff4478153b21f38b69dd1a2dadd6d3c5e085f800ddefc25b4eeedf5","pending",
 "TankAI.java","0904b5ac11a1e216184c266c1318e6fb5f09eb916c08fa6a8ea1aa0098c659f7","partial","world_bartz_tactics.go, world_party_guard.go"
 "TownNames.java","a5f4121bb738c84482750336aedbaf698064406ff3bb47dc7119b789ce58097b","pending",
-"TradeHelp.java","e74fe22a263afb272d19ac7f8f535e0f465c52ce068a0ba2d7a40dcdf404e8f6","pending",
-"TradeMoney.java","d42afa6fa524386a5420aeed9047b703f621144972ded7d57ca3984c7ae81a68","pending",
+"TradeHelp.java","e74fe22a263afb272d19ac7f8f535e0f465c52ce068a0ba2d7a40dcdf404e8f6","partial","world_bartz_trade_help.go, world_bartz_trade_talk.go"
+"TradeMoney.java","d42afa6fa524386a5420aeed9047b703f621144972ded7d57ca3984c7ae81a68","partial","world_bartz_trade_help.go"
 "TradeTalk.java","4f903fea2dab7ba139f276dd79e20e3d48bfd76df8cce193237c1789d46d9730","partial","world_bartz_trade_talk.go"
 "TradeWait.java","2a63a3b55b4b66e005b2fe8a0421a3f5bf3df01737d44fdc57d5d75d7932f040","pending",
 "Trail.java","2792fa88d68a201bb60a045d205d913af7261412eadfd47d05c5094fd6968b0a","pending",

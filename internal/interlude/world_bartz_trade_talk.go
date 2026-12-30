@@ -150,7 +150,15 @@ func (s *play) bartzTradeReply(q botQuestion, id int32, sender string) bool {
 			old = v
 		}
 	}
-	line, item := s.tradeAnswer(key, old)
+	var line string
+	var item int32
+	var total bool
+	if g.server.ID == 1 && os.Getenv("L2SOLO_BARTZ_TOTALS") == "1" {
+		line, total = s.store.tradeTotal(q.text, old)
+	}
+	if !total {
+		line, item = s.tradeAnswer(key, old)
+	}
 	if line == "" {
 		return false
 	}

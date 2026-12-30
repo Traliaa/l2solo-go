@@ -328,7 +328,11 @@ func testGiranJourney(t *testing.T, w *worldTrio, start point) {
 
 func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid bool) {
 	t.Helper()
-	tradeTalk := os.Getenv("TEST_TRIO_TRADETALK") == "1"
+	totals := os.Getenv("TEST_TRIO_TOTALS") == "1"
+	if totals {
+		t.Setenv("L2SOLO_BARTZ_TOTALS", "1")
+	}
+	tradeTalk := os.Getenv("TEST_TRIO_TRADETALK") == "1" || totals
 	if tradeTalk {
 		t.Setenv("L2SOLO_BARTZ_CHAT", "1")
 		t.Setenv("L2SOLO_BARTZ_TRADETALK", "1")
@@ -393,6 +397,23 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 		if count != rows || qty != 10 {
 			t.Fatal("price history", kind, price, count, qty)
 		}
+	}
+	askTotal := func(question, want string) {
+		t.Helper()
+		viewed := buyer.viewedStore
+		seller.bartzReplyAfter = time.Time{} // Simulate the pause between whispers.
+		testTradeWhisper(t, w, seller, buyer, now, question, want)
+		if buyer.viewedStore != viewed {
+			t.Fatal("total opened or changed the trade window")
+		}
+	}
+	if totals {
+		askTotal("почём хилки?", "осталось 10 шт.")
+		want := "Продаю 10 шт. по 9 аден, итого 90 аден."
+		if bid {
+			want = "Покупаю 10 шт. по 8 аден, итого 80 аден."
+		}
+		askTotal("за всё?", want)
 	}
 	view()
 	if shift {
@@ -511,7 +532,10 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 		if after || tradeTalk {
 			rows = 2
 			order(4, 8)
-			if tradeTalk {
+			if totals {
+				askTotal("за всё?", "Покупаю 6 шт. по 8 аден, итого 48 аден.")
+				askTotal("сколько за 4?", "итого 32 адены.")
+			} else if tradeTalk {
 				testTradeWhisper(t, w, seller, buyer, now, "хилки есть?", "Покупаю зелье здоровья, осталось 6 шт. по 8 аден")
 			}
 			if after && (book.fills != 1 || book.spent != 32 || book.receipts != 0 || book.lines[1060].filled != 4 || book.result != giranOpen) {
@@ -550,7 +574,10 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 	if seller.store == nil || seller.store.lines[0].qty != 6 || buyer.count(1060) != 4 {
 		t.Fatal("partial fill", seller.store, buyer.count(1060))
 	}
-	if tradeTalk {
+	if totals {
+		askTotal("за всё?", "Продаю 6 шт. по 9 аден, итого 54 адены.")
+		askTotal("сколько за 4?", "итого 36 аден.")
+	} else if tradeTalk {
 		testTradeWhisper(t, w, seller, buyer, now, "почём хилки?", "Продаю зелье здоровья, осталось 6 шт. по 9 аден")
 	}
 	order(4, 9)
