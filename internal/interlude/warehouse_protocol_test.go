@@ -135,7 +135,7 @@ func TestWarehouseWindowConsumedCT0(t *testing.T) {
 			case "death":
 				s.health = 0
 			case "range":
-				n.point.x = 251
+				n.x = 251
 			case "different_keeper":
 				s.visible[n.id] = &npc{id: n.id, data: n.data}
 			case "target":
@@ -169,7 +169,7 @@ func TestWarehouseWindowConsumedCT0(t *testing.T) {
 func TestWarehousePersonalWindowCT0(t *testing.T) {
 	s, n, sink := warehouseProtocolSession(t)
 	n.data.ID = 30139
-	n.point.x = 250
+	n.x = 250
 	for _, withdraw := range []bool{false, true} {
 		w := &warehouseWindow{keeper: n, actor: s.actor, character: 17, withdraw: withdraw}
 		if err := s.presentWarehouse(w, bag{warehouseTestRow(17)}); err != nil || s.warehouse != w {
