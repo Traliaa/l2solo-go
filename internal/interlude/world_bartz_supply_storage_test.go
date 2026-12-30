@@ -44,7 +44,7 @@ func verifyRaidKitStorage(t *testing.T, w *worldTrio, now time.Time, guards int)
 		if first == 1864 && guards == 2 {
 			expected = 6
 		}
-		if err != nil || qty != expected || items != 3 || recipients != 3 && !(expected == 6 && recipients == 6) {
+		if err != nil || qty != expected || items != 3 || recipients != 3 && (expected != 6 || recipients != 6) {
 			t.Fatal("raid drops", first, qty, items, recipients, err)
 		}
 		var winners int
