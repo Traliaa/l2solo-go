@@ -20,6 +20,7 @@ type peerLook struct {
 	walking                                          bool
 }
 type peerView struct {
+	guildVolunteer                bool // AI-only readiness, never serialized
 	guideProtectionEnd            int64
 	siegeBlocksRaise              bool
 	knowsRecharge                 bool
@@ -169,6 +170,10 @@ func (s *play) publishPeer() {
 		case "PD_UP":
 			v.partyDefenceUp = true
 		}
+	}
+	if s.worldBot && s.game.bartzGuildRecruitEnabled() {
+		at := s.commandTime()
+		v.guildVolunteer = s.actor.roster() == nil && s.bartzClanFree(at) && !at.Before(s.woundedUntil) && s.closingSpell == nil && s.shieldWalk == nil
 	}
 	if old := s.actor.view.Load(); old != nil {
 		v.generation = old.generation

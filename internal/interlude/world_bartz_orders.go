@@ -101,7 +101,11 @@ func (p *huntingParty) bartzRegroup(now time.Time) (bool, error) {
 	}
 	farthest := 0.
 	for _, s := range p.members {
-		farthest = max(farthest, distance3(position(s.selected), dest))
+		d := distance3(position(s.selected), dest)
+		if active && d > 350 && p.bartzArrival(s, followArrival, dest, now) {
+			continue
+		}
+		farthest = max(farthest, d)
 	}
 	if farthest <= 350 {
 		if active {
@@ -138,7 +142,8 @@ func (p *huntingParty) bartzRegroup(now time.Time) (bool, error) {
 		if leader.roster() != r || s.actor.roster() != r || r.campOrder.Load() != order {
 			return false, nil
 		}
-		if s == captain || !s.partyReady(now) || len(s.move.path) > 0 || len(s.move.remaining) > 0 || distance3(position(s.selected), dest) <= 350 {
+		if s == captain || !s.partyReady(now) || len(s.move.path) > 0 || len(s.move.remaining) > 0 || distance3(position(s.selected), dest) <= 350 ||
+			p.bartzArrival(s, followArrival, dest, now) {
 			continue
 		}
 		if err := s.walkCourseLeg(dest, now); err != nil {

@@ -393,6 +393,9 @@ func (t *huntingParty) pulse(now time.Time) error {
 			if s.qaPilot && t.qaAvoidField(now, gate) {
 				continue
 			}
+			if gate == nil && dest == home && t.bartzArrival(s, farmArrival, dest, now) {
+				continue
+			}
 			if err := s.walkViaGate(dest, gate, index, now); err != nil {
 				return err
 			}

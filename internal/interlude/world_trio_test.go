@@ -139,6 +139,18 @@ func TestWorldOneTrio(t *testing.T) {
 		t.Fatal("first world refused")
 	}
 	if os.Getenv("TEST_TRIO_PACK") == "" {
+		if os.Getenv("TEST_TRIO_ARRIVAL") == "1" {
+			testBartzArrivalStorage(t, g)
+			return
+		}
+		if os.Getenv("TEST_TRIO_RECRUIT") == "1" {
+			testBartzRecruitStorage(t, g)
+			return
+		}
+		if os.Getenv("TEST_TRIO_SITE") == "1" {
+			t.Setenv("TEST_TRIO_RESALE", "1")
+			t.Setenv("TEST_TRIO_TRANSFER", "1")
+		}
 		if os.Getenv("TEST_TRIO_CONTACT") == "1" {
 			testBartzContactStorage(t, g)
 			return
