@@ -6,12 +6,14 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 // Membership is published as immutable snapshots under Game.mu. Only the loot
 // cursor survives membership changes. Never hold Game.mu across I/O.
 type partyRoster struct {
+	campOrder   atomic.Pointer[bartzCampOrder] // Discarded on every membership or leader change.
 	channelPool bool
 	members     []*participant
 	mode        int32

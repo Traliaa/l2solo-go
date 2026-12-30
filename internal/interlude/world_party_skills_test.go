@@ -148,6 +148,63 @@ func testMixedParty(t *testing.T, base *Game) {
 	}
 }
 
+func TestBartzSupportPriority(t *testing.T) {
+	t.Setenv("L2SOLO_BARTZ_AID", "1")
+	t.Setenv("L2SOLO_BARTZ_BUFFS", "1")
+	t.Setenv("L2SOLO_BARTZ_RECHARGE", "1")
+	for _, tc := range []struct {
+		name     string
+		hp       float64
+		mp, want int32
+		fighting bool
+	}{
+		{"health before mana", 20, 1, 1011, false},
+		{"mana before buffs", 100, 1, 1013, false},
+		{"combat mana", 100, 1, 1013, true},
+		{"wait to buff", 100, 80, 0, true},
+		{"buff at rest", 100, 80, 1040, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			party, h, guest := aidPair(t)
+			h.game.server.ID = 1
+			elder := h.game.classes[0]
+			elder.class = 30
+			h.game.classes[30] = elder
+			h.selected.ClassID = 30
+			recharge := &attackSkill{id: 1013, rank: 1, magicLevel: 28, initial: 10, cost: 39, heal: 49, reach: 400, escape: 900, hit: 6000, reuse: 12000}
+			h.learned = []skillDefinition{shieldSkill(1040), {ID: 1013, DisplayID: 1013, DisplayLevel: 1, Attack: recharge}, aidRank(1011)}
+			h.publishPeer()
+			guest.health, guest.mp = tc.hp, tc.mp
+			guest.publishPeer()
+			if tc.fighting {
+				party.focus = &npc{id: 77}
+			}
+			now := time.Now()
+			h.regen = now.Add(time.Minute)
+			for range 2 {
+				if err := party.aid(now); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.want == 0 && len(h.pending) == 0 {
+				return
+			}
+			if len(h.pending) != 1 || h.pending[0].spell == nil || h.pending[0].spell.id != tc.want {
+				t.Fatal("wrong support action", h.pending)
+			}
+			if tc.want == 1013 {
+				tickShield(t, h, h.ready)
+				if h.mp != 31 || guest.mp != 1 {
+					t.Fatal("mana cost or direct guest write", h.mp, guest.mp)
+				}
+				if err := guest.updateLife(h.ready); err != nil || guest.mp != 50 || guest.health != 100 {
+					t.Fatal("guest delivery", guest.mp, guest.health, err)
+				}
+			}
+		})
+	}
+}
+
 // The guest is not a member of the bot loop. Only the guest tick applies HP.
 func TestWorldPartyGuestHeal(t *testing.T) {
 	for _, mode := range []string{"heal", "left", "oom", "cooldown", "disabled"} {

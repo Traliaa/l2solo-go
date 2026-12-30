@@ -103,6 +103,9 @@ func (t *huntingParty) pulse(now time.Time) error {
 				return nil
 			}
 		}
+		if busy, err := t.bartzRegroup(now); busy || err != nil {
+			return err
+		}
 		if t.dispatchUnload(now) {
 			_, err := t.coursePulse(now)
 			return err

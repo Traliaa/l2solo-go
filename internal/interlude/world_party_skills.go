@@ -85,8 +85,17 @@ func (t *huntingParty) aid(now time.Time) error {
 					}
 				}
 			}
+			// Recharge may keep a healer casting during a fight. Routine
+			// buffs wait until the party has no target or guest pull.
+			if used, err := t.bartzRecharge(now); used || err != nil {
+				return err
+			}
 			if t.focus != nil || t.playerPull() != nil {
 				break
+			}
+			if bartzBuffsEnabled() {
+				_, err := t.bartzBuff(now)
+				return err
 			}
 		}
 		for _, s := range t.members {

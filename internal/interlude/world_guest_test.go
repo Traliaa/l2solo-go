@@ -197,6 +197,25 @@ func testJointHunt(t *testing.T, g *Game) {
 		t.Log("joint completed round", round+1)
 	}
 	verifyMemory(now)
+	if g.bartzOrdersEnabled() {
+		leader, guest := w.parties[0].members[0], guests[0]
+		call := packet{0x38}.text("ко мне").ints(3)
+		must(guest.process(ctx, call))
+		if guest.actor.roster().campOrder.Load() != nil {
+			t.Fatal("guest issued leader order")
+		}
+		must(leader.process(ctx, packet{0xd0}.short(4).text(guest.selected.Name)))
+		must(guest.process(ctx, call))
+		r := guest.actor.roster()
+		if order := r.campOrder.Load(); r.members[0] != guest.actor || order == nil || order.until.IsZero() {
+			t.Fatal("leader order missing after transfer")
+		}
+		must(guest.process(ctx, packet{0xd0}.short(4).text(leader.selected.Name)))
+		if next := leader.actor.roster(); next.members[0] != leader.actor || next.campOrder.Load() != nil {
+			t.Fatal("old leader order survived transfer")
+		}
+		t.Log("party leader handoff and order reset")
+	}
 	// First life: decline, reject an obsolete yes, then use an ordinary
 	// town restart. The fixture town is close enough to get back into range.
 	for _, s := range guests {

@@ -27,6 +27,7 @@ type peerView struct {
 	stock                         *stockBook
 	maxLoad                       int32
 	partyAttackUp, partyDefenceUp bool
+	partyBuffs                    uint8 // AI-only effect groups, never serialized
 	forceEnd                      int64
 	forceID                       int32
 	leaderTarget                  *npc // Private AI observation, never serialized.
@@ -147,6 +148,7 @@ func (s *play) publishPeer() {
 	}
 	v.farmProtected = s.invincible(s.commandTime())
 	for _, effect := range s.boosts {
+		v.partyBuffs |= bartzBuffBit(effect.group)
 		if farmDebuff(effect.id) {
 			v.farmExpiry[effect.id-5196] = effect.until.UnixNano()
 		}
