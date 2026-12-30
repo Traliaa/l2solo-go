@@ -20,6 +20,7 @@ type social struct {
 	nextGesture     time.Time
 	trioReplyAfter  time.Time
 	bartzReplyAfter time.Time
+	orderReplyAfter time.Time
 	partyWindow
 	inbox       chan packet
 	flood       *rate.Limiter
@@ -105,7 +106,7 @@ func (s *play) say(b []byte) error {
 		msg := packet{0x4a}.ints(c.ObjectID, 3).text(c.Name).text(text)
 		if r != nil {
 			if g.bartzOrdersEnabled() {
-				g.bartzOrderLocked(r, s.actor, text, s.commandTime())
+				s.bartzPartyCommandLocked(r, text, s.commandTime())
 			}
 			for _, m := range r.members {
 				if m != s.actor {
@@ -158,6 +159,13 @@ func (s *play) socialTick() error {
 			}
 			if s.worldBot {
 				s.trioChat(msg)
+				if len(msg) >= 9 && msg[0] == 0x4a && le.Uint32(msg[5:]) == 3 && s.game.bartzOrdersEnabled() {
+					_, rest := readText(msg[9:], 32)
+					line, _ := readText(rest, 105)
+					if bartzAssistCommand(line) != "" {
+						continue // Already handled by the sender. Never prompt a model.
+					}
+				}
 				s.hearQuestion(msg)
 				continue
 			}

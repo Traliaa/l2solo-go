@@ -203,6 +203,9 @@ func (s *play) attackWithSkill(now time.Time, n *npc) (bool, error) {
 			return len(s.pending) > 0, err
 		}
 	}
+	if s.bartzCombatEnabled(n) {
+		return s.bartzAttack(now, n)
+	}
 	for _, d := range base.skills {
 		switch d.ID {
 		case 3, 16, 29, 56, 70, 1177, 1090, 1147:

@@ -62,6 +62,7 @@ func (t *huntingParty) pulse(now time.Time) error {
 			return err
 		}
 	}
+	ordered := t.bartzOrderedAssist(now)
 	t.resumeErrand(now)
 	if t.trip != nil {
 		if busy, err := t.coursePulse(now); busy || err != nil {
@@ -73,6 +74,11 @@ func (t *huntingParty) pulse(now time.Time) error {
 	}
 	camp := t.bartzStay()
 	allowed := t.allowed(t.focus, now)
+	if ordered != nil && allowed && t.focus != ordered && t.priority(t.focus, now) == 1 {
+		// Prefer a confirmed leader target over an uncommitted approach.
+		// Never abort a launched attack or abandon a party under threat.
+		allowed = t.bartzAttackUnderway()
+	}
 	blocked := allowed && t.response.stalled(t.focus, t.members, now)
 	if blocked {
 		if err := clearMissedMob(t.members, t.focus); err != nil {
@@ -83,6 +89,9 @@ func (t *huntingParty) pulse(now time.Time) error {
 	if blocked || !allowed {
 		t.focus = nil
 		assist := t.playerPull()
+		if ordered != nil {
+			assist = ordered
+		}
 		for _, s := range t.members {
 			if len(s.pending) > 0 {
 				// The rest of the party can assist while the healer finishes a buff.
@@ -107,7 +116,7 @@ func (t *huntingParty) pulse(now time.Time) error {
 		if busy, err := t.bartzRegroup(now); busy || err != nil {
 			return err
 		}
-		if camp == nil && t.dispatchUnload(now) {
+		if ordered == nil && camp == nil && t.dispatchUnload(now) {
 			_, err := t.coursePulse(now)
 			return err
 		}
@@ -132,7 +141,7 @@ func (t *huntingParty) pulse(now time.Time) error {
 			}
 		} else {
 			t.regroupUntil = time.Time{}
-			if camp == nil {
+			if camp == nil && ordered == nil {
 				if busy, err := t.coursePulse(now); busy || err != nil {
 					if err != nil {
 						return err
@@ -141,9 +150,9 @@ func (t *huntingParty) pulse(now time.Time) error {
 				}
 			}
 		}
-		if camp == nil {
+		if camp == nil && ordered == nil {
 			t.chooseField(now)
-		} else if lead.health < .65*lead.base().hp {
+		} else if camp != nil && lead.health < .65*lead.base().hp {
 			rest = true
 		}
 		recovering := rest
@@ -190,7 +199,8 @@ func (t *huntingParty) pulse(now time.Time) error {
 				}
 			}
 			rank = assistRank(rank, n, assist)
-			if t.focus == nil || rank > bestRank || rank == bestRank && (d < best || d == best && n.id < t.focus.id) {
+			if t.focus == nil || rank > bestRank || rank == bestRank && (n == ordered ||
+				t.focus != ordered && (d < best || d == best && n.id < t.focus.id)) {
 				bestRank, best, t.focus = rank, d, n
 			}
 		}

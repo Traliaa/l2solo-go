@@ -23,6 +23,10 @@ func testJointHunt(t *testing.T, g *Game) {
 	g.classes[0] = f
 	g.kits = map[int32]json.RawMessage{0: json.RawMessage("[]")}
 	mixedTemplates(g, f)
+	checkShots := os.Getenv("L2SOLO_BARTZ_SHOTS") == "1"
+	if checkShots {
+		jointShotItems(g)
+	}
 	g.npcs = cells{}
 	w := worldTrio{g: g}
 	now := time.Now()
@@ -41,6 +45,11 @@ func testJointHunt(t *testing.T, g *Game) {
 			must(g.db.QueryRowContext(ctx, `INSERT INTO interlude_characters(owner_name,slot,name,class_id,sex,hair,color,face,pos_x,pos_y,pos_z) VALUES ($1,0,$2,$3,0,0,0,0,$4,$5,$6) RETURNING object_id`, user, name, class, at.x, at.y, at.z).Scan(&id))
 			_, err = g.db.ExecContext(ctx, "INSERT INTO interlude_bags(character_id) VALUES ($1)", id)
 			must(err)
+			if checkShots && i == 0 && j < 2 {
+				_, err = g.db.ExecContext(ctx, `INSERT INTO interlude_items(character_id,item_id,quantity,equipped_slot)
+ VALUES ($1,6701,1,7),($1,1835,200,-1),($1,2509,200,-1),($1,1463,200,-1)`, id)
+				must(err)
+			}
 			for _, skill := range map[int][]int{11: {1177}, 15: {1011, 1040, 1016}}[class] {
 				_, err = g.db.ExecContext(ctx, "INSERT INTO interlude_training(character_id,skill_id,skill_level) VALUES ($1,$2,1)", id, skill)
 				must(err)
@@ -101,6 +110,10 @@ func testJointHunt(t *testing.T, g *Game) {
 	}
 	xp := map[string]int64{}
 	for round := range 10 {
+		orderTest := round == 0 && g.bartzOrdersEnabled()
+		if orderTest {
+			must(w.parties[1].members[0].process(ctx, packet{0xd0}.short(4).text(guests[1].selected.Name)))
+		}
 		var decoys []*npc
 		var attacked [3][2]bool
 		var targets []*npc
@@ -133,8 +146,26 @@ func testJointHunt(t *testing.T, g *Game) {
 				t.Fatal("joint pull", round, i, s.target, s.auto != nil, len(s.pending), s.visible[n.id] != nil, s.health)
 			}
 		}
+		if orderTest {
+			player := guests[1]
+			must(player.processAt(ctx, packet{0x38}.text("ассист по мне").ints(3), now))
+			if order := player.actor.roster().campOrder.Load(); order == nil || order.assist != targets[1] || !order.pending {
+				t.Fatal("leader attack did not create an assist request")
+			}
+		}
 		for k := range 300 {
 			step()
+			if orderTest && k == 0 {
+				player := guests[1]
+				if order := player.actor.roster().campOrder.Load(); order == nil || order.assist != targets[1] || order.pending {
+					t.Fatal("leader assist not validated by party")
+				}
+				must(player.socialTick())
+				if !bytes.Contains(player.Conn.(*packetSink).buf.Bytes(), packet{}.text("[Бот] Принято, ассист по ПЛ.")) {
+					t.Fatal("missing assist confirmation")
+				}
+				t.Log("party confirmed leader assist", targets[1].id)
+			}
 			done := true
 			for i, n := range targets {
 				p := w.parties[i]
@@ -167,6 +198,12 @@ func testJointHunt(t *testing.T, g *Game) {
 		}
 		for range 45 {
 			step()
+		}
+		if checkShots && round == 0 {
+			checkJointShots(t, w.parties[0])
+		}
+		if orderTest {
+			must(guests[1].process(ctx, packet{0xd0}.short(4).text(w.parties[1].members[0].selected.Name)))
 		}
 		for i, s := range guests {
 			if !attacked[i][0] || !attacked[i][1] {

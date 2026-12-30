@@ -16,6 +16,9 @@ type bartzCampOrder struct {
 	until, nextCall time.Time
 	stay            bool
 	anchor          point
+	assist          *npc
+	assistUntil     time.Time
+	pending, notify bool
 }
 
 // Game.mu is held by the sender's party chat handler or the owning bot loop.
@@ -64,7 +67,7 @@ func (p *huntingParty) bartzRegroup(now time.Time) (bool, error) {
 	}
 	leader := r.members[0]
 	order := r.campOrder.Load()
-	if order != nil && order.stay {
+	if order != nil && (order.stay || order.assist != nil && now.Before(order.assistUntil)) {
 		return false, nil
 	}
 	active := order != nil && now.Before(order.until)

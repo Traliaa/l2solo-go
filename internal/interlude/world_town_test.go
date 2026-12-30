@@ -8,6 +8,8 @@ import (
 
 // Called only by the disposable career fixture, after regular level 52 re-entry.
 func testSupplyReturn(t *testing.T, w *worldTrio, field point, spawn func(int32, int32, point) *npc) {
+	// This fixture verifies the original low-budget travel and purchase policy.
+	t.Setenv("L2SOLO_BARTZ_SHOTS", "0")
 	ctx := t.Context()
 	must := func(err error) {
 		t.Helper()
