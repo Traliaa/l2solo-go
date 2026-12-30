@@ -127,6 +127,25 @@ func (t *huntingParty) upgradeGear(now time.Time) error {
 	return nil
 }
 
+// A newly transferred knight can inherit rank one without having learned it.
+func qaGearSting(t template) *attackSkill {
+	if !qaStrikeForClass(t.class, 223) {
+		return nil
+	}
+	for _, d := range t.skills {
+		if d.ID == 223 && qaStrikeDefinition(d) {
+			return d.Attack
+		}
+	}
+	for _, v := range t.training {
+		if v.ID == 223 && v.Level == 1 && v.NPC && !v.Auto && v.Required <= t.level && v.Cost > 0 &&
+			v.Def.ID == v.ID && v.Def.DisplayLevel == v.Level && qaStrikeDefinition(v.Def) {
+			return v.Def.Attack
+		}
+	}
+	return nil
+}
+
 func (s *play) gearEvaluator() func(*held) int64 {
 	b := s.bag()
 	base := s.base()
@@ -149,13 +168,21 @@ func (s *play) gearEvaluator() func(*held) int64 {
 			worn[slot] = &b[i]
 		}
 	}
-	// Keep a working Sting setup after the second transfer. With no
-	// usable setup a blunt weapon is still a valid fallback for class 33.
+	// Allow an owned one-hander to unlock an existing shield or Sting.
+	// Quotes have no object ID and still require an actual stat upgrade.
 	keepSword := s.qaPilot && s.selected.ClassID == 32
-	if main := worn[7]; s.qaPilot && s.selected.ClassID == 33 && main != nil {
-		keepSword = slices.ContainsFunc(base.skills, func(d skillDefinition) bool {
-			return d.ID == 223 && qaStrikeDefinition(d) && slices.Contains(d.Attack.weapons, main.def.weaponType)
-		})
+	recoverShield, recoverSting := false, false
+	if main := worn[7]; s.qaPilot && main != nil && qaFirstLesson(s.selected.ClassID, 153) {
+		if main.def.mask == 16384 {
+			recoverShield = slices.ContainsFunc(b, func(h held) bool {
+				return h.EquippedSlot < 0 && !s.qaPair.blocked[h.ObjectID] && h.def.isShield() &&
+					h.def.stats["sDef"] > 0 && qaGearGrade(h.def) && wearableGrade(h.def.grade, base.level)
+			})
+		}
+		if w := qaGearSting(base); w != nil {
+			keepSword = true
+			recoverSting = !slices.Contains(w.weapons, main.def.weaponType)
+		}
 	}
 	score := func(d itemDef) int64 {
 		st := d.stats
@@ -203,6 +230,9 @@ func (s *play) gearEvaluator() func(*held) int64 {
 		if prev := worn[slot]; prev != nil {
 			if prev.def.category == 3 {
 				return 0
+			}
+			if slot == 7 && v.ObjectID > 0 && (recoverShield || recoverSting) {
+				return delta
 			}
 			delta -= score(prev.def)
 		} else if slot == 7 {

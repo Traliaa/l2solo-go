@@ -91,3 +91,90 @@ func TestQAStingGear(t *testing.T) {
 		s.learned = []skillDefinition{qaStingLessons(t)[12].Def}
 	}
 }
+
+func TestQAKnightRecoverHands(t *testing.T) {
+	for _, mode := range []string{"0", "1"} {
+		t.Setenv("L2SOLO_BARTZ_GEAR", mode)
+		for _, path := range qaPaths[:3] {
+			for _, class := range []int32{path.first, path.second} {
+				for _, kind := range []string{"SWORD", "BLUNT"} {
+					if kind == "BLUNT" && path.first != 32 {
+						continue
+					}
+					s := qaMidHunter(t, path)
+					s.selected.ClassID = class
+					s.selected.Xp = 2400
+					if class == path.second {
+						s.selected.Xp = 4000
+					}
+					old := bartzTestWeapon(kind, 100)
+					if kind == "SWORD" {
+						old.mask = 16384
+					}
+					sword := bartzTestWeapon("SWORD", 80)
+					shield := itemDef{kind: 1, slot: 8, mask: 256, price: 30, stats: map[string]int32{"rShld": 20, "sDef": 47}}
+					add := func(id, slot int32, d itemDef) {
+						s.game.defs[id] = d
+						s.bags[1] = append(s.bags[1], held{storage.InterludeItem{ItemID: id, ObjectID: id, Quantity: 1, EquippedSlot: slot}, d})
+					}
+					add(10, 7, old)
+					add(11, -1, sword)
+					if s.gearUpgrade() != 0 {
+						t.Fatal("unnecessary downgrade", mode, class, kind)
+					}
+					if kind == "SWORD" {
+						add(18, -1, shield)
+					} else {
+						tpl := s.game.classes[class]
+						tpl.training = qaStingLessons(t)[:1]
+						s.game.classes[class] = tpl
+					}
+					if s.candidateScore()(11) > 0 {
+						t.Fatal("buying weaker sword")
+					}
+					s.findItem(11).def.grade = "B"
+					if s.gearUpgrade() != 0 {
+						t.Fatal("wrong grade")
+					}
+					s.findItem(11).def.grade = ""
+					use := func(want int32) {
+						t.Helper()
+						id := s.gearUpgrade()
+						if id != want {
+							t.Fatal("upgrade", mode, class, kind, id, want)
+						}
+						sent := 0
+						err := s.wearUpgrade(id, func(p packet) error {
+							sent++
+							if string(p) != string(packet{0x14}.ints(want, 0)) {
+								t.Fatal("unexpected command", p)
+							}
+							// Simulate the confirmed UseItem slot replacement in the same bag.
+							selected := s.findItem(want)
+							for i, v := range s.bag() {
+								if v.EquippedSlot == selected.def.slot {
+									s.bag()[i].EquippedSlot = -1
+								}
+							}
+							selected.EquippedSlot = selected.def.slot
+							return nil
+						})
+						if err != nil || sent != 1 {
+							t.Fatal(err, sent)
+						}
+					}
+					use(11)
+					if kind == "SWORD" {
+						use(18)
+						if !s.qaShieldEquipped() {
+							t.Fatal("no shield")
+						}
+					}
+					if s.gearUpgrade() != 0 || s.bag()[1].EquippedSlot != -1 || s.bag()[2].EquippedSlot != 7 {
+						t.Fatal("oscillation", mode, class, kind)
+					}
+				}
+			}
+		}
+	}
+}
