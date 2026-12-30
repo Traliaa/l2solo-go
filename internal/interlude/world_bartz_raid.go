@@ -6,6 +6,7 @@ import (
 )
 
 type bartzRaid struct {
+	routeBoss                  *npc
 	regroup                    *raidCoalition
 	coalition                  *raidCoalition
 	plan                       *raidWatch
@@ -183,6 +184,7 @@ func (r *bartzRaid) pick(claims huntClaims, owner *huntingParty) *npc {
 		current = r.mass.target
 	}
 	best := 900.
+	coach, protecting := r.coachEnabled(), false
 	for _, g := range b.raid.guards {
 		alive, free, _ := r.status(g)
 		if !alive {
@@ -198,8 +200,9 @@ func (r *bartzRaid) pick(claims huntClaims, owner *huntingParty) *npc {
 		if g == current {
 			d = -1
 		}
-		if guard == nil || d < best || d == best && g.id < guard.id {
-			guard, best = g, d
+		danger := coach && r.healerThreat(g)
+		if guard == nil || danger && !protecting || danger == protecting && (d < best || d == best && g.id < guard.id) {
+			guard, best, protecting = g, d, danger
 		}
 	}
 	if guard != nil {
@@ -342,7 +345,7 @@ func (t *huntingParty) bartzRaidPulse(now time.Time) (bool, error) {
 	if target != r.target {
 		for _, s := range []*play{r.tank, r.damage} {
 			if s.auto == r.target || s.closingOn == r.target || len(s.pending) > 0 && s.pending[0].target == r.target {
-				if err := s.action(packet{0x37}.short(0), now); err != nil {
+				if err := r.releaseTarget(s, now); err != nil {
 					return true, err
 				}
 			}
@@ -366,6 +369,11 @@ func (t *huntingParty) bartzRaidPulse(now time.Time) (bool, error) {
 	}
 	if r.mainTank() != r.tank && !tanked {
 		return true, nil
+	}
+	if r.coachEnabled() && r.mainTank() == r.tank && r.healerThreat(target) {
+		if cast, err := r.coverHealer(target, now); cast || err != nil {
+			return true, err
+		}
 	}
 	if err := r.tank.engageMob(target, now); err != nil {
 		return true, err

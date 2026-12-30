@@ -93,6 +93,7 @@ func (w *worldTrio) supplyMember(p *huntingParty, l *play, n *npc, now time.Time
 
 type bartzSupplyMove struct {
 	ledger              bool
+	restock             bool
 	item                int32
 	party               *huntingParty
 	lead, mate, visitor *play
@@ -115,7 +116,10 @@ func (m *bartzSupplyMove) ready(w *worldTrio) bool {
 		n == nil || l.bartzFundKeeper() != n || s.pageSource != n || !hasBypass(s.page, fmt.Sprintf("npc_%d_%s", n.id, m.action)) {
 		return false
 	}
-	if id, err := s.warehouseAccess(n, true, m.back == 0); err != nil || id != l.actor.id {
+	if m.restock && (!m.ledger || !w.bartzClanWorkEnabled(clanRestockFlag) || s != b || m.action != "DepositC") {
+		return false
+	}
+	if id, err := s.warehouseAccess(n, true, !m.restock && m.back == 0); err != nil || id != l.actor.id {
 		return false
 	}
 	if m.ledger {
@@ -144,7 +148,7 @@ func (w *worldTrio) supplyClan(p *huntingParty, l *play, now time.Time) (bool, e
 
 func (m *bartzSupplyMove) transfer(w *worldTrio) (bool, error) {
 	l, b, n, p, back, now := m.lead, m.mate, m.keeper, m.party, m.back, m.now
-	if back > 0 {
+	if back > 0 || m.restock {
 		m.visitor, m.action = b, "DepositC"
 	}
 	s := m.visitor
@@ -167,7 +171,7 @@ func (m *bartzSupplyMove) transfer(w *worldTrio) (bool, error) {
 		if len(ids) != 2 {
 			return errRefused
 		}
-		owner, err := s.warehouseOwner(ctx, tx, true, back == 0)
+		owner, err := s.warehouseOwner(ctx, tx, true, !m.restock && back == 0)
 		if err != nil {
 			return err
 		}
@@ -188,6 +192,9 @@ func (m *bartzSupplyMove) transfer(w *worldTrio) (bool, error) {
 		}
 		if !m.ready(w) {
 			return errRefused
+		}
+		if m.restock {
+			return m.restockDeposit(ctx, tx, q, z, stored, w)
 		}
 		if m.ledger {
 			return m.postLedger(ctx, tx, q, a, z, stored)
@@ -221,7 +228,7 @@ func (m *bartzSupplyMove) transfer(w *worldTrio) (bool, error) {
 		}
 		w.clanPlans.issued[b.actor.id] = record
 	}
-	if back == 0 {
+	if back == 0 && !m.restock {
 		if w.peerTrade.bought == nil {
 			w.peerTrade.bought = make(map[[2]int32]time.Time)
 		}

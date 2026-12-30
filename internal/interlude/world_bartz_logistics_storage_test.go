@@ -162,6 +162,8 @@ func testClanLedgerStorage(t *testing.T, w *worldTrio, now time.Time) {
 
 func testSpecialtyStorage(t *testing.T, w *worldTrio, at point) {
 	t.Helper()
+	produce := os.Getenv("TEST_TRIO_PRODUCTION") == "1"
+	t.Setenv("L2SOLO_BARTZ_PRODUCTION", os.Getenv("TEST_TRIO_PRODUCTION"))
 	ctx := t.Context()
 	exec := logisticsSQL(t, w)
 	must := func(err error) {
@@ -206,6 +208,16 @@ func testSpecialtyStorage(t *testing.T, w *worldTrio, at point) {
 	g.recipes = map[int32]craftRecipe{99: r}
 	b.learned = append(b.learned, skillDefinition{ID: 172, DisplayLevel: 1})
 	b.botBook = []int32{99}
+	if produce {
+		exec("INSERT INTO interlude_training(character_id,skill_id,skill_level) VALUES($1,172,1)", b.actor.id)
+		exec("INSERT INTO interlude_recipes(character_id,recipe_id) VALUES($1,99)", b.actor.id)
+		b.botBook = nil
+		must(b.process(ctx, packet{0xac}.ints(0)))
+		if len(b.botBook) != 1 || b.botBook[0] != r.ID {
+			t.Fatal("missing learned recipe", b.botBook)
+		}
+	}
+	mp := b.mp
 	exec(`INSERT INTO bot_market_prices(actor,kind,product,unit_price,quantity,rate)
  SELECT object_id,'ask',1867,90,10,90 FROM interlude_characters WHERE owner_name IN ('w1_starter_4','w1_starter_5','w1_starter_6')`)
 	now := time.Now()
@@ -222,12 +234,40 @@ func testSpecialtyStorage(t *testing.T, w *worldTrio, at point) {
 		}
 	}
 	settle(now)
+	var listed *privateStore
+	if produce {
+		listed = b.store
+		if listed == nil || listed.mode != 1 || listed.requests == nil || len(listed.lines) != 1 ||
+			listed.lines[0].item != 6105 || listed.lines[0].qty != 1 || listed.lines[0].price != 1800 ||
+			b.actor.view.Load().store != listed || !bartzStallBusy(w.parties[1]) || !w.parties[1].nextGear.After(now) {
+			t.Fatal("manufactured lot", listed, b.count(6105), b.count(1867), mp, b.mp)
+		}
+	}
 	settle(now.Add(time.Minute))
 	for _, s := range w.members {
 		must(s.loadBags(ctx))
 	}
 	var fills int
 	must(g.db.QueryRowContext(ctx, `SELECT count(*) FROM bot_market_prices WHERE product=1867 AND kind='ask' AND quantity=4 AND unit_price=90 AND rate=90`).Scan(&fills))
+	if produce {
+		var rows, object int32
+		must(g.db.QueryRowContext(ctx, `SELECT count(*),coalesce(max(object_id),0) FROM interlude_items WHERE character_id=$1 AND item_id=6105`, b.actor.id).Scan(&rows, &object))
+		if fills != 1 || rows != 1 || object <= 0 || listed.lines[0].object != object || b.store != listed || b.mp != mp-r.Cost.MP ||
+			a.count(1867) != 12 || b.count(1867) != 0 || a.count(57) != 50360 || b.count(57) != 49640 || b.count(6105) != 1 {
+			t.Fatal("production receipt", fills, rows, object, listed, b.mp, mp, a.count(1867), b.count(1867), a.count(57), b.count(57), b.count(6105))
+		}
+		exec("INSERT INTO player_accounts(username,password_hash) VALUES ('customer','ordinary')")
+		buyer := testGearCustomer(t, w, b, object, 1800, now.Add(time.Minute))
+		defer buyer.leave()
+		must(buyer.loadBags(ctx))
+		must(b.loadBags(ctx))
+		must(g.db.QueryRowContext(ctx, `SELECT count(*) FROM bot_market_prices WHERE product=6105 AND kind='ask' AND quantity=1 AND unit_price=1800`).Scan(&fills))
+		if fills != 1 || b.store != nil || b.count(6105) != 0 || buyer.count(6105) != 1 || b.count(57) != 51440 || buyer.count(57) != 48200 {
+			t.Fatal("crafted gear settlement", fills, b.count(6105), buyer.count(6105), b.count(57), buyer.count(57))
+		}
+		t.Log("paid 360 for four units, spent six ingredients and one MP once, sold one persisted helmet for 1800")
+		return
+	}
 	if fills != 1 || a.count(1867) != 12 || b.count(1867) != 6 || a.count(57) != 50360 || b.count(57) != 49640 || b.count(6105) != 0 {
 		t.Fatal("craft shortage", fills, a.count(1867), b.count(1867), a.count(57), b.count(57), b.craftRank(), b.mp)
 	}

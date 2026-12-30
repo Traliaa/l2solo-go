@@ -328,6 +328,10 @@ func testGiranJourney(t *testing.T, w *worldTrio, start point) {
 
 func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid bool) {
 	t.Helper()
+	after := os.Getenv("TEST_TRIO_AFTER") == "1"
+	if after {
+		t.Setenv("L2SOLO_BARTZ_GIRAN_AFTER", "1")
+	}
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -351,6 +355,10 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 		t.Fatal("bot failed to open store", seller.store)
 	}
 	id, obj := seller.actor.id, seller.itemObject(1060)
+	book := w.giranStalls.after[id]
+	if after && (book == nil || book.wallet != seller.count(57) || book.lines[1060].stock != int64(seller.count(1060)) || book.lines[1060].listed != 10) {
+		t.Fatal("opening balances", book)
+	}
 	view := func() {
 		t.Helper()
 		must(buyer.syncPeers())
@@ -445,17 +453,35 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 		return
 	}
 	if bid {
-		order(10, 8)
+		rows := int32(1)
+		if after {
+			rows = 2
+			order(4, 8)
+			if book.fills != 1 || book.spent != 32 || book.receipts != 0 || book.lines[1060].filled != 4 || book.result != giranOpen {
+				t.Fatal("partial buy", book)
+			}
+			view()
+			order(6, 8)
+			if book.fills != 2 || book.spent != 80 || book.lines[1060].filled != 10 || book.result != giranFilled ||
+				seller.bazaar.reopen.Sub(book.closed) != 90*time.Second || w.peerTrade.bought[[2]int32{id, 1060}].Sub(book.closed) != 30*time.Minute {
+				t.Fatal("closed buy", book)
+			}
+		} else {
+			order(10, 8)
+		}
 		must(seller.loadBags(t.Context()))
 		must(buyer.loadBags(t.Context()))
 		if seller.store != nil || seller.sitting || seller.count(1060) != 13 || buyer.count(1060) != 2 || seller.count(57) != 49920 || buyer.count(57) != 80 {
 			t.Fatal("bot purchase", seller.store, seller.count(1060), buyer.count(1060), seller.count(57), buyer.count(57))
 		}
-		audit("bid", 8, 1)
+		audit("bid", 8, rows)
 		t.Log("player sold 10 potions at 8, purchase logged and stall closed")
 		return
 	}
 	order(4, 1)
+	if after && book.fills != 0 {
+		t.Fatal("counted rejection", book)
+	}
 	if buyer.count(57) != 50000 || seller.count(1060) != 80 {
 		t.Fatal("tampered price accepted")
 	}
@@ -468,6 +494,9 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 	if buyer.count(1060) != 4 {
 		t.Fatal("replayed order")
 	}
+	if after && (book.fills != 1 || book.receipts != 36 || book.spent != 0 || book.lines[1060].filled != 4 || book.result != giranOpen) {
+		t.Fatal("partial sale or replay", book)
+	}
 	view()
 	order(6, 9)
 	must(w.market(now.Add(time.Second)))
@@ -477,5 +506,26 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 		t.Fatal("sellout", seller.store, seller.sitting, seller.count(1060), buyer.count(1060), seller.count(57), buyer.count(57))
 	}
 	audit("ask", 9, 2)
+	if after {
+		if book.result != giranFilled || book.fills != 2 || book.receipts != 90 || book.lines[1060].filled != 10 ||
+			seller.bazaar.reopen.Sub(book.closed) != 30*time.Second {
+			t.Fatal("closed sale", book)
+		}
+		must(w.market(book.closed.Add(29 * time.Second)))
+		if seller.store != nil {
+			t.Fatal("early repeat")
+		}
+		must(w.market(book.closed.Add(33 * time.Second)))
+		next := w.giranStalls.after[id]
+		if seller.store == nil || next == nil || next == book || next.wallet != 90 || next.lines[1060].stock != 70 ||
+			next.fills != 0 || next.receipts != 0 || seller.count(1060) != 70 {
+			t.Fatal("reopened from actual stock", next)
+		}
+		must(w.market(next.opened.Add(5 * time.Minute)))
+		if next.result != giranExpired || seller.store != nil || seller.bazaar.reopen.Sub(next.closed) != 2*time.Minute {
+			t.Fatal("idle timeout", next)
+		}
+		t.Log("GiranAfter sale receipts 36+54, replacement stock 70, idle timeout backoff")
+	}
 	t.Log("player bought 4 + 6 potions, rejected price substitution and replay, stall closed, 50000 adena conserved")
 }

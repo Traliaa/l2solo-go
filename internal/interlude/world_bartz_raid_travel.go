@@ -100,7 +100,16 @@ func (g *Game) raidApproach(b *npc, goal point) bool {
 }
 
 func (w *worldTrio) planTransit(b *npc, teams []bartzSeat, now time.Time) *bartzTransit {
+	return w.planTransitFrom(b, teams, now, nil)
+}
+
+// Before buying a teleport, scout from its advertised destination. Once
+// there, plan again from the actual CT0 landing of each party member.
+func (w *worldTrio) planTransitFrom(b *npc, teams []bartzSeat, now time.Time, landing *point) *bartzTransit {
 	start, at := position(teams[0].raid.tank.selected), b.location()
+	if landing != nil {
+		start = *landing
+	}
 	angle := math.Atan2(float64(start.y-at.y), float64(start.x-at.x))
 	// Scout several approaches around the boss, including side entrances.
 options:
@@ -120,6 +129,9 @@ options:
 		for _, team := range teams {
 			for _, s := range team.party.members {
 				from := position(s.selected)
+				if landing != nil {
+					from = *landing
+				}
 				if distance3(from, goal) <= 32 {
 					continue
 				}
@@ -248,9 +260,13 @@ func (w *worldTrio) bartzRaidTravel(now time.Time) error {
 	enabled := w.g != nil && !w.qa && w.g.server.ID == 1 && w.g.geo != nil && os.Getenv("L2SOLO_BARTZ_RAID_TRAVEL") == "1"
 	mass := enabled && os.Getenv("L2SOLO_BARTZ_MASS") == "1"
 	solo := enabled && os.Getenv("L2SOLO_BARTZ_RAID") == "1"
+	route := solo && os.Getenv("L2SOLO_BARTZ_RAID_ROUTE") == "1"
 	coalitions := mass && os.Getenv("L2SOLO_BARTZ_COALITION") == "1" && os.Getenv("L2SOLO_BARTZ_COALITION_TRAVEL") == "1"
 	reserved := map[*npc]bool{}
 	for _, p := range w.parties {
+		if b := p.raid.routeBoss; b != nil && b.raid.down.Load() {
+			p.raid.routeBoss = nil
+		}
 		v := p.raid.travel
 		if v == nil || reserved[v.boss] {
 			continue
@@ -280,6 +296,8 @@ func (w *worldTrio) bartzRaidTravel(now time.Time) error {
 		return nil
 	}
 	candidates := map[*npc][]bartzSeat{}
+	paid := map[*npc]*raidGate{}
+	local := map[*npc]bool{}
 	for _, p := range w.parties {
 		if p.raid.travel != nil || now.Before(p.raid.travelCheck) || w.massBusy(p) {
 			continue
@@ -298,14 +316,27 @@ func (w *worldTrio) bartzRaidTravel(now time.Time) error {
 			}
 			best, seat.distance = b, d
 		}
-		if best != nil && seat.distance > 700 {
+		if best != nil && seat.distance <= 700 {
+			local[best] = true
+		} else if best != nil {
 			seat.raid.boss = best
 			candidates[best] = append(candidates[best], seat)
+		} else if route && (!coalitions || !clanSeat(seat)) {
+			// A nearby hunt always wins over a fare. Only take an
+			// unclaimed route when no party can already reach it on foot.
+			if offer := w.raidRoute(seat, bosses, now); offer != nil && paid[offer.boss] == nil {
+				paid[offer.boss] = offer
+			}
 		}
 	}
 	for _, b := range bosses {
 		seats := candidates[b]
 		if len(seats) == 0 {
+			if offer := paid[b]; offer != nil && !local[b] {
+				if err := w.takeRaidRoute(offer, now); err != nil {
+					return err
+				}
+			}
 			continue
 		}
 		if coalitions {

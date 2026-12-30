@@ -139,6 +139,25 @@ func TestWorldOneTrio(t *testing.T) {
 		t.Fatal("first world refused")
 	}
 	if os.Getenv("TEST_TRIO_PACK") == "" {
+		if os.Getenv("TEST_TRIO_COACH") == "1" {
+			t.Setenv("TEST_TRIO_RAID", "1")
+		}
+		if os.Getenv("TEST_TRIO_ESCORT") == "1" {
+			t.Setenv("TEST_TRIO_TREASURY", "1")
+		}
+		if os.Getenv("TEST_TRIO_AFTER") == "1" {
+			t.Setenv("TEST_TRIO_STALLS", "1")
+		}
+		if os.Getenv("TEST_TRIO_ROUTE") == "1" {
+			testBartzRouteStorage(t, g)
+			return
+		}
+		if os.Getenv("TEST_TRIO_RESTOCK") == "1" {
+			t.Setenv("TEST_TRIO_SUPPLY", "1")
+		}
+		if os.Getenv("TEST_TRIO_PRODUCTION") == "1" {
+			t.Setenv("TEST_TRIO_SPECIALTY", "1")
+		}
 		if os.Getenv("TEST_TRIO_COALITION") == "1" {
 			t.Setenv("TEST_TRIO_MASS", "1")
 			if os.Getenv("TEST_TRIO_RAID_TRAVEL") == "1" {
