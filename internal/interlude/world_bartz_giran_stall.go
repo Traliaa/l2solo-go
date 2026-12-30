@@ -7,6 +7,7 @@ import (
 )
 
 type bartzStallMarket struct {
+	travel giranTravel
 	active map[*play]time.Time
 	next   time.Time
 	turn   int
@@ -197,7 +198,7 @@ func (t *worldTrio) bartzStalls(now time.Time) error {
 			continue
 		}
 		s := p.members[0]
-		if !t.peerFree(s, now) || s.actor.roster() != nil || now.Before(s.bazaar.reopen) {
+		if t.giranTravelBusy(p) || !t.peerFree(s, now) || s.actor.roster() != nil || now.Before(s.bazaar.reopen) {
 			continue
 		}
 		at := position(s.selected)
@@ -212,16 +213,29 @@ func (t *worldTrio) bartzStalls(now time.Time) error {
 		if len(lines) == 0 {
 			continue
 		}
-		if err := s.openBartzStall(mode, lines); err != nil {
+		if err := t.admitGiranStall(s, mode, lines, now); err != nil {
 			return err
 		}
 		if s.store != nil {
-			if m.active == nil {
-				m.active = map[*play]time.Time{}
-			}
-			m.active[s] = now.Add(5 * time.Minute)
 			return nil
 		}
+	}
+	return nil
+}
+
+func (t *worldTrio) admitGiranStall(s *play, mode byte, lines []goodsLine, now time.Time) error {
+	m := &t.giranStalls
+	if len(lines) == 0 || len(m.active) >= 120 {
+		return nil
+	}
+	if err := s.openBartzStall(mode, lines); err != nil {
+		return err
+	}
+	if s.store != nil {
+		if m.active == nil {
+			m.active = map[*play]time.Time{}
+		}
+		m.active[s] = now.Add(5 * time.Minute)
 	}
 	return nil
 }

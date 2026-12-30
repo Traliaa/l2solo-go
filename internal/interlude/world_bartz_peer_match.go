@@ -103,7 +103,7 @@ func (t *worldTrio) peerPool(now time.Time) []*play {
 		if i+1 == n {
 			t.peerTrade.turn = (start + 1) % n
 		}
-		if p.trip != nil || p.focus != nil {
+		if p.trip != nil || p.focus != nil || p.raid.travel != nil || t.giranTravelBusy(p) {
 			continue
 		}
 		for _, s := range p.members {

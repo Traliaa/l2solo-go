@@ -6,6 +6,8 @@ import (
 )
 
 type bartzRaid struct {
+	travel                     *bartzTransit
+	travelCheck                time.Time
 	mass                       *bartzMass
 	boss, target               *npc
 	tank, medic, damage        *play
@@ -283,6 +285,12 @@ func (r *bartzRaid) follow(now time.Time) error {
 
 func (t *huntingParty) bartzRaidPulse(now time.Time) (bool, error) {
 	r := &t.raid
+	if trip := r.travel; trip != nil {
+		if t.underAttack() || trip.boss.raid.down.Load() {
+			return false, trip.release(now, false)
+		}
+		return true, nil
+	}
 	if r.boss == nil && (!t.bartzRaidEnabled() || !t.startBartzRaid(now)) {
 		return false, nil
 	}

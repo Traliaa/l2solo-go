@@ -1,0 +1,308 @@
+package interlude
+
+import (
+	"errors"
+	"math"
+	"os"
+	"slices"
+	"time"
+)
+
+// RaidTransit.watch, restricted to existing open-world CT0 spawns. No
+// command channel is created until everyone has actually walked into range.
+type bartzTransit struct {
+	boss  *npc
+	teams []bartzSeat
+	goal  point
+	paths map[*play][]point
+	leg   map[*play]point
+	until time.Time
+}
+
+func (s bartzSeat) transitTarget(b *npc, claims huntClaims) bool {
+	if b.raid.down.Load() || claims[b] != nil {
+		return false
+	}
+	for _, peer := range s.raid.tank.peers {
+		if v := peer.view; v != nil && !v.dead && v.assistTarget != nil && v.assistTarget.raid == b.raid {
+			return false
+		}
+	}
+	if live, free, _ := s.raid.status(b); !live || !free || s.low+1 < b.data.Level || s.high > b.data.Level+8 {
+		return false
+	}
+	for _, guard := range b.raid.guards {
+		if live, free, _ := s.raid.status(guard); live && (!free || claims[guard] != nil || s.high > guard.data.Level+8) {
+			return false
+		}
+	}
+	return true
+}
+
+// Check the actual rounded coordinates that advance() will visit, and
+// split long legs so a slower healer cannot fall a whole route behind.
+func (g *Game) raidPath(from, to point) []point {
+	geo := g.geo
+	path := []point{to}
+	if !geo.canMoveToTarget(from, to, geoPolicy{}) {
+		if distance2(from, to) > 2400 {
+			return nil
+		}
+		path = geo.huntPath(from, to)
+		if !geo.validHuntRoute(from, to, path, 32) {
+			return nil
+		}
+	}
+	var legs []point
+	for _, end := range path {
+		if from == end {
+			continue
+		}
+		line := geo.segment(from, end)
+		if len(line) == 0 || !geo.huntSegmentOK(line) {
+			return nil
+		}
+		for i, at := range line {
+			if g.bartzDamageAt(at) {
+				return nil
+			}
+			if i > 0 && (i%320 == 0 || i == len(line)-1) {
+				if !geo.canMoveToTarget(from, at, geoPolicy{}) {
+					return nil
+				}
+				legs = append(legs, at)
+				from = at
+			}
+		}
+	}
+	return legs
+}
+
+func (g *Game) raidApproach(b *npc, goal point) bool {
+	visible := func(n *npc) bool {
+		to := n.location()
+		return distance3(goal, to) <= 900 && absDelta(goal.z, to.z) <= 150 && g.geo.huntSight(goal, to) &&
+			g.geo.canMoveToTarget(goal, to, geoPolicy{})
+	}
+	if g.bartzDamageAt(goal) || !visible(b) {
+		return false
+	}
+	for _, n := range b.raid.guards {
+		n.mu.Lock()
+		alive := n.hp > 0
+		n.mu.Unlock()
+		if alive && !visible(n) {
+			return false
+		}
+	}
+	return true
+}
+
+func (w *worldTrio) planTransit(b *npc, teams []bartzSeat, now time.Time) *bartzTransit {
+	start, at := position(teams[0].raid.tank.selected), b.location()
+	angle := math.Atan2(float64(start.y-at.y), float64(start.x-at.x))
+	// Scout several approaches around the boss, including side entrances.
+options:
+	for _, turn := range []float64{0, 30, -30, 60, -60} {
+		a := angle + turn*math.Pi/180
+		goal := point{at.x + int32(math.Round(420*math.Cos(a))), at.y + int32(math.Round(420*math.Sin(a))), at.z}
+		floor, ok := w.g.geo.entrySurface(goal)
+		if !ok || absDelta(floor.z, at.z) > 150 {
+			continue
+		}
+		goal.z = floor.z
+		if !w.g.raidApproach(b, goal) {
+			continue
+		}
+		paths := map[*play][]point{}
+		cache := map[point][]point{}
+		for _, team := range teams {
+			for _, s := range team.party.members {
+				from := position(s.selected)
+				if distance3(from, goal) <= 32 {
+					continue
+				}
+				if cache[from] == nil {
+					cache[from] = w.g.raidPath(from, goal)
+				}
+				if len(cache[from]) == 0 {
+					continue options
+				}
+				paths[s] = cache[from]
+			}
+		}
+		return &bartzTransit{boss: b, teams: teams, goal: goal, paths: paths, leg: map[*play]point{}, until: now.Add(90 * time.Second)}
+	}
+	return nil
+}
+
+func (v *bartzTransit) release(now time.Time, arrived bool) error {
+	var err error
+	for _, seat := range v.teams {
+		p := seat.party
+		if p.raid.travel != v {
+			continue
+		}
+		p.raid.travel = nil
+		if arrived {
+			p.raid.travelCheck = now.Add(5 * time.Second)
+			continue
+		}
+		p.raid.travelCheck = now.Add(time.Minute)
+		p.raid.retry = p.raid.travelCheck
+		for _, s := range p.members {
+			to, ok := v.leg[s]
+			if path := s.move.path; ok && len(path) > 0 && path[len(path)-1] == to && s.worldBot && s.ownsSessionCharacter() &&
+				s.closingOn == nil && s.shieldWalk == nil && s.picking == 0 {
+				err = errors.Join(err, s.send(s.stopMoving()))
+			}
+		}
+	}
+	return err
+}
+
+func (v *bartzTransit) step(w *worldTrio, now time.Time) error {
+	if !now.Before(v.until) || distance3(v.goal, v.boss.location()) > 650 {
+		return v.release(now, false)
+	}
+	waiting, arrived := false, true
+	for _, team := range v.teams {
+		p, r := team.party, &team.raid
+		if p.raid.travel != v || !slices.Contains(w.parties, p) || len(p.members) != 3 || w.massBusy(p) ||
+			p.trip != nil || p.focus != nil || p.underAttack() || !team.transitTarget(v.boss, w.claims) {
+			return v.release(now, false)
+		}
+		for _, s := range p.members {
+			if s != r.tank && s != r.medic && s != r.damage || !r.member(s) || s.actor.pendingInvite.Load() ||
+				s.auto != nil || s.closingOn != nil || s.sitting || s.picking != 0 || s.health < .65*s.base().hp {
+				return v.release(now, false)
+			}
+			if len(s.move.path) != 0 || len(s.move.remaining) != 0 || !s.partyReady(now) || s.controlled(now, true) {
+				waiting = true
+			} else if end, ok := v.leg[s]; ok && position(s.selected) != end {
+				return v.release(now, false)
+			}
+			if len(v.paths[s]) > 0 {
+				arrived = false
+			}
+		}
+	}
+	if waiting {
+		return nil
+	}
+	if arrived {
+		for _, team := range v.teams {
+			r, ready := team.party.bartzRaidReady(now)
+			if !ready {
+				return nil
+			}
+			r.boss = v.boss
+			if distance3(position(r.tank.selected), v.boss.location()) > 700 || r.pick(w.claims, team.party) == nil {
+				return v.release(now, false)
+			}
+		}
+		return v.release(now, true)
+	}
+	for _, team := range v.teams {
+		for _, s := range []*play{team.raid.tank, team.raid.damage, team.raid.medic} {
+			path := v.paths[s]
+			if len(path) == 0 {
+				continue
+			}
+			from, to := position(s.selected), path[0]
+			if !w.g.geo.canMoveToTarget(from, to, geoPolicy{}) {
+				return v.release(now, false)
+			}
+			if err := s.processAt(s.ctx, packet{1}.ints(to.x, to.y, to.z, from.x, from.y, from.z, 1), now); err != nil {
+				return errors.Join(err, v.release(now, false))
+			}
+			if len(s.move.path) == 0 {
+				return v.release(now, false)
+			}
+			v.leg[s], v.paths[s] = to, path[1:]
+		}
+	}
+	return nil
+}
+
+func (w *worldTrio) bartzRaidTravel(now time.Time) error {
+	enabled := w.g != nil && !w.qa && w.g.server.ID == 1 && w.g.geo != nil && os.Getenv("L2SOLO_BARTZ_RAID_TRAVEL") == "1"
+	mass := enabled && os.Getenv("L2SOLO_BARTZ_MASS") == "1"
+	solo := enabled && os.Getenv("L2SOLO_BARTZ_RAID") == "1"
+	reserved := map[*npc]bool{}
+	for _, p := range w.parties {
+		v := p.raid.travel
+		if v == nil || reserved[v.boss] {
+			continue
+		}
+		reserved[v.boss] = true
+		if len(v.teams) > 1 && !mass || len(v.teams) == 1 && !solo {
+			if err := v.release(now, false); err != nil {
+				return err
+			}
+		} else if err := v.step(w, now); err != nil {
+			return err
+		}
+	}
+	if !solo && !mass {
+		return nil
+	}
+	var bosses []*npc
+	for _, n := range w.g.mobiles {
+		if n.raid != nil && n.raid.boss == n && n.data.Type == "RaidBoss" && !n.raid.down.Load() && !reserved[n] && w.claims[n] == nil {
+			bosses = append(bosses, n)
+		}
+	}
+	if len(bosses) == 0 {
+		return nil
+	}
+	candidates := map[*npc][]bartzSeat{}
+	for _, p := range w.parties {
+		if p.raid.travel != nil || now.Before(p.raid.travelCheck) || w.massBusy(p) {
+			continue
+		}
+		seat, ok := w.massSeat(p, now)
+		if !ok {
+			continue
+		}
+		p.raid.travelCheck = now.Add(5 * time.Second)
+		var best *npc
+		from := position(seat.raid.tank.selected)
+		for _, b := range bosses {
+			d := distance3(from, b.location())
+			if d > 2400 || !seat.transitTarget(b, w.claims) || best != nil && (d > seat.distance || d == seat.distance && b.id >= best.id) {
+				continue
+			}
+			best, seat.distance = b, d
+		}
+		if best != nil && seat.distance > 700 {
+			candidates[best] = append(candidates[best], seat)
+		}
+	}
+	for _, b := range bosses {
+		seats := candidates[b]
+		if len(seats) == 0 {
+			continue
+		}
+		var teams []bartzSeat
+		if mass && len(seats) > 1 {
+			teams = massSeats(seats)
+		}
+		if len(teams) == 0 && solo {
+			teams = seats[:1]
+		}
+		if len(teams) == 0 {
+			continue
+		}
+		if v := w.planTransit(b, teams, now); v != nil {
+			for _, team := range teams {
+				team.party.raid.travel = v
+				team.party.focus = nil
+			}
+			if err := v.step(w, now); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}

@@ -23,8 +23,9 @@ func testBartzPeerStorage(t *testing.T, g *Game) {
 		must(err)
 	}
 	t.Setenv("L2SOLO_BARTZ_PEER", "1")
-	stalls := os.Getenv("TEST_TRIO_STALLS") == "1"
-	bid := stalls && os.Getenv("TEST_TRIO_BID") == "1"
+	moving := os.Getenv("TEST_TRIO_GIRAN_TRAVEL") == "1"
+	stalls := os.Getenv("TEST_TRIO_STALLS") == "1" || moving
+	bid := stalls && !moving && os.Getenv("TEST_TRIO_BID") == "1"
 	if stalls {
 		t.Setenv("L2SOLO_BARTZ_STALLS", "1")
 		t.Setenv("L2SOLO_BARTZ_GIRAN", "1")
@@ -50,7 +51,38 @@ func testBartzPeerStorage(t *testing.T, g *Game) {
 	g.classes[0] = c
 	w := worldTrio{g: g}
 	w.campus.gates = []*npc{{point: point{at.x + 300, at.y, at.z}, data: &npcData{Type: "Gatekeeper"}}}
+	if moving {
+		t.Setenv("L2SOLO_BARTZ_GIRAN_TRAVEL", "1")
+		g.gates = map[int32][]destination{30001: {{Name: "Giran", X: at.x, Y: at.y, Z: at.z, Fee: 1000, Item: 57}}}
+		g.gateHTML = "<html>%locations%</html>"
+		g.npcs = cells{}
+		w.campus.gates = nil
+		gates := []int32{at.x - 8000 + 350, at.x + 300}
+		if os.Getenv("TEST_TRIO_TRANSFER") == "1" {
+			gates = append(gates, at.x-4000+350)
+			g.gates[30003] = g.gates[30001]
+			g.gates[30001] = []destination{{Name: "Transfer", X: at.x - 4000, Y: at.y, Z: at.z, Fee: 600, Item: 57}}
+		}
+		for i, x := range gates {
+			id := int32(i + 30001)
+			n := &npc{id: id, point: point{x, at.y, at.z}, data: &npcData{ID: id, Type: "Teleporter", pages: map[int]string{0: `<html><a action="bypass -h npc_%objectId%_showTeleports NORMAL">Go</a></html>`}}}
+			k := cellID(n.point)
+			g.npcs[k] = append(g.npcs[k], n)
+			w.campus.gates = append(w.campus.gates, n)
+		}
+		at.x -= 8000
+		c.curve = &experienceData{Max: 43, ToLevel: make([]int64, 44)}
+		c.gains = map[int]levelGain{}
+		for i := 1; i <= 43; i++ {
+			c.curve.ToLevel[i] = int64(10000 * i)
+			c.gains[i] = levelGain{Level: i, HP: 1000, MP: 400}
+		}
+		g.classes[0], g.experience = c, c.curve
+	}
 	for i, user := range []string{"w1_starter_4", "w1_starter_5"} {
+		if moving && i == 1 {
+			break
+		}
 		if stalls && i == 1 {
 			user = "customer"
 		}
@@ -59,6 +91,14 @@ func testBartzPeerStorage(t *testing.T, g *Game) {
 		must(g.db.QueryRowContext(ctx, `INSERT INTO interlude_characters(owner_name,slot,name,class_id,sex,hair,color,face,pos_x,pos_y,pos_z)
  VALUES ($1,0,$3,0,0,0,0,0,$2,$4,$5) RETURNING object_id`, user, at.x+80*int32(i), []string{"Seller", "Buyer"}[i], at.y, at.z).Scan(&id))
 		exec("INSERT INTO interlude_bags(character_id) VALUES ($1)", id)
+		if moving {
+			xp := 410000
+			if os.Getenv("TEST_TRIO_FREE_GATE") == "1" {
+				xp = 400000
+			}
+			exec("UPDATE interlude_characters SET xp=$2 WHERE object_id=$1", id, xp)
+			exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,57,50000)", id)
+		}
 		if stalls && i == 0 {
 			t.Setenv("L2SOLO_BARTZ_GIRAN", "")
 			g.defs[1060] = itemDef{slot: -1, stackable: true, weight: 1, price: 10, potion: &potionEffect{Power: 16, Ticks: 3, Seconds: 14, Reuse: 9000}}
@@ -84,6 +124,10 @@ func testBartzPeerStorage(t *testing.T, g *Game) {
 		w.parties = append(w.parties, &huntingParty{members: []*play{s}})
 	}
 	defer w.stopPeerTrade()
+	if moving {
+		testGiranJourney(t, &w, at)
+		return
+	}
 	seller, buyer := w.members[0], w.members[1]
 	must(seller.syncPeers())
 	must(buyer.syncPeers())
@@ -180,6 +224,43 @@ func testBartzPeerStorage(t *testing.T, g *Game) {
 		t.Fatal("Giran potion sale", sales, seller.count(1060), buyer.count(1060))
 	}
 	t.Log("Giran sold 10 potions at 9 each, 70 retained")
+}
+
+func testGiranJourney(t *testing.T, w *worldTrio, start point) {
+	t.Helper()
+	s := w.members[0]
+	now := time.Now()
+	level := s.base().level
+	fee := w.g.gates[30001][0].cost(level, now)
+	transfer := len(w.g.gates[30003]) != 0
+	if transfer {
+		fee += w.g.gates[30003][0].cost(level, now)
+	}
+	walked, changed := false, false
+	for i := 0; i < 450 && s.store == nil; i++ {
+		now = now.Add(200 * time.Millisecond)
+		if err := w.market(now); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.partyTick(now); err != nil {
+			t.Fatal(err)
+		}
+		d := distance3(start, position(s.selected))
+		walked = walked || d > 0 && d < 350
+		changed = changed || d > 3500 && d < 4500
+	}
+	at := position(s.selected)
+	if !walked || transfer != changed || (fee == 0) != (os.Getenv("TEST_TRIO_FREE_GATE") == "1") || !giranCenter(at) || w.giranTravelBusy(w.parties[0]) || s.store == nil || s.store.mode != 1 || s.count(1060) != 80 {
+		t.Fatal("Giran arrival", walked, at, s.store, s.base().level, s.count(57), s.count(1060))
+	}
+	var saved point
+	var cash int32
+	err := w.g.db.QueryRowContext(t.Context(), `SELECT p.pos_x,p.pos_y,p.pos_z,i.quantity FROM interlude_characters p
+	JOIN interlude_items i ON i.character_id=p.object_id WHERE p.object_id=$1 AND i.item_id=57`, s.actor.id).Scan(&saved.x, &saved.y, &saved.z, &cash)
+	if err != nil || !giranCenter(saved) || cash != 50000-fee || s.count(57) != cash {
+		t.Fatal("gate fare or destination", err, saved, cash, fee)
+	}
+	t.Log("walked to gate, opened store in Giran", at, "level", level, "transfer", changed, "total fare", fee)
 }
 
 func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid bool) {
