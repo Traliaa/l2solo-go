@@ -419,7 +419,7 @@ func (s *play) learn(b []byte) error {
 			}
 			// TrainSkill checks the previous rank on UPDATE only. Guard INSERT too.
 			// Only Wind Strike I is innate among the starting mystics' multi-rank spells.
-			requiresPrevious := mystic && !(v.ID == 1177 && v.Level == 2) || equipmentMastery(v.ID) || firstPassive(&v) || advancedDwarf(c.ClassID) && dwarfCombatSkill(v.ID)
+			requiresPrevious := mystic && (v.ID != 1177 || v.Level != 2) || equipmentMastery(v.ID) || firstPassive(&v) || advancedDwarf(c.ClassID) && dwarfCombatSkill(v.ID)
 			switch v.ID {
 			case 1105, 1229, 1251, 1045, 1268, 1016, 1040, 1068, 1126, 15, 28, 100, 112, 223, 245, 248, 255, 285, 302, 312, 320, 1368, 1031, 1069, 1172, 1201, 1151, 1380, 1395, 1398, 1159, 1231, 1217, 1219, 1013, 1020, 1401, 1402:
 				requiresPrevious = true
