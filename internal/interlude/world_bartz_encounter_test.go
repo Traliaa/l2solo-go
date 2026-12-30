@@ -334,6 +334,11 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 		if !coalition || !march || route || buy {
 			t.Fatal("TRAIL requires the two-clan walking scenario")
 		}
+		for _, s := range w.members {
+			if position(s.selected) != home {
+				t.Fatal("wrong departure point", s.user, position(s.selected))
+			}
+		}
 		trail = prepareTrail(t, g, home)
 	}
 	var scheduled time.Time

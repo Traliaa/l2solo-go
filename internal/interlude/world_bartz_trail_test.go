@@ -130,8 +130,13 @@ func checkTrailDeparture(t *testing.T, w *worldTrio, home point, want []point) {
 		t.Fatal("missing joint transit")
 	}
 	for _, s := range w.members {
-		if position(s.selected) != home || v.leg[s] != want[0] || !slices.Equal(v.paths[s], want[1:]) ||
-			len(s.move.path) == 0 || len(s.move.path) > 321 || s.move.path[len(s.move.path)-1] != want[0] {
+		// The first world pulse may already advance the walker. Check the
+		// entire remaining segment, including the current position.
+		first := w.g.geo.segment(home, want[0])
+		advanced := len(first) - len(s.move.path)
+		if advanced < 0 || len(s.move.path) == 0 || position(s.selected) != s.move.path[0] ||
+			!slices.Equal(s.move.path, first[advanced:]) || v.leg[s] != want[0] || !slices.Equal(v.paths[s], want[1:]) ||
+			len(first) > 321 || s.move.path[len(s.move.path)-1] != want[0] {
 			t.Fatal("not taking the shortened walk", s.actor.id, v.leg[s], v.paths[s], position(s.selected))
 		}
 	}
