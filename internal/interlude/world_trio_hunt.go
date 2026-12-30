@@ -104,6 +104,11 @@ func (t *huntingParty) pulse(now time.Time) error {
 		}
 	}
 	camp := t.bartzStay()
+	if lead.huntWalk.farm != nil && ordered == nil && camp == nil {
+		if err := t.bartzFarmContact(now); err != nil {
+			return err
+		}
+	}
 	allowed := t.allowed(t.focus, now)
 	if ordered != nil && allowed && t.focus != ordered && t.priority(t.focus, now) == 1 {
 		// Prefer a confirmed leader target over an uncommitted approach.
@@ -390,6 +395,9 @@ func (t *huntingParty) pulse(now time.Time) error {
 			}
 			if err := s.walkViaGate(dest, gate, index, now); err != nil {
 				return err
+			}
+			if len(t.members) == 1 && gate == nil && dest == t.home {
+				t.rememberFarmLeg(s)
 			}
 			continue
 		}

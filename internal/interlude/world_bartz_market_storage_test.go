@@ -333,7 +333,12 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 		t.Setenv("L2SOLO_BARTZ_CHAT", "1")
 		t.Setenv("L2SOLO_BARTZ_TRADETALK", "1")
 	}
-	after := os.Getenv("TEST_TRIO_AFTER") == "1"
+	shift := os.Getenv("TEST_TRIO_SHIFT") == "1"
+	if shift {
+		t.Setenv("L2SOLO_BARTZ_GIRAN_SHIFT", "1")
+		seller.pathDraw = func(n int) int { return n - 1 }
+	}
+	after := os.Getenv("TEST_TRIO_AFTER") == "1" || shift
 	if after {
 		t.Setenv("L2SOLO_BARTZ_GIRAN_AFTER", "1")
 	}
@@ -390,6 +395,50 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 		}
 	}
 	view()
+	if shift {
+		until := w.giranStalls.active[seller]
+		if until.Sub(now) != 14*time.Minute || w.giranStalls.shifts[seller] != seller.store.requests {
+			t.Fatal("normal shift deadline", until.Sub(now))
+		}
+		quote := seller.store
+		now = until
+		must(w.market(now))
+		if seller.store != quote || w.giranStalls.after[id] != book {
+			t.Fatal("lost waiting customer or opening snapshot")
+		}
+		unit, kind := int32(9), "ask"
+		if bid {
+			unit, kind = 8, "bid"
+		}
+		order(4, unit)
+		if seller.store == nil || seller.store.lines[0].qty != 6 || seller.store.lines[0].price != unit || book.fills != 1 || book.result != giranOpen {
+			t.Fatal("shift boundary handoff", seller.store, book)
+		}
+		order(4, unit) // no fresh view: the same request cannot execute twice
+		must(w.market(until.Add(time.Minute - time.Millisecond)))
+		if seller.store == nil || w.giranStalls.active[seller] != until {
+			t.Fatal("deadline drift")
+		}
+		end := until.Add(time.Minute)
+		must(w.market(end))
+		must(seller.loadBags(t.Context()))
+		must(buyer.loadBags(t.Context()))
+		var rows, units int
+		must(w.g.db.QueryRowContext(t.Context(), `SELECT count(*),coalesce(sum(quantity),0) FROM bot_market_prices WHERE actor=$1 AND product=1060 AND kind=$2 AND unit_price=$3`, id, kind, unit).Scan(&rows, &units))
+		if rows != 1 || units != 4 || book.result != giranExpired || book.fills != 1 || book.receipts+book.spent != int64(4*unit) ||
+			seller.store != nil || seller.sitting || len(w.giranStalls.shifts) != 0 || seller.bazaar.reopen.Sub(end) != 18*time.Minute {
+			t.Fatal("shift expiry", rows, units, book, seller.bazaar.reopen.Sub(end))
+		}
+		items, playerItems, cash := int32(76), int32(4), int32(36)
+		if bid {
+			items, playerItems, cash = 7, 8, 49968
+		}
+		if seller.count(1060) != items || buyer.count(1060) != playerItems || seller.count(57) != cash || buyer.count(57) != 50000-cash {
+			t.Fatal("shift inventory mismatch", seller.count(1060), buyer.count(1060), seller.count(57), buyer.count(57))
+		}
+		t.Log("14 minute Giran shift, one partial", kind, "at the deadline, 60s grace and 18m rest")
+		return
+	}
 	if demand {
 		if len(seller.store.lines) != 1 || seller.store.lines[0].price != 95 {
 			t.Fatal("initial demand price", seller.store)
