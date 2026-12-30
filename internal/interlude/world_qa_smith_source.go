@@ -18,6 +18,9 @@ func (t *huntingParty) qaSmithMaterial() int32 {
 	if id := s.qaShotScroll(); id != 0 && s.game.defs[id].stackable && s.canReceivePile(&pile{item: id, count: 1}) {
 		return id
 	}
+	if s.qaCrystal.drop == nil && s.qaCrystal.receipt.ObjectID == 0 && !t.campus.ingredients[883] && s.qaCSpare() && s.canReceivePile(&pile{item: 883, count: 1}) {
+		return 883
+	}
 	return 0
 }
 
@@ -39,4 +42,13 @@ func (s *play) qaSmithSource(m *courseMap, n *npc, item int32, now time.Time) bo
 		return false
 	}
 	return s.game.geo.canSeeTarget(from, to) && s.game.geo.canMoveToTarget(from, to, geoPolicy{})
+}
+
+// Arm only the chosen local target. A source ID by itself is insufficient:
+// qaMarkDrop must see a saved solo drop and qaReceiveDrop its committed row.
+func (s *play) qaStartRing(m *courseMap, n *npc, now time.Time) {
+	if !s.qaSmithSource(m, n, 883, now) || m.ingredients[883] || !s.qaCSpare() || s.qaCrystal.drop != nil || s.qaCrystal.receipt.ObjectID != 0 {
+		return
+	}
+	s.qaCrystal = qaCrystalRun{source: n.id, item: 883, batch: 41, deficit: 1, cGrade: true}
 }

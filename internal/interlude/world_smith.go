@@ -259,6 +259,9 @@ func (s *play) smithCraft() error {
 			return err
 		}
 	}
+	if scroll := s.qaCScroll(); scroll != nil {
+		return s.process(s.ctx, packet{0x14}.ints(scroll.ObjectID, 0))
+	}
 	r, scroll := s.smithOrder()
 	if r.ID == 0 {
 		return nil

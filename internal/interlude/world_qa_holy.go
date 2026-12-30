@@ -104,7 +104,7 @@ func (s *play) qaOwnedPile(now time.Time, item int32) int32 {
 	from := position(s.selected)
 	best, distance := int32(0), 801.
 	for id, d := range s.seen {
-		if d == nil || d.item != item || d.raidDrop || d.owner != s.actor.id || now.Sub(d.at) < 500*time.Millisecond || now.Sub(d.at) >= d.duration || !s.canReceivePile(d) {
+		if d == nil || d.item != item || item == 883 && d != s.qaCrystal.drop || d.raidDrop || d.owner != s.actor.id || now.Sub(d.at) < 500*time.Millisecond || now.Sub(d.at) >= d.duration || !s.canReceivePile(d) {
 			continue
 		}
 		dist := distance3(from, d.point)
@@ -130,6 +130,9 @@ func (t *huntingParty) qaPickupSupply(now time.Time) (bool, error) {
 			return false, nil
 		}
 		item = s.qaShotScroll()
+		if s.qaCrystal.cGrade && s.qaCrystal.drop != nil && s.qaCSpare() {
+			item = 883
+		}
 		if item == 0 {
 			return false, nil
 		}

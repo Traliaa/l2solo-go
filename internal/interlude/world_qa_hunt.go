@@ -16,9 +16,14 @@ type qaHunt struct {
 func (a *qaActor) observeHunt(now time.Time, cursor int, previous *courseTrip) {
 	s, p, h := a.session.members[0], &a.party, &a.hunt
 	h.window.observe(p, now)
+	if d := s.qaCrystal.drop; s.qaCrystal.cGrade && d != nil && now.Sub(d.at) >= d.duration {
+		s.qaCrystal = qaCrystalRun{}
+	}
 	if previous != nil && previous != p.trip || p.focus != nil {
 		s.qaTravel.resetLeg()
-		s.qaCrystal.source = 0
+		if !s.qaCrystal.cGrade || p.focus == nil || p.focus.id != s.qaCrystal.source || p.trip != nil {
+			s.qaCrystal.source = 0
+		}
 	}
 	if previous != nil && previous != p.trip && previous.step.restock != nil && previous.step.sale == nil {
 		s.qaShop.returned(now, s.selected.Xp, previous.back)

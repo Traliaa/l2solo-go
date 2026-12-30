@@ -11,11 +11,11 @@ import (
 // Provenance is deliberately session-local. A bag reload cannot turn an
 // old possession into loot from a dedicated solo gathering trip.
 type qaCrystalRun struct {
-	source, item, alternate int32
-	deficit, batch          int32
-	drop                    *pile
-	receipt                 storage.InterludeItem
-	using, keyRecovery      bool
+	source, item, alternate    int32
+	deficit, batch             int32
+	drop                       *pile
+	receipt                    storage.InterludeItem
+	using, keyRecovery, cGrade bool
 }
 
 func (s *play) qaArtisan() bool { return s.qaSoloSmith(qaPaths[4].first) }
@@ -189,11 +189,20 @@ func (s *play) qaCrystalTarget(m *courseMap, n *npc, item int32) qaCrystalRun {
 
 func (s *play) qaMarkDrop(drops []*pile) {
 	q := &s.qaCrystal
-	if q.source == 0 || q.drop != nil || q.receipt.ObjectID != 0 || q.deficit <= 0 || q.deficit != s.qaCrystalDemand() {
+	if q.source == 0 || q.drop != nil || q.receipt.ObjectID != 0 || q.deficit <= 0 {
+		return
+	}
+	if q.cGrade {
+		n := s.visible[q.source]
+		if q.item != 883 || n == nil || n.data == nil || !huntSpawn(n) || !s.qaCSpare() {
+			q.source = 0
+			return
+		}
+	} else if q.deficit != s.qaCrystalDemand() {
 		return
 	}
 	for _, v := range drops {
-		if v.source == q.source && (v.item == q.item || v.item == q.alternate) && v.owner == s.actor.id && v.saved && v.token != "" && v.count == 1 && !v.raidDrop {
+		if v.source == q.source && (v.item == q.item || !q.cGrade && v.item == q.alternate) && v.owner == s.actor.id && v.saved && v.token != "" && v.count == 1 && !v.raidDrop {
 			q.item, q.drop = v.item, v
 			break
 		}
@@ -207,7 +216,14 @@ func (s *play) qaReceiveDrop(v *pile, row storage.InterludeItem) {
 		return
 	}
 	q.drop = nil
-	if s.qaArtisan() && row.ObjectID > 0 && row.CharacterID == s.actor.id && row.ItemID == v.item && row.Quantity == 1 && row.EquippedSlot == -1 && row.EnchantLevel == 0 {
+	if q.cGrade {
+		if !s.qaWarsmith() || row.ItemID != 883 {
+			return
+		}
+	} else if !s.qaArtisan() {
+		return
+	}
+	if row.ObjectID > 0 && row.CharacterID == s.actor.id && row.ItemID == v.item && row.Quantity == 1 && row.EquippedSlot == -1 && row.EnchantLevel == 0 {
 		q.receipt = row
 	}
 }
@@ -232,7 +248,14 @@ func qaCrystalTemplate(h held) bool {
 }
 
 func (s *play) qaSpareCrystal(h *held) bool {
-	if h == nil || h.InterludeItem != s.qaCrystal.receipt || h.ObjectID <= 0 || h.EquippedSlot != -1 || h.EnchantLevel != 0 || h.Quantity != 1 || !s.qaArtisan() || h.CharacterID != s.actor.id {
+	if h == nil || h.InterludeItem != s.qaCrystal.receipt || h.ObjectID <= 0 || h.EquippedSlot != -1 || h.EnchantLevel != 0 || h.Quantity != 1 || s.actor == nil || h.CharacterID != s.actor.id {
+		return false
+	}
+	if s.qaCrystal.cGrade {
+		id, count, rank := h.crystalYield()
+		return id == 1459 && count == 41 && rank == 2 && h.ItemID == 883 && s.qaCrystal.item == 883 && s.qaCrystal.batch == 41 && s.qaCrystal.deficit == 1 && s.qaCSpare()
+	}
+	if !s.qaArtisan() {
 		return false
 	}
 	d := h.def
@@ -281,6 +304,11 @@ func (s *play) qaCrystallize(now time.Time) error {
 
 // Called under the same character and inventory locks as the debit.
 func (s *play) qaCrystalStage(ctx context.Context, q *storage.Queries) error {
+	if s.qaCrystal.cGrade {
+		if err := s.qaLockCRecipe(ctx, q); err != nil {
+			return err
+		}
+	}
 	rows, err := q.CharacterQuests(ctx, storage.CharacterQuestsParams{OwnerName: s.user, ObjectID: s.selected.ObjectID})
 	if err != nil {
 		return err

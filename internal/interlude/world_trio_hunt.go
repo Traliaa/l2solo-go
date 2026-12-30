@@ -277,6 +277,9 @@ func (t *huntingParty) pulse(now time.Time) error {
 		} else {
 			t.waitingParty = apart && now.Before(t.regroupUntil) && t.focus == nil
 		}
+		if material == 883 && bestRank == 1 && t.focus != nil {
+			lead.qaStartRing(t.campus, t.focus, now)
+		}
 		t.response.begin(t.focus, t.members, now)
 		// Check real threats before resting. Let distant members finish
 		// regrouping even while somebody is recovering HP or MP.

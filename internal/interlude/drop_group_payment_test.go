@@ -2,6 +2,7 @@ package interlude
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"testing"
 	"time"
@@ -12,7 +13,8 @@ import (
 // In addition to qaCartDB's isolation checks, require an opt-in cluster
 // with migration 061. SQLc qualifies public.visible_loot explicitly.
 // Its world_name must refer to this connection's temporary schema.
-func TestCT0GroupPayment(t *testing.T) {
+func qaDropDB(t *testing.T) *sql.DB {
+	t.Helper()
 	db := qaCartDB(t)
 	ctx := t.Context()
 	var enabled bool
@@ -22,6 +24,19 @@ func TestCT0GroupPayment(t *testing.T) {
 	if !enabled {
 		t.Skip("requires disposable loot cluster with 061")
 	}
+	if _, err := db.ExecContext(ctx, "CREATE TEMP TABLE qa_drop_scope(id integer)"); err != nil {
+		t.Fatal(err)
+	}
+	var isolated bool
+	if err := db.QueryRowContext(ctx, "SELECT current_schema()::regnamespace::oid=pg_my_temp_schema() AND pg_my_temp_schema()<>0").Scan(&isolated); err != nil || !isolated {
+		t.Fatal("missing temporary schema")
+	}
+	return db
+}
+
+func TestCT0GroupPayment(t *testing.T) {
+	db := qaDropDB(t)
+	ctx := t.Context()
 	exec := func(query string) {
 		t.Helper()
 		if _, err := db.ExecContext(ctx, query); err != nil {
@@ -31,10 +46,6 @@ func TestCT0GroupPayment(t *testing.T) {
 	exec("CREATE TEMP TABLE interlude_characters(object_id integer PRIMARY KEY,owner_name text NOT NULL)")
 	exec("CREATE TEMP TABLE interlude_items(object_id serial PRIMARY KEY,character_id integer NOT NULL,item_id integer NOT NULL,quantity integer NOT NULL CHECK(quantity>0),equipped_slot integer NOT NULL DEFAULT -1,enchant_level integer NOT NULL DEFAULT 0,CONSTRAINT reject_recipe CHECK(item_id<>1805))")
 	exec("INSERT INTO interlude_characters VALUES (1,'one'),(2,'two')")
-	var isolated bool
-	if err := db.QueryRowContext(ctx, "SELECT current_schema()::regnamespace::oid=pg_my_temp_schema() AND pg_my_temp_schema()<>0").Scan(&isolated); err != nil || !isolated {
-		t.Fatal("missing temporary schema")
-	}
 	a, b := &participant{id: 1, owner: "one"}, &participant{id: 2, owner: "two"}
 	r := &partyRoster{members: []*participant{b, a}, mode: 3, cursor: &lootCursor{}}
 	for _, actor := range r.members {
