@@ -13,6 +13,7 @@ func (g *Game) bartzOrdersEnabled() bool {
 // Bartz PartyCamp.command/step, FOLLOW, STAY and AUTO. The roster owns the
 // immutable order so that even a transfer back to the same leader resets it.
 type bartzCampOrder struct {
+	outing          *bartzOuting
 	until, nextCall time.Time
 	stay            bool
 	anchor          point
@@ -71,6 +72,11 @@ func (p *huntingParty) bartzRegroup(now time.Time) (bool, error) {
 		return false, nil
 	}
 	active := order != nil && now.Before(order.until)
+	if !active && order != nil && order.outing != nil {
+		if stopped, err := p.endBartzOuting(r, order, now); stopped || err != nil {
+			return stopped, err
+		}
+	}
 	if !active && (!leader.mapBot || order != nil && now.Before(order.nextCall)) {
 		return false, nil
 	}
@@ -99,6 +105,11 @@ func (p *huntingParty) bartzRegroup(now time.Time) (bool, error) {
 	}
 	if farthest <= 350 {
 		if active {
+			if order.outing != nil {
+				if stopped, err := p.endBartzOuting(r, order, now); stopped || err != nil {
+					return stopped, err
+				}
+			}
 			r.campOrder.CompareAndSwap(order, &bartzCampOrder{nextCall: order.nextCall})
 		}
 		return false, nil
@@ -132,6 +143,13 @@ func (p *huntingParty) bartzRegroup(now time.Time) (bool, error) {
 		}
 		if err := s.walkCourseLeg(dest, now); err != nil {
 			return true, err
+		}
+		if len(s.move.path) > 0 && leader.mapBot && len(p.members) == len(r.members) && bartzOutingEnabled(g) {
+			next := order.withFollow(r, s)
+			if !r.campOrder.CompareAndSwap(order, next) {
+				return false, nil
+			}
+			order = next
 		}
 	}
 	p.waitingParty = true
