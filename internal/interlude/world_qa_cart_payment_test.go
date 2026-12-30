@@ -18,7 +18,8 @@ import (
 // Dedicated disposable cluster only, started with -c l2solo.qa_cart=on.
 // pg_temp is the entire search path. A replacement connection cannot
 // silently fall through to tables in public.
-func TestQACartPayment(t *testing.T) {
+func qaCartDB(t *testing.T) *sql.DB {
+	t.Helper()
 	if os.Getenv("QA_CART_PORT") == "" {
 		t.Skip("requires disposable QA cart cluster")
 	}
@@ -31,13 +32,18 @@ func TestQACartPayment(t *testing.T) {
 	if err != nil {
 		t.Fatal("cannot open cart test database")
 	}
-	defer db.Close()
+	t.Cleanup(func() { _ = db.Close() })
 	db.SetMaxOpenConns(1)
 	ctx := t.Context()
 	var isolated bool
 	if err = db.QueryRowContext(ctx, "SELECT current_setting('l2solo.qa_cart',true)='on' AND current_setting('search_path')='pg_temp' AND inet_server_addr()='127.0.0.1'::inet").Scan(&isolated); err != nil || !isolated {
 		t.Fatal("not an isolated QA cart cluster")
 	}
+	return db
+}
+
+func TestQACartPayment(t *testing.T) {
+	db := qaCartDB(t)
 	t.Setenv("L2SOLO_BARTZ_STOCK", "1")
 	t.Setenv("L2SOLO_BARTZ_SHOTS", "1")
 	for _, path := range qaPaths {
