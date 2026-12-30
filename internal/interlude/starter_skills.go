@@ -9,7 +9,7 @@ func (w *attackSkill) directMysticAttack() bool {
 }
 
 func (h impact) capturedPlayerHeal() bool {
-	return h.servitorID == 0 && h.spell != nil && (h.spell.id == 1011 || h.spell.id == 1015) && h.spell.heal > 0
+	return h.servitorID == 0 && h.spell != nil && (h.spell.id == 1011 || h.spell.id == 1015 || h.spell.id == 262) && h.spell.heal > 0
 }
 
 // MagicUseTask owns its target independently of the player's selection.
