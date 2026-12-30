@@ -141,6 +141,11 @@ func testBartzPeerStorage(t *testing.T, g *Game) {
 					exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,57,50000)", id)
 				}
 			}
+			if os.Getenv("TEST_TRIO_DEMAND") == "1" {
+				d := g.defs[1060]
+				d.price = 100
+				g.defs[1060] = d
+			}
 			if bid {
 				exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,1060,3),($1,57,50000)", id)
 			} else {
@@ -322,7 +327,14 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 			t.Fatal(err)
 		}
 	}
+	demand := os.Getenv("TEST_TRIO_DEMAND") == "1"
+	if demand {
+		seedGiranDemand(t, w, "ask")
+	}
 	now := time.Now()
+	if demand {
+		waitGiranDemand(t, w, now)
+	}
 	must(w.market(now))
 	mode := byte(1)
 	if bid {
@@ -358,6 +370,32 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 		}
 	}
 	view()
+	if demand {
+		if len(seller.store.lines) != 1 || seller.store.lines[0].price != 95 {
+			t.Fatal("initial demand price", seller.store)
+		}
+		seedGiranDemand(t, w, "bid")
+		waitGiranDemand(t, w, now.Add(61*time.Second))
+		now = now.Add(91 * time.Second)
+		must(w.market(now))
+		if seller.store == nil || seller.store == buyer.viewedStore || seller.store.lines[0].price != 85 || buyer.viewedStore.lines[0].price != 95 {
+			t.Fatal("revised demand price", seller.store)
+		}
+		order(10, 95)
+		if seller.count(1060) != 80 || buyer.count(57) != 50000 {
+			t.Fatal("charged stale demand order")
+		}
+		view()
+		order(10, 85)
+		must(seller.loadBags(t.Context()))
+		must(buyer.loadBags(t.Context()))
+		if seller.count(1060) != 70 || buyer.count(1060) != 10 || seller.count(57) != 850 || buyer.count(57) != 49150 || seller.store != nil {
+			t.Fatal("demand settlement", seller.count(57), buyer.count(57))
+		}
+		audit("ask", 85, 1)
+		t.Log("ask to bid pressure, 95 to 85, stale order rejected, 80 potions and 50000 adena conserved")
+		return
+	}
 	if len(w.members) == 2 {
 		rival := w.members[1]
 		base, step, kind := int32(90), int32(-1), "ask"

@@ -123,6 +123,21 @@ func TestWorldOneTrio(t *testing.T) {
 		t.Fatal("first world refused")
 	}
 	if os.Getenv("TEST_TRIO_PACK") == "" {
+		if os.Getenv("TEST_TRIO_COALITION") == "1" {
+			t.Setenv("TEST_TRIO_MASS", "1")
+			t.Setenv("TEST_TRIO_RAID_BUY", "1")
+			t.Setenv("L2SOLO_BARTZ_COALITION", "1")
+		}
+		if os.Getenv("TEST_TRIO_SUPPLY") == "1" {
+			t.Setenv("TEST_TRIO_TREASURY", "1")
+		}
+		if os.Getenv("TEST_TRIO_DEMAND") == "1" {
+			t.Setenv("TEST_TRIO_STALLS", "1")
+			t.Setenv("L2SOLO_BARTZ_DEMAND", "1")
+			t.Setenv("L2SOLO_BARTZ_PRICE_HISTORY", "1")
+			t.Setenv("L2SOLO_BARTZ_RESALE", "")
+			t.Setenv("L2SOLO_BARTZ_COMPETITION", "")
+		}
 		if os.Getenv("TEST_TRIO_RAID") == "1" || os.Getenv("TEST_TRIO_MASS") == "1" || os.Getenv("TEST_TRIO_CLAN_GROWTH") == "1" ||
 			os.Getenv("TEST_TRIO_RAID_TRAVEL") == "1" || os.Getenv("TEST_TRIO_CLAN_CREATE") == "1" ||
 			os.Getenv("TEST_TRIO_RAID_KIT") == "1" || os.Getenv("TEST_TRIO_CLAN_FUND") == "1" ||
