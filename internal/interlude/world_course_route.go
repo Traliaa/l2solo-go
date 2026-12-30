@@ -100,6 +100,10 @@ func (m *courseMap) find(s *play, step courseStep, now time.Time) *npc {
 	var best *npc
 	from := position(s.selected)
 	distance := math.Inf(1)
+	// Bathis can have several nearby spawns behind different obstacles.
+	// Keep the nearest fallback for ordinary detours and distant travel.
+	bathis := s.qaPilot && s.journal[402] == 1 && len(step.mobs) == 1 && step.mobs[0] == 20775
+	bestDirect := false
 	consider := func(group []*npc) {
 		for _, n := range group {
 			if step.npc == 30556 && s.game.dwarves != nil && n != s.game.currentToma(now) {
@@ -108,7 +112,8 @@ func (m *courseMap) find(s *play, step courseStep, now time.Time) *npc {
 			if n.monster() != (len(step.mobs) > 0) || n.raid != nil && step.trial != 234 && step.trial != 246 || step.unused != 0 && step.unused&n.soulBit == 0 || n.castleGuard || n.castleTower || n.dwarfOwner != 0 && (step.trial == 0 || n.dwarfOwner != s.selected.ObjectID) {
 				continue
 			}
-			d := distance3(from, n.location())
+			to := n.location()
+			d := distance3(from, to)
 			if s.qaPilot && step.lesson.ID != 0 {
 				var ok bool
 				d, ok = m.qaLessonDistance(s, n, step.lesson, now)
@@ -116,7 +121,12 @@ func (m *courseMap) find(s *play, step courseStep, now time.Time) *npc {
 					continue
 				}
 			}
-			if d > distance || d == distance && best != nil && n.id >= best.id {
+			direct := bathis && d < 900 && s.visible[n.id] == n && s.game.geo != nil &&
+				s.game.geo.huntSight(from, to) && s.game.geo.canMoveToTarget(from, to, geoPolicy{})
+			if bestDirect && !direct {
+				continue
+			}
+			if direct == bestDirect && (d > distance || d == distance && best != nil && n.id >= best.id) {
 				continue
 			}
 			if n.monster() {
@@ -130,7 +140,7 @@ func (m *courseMap) find(s *play, step courseStep, now time.Time) *npc {
 					continue
 				}
 			}
-			distance, best = d, n
+			distance, best, bestDirect = d, n, direct
 		}
 	}
 	if step.trial == 234 || step.trial == 242 || step.trial == 348 {
