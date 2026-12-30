@@ -7,7 +7,7 @@ import (
 )
 
 func qaSpellbook(id int32) bool {
-	return id == 1095 || id == 1096 || id == 1097 || id == 1294
+	return id == 1095 || id == 1096 || id == 1097 || id == 1294 || id == 1378
 }
 
 // Only the first CT0 rank consumes a book. A promoted character may still
@@ -23,6 +23,8 @@ func qaKnightSpell(class int32, v skillLearn) bool {
 		if v.ID == 77 {
 			id = 1095
 		}
+	case v.ID == 45 && (class == 4 || class == 5) && v.Level <= 9:
+		id = 1378
 	case v.ID == 58 && (class == 18 || class == 19 || class == 20):
 		id = 1096
 	case v.ID == 70 && (class == 4 || class == 5 || class == 31 || class == 32 || class == 33):

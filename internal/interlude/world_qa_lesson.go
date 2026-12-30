@@ -38,6 +38,9 @@ func qaStrikeForClass(class, id int32) bool {
 func qaFirstLesson(class, id int32) bool {
 	switch class {
 	case 4, 19, 32, 5, 20, 33:
+		if id == 45 {
+			return class == 4 || class == 5
+		}
 		return qaStrikeForClass(class, id) || id == 112 || id == 147 || id == 153 || id == 191 || id == 217 || id == 232
 	case 45, 56, 46, 57:
 		return qaStrikeForClass(class, id) || id == 100 || id == 211 || id == 212 || id == 227 || id == 231 ||
@@ -89,7 +92,7 @@ func (s *play) qaLessonFits(v skillLearn) bool {
 		if !qaStrikeForClass(s.selected.ClassID, v.ID) || !qaStrikeDefinition(v.Def) {
 			return false
 		}
-	case 58, 70, 77, 91:
+	case 45, 58, 70, 77, 91:
 		if !qaKnightSpell(s.selected.ClassID, v) {
 			return false
 		}
@@ -117,7 +120,7 @@ func (s *play) qaLessonFits(v skillLearn) bool {
 		}
 		return false
 	}
-	if v.ID == 58 {
+	if v.ID == 45 || v.ID == 58 {
 		return w.heal > 0
 	}
 	if v.ID == 70 {
@@ -209,10 +212,10 @@ func (s *play) qaSelfSkill(now time.Time, t template) int32 {
 	var aura int32
 	for _, d := range t.skills {
 		w := d.Attack
-		if d.disabled || w == nil || w.id != d.ID || w.rank != d.DisplayLevel || !qaStarterLesson(t.class, d.ID) || !w.selfOnly() || !s.canCastModifier(now, t, w) || float64(s.mp-w.initial-w.cost) < t.mp*.25 {
+		if d.disabled || w == nil || w.id != d.ID || w.rank != d.DisplayLevel || !(qaStarterLesson(t.class, d.ID) || d.ID == 45 && qaFirstLesson(t.class, d.ID)) || !w.selfOnly() || !s.canCastModifier(now, t, w) || float64(s.mp-w.initial-w.cost) < t.mp*.25 {
 			continue
 		}
-		if d.ID == 58 {
+		if d.ID == 45 || d.ID == 58 {
 			if w.heal > 0 && s.health < t.hp*.55 {
 				return d.ID
 			}

@@ -641,6 +641,9 @@ func (d skillDefinition) resolveAttack(rank int32) (*attackSkill, error) {
 			return nil, err
 		}
 	} else if restorative(d.ID) {
+		if d.ID == 45 && (d.Mode != "A1" || d.TargetKind != "SELF" || d.MagicKind != "1" || d.Ranks != "9" || rank < 1 || rank > 9) {
+			return nil, fmt.Errorf("invalid Divine Heal rank or target")
+		}
 		effect = "Heal"
 		if len(d.Effects) != 1 {
 			return nil, fmt.Errorf("missing heal %d", d.ID)

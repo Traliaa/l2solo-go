@@ -20,6 +20,7 @@ func TestQAKnightBookTrip(t *testing.T) {
 		{2, 31, 91, 1294, 5, 160, 31415, 30360},
 		{2, 31, 77, 1095, 10, 910, 31415, 30360},
 		{0, 4, 70, 1097, 20, 2300, 31670, 30691},
+		{0, 4, 45, 1378, 28, 4000, 30094, 30691},
 		{1, 18, 58, 1096, 15, 1100, 31414, 30155},
 		{2, 31, 70, 1097, 15, 1400, 31415, 30360},
 	} {
@@ -37,6 +38,11 @@ func TestQAKnightBookTrip(t *testing.T) {
 			}
 			v.Def = skillDefinition{ID: v.ID, DisplayLevel: 1, Attack: &attackSkill{id: v.ID, rank: 1, cost: 10, hit: 3000, heal: 40, drain: .2, power: 20}}
 			base, price := int32(550), int32(605)
+			if v.ID == 45 {
+				g.careers = &careerPack{}
+				v.Def = qaDivineHeal(t, 1)
+				base, price = 1550, 1705
+			}
 			aura := v.ID == 77 || v.ID == 91
 			if aura {
 				base, price = 75, 82
@@ -47,6 +53,10 @@ func TestQAKnightBookTrip(t *testing.T) {
 			w := *v.Def.Attack
 			w.rank = 2
 			next.Def.Attack = &w
+			if v.ID == 45 {
+				next.Def = qaDivineHeal(t, 2)
+				tpl.gains[28] = levelGain{Level: 28, HP: 100, MP: 200}
+			}
 			tpl.training = []skillLearn{next, v}
 			if aura {
 				tpl.training = []skillLearn{v}
