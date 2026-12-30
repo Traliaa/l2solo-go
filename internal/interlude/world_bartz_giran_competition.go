@@ -141,7 +141,13 @@ func (t *worldTrio) refreshGiranQuote(now time.Time) error {
 		return nil
 	}
 	q.due = now.Add(giranQuoteDelay)
-	lines := t.competingLines(owner, q.store.mode, q.store.lines, q.base, now)
+	lines := q.store.lines
+	if q.store.mode == 1 && t.giranDemandEnabled() {
+		lines = t.demandLines(owner, q, now)
+	}
+	if t.giranCompetition() {
+		lines = t.competingLines(owner, q.store.mode, lines, q.base, now)
+	}
 	if slices.Equal(lines, q.store.lines) {
 		return nil
 	}
