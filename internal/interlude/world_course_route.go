@@ -101,6 +101,8 @@ func (s *play) qaKnightHunt(step courseStep) bool {
 		return false
 	}
 	switch s.selected.ClassID {
+	case 5:
+		return step.holyBook
 	case 0:
 		return s.journal[402] == 1 && len(step.mobs) == 1 && step.mobs[0] == 20775
 	case 18:
@@ -127,6 +129,9 @@ func (m *courseMap) findTarget(s *play, step courseStep, now time.Time, localOnl
 	bestDirect := false
 	consider := func(group []*npc) {
 		for _, n := range group {
+			if step.holyBook && !s.qaHolyCandidate(n, now) {
+				continue
+			}
 			if localOnly && s.visible[n.id] != n {
 				continue
 			}
@@ -411,7 +416,7 @@ func (t *huntingParty) chooseCourse(now time.Time) *courseTrip {
 			return &courseTrip{actor: s, step: step, target: n, until: now.Add(8 * time.Minute)}
 		}
 	}
-	return nil
+	return t.qaHolyTrip(now)
 }
 
 // One party member owns the current errand. Only that character attacks
@@ -450,6 +455,10 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 		// still observes the unchanged objective and stops at 3/3.
 		return true, nil
 	}
+	if trip.step.holyBook && (!s.inside || !now.Before(trip.until) || !s.qaNeedsHolyBook() || s.qaSavingForTrial()) {
+		t.qaFinishHolyTrip(now, s.inside && !now.Before(trip.until))
+		return false, nil
+	}
 	if !s.inside || !now.Before(trip.until) {
 		if s.inside && t.qaOptionalTrip() {
 			return t.qaLeaveTown(now, "deadline")
@@ -474,6 +483,10 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 		trip.last = from
 		trip.stalled = now.Add(20 * time.Second)
 	} else if !now.Before(trip.stalled) {
+		if trip.step.holyBook {
+			t.qaFinishHolyTrip(now, true)
+			return false, nil
+		}
 		if t.qaOptionalTrip() {
 			return t.qaLeaveTown(now, "stationary")
 		}
@@ -543,7 +556,7 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 		return true, nil
 	}
 	if n.monster() {
-		if s.auto == nil && s.closingOn == nil {
+		if s.auto == nil && s.closingOn == nil && (!trip.step.holyBook || n.health(now, 0) > 0) {
 			n = t.campus.qaKnightTarget(trip, now)
 			trip.target = n
 		}
@@ -577,6 +590,10 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 		enemy := n.enemy()
 		n.mu.Unlock()
 		if enemy != nil && enemy != s.actor {
+			if trip.step.holyBook {
+				t.qaFinishHolyTrip(now, false)
+				return false, nil
+			}
 			trip.back = true
 			return true, s.action(packet{0x37}.short(0), now)
 		}
@@ -647,6 +664,10 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 func (t *huntingParty) continueCourse(now time.Time) error {
 	trip := t.trip
 	s := trip.actor
+	if trip.step.holyBook {
+		t.qaFinishHolyTrip(now, false)
+		return nil
+	}
 	if trip.step.lesson.ID == 0 && trip.step.restock == nil {
 		// Chained quest kills skip the normal equipment pass. Yield once
 		// before planning a weapon-gated fight. A refused UseItem keeps

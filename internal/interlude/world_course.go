@@ -12,6 +12,7 @@ import (
 // A plan contains only inputs to ordinary player commands. Quest state,
 // rolls, item consumption, skill ranks and transfers stay server-owned.
 type courseStep struct {
+	holyBook    bool
 	crystal     int32
 	use, unused int32
 	key         bool

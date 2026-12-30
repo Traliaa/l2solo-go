@@ -1,0 +1,76 @@
+package interlude
+
+import (
+	"slices"
+	"time"
+)
+
+const (
+	holyBookID  = 3053
+	holyGolemID = 20565
+)
+
+// Always rebuild the objective from the actual character. In particular,
+// an acquired rank consumes its book and must not start another hunt.
+func (s *play) qaNeedsHolyBook() bool {
+	if !s.qaPilot || !s.worldBot || !s.ownsCharacter() || s.selected.ClassID != 5 || s.count(holyBookID) > 0 {
+		return false
+	}
+	t := s.base()
+	if t.level < 40 || t.level >= 50 || slices.ContainsFunc(t.skills, func(d skillDefinition) bool { return d.ID == 262 }) {
+		return false
+	}
+	for _, v := range t.training {
+		if v.ID == 262 && v.Level == 1 && v.NPC && !v.Auto && v.Required <= t.level && v.Cost > 0 && v.Def.DisplayLevel == 1 && combatBook(v) && qaHolyBlessing(t, v.Def) {
+			return true
+		}
+	}
+	return false
+}
+
+// A single optional pull, after quests, supplies and affordable lessons.
+// Only an indexed ordinary drop qualifies. No spawn or loot is created.
+func (t *huntingParty) qaHolyTrip(now time.Time) *courseTrip {
+	if len(t.members) != 1 || t.campus == nil {
+		return nil
+	}
+	s, m := t.members[0], t.campus
+	if !s.qaPilot || s.game.server.ID != 1 || !s.qaNeedsHolyBook() || now.Before(s.qaTravel.holyRetry) || s.qaHunting(now) ||
+		!s.partyIdle() || s.auto != nil || s.closingOn != nil || s.qaSavingForTrial() || !t.safeDeparture() ||
+		len(m.teachers[5]) == 0 || !slices.Contains(m.drops[holyBookID], int32(holyGolemID)) ||
+		!s.canReceivePile(&pile{item: holyBookID, count: 1}) {
+		return nil
+	}
+	if q := s.careerStep(m); q.npc != 0 || q.use != 0 || len(q.mobs) > 0 {
+		return nil
+	}
+	step := courseStep{mobs: []int32{holyGolemID}, holyBook: true}
+	n := m.find(s, step, now)
+	if n == nil {
+		return nil
+	}
+	return &courseTrip{actor: s, step: step, target: n, until: now.Add(4 * time.Minute)}
+}
+
+func (s *play) qaHolyCandidate(n *npc, now time.Time) bool {
+	if !huntSpawn(n) || n.data.ID != holyGolemID || n.data.Level != 42 {
+		return false
+	}
+	at := n.location()
+	if skip, retry := s.qaTravel.fieldFailure(at, now); skip || retry {
+		return false
+	}
+	surface, ok := s.game.geo.entrySurface(at)
+	return ok && absDelta(surface.z, at.z) <= 64
+}
+
+// Yield to normal loot delivery, recovery and trainer selection at the
+// current location. A failed approach must not monopolize every pulse.
+func (t *huntingParty) qaFinishHolyTrip(now time.Time, failed bool) {
+	if failed {
+		t.trip.actor.qaTravel.holyRetry = now.Add(qaInterval)
+	}
+	t.trip = nil
+	t.nextCourse = now.Add(2 * time.Second)
+	t.fieldLevel = 0
+}
