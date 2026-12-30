@@ -10,7 +10,7 @@ import (
 func raidKitFixture(g *Game) {
 	g.defs[1] = itemDef{slot: 7, mask: 128, weaponType: "SWORD", price: 500, ss: 1, sps: 1, grade: "NONE", stats: map[string]int32{"pAtk": 100, "mAtk": 100, "pAtkSpd": 379, "pAtkRange": 40}}
 	g.defs[1060] = itemDef{slot: -1, stackable: true, weight: 1, price: 10, potion: &potionEffect{Power: 16, Ticks: 3, Seconds: 14, Reuse: 9000}}
-	for id, handler := range map[int32]string{1835: "SoulShots", 2509: "BlessedSpiritShot"} {
+	for id, handler := range map[int32]string{1835: "SoulShots", 2509: "SpiritShot"} {
 		g.defs[id] = itemDef{slot: -1, grade: "NONE", price: 2, handler: handler, shotSkill: 2039, shotLevel: 1, stackable: true}
 	}
 	for id := int32(1864); id <= 1869; id++ {

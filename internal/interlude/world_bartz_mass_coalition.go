@@ -41,7 +41,10 @@ func (c *raidCoalition) sameClans(g *Game, now time.Time) bool {
 		}
 		for j, s := range p.members {
 			a := s.actor
-			if !a.mapBot || !a.worldHunter || s.activeSlot != 0 || a.here.Load() == nil || g.chat[a] == nil || a.roster() != r ||
+			// A lethal hit clears presence until CT0 restores life. Keep the
+			// seat only during regroup and only while the session is online.
+			recovering := p.raid.regroup == c && s.health <= 0
+			if !a.mapBot || !a.worldHunter || s.activeSlot != 0 || a.here.Load() == nil && !recovering || g.chat[a] == nil || a.roster() != r ||
 				!slices.Contains(r.members, a) || a.clan.rank != c.clans[i].rank || a.deal != nil || now.Before(a.clanInvite.until) {
 				return false
 			}

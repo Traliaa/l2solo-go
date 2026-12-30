@@ -88,7 +88,9 @@ func (c *raidCoalition) rememberLoss(now time.Time) {
 		return
 	}
 	c.retried = true
-	c.watch.until = now.Add(3 * time.Minute)
+	// A CT0 town restart restores 65% HP. Allow time for natural
+	// regeneration to reach the normal 90% admission threshold.
+	c.watch.until = now.Add(9 * time.Minute)
 	for _, s := range c.seats {
 		r := &s.party.raid
 		r.plan, r.regroup = &c.watch, c

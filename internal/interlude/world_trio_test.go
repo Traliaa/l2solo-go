@@ -43,10 +43,26 @@ func TestWorldOneTrio(t *testing.T) {
 	}
 	goose.SetBaseFS(l2solo.Assets)
 	must(goose.SetDialect("postgres"))
-	must(goose.Up(db, "migrations"))
 	exec := func(query string) { t.Helper(); _, e := db.ExecContext(ctx, query); must(e) }
-	exec(`CREATE ROLE l2solo_game; CREATE ROLE l2solo_web;
- INSERT INTO game_servers(id,name,address,port,chronicle) VALUES (1,'Solo','127.0.0.1',7777,'interlude'),(2,'Second','127.0.0.1',7778,'interlude');
+	if os.Getenv("TEST_TRIO_LEDGER") == "1" {
+		must(goose.UpTo(db, "migrations", 69))
+		exec("CREATE ROLE l2solo_game; CREATE ROLE l2solo_web")
+		must(goose.Up(db, "migrations"))
+		var ok bool
+		must(db.QueryRowContext(ctx, `SELECT has_table_privilege('l2solo_game','public.bot_clan_issues','SELECT')
+		 AND has_table_privilege('l2solo_game','public.bot_clan_issues','INSERT')
+		 AND has_column_privilege('l2solo_game','public.bot_clan_issues','returned','UPDATE')
+		 AND NOT has_column_privilege('l2solo_game','public.bot_clan_issues','issued','UPDATE')
+		 AND NOT has_table_privilege('l2solo_game','public.bot_clan_issues','DELETE')
+		 AND NOT has_table_privilege('l2solo_web','public.bot_clan_issues','SELECT,INSERT,UPDATE,DELETE')`).Scan(&ok))
+		if !ok {
+			t.Fatal("journal privileges")
+		}
+	} else {
+		must(goose.Up(db, "migrations"))
+		exec("CREATE ROLE l2solo_game; CREATE ROLE l2solo_web")
+	}
+	exec(`INSERT INTO game_servers(id,name,address,port,chronicle) VALUES (1,'Solo','127.0.0.1',7777,'interlude'),(2,'Second','127.0.0.1',7778,'interlude');
  INSERT INTO player_accounts(username,password_hash) VALUES ('world1_trio_11','ordinary');
  INSERT INTO interlude_characters(owner_name,slot,name,class_id,sex,hair,color,face,pos_x,pos_y,pos_z) VALUES ('world1_trio_11',0,'AldenValeX',0,0,0,0,0,-71354,258267,-3104)`)
 	install, err := os.ReadFile("../../scripts/world_one_trio.sql")
@@ -125,8 +141,20 @@ func TestWorldOneTrio(t *testing.T) {
 	if os.Getenv("TEST_TRIO_PACK") == "" {
 		if os.Getenv("TEST_TRIO_COALITION") == "1" {
 			t.Setenv("TEST_TRIO_MASS", "1")
-			t.Setenv("TEST_TRIO_RAID_BUY", "1")
+			if os.Getenv("TEST_TRIO_RAID_TRAVEL") == "1" {
+				t.Setenv("L2SOLO_BARTZ_COALITION_TRAVEL", "1")
+			} else {
+				t.Setenv("TEST_TRIO_RAID_BUY", "1")
+			}
 			t.Setenv("L2SOLO_BARTZ_COALITION", "1")
+		}
+		if os.Getenv("TEST_TRIO_LEDGER") == "1" {
+			t.Setenv("TEST_TRIO_SUPPLY", "1")
+			t.Setenv("L2SOLO_BARTZ_CLAN_LEDGER", "1")
+		}
+		if os.Getenv("TEST_TRIO_SPECIALTY") == "1" {
+			t.Setenv("TEST_TRIO_DEMAND", "1")
+			t.Setenv("L2SOLO_BARTZ_SPECIALTY", "1")
 		}
 		if os.Getenv("TEST_TRIO_SUPPLY") == "1" {
 			t.Setenv("TEST_TRIO_TREASURY", "1")

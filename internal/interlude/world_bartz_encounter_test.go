@@ -102,13 +102,19 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 	var leader int32
 	w := worldTrio{g: g, parties: []*huntingParty{p}}
 	classes := []int32{4, 11, 15, 0}
+	if supply && (os.Getenv("TEST_TRIO_AMMO") == "ss" || os.Getenv("TEST_TRIO_AMMO") == "arrow") {
+		c.class = 7
+		g.classes[7] = c
+		g.kits[7] = json.RawMessage("[]")
+		classes[1] = 7
+	}
 	if mass {
 		g.defs[8871] = itemDef{slot: -1, stackable: true}
 		classes = append(classes, 4, 11, 15)
 		w.parties = append(w.parties, &huntingParty{home: home, origin: home})
 	}
 	for i, class := range classes {
-		if buy && i == 3 {
+		if (buy || coalition) && i == 3 {
 			continue
 		}
 		user := fmt.Sprintf("w1_starter_%d", i+4)
@@ -154,7 +160,7 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 			exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,57,2418000)", id)
 			exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,6105,1),($1,6105,1)", id)
 		}
-		if !buy && !create && (treasury && i < 3 || fund && i == 0 || !treasury && !fund && clans && (i == 0 || i == 3)) {
+		if !coalition && !buy && !create && (treasury && i < 3 || fund && i == 0 || !treasury && !fund && clans && (i == 0 || i == 3)) {
 			if i == 0 {
 				leader = id
 				rank := 3
@@ -209,7 +215,7 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 		testClanPlansStorage(t, &w, guest, now)
 		return
 	}
-	if clans && !buy {
+	if clans && !buy && !coalition {
 		if !p.members[0].actor.clan.leader || guest.actor.clan.id != leader {
 			t.Fatal("clan not loaded on entry")
 		}
@@ -283,13 +289,56 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 	}
 	joined, walking := false, false
 	var scheduled time.Time
+	var registered *raidCoalition
+	proposalTick := -1
+	regroup := march && coalition && os.Getenv("TEST_TRIO_REGROUP") == "1"
+	var loss time.Time
+	resumed := false
+	if regroup {
+		g.restart.towns = map[string][]point{"talking_island_town": {home}}
+	}
 	veto := coalition && os.Getenv("TEST_TRIO_VETO") == "1"
-	for i := 0; i < 900 && !r.down.Load(); i++ {
+	for i := 0; i < 6500 && !r.down.Load(); i++ {
 		now = now.Add(100 * time.Millisecond)
 		must(w.partyTick(now))
-		if coalition {
-			if i == 0 {
+		if regroup && !loss.IsZero() && !resumed {
+			if p.raid.regroup != nil {
+				if p.raid.regroup != registered || w.parties[1].raid.regroup != registered || p.members[0].actor.cc != nil || p.raid.travel != nil || r.guards[0].hp != r.guards[0].maxHP {
+					t.Fatal("uncoordinated recovery")
+				}
+				continue
+			}
+			if p.raid.travel == nil || p.raid.travel.coalition != registered || now.Sub(loss) < time.Minute || w.members[4].health <= 0 {
+				t.Fatal("lost regroup", now.Sub(loss), w.members[4].health)
+			}
+			resumed = true
+			t.Log("both clans resumed after town recovery", now.Sub(loss))
+		}
+		if coalition && p.raid.travel != nil {
+			tr := p.raid.travel
+			if !march || tr.coalition == nil || w.parties[1].raid.travel != tr || p.raid.coalition != nil || registered != nil && registered != tr.coalition {
+				t.Fatal("broken joint registration")
+			}
+			registered = tr.coalition
+			for _, member := range w.members {
+				if member.actor.cc != nil {
+					t.Fatal("channel while marching")
+				}
+			}
+		} else if coalition {
+			if proposalTick < 0 {
+				proposalTick = i
 				c := p.raid.coalition
+				if march {
+					if registered == nil || registered != c {
+						t.Fatal("registration lost on arrival")
+					}
+					for _, member := range w.members {
+						if distance3(position(member.selected), home) < 500 {
+							t.Fatal("member left behind", member.user)
+						}
+					}
+				}
 				if c == nil || c.confirmed || c.start.Before(now.Add(time.Second)) || !c.start.Equal(c.start.Truncate(5*time.Second)) || c != w.parties[1].raid.coalition {
 					t.Fatal("expected shared proposal and scheduled start")
 				}
@@ -301,7 +350,7 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 					INSERT INTO interlude_members(member,clan) SELECT object_id,$1 FROM guest`, w.parties[1].members[0].actor.id)
 				}
 			}
-			if veto && i > 0 {
+			if veto && i > proposalTick {
 				for _, q := range w.parties {
 					if q.raid.coalition != nil || q.raid.plan != nil || q.raid.mass != nil || q.members[0].actor.cc != nil || r.guards[0].hp != r.guards[0].maxHP {
 						t.Fatal("mixed clan not cancelled")
@@ -311,7 +360,7 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 					t.Log("offline fourth member vetoed both teams before launch")
 					return
 				}
-			} else if i == 1 && (p.raid.coalition == nil || !p.raid.coalition.confirmed) {
+			} else if i == proposalTick+1 && (p.raid.coalition == nil || !p.raid.coalition.confirmed) {
 				t.Fatal("missing confirmation")
 			}
 			if now.Before(scheduled) && (p.members[0].actor.cc != nil || r.guards[0].hp != r.guards[0].maxHP) {
@@ -327,6 +376,15 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 			}
 			d := distance3(position(p.members[0].selected), home)
 			walking = walking || d > 0 && d < 500
+			if regroup && walking && loss.IsZero() {
+				fallen := w.members[4]
+				must(fallen.send(fallen.takeDamageAt(fallen.health, now)...))
+				if fallen.health != 0 || fallen.actor.here.Load() != nil {
+					t.Fatal("expected lethal damage")
+				}
+				fallen.publishPeer()
+				loss = now
+			}
 		}
 		if mass && !joined && p.members[0].actor.cc != nil {
 			cc := p.members[0].actor.cc
@@ -341,7 +399,7 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 			t.Fatal("boss attacked before guard")
 		}
 	}
-	if mass && !joined || march && !walking {
+	if mass && !joined || march && !walking || regroup && !resumed {
 		t.Fatal("incomplete raid approach", joined, walking, position(p.members[0].selected))
 	}
 	if !r.down.Load() {
