@@ -18,7 +18,7 @@ func giranTraveller(t *testing.T) (*worldTrio, *play, *npc) {
 	s.selected.PosX = 74000
 	s.publishPeer()
 	gate := &npc{id: 71, point: point{74350, 148600, -3464}, data: &npcData{Type: "Teleporter", ID: 30001, pages: map[int]string{0: `<a action="bypass -h npc_%objectId%_showTeleports NORMAL">Go</a>`}}}
-	w.campus.gates[0].point.x = 82300
+	w.campus.gates[0].x = 82300
 	w.campus.gates = append(w.campus.gates, gate)
 	w.g.gates = map[int32][]destination{30001: {{Name: "Giran", X: 82000, Y: 148600, Z: -3464, Fee: 1000, Item: 57}}}
 	return w, s, gate
