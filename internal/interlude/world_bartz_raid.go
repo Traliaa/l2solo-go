@@ -6,6 +6,8 @@ import (
 )
 
 type bartzRaid struct {
+	plan                       *raidWatch
+	planCheck, buyCheck        time.Time
 	loot                       *bartzRaidLoot
 	kitCheck                   time.Time
 	travel                     *bartzTransit
@@ -303,6 +305,14 @@ func (r *bartzRaid) follow(now time.Time) error {
 
 func (t *huntingParty) bartzRaidPulse(now time.Time) (bool, error) {
 	r := &t.raid
+	if r.plan != nil {
+		if t.underAttack() || !now.Before(r.plan.until) {
+			r.plan, r.planCheck = nil, now.Add(time.Minute)
+			return false, nil
+		}
+		t.waitingParty = true
+		return true, nil
+	}
 	if trip := r.travel; trip != nil {
 		if t.underAttack() || trip.boss.raid.down.Load() {
 			return false, trip.release(now, false)

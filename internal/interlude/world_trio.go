@@ -151,9 +151,13 @@ func (t *worldTrio) run(ctx context.Context) error {
 
 func (t *worldTrio) partyTick(now time.Time) error {
 	t.beginHunts()
+	if err := t.bartzRaidBuy(now); err != nil {
+		return err
+	}
 	if err := t.bartzRaidKit(now); err != nil {
 		return err
 	}
+	t.bartzRaidPlan(now)
 	if err := t.bartzRaidTravel(now); err != nil {
 		return err
 	}
@@ -176,7 +180,7 @@ parties:
 		if party == clanParty || t.peerTrade.busy(party) || bartzStallBusy(party) || t.giranTravelBusy(party) {
 			continue
 		}
-		if party.raid.boss == nil && party.raid.travel == nil && party.trip == nil && party.focus == nil {
+		if party.raid.boss == nil && party.raid.travel == nil && party.raid.plan == nil && party.trip == nil && party.focus == nil {
 			for _, s := range party.members {
 				acted, e := s.tryBartzClanGrowth(now)
 				if e != nil {
