@@ -17,7 +17,7 @@ import (
 // Exercise the normal game connection with a disposable directory identity.
 // No client installation, production accounts or external listener required.
 func testTrioClient(t *testing.T, base *Game) {
-	ctx, cancel := context.WithTimeout(t.Context(), 35*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 65*time.Second)
 	defer cancel()
 	must := func(err error) {
 		t.Helper()
@@ -57,33 +57,21 @@ func testTrioClient(t *testing.T, base *Game) {
 	rows, err := dir.Servers(ctx)
 	must(err)
 	g.server = rows[0]
-	var key [8]byte
-	ticket := g.Issue(user, dir, key[:])
-	if len(ticket) != 9 || ticket[0] != 7 {
-		t.Fatal("missing ticket")
-	}
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	must(err)
 	defer func() { _ = ln.Close() }()
-	c, err := net.DialTimeout("tcp4", ln.Addr().String(), time.Second)
-	must(err)
-	defer func() { _ = c.Close() }()
-	server, err := ln.Accept()
-	must(err)
+	var client stream
+	handlerDone := true
 	done := make(chan error, 1)
-	go func() { err := g.handle(ctx, server, &connectionTrace{}); _ = server.Close(); done <- err }()
-	handlerDone := false
 	defer func() {
-		_ = c.Close()
 		if handlerDone {
 			return
 		}
-		if e := <-done; e != nil {
-			t.Error("connection", e)
+		_ = client.Close()
+		if err := <-done; err != nil {
+			t.Error("connection", err)
 		}
 	}()
-	client := stream{Conn: c}
-	must(c.SetDeadline(time.Now().Add(30 * time.Second)))
 	read := func() packet { t.Helper(); b, e := client.read(); must(e); return b }
 	wait := func(op byte) packet {
 		t.Helper()
@@ -94,19 +82,36 @@ func testTrioClient(t *testing.T, base *Game) {
 			}
 		}
 	}
-	must(client.send(packet{0}.ints(746)))
-	hello := wait(0)
-	k := gameKey{8: 0xc8, 0x27, 0x93, 0x01, 0xa1, 0x6c, 0x31, 0x97}
-	copy(k[:8], hello[2:10])
-	client.in, client.out = k, k
-	auth := append(packet{8}.text(user), ticket[5:]...)
-	auth = append(auth, ticket[1:5]...)
-	must(client.send(append(auth, key[:]...)))
-	wait(0x13)
-	must(client.send(packet{13}.ints(0)))
-	wait(0x15)
-	must(client.send(packet{3}))
-	wait(4)
+	connect := func() {
+		t.Helper()
+		var key [8]byte
+		ticket := g.Issue(user, dir, key[:])
+		if len(ticket) != 9 || ticket[0] != 7 {
+			t.Fatal("missing ticket")
+		}
+		c, err := net.DialTimeout("tcp4", ln.Addr().String(), time.Second)
+		must(err)
+		client = stream{Conn: c}
+		server, err := ln.Accept()
+		must(err)
+		handlerDone = false
+		go func() { err := g.handle(ctx, server, &connectionTrace{}); _ = server.Close(); done <- err }()
+		must(c.SetDeadline(time.Now().Add(30 * time.Second)))
+		must(client.send(packet{0}.ints(746)))
+		hello := wait(0)
+		k := gameKey{8: 0xc8, 0x27, 0x93, 0x01, 0xa1, 0x6c, 0x31, 0x97}
+		copy(k[:8], hello[2:10])
+		client.in, client.out = k, k
+		auth := append(packet{8}.text(user), ticket[5:]...)
+		auth = append(auth, ticket[1:5]...)
+		must(client.send(append(auth, key[:]...)))
+		wait(0x13)
+		must(client.send(packet{13}.ints(0)))
+		wait(0x15)
+		must(client.send(packet{3}))
+		wait(4)
+	}
+	connect()
 	empty := packet{0x45}.ints(0)
 	if p := wait(0x45); !bytes.Equal(p, empty) {
 		t.Fatalf("initial shortcuts %x", p)
@@ -134,6 +139,12 @@ func testTrioClient(t *testing.T, base *Game) {
 	must(client.send(packet{0x35}.ints(12)))
 	if p := wait(0x45); !bytes.Equal(p, empty) {
 		t.Fatalf("deleted shortcut %x", p)
+	}
+	// Select through Action before enabling the bots. A single click must
+	// show the mob without starting a fight.
+	must(client.send(packet{4}.ints(n.id, 0, 0, 0).bytes(0)))
+	if p := wait(0xa6); len(p) < 5 || int32(le.Uint32(p[1:])) != n.id || n.health(time.Now(), 0) != n.maxHP {
+		t.Fatal("target selection")
 	}
 	_, err = g.db.ExecContext(ctx, `UPDATE bot_profile SET revision=revision+1,settings='{"BotPopulation.enabled":"true","BotPopulation.maxPlayingPopulation":"3"}' WHERE server_id=1`)
 	must(err)
@@ -206,8 +217,8 @@ func testTrioClient(t *testing.T, base *Game) {
 	}
 	if os.Getenv("TEST_TRIO_RESET") == "1" {
 		// Reset the TCP connection without LeaveParty or Logout.
-		must(c.(*net.TCPConn).SetLinger(0))
-		must(c.Close())
+		must(client.Conn.(*net.TCPConn).SetLinger(0))
+		must(client.Close())
 		select {
 		case e := <-done:
 			handlerDone = true
@@ -250,6 +261,7 @@ func testTrioClient(t *testing.T, base *Game) {
 				}
 				if bots > base {
 					t.Log("TCP reset: three bots continued, XP delta", bots-base, "guest XP", guest)
+					testGuestReconnect(t, g, n, guest, connect, &client, read)
 					return
 				}
 			}
