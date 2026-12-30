@@ -275,6 +275,9 @@ func (s *play) smithCraft() error {
 }
 
 func (s *play) smithOrder() (craftRecipe, *held) {
+	if r, scroll := s.qaShotOrder(); r.ID != 0 {
+		return r, scroll
+	}
 	r := s.production()
 	if r.ID == 0 || r.Level > s.craftRank() || s.mp < r.Cost.MP || s.missing(r) != 0 {
 		return craftRecipe{}, nil
