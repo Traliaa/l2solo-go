@@ -100,6 +100,10 @@ func (t *worldTrio) giranRouteBy(s *play, cheapest bool) []giranLeg {
 // GiranSquare's 120 positions, omitting the monument and its approaches.
 // A reservation separates concurrent travellers before their peers appear.
 func (t *worldTrio) giranSpot(s *play, from point) (point, bool) {
+	return t.giranSpotExcept(s, from, point{})
+}
+
+func (t *worldTrio) giranSpotExcept(s *play, from, skip point) (point, bool) {
 	var best point
 	nearest := 2400.0
 	for row, y := range [...]int32{147930, 148050, 148175, 148300, 148425, 148745, 148850, 148995, 149140, 149270} {
@@ -109,7 +113,7 @@ func (t *worldTrio) giranSpot(s *play, from point) (point, bool) {
 			}
 			at := point{81200 + 117*col, y, -3464}
 			d := distance3(from, at)
-			if d >= nearest || !t.campus.town(at) {
+			if d >= nearest || at.x == skip.x && at.y == skip.y || !t.campus.town(at) {
 				continue
 			}
 			surface, ok := t.g.geo.entrySurface(at)

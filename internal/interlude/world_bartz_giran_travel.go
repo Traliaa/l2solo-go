@@ -24,6 +24,7 @@ type giranJourney struct {
 	until, stuck time.Time
 	last         point
 	mode         byte
+	replacements int
 }
 
 func (t *worldTrio) giranTravelBusy(p *huntingParty) bool {
@@ -191,7 +192,11 @@ func (t *worldTrio) giranStep(s *play, j *giranJourney, now time.Time) (bool, er
 	if !giranCenter(from) || !t.campus.town(from) {
 		return true, nil
 	}
-	if !t.giranVacant(s, j.spot) {
+	if os.Getenv("L2SOLO_BARTZ_GIRAN_SITE") == "1" {
+		if !t.giranSite(s, j, from) {
+			return true, nil
+		}
+	} else if !t.giranVacant(s, j.spot) {
 		spot, ok := t.giranSpot(s, from)
 		if !ok {
 			return true, nil

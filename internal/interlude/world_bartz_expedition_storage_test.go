@@ -2,6 +2,7 @@ package interlude
 
 import (
 	"context"
+	"os"
 	"testing"
 	"time"
 )
@@ -61,6 +62,23 @@ func testResaleStorage(t *testing.T, w *worldTrio) {
 		t.Fatal("purchase", src.count(57), trader.count(57))
 	}
 	owned := trader.itemObject(6105)
+	site := os.Getenv("TEST_TRIO_SITE") == "1"
+	j := w.giranStalls.travel.trips[trader]
+	original, deadline, cargo := j.spot, j.until, j.cargo
+	if site {
+		t.Setenv("L2SOLO_BARTZ_GIRAN_SITE", "1")
+		// An ordinary client arrives after the trader reserved a position.
+		exec("INSERT INTO player_accounts(username,password_hash) VALUES ('visitor','ordinary')")
+		exec(`WITH p AS (INSERT INTO interlude_characters(owner_name,slot,name,class_id,sex,hair,color,face,pos_x,pos_y,pos_z)
+			VALUES ('visitor',0,'Visitor',0,0,0,0,0,$1,$2,$3) RETURNING object_id)
+			INSERT INTO interlude_bags(character_id) SELECT object_id FROM p`, original.x, original.y, original.z)
+		v := &play{ctx: ctx, game: w.g, user: "visitor", stream: &stream{Conn: &packetSink{}}}
+		must(v.list(ctx))
+		must(v.process(ctx, packet{13}.ints(0)))
+		must(v.process(ctx, packet{3}))
+		defer v.leave()
+		v.publishPeer()
+	}
 	for i := 0; i < 450 && trader.store == nil; i++ {
 		now = now.Add(200 * time.Millisecond)
 		must(w.market(now))
@@ -76,6 +94,13 @@ func testResaleStorage(t *testing.T, w *worldTrio) {
 	}
 	if trader.count(57) != 84000-fee {
 		t.Fatal("journey cost", trader.count(57), fee)
+	}
+	if site {
+		if j.replacements != 1 || j.until != deadline || j.cargo != cargo || j.mode != 1 ||
+			distance3(original, j.spot) < 100 || distance3(at, j.spot) > 30 || trader.store.lines[0] != cargo {
+			t.Fatal("occupied site reroute", original, at, j, trader.store)
+		}
+		t.Log("rerouted around visitor", original, j.spot, "unchanged cargo", owned, "fare", fee)
 	}
 	b := testGearCustomer(t, w, trader, owned, 19000, now)
 	defer b.leave()
