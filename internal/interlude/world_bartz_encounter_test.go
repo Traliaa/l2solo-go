@@ -142,6 +142,9 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 		must(g.db.QueryRowContext(ctx, `INSERT INTO interlude_characters(owner_name,slot,name,class_id,sex,hair,color,face,pos_x,pos_y,pos_z,xp)
  VALUES ($1,0,$2,$3,0,0,0,0,$4,$5,$6,$7) RETURNING object_id`, user, []string{"Tank", "Caster", "Healer", "Observer", "Shield", "Wizard", "Medic"}[i], class, home.x, home.y, home.z, initialXP).Scan(&id))
 		exec("INSERT INTO interlude_bags(character_id) VALUES ($1)", id)
+		if i == 1 && os.Getenv("TEST_TRIO_OUTING") == "1" {
+			exec("UPDATE interlude_characters SET pos_x=pos_x-600 WHERE object_id=$1", id)
+		}
 		if route {
 			exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,57,100000)", id)
 		}
@@ -220,6 +223,10 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 	}
 	for _, s := range w.members {
 		must(s.syncPeers())
+	}
+	if os.Getenv("TEST_TRIO_OUTING") == "1" {
+		testBartzOutingStorage(t, p, now)
+		return
 	}
 	if create {
 		testBartzFoundStorage(t, &w, guest, now)
