@@ -340,7 +340,7 @@ func (s *play) walkCourseLeg(to point, now time.Time) error {
 }
 
 type courseTrip struct {
-	ivoryWalk bool
+	ivoryWalk []point
 	actor     *play
 	step      courseStep
 	target    *npc
@@ -368,10 +368,8 @@ func (t *huntingParty) chooseCourse(now time.Time) *courseTrip {
 					if t.qaHolyRecall(s, now) {
 						step.use = 736
 					} else {
-						if t.qaIvoryWalk(s, now) {
-							if _, ok := s.qaIvoryNext(); ok {
-								return &courseTrip{actor: s, ivoryWalk: true, until: now.Add(14 * time.Minute)}
-							}
+						if trip := t.qaIvoryTrip(s, now); trip != nil {
+							return trip
 						}
 						step = s.supplyStep(t.campus, now)
 					}
@@ -507,16 +505,8 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 		t.nextCourse = now.Add(time.Minute)
 		return false, nil
 	}
-	if trip.ivoryWalk {
-		if t.qaIvoryWalk(s, now) {
-			if to, ok := s.qaIvoryNext(); ok {
-				return true, s.processAt(s.ctx, packet{1}.ints(to.x, to.y, to.z, from.x, from.y, from.z, 1), now)
-			}
-		}
-		t.trip = nil
-		t.nextCourse = now
-		t.fieldLevel = 0
-		return false, nil
+	if trip.ivoryWalk != nil {
+		return t.qaIvoryPulse(now)
 	}
 	if trip.back {
 		if t.qaOptionalTrip() {

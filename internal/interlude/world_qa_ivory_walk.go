@@ -2,6 +2,7 @@ package interlude
 
 import (
 	"math"
+	"slices"
 	"time"
 )
 
@@ -92,8 +93,9 @@ func (r *region) qaRoadClick(from point, road []point) (point, bool) {
 }
 
 func (s *play) qaIvoryNext() (point, bool) {
-	from := position(s.selected)
-	r := s.game.geo
+	return s.game.geo.qaIvoryTurnHome(position(s.selected))
+}
+func (r *region) qaIvoryTurnHome(from point) (point, bool) {
 	if to, ok := r.qaRoadClick(from, qaIvoryRoad[:]); ok {
 		return to, true
 	}
@@ -109,7 +111,7 @@ func (s *play) qaIvoryNext() (point, bool) {
 func (t *huntingParty) qaIvoryWalk(s *play, now time.Time) bool {
 	if !s.qaPilot || len(t.members) != 1 || !s.worldBot || !s.ownsCharacter() || s.selected.ClassID != 5 || s.count(holyBookID) < 1 || s.count(736) != 0 ||
 		s.qaSavingForTrial() || s.qaHunting(now) || !s.partyReady(now) || s.auto != nil || s.closingOn != nil || len(s.move.path)+len(s.move.remaining) > 0 ||
-		t.campus == nil || !t.safeDeparture() || s.controlled(now, false) {
+		t.campus == nil || !t.safeDeparture() || s.controlled(now, true) {
 		return false
 	}
 	v := s.nextLesson()
@@ -178,4 +180,64 @@ func (r *region) qaWalkSegment(from, to point) bool {
 	}
 	path := r.segment(from, to)
 	return len(path) > 0 && r.huntSegmentOK(path)
+}
+
+// Check the remaining journey before committing to a long optional walk.
+// The itinerary lives only in this trip. A new login starts at the saved
+// position, never at the planned end of the last click.
+func (t *huntingParty) qaIvoryTrip(s *play, now time.Time) *courseTrip {
+	if !t.qaIvoryWalk(s, now) {
+		return nil
+	}
+	at := position(s.selected)
+	goal := qaIvoryRoad[len(qaIvoryRoad)-1]
+	if at == goal {
+		return nil
+	}
+	r := s.game.geo
+	var route []point
+	for at != goal {
+		if len(route) >= len(qaIvoryRoad)+len(qaIvoryWest)+8 {
+			return nil
+		}
+		next, ok := r.qaIvoryTurnHome(at)
+		if !ok || slices.Contains(route, next) {
+			return nil
+		}
+		route = append(route, next)
+		at = next
+	}
+	for _, n := range t.campus.teachers[5] {
+		if n != nil && n.data != nil && n.data.Type == "Trainer" && distance3(goal, n.location()) <= 220 && r.canSeeTarget(goal, n.location()) && qaMerchantFloor(r, n.location()) {
+			return &courseTrip{actor: s, ivoryWalk: route, until: now.Add(14 * time.Minute)}
+		}
+	}
+	return nil
+}
+
+// Send exactly one MoveToLocation. A rejected packet can return nil,
+// so verify that the server actually started movement before advancing.
+func (t *huntingParty) qaIvoryPulse(now time.Time) (bool, error) {
+	trip := t.trip
+	s := trip.actor
+	from := position(s.selected)
+	if len(trip.ivoryWalk) > 0 && t.qaIvoryWalk(s, now) {
+		to := trip.ivoryWalk[0]
+		if s.game.geo.qaWalkSegment(from, to) {
+			if err := s.processAt(s.ctx, packet{1}.ints(to.x, to.y, to.z, from.x, from.y, from.z, 1), now); err != nil {
+				return true, err
+			}
+			if len(s.move.path) > 0 {
+				trip.ivoryWalk = trip.ivoryWalk[1:]
+				return true, nil
+			}
+		}
+	}
+	t.trip = nil
+	t.nextCourse = now
+	if len(trip.ivoryWalk) > 0 {
+		t.nextCourse = now.Add(10 * time.Second)
+	}
+	t.fieldLevel = 0
+	return false, nil
 }

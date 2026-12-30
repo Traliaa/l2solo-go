@@ -73,30 +73,49 @@ func TestQAIvoryRecovery(t *testing.T) {
 		}
 		start.z = l.z
 		set(start)
-		seen := map[point]bool{}
-		for i := 0; i <= len(qaIvoryRoad)+len(qaIvoryWest); i++ {
-			from := position(s.selected)
-			if seen[from] {
-				t.Errorf("loop from %v at %v", start, from)
+		p.trip = p.chooseCourse(now)
+		if p.trip == nil || len(p.trip.ivoryWalk) == 0 {
+			t.Fatal("no walk", start)
+		}
+		began := now
+		for i := 0; p.trip != nil; i++ {
+			if i > len(qaIvoryRoad)+len(qaIvoryWest)+8 {
+				t.Fatal("loop", start)
+			}
+			here := position(s.selected)
+			s.writes.at = now
+			busy, err := p.qaIvoryPulse(now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !busy {
 				break
 			}
-			seen[from] = true
-			trip := p.chooseCourse(now)
-			if trip == nil || !trip.ivoryWalk {
-				if trip == nil || trip.target != master || trip.step.lesson.ID != 262 || distance3(from, master.point) > 220 || !geo.canSeeTarget(from, master.point) {
-					t.Errorf("lost %v at %v after %d", start, from, i)
+			if position(s.selected) != here || !s.move.dirty || len(s.move.path) == 0 {
+				t.Fatal("expected movement", here)
+			}
+			if i == 12 {
+				// Simulate losing the trip and motion halfway through a committed walk.
+				now = now.Add(time.Duration(float64(time.Second) * float64(len(s.move.path)) / float64(2*s.speed())))
+				s.advance(now)
+				s.move = motion{}
+				s.qaTravel = qaTravel{}
+				p.trip = nil
+				p.trip = p.chooseCourse(now)
+				if p.trip == nil || len(p.trip.ivoryWalk) == 0 {
+					t.Fatal("resume", position(s.selected))
 				}
-				break
+				continue
 			}
-			to, ok := s.qaIvoryNext()
-			if !ok || !geo.canMoveToTarget(from, to, geoPolicy{}) {
-				t.Fatal(start, from, to)
-			}
-			path := geo.segment(from, to)
-			if len(path) == 0 || !geo.huntSegmentOK(path) {
-				t.Fatal("segment", from, to)
-			}
-			set(to)
+			now = now.Add(time.Duration(float64(time.Second)*float64(len(s.move.path))/float64(s.speed())) + time.Millisecond)
+			s.advance(now)
+		}
+		if now.Sub(began) >= 14*time.Minute {
+			t.Fatal("walk deadline", now.Sub(began))
+		}
+		trip := p.chooseCourse(now)
+		if trip == nil || trip.target != master || trip.step.lesson.ID != 262 || !geo.canSeeTarget(position(s.selected), master.point) {
+			t.Fatal("no teacher", start)
 		}
 		if distance3(position(s.selected), master.point) > 220 {
 			t.Fatal("walk did not finish", start)
