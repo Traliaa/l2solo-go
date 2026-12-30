@@ -168,7 +168,7 @@ func (t *worldTrio) giranSupplyOffer(now time.Time) peerOffer {
 				if obj == 0 {
 					continue
 				}
-				best = peerOffer{seller: s, buyer: b, item: id, object: obj, qty: qty, price: price, gain: gain, giran: true}
+				best = peerOffer{seller: s, buyer: b, item: id, object: obj, qty: qty, price: price, gain: gain, giran: true, recipe: recipe}
 				break
 			}
 		}
@@ -186,6 +186,9 @@ func (t *worldTrio) giranSupplyPulse(now time.Time) {
 	maps.DeleteFunc(m.bought, func(_ [2]int32, until time.Time) bool { return !now.Before(until) })
 	o := t.giranSupplyOffer(now)
 	if o.buyer != nil {
+		if !t.giranProductionEnabled() {
+			o.recipe = 0
+		}
 		t.dispatchPeer(o, nil)
 	}
 }
