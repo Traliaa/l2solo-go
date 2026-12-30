@@ -18,9 +18,19 @@ type qaCrystalRun struct {
 	using, keyRecovery      bool
 }
 
-func (s *play) qaArtisan() bool {
+func (s *play) qaArtisan() bool { return s.qaSoloSmith(qaPaths[4].first) }
+
+func (s *play) qaWarsmith() bool {
+	if !s.qaSoloSmith(qaPaths[4].second) {
+		return false
+	}
+	level := s.base().level
+	return level >= 40 && level < 50
+}
+
+func (s *play) qaSoloSmith(class int32) bool {
 	r := qaPaths[4]
-	return s.qaPilot && s.worldBot && !s.localMapBot && s.game.server.ID == 1 && s.user == r.login && s.ownsCharacter() && s.selected.Name == r.name && s.selected.ClassID == r.first && s.activeSlot == 0 && s.actor.roster() == nil
+	return s.qaPilot && s.worldBot && !s.localMapBot && s.game.server.ID == 1 && s.user == r.login && s.ownsCharacter() && s.selected.Name == r.name && s.selected.ClassID == class && s.activeSlot == 0 && s.actor.roster() == nil
 }
 
 func (s *play) qaCrystalNeed() int32 {

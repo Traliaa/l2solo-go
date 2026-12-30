@@ -155,7 +155,8 @@ func (s *play) nextLesson() skillLearn {
 		}
 		switch v.ID {
 		case 248:
-			if !s.qaArtisan() || v.Level != 1 || v.Def.Mode != "P" {
+			eligible := s.qaArtisan() && v.Level == 1 || s.qaWarsmith() && (v.Level == 1 || v.Level == 2)
+			if !eligible || v.Def.Mode != "P" {
 				continue
 			}
 			score = 0
