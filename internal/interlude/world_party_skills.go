@@ -204,7 +204,11 @@ func (s *play) attackWithSkill(now time.Time, n *npc) (bool, error) {
 	}
 	base := s.base()
 	if s.qaPilot {
-		if id := s.qaSelfSkill(now, base); id != 0 {
+		id := s.qaSelfSkill(now, base)
+		if id == 0 && s.qaArrowReady(now, n, base) {
+			id = 112
+		}
+		if id != 0 {
 			err := s.action(packet{0x2f}.ints(id, 0).bytes(0), now)
 			return len(s.pending) > 0, err
 		}
