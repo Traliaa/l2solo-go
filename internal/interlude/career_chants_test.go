@@ -67,6 +67,9 @@ func checkChant(t *testing.T, s *play, d skillDefinition) {
 	}
 	before, _, _ := b.attributes()
 	h := impact{launch: true, at: now, spell: w}
+	if w.id == 1229 {
+		a.capturePartyHeal(&h, now)
+	}
 	if song(w.id) {
 		if w.id >= 365 {
 			castShield(t, a, now)

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 	"unicode/utf8"
 )
@@ -275,7 +274,7 @@ func (p *gamePack) loadClericPages(root string) error {
 	if err := read("30022-02a", filepath.Join(dir, "30022-02a.htm")); err != nil {
 		return err
 	}
-	if !strings.Contains(pages["30022-01"], `"bypass `+clericAccept+`"`) {
+	if !hasBypass(pages["30022-01"], clericAccept) {
 		return errors.New("missing acceptance")
 	}
 	for _, key := range []string{"30022", "30030"} {
@@ -290,9 +289,6 @@ func (p *gamePack) loadClericPages(root string) error {
 func (p *gamePack) enableCleric(root string) error {
 	if !p.report.WizardQuest || p.report.JSONFiles == 0 || p.levian[24] == "" {
 		return errors.New("requires shared Mystic JSON pack and Levian")
-	}
-	if !strings.Contains(p.levian[1], `"bypass `+levianScript+` 30037-05.htm"`) || !strings.Contains(p.levian[5], `"bypass -h `+levianScript+` 15"`) {
-		return errors.New("missing Levian class choice")
 	}
 	t, err := p.mysticTemplate(root, "Cleric", 15)
 	if err != nil {
@@ -321,7 +317,7 @@ func (p *gamePack) enableCleric(root string) error {
 			if id == 30022 || id == 30030 {
 				n.data.pages[0] = p.clericPages[fmt.Sprint(id)]
 			}
-			if n.monster() != clericMob(id) || !n.monster() && !strings.Contains(n.data.pages[0], `"bypass Script"`) {
+			if n.monster() != clericMob(id) || !n.monster() && !hasBypass(n.data.pages[0], "Script") {
 				return fmt.Errorf("invalid NPC %d", id)
 			}
 			seen[id] = true

@@ -15,6 +15,8 @@ const animationLimit = 4096
 
 type animation struct {
 	recipient   *participant
+	matchTarget *matchSeat
+	targetLife  uint64
 	other       *npc
 	player      *participant
 	mob         *npc
@@ -233,6 +235,9 @@ func (s *play) flushAnimations() error {
 			}
 		}
 		if r := e.recipient; r != nil {
+			if e.matchTarget != nil && !s.visibleMatchTarget(e) {
+				continue
+			}
 			if r.master != nil {
 				if !s.visibleFarmPet(r) {
 					continue
@@ -319,4 +324,24 @@ func (s *play) visibleLaunch(e *animation) packet {
 		return out
 	}
 	return e.launch
+}
+
+// Validate both the current publication and the observer's last known object.
+// A replacement summon or a new match must not inherit a queued cast.
+func (s *play) visibleMatchTarget(e *animation) bool {
+	r := e.recipient
+	current := r.view.Load()
+	if current == nil || current.dead || current.generation != e.targetLife || current.seat != e.matchTarget || r.match.Load() != e.matchTarget || e.matchTarget.opponent != e.player {
+		return false
+	}
+	known := current
+	if r != s.actor {
+		p := s.peers[r.id]
+		if p.actor != r || p.view == nil || p.view.generation != e.targetLife {
+			return false
+		}
+		known = p.view
+	}
+	id := int32(le.Uint32(e.msg[5:]))
+	return id == r.id || known.pet.id == id && current.pet.id == id && !known.petDead && !current.petDead && !known.pet.dead && !current.pet.dead
 }

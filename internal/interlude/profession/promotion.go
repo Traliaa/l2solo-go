@@ -127,7 +127,7 @@ func (r Second) Action(a int) bool  { return actionClass(r.Script(), a) == r.Cla
 func (r Second) Response(level int, bag map[int]int) string {
 	missing := false
 	for _, id := range r.Proofs() {
-		if bag[id] == 0 {
+		if bag[id] <= 0 {
 			missing = true
 		}
 	}

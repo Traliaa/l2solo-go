@@ -128,6 +128,7 @@ type gamePack struct {
 	repent           *repentPack
 	wing             *wingPack
 	wolf             *wolfPack
+	trialRecipesOnly bool
 	recipes          map[int32]craftRecipe
 	scrolls          map[int32]int32
 	callZones        *gateZones
@@ -152,6 +153,7 @@ type gamePack struct {
 	clericPages      map[string]string
 	wizardPages      map[string]string
 	levian           map[int]string
+	humanMasters     map[int32]map[int]string
 	stories
 	services
 	tutorial   map[string]string
@@ -356,6 +358,9 @@ func buildGamePack(root, dir string, catalog *gamedata.Catalog) (gamePack, error
 		if err = p.enableFighterPaths(root); err != nil {
 			return p, err
 		}
+	}
+	if err = p.checkKnightTransfers(); err != nil {
+		return p, err
 	}
 	if err = p.loadWarsmith(root); err != nil {
 		return p, err

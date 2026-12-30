@@ -734,6 +734,11 @@ func (s *play) runDwarfWith(x *dwarfStep, exchange func(func(context.Context, *s
 			if x.q >= 22 && x.q <= 25 && row.QuestID == x.q-1 {
 				x.forest.prequel = row.Stage == -1
 			}
+			// CT0 records the diamond bonus per character and level band,
+			// including cancelled trials and the alternative level-39 path.
+			if warsmithTrial(x.q) && band(int(row.QuestID)) == band(int(x.q)) {
+				x.first = false
+			}
 			if row.QuestID == x.q {
 				x.first = false
 				x.stage = row.Stage
@@ -943,6 +948,9 @@ func (s *play) runDwarfWith(x *dwarfStep, exchange func(func(context.Context, *s
 	}
 	if x.q == 100 {
 		s.sagaAlly = x.stage == 1701
+	}
+	if warsmithTrial(x.q) && x.first && x.stage == 1 && s.career != nil && s.career.paid != nil {
+		s.career.paid[band(int(x.q))] = true
 	}
 	s.journal[x.q] = dwarfCond(x.q, x.stage)
 	if x.q == 631 {

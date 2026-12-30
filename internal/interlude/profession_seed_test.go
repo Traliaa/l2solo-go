@@ -85,3 +85,31 @@ func TestOffenseRunAwayBoundary(t *testing.T) {
 		t.Fatal("fear renewed on arrival")
 	}
 }
+
+func TestEnergyBoltSeedResistance(t *testing.T) {
+	now := time.Now()
+	w := &attackSkill{id: 1274, element: -1}
+	n := &npc{data: &npcData{elementDefence: [6]int32{30, 50, 70}}}
+	s := play{boosts: make(map[int32]herbEffect)}
+	until := now.Add(5 * time.Second)
+	s.seeds.add(1285, until)
+	check := func(at time.Time, want float64) {
+		t.Helper()
+		if got := s.spellAttribute(n, w, at); got != want || w.element != -1 || w.elementPower != 0 {
+			t.Fatal("Energy Bolt attribute", got, want, w)
+		}
+	}
+	check(now, 1)
+	for i := range int32(3) {
+		s.boosts[1285+i] = herbEffect{amount: 20, until: until}
+		check(now, attributeFactor(float64(20-n.data.elementDefence[i])))
+		check(until, 1)
+		delete(s.boosts, 1285+i)
+	}
+	s.boosts[423] = herbEffect{spirit: &spiritSpec{}, amount: 10, until: until}
+	s.boosts[1286] = herbEffect{amount: 20, until: until}
+	check(now, attributeFactor(-30))
+	delete(s.boosts, 1286)
+	s.boosts[1285] = herbEffect{amount: 20, until: until}
+	check(now, 1)
+}

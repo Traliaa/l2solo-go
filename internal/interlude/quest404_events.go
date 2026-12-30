@@ -8,7 +8,6 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -50,7 +49,7 @@ func (p *gamePack) loadWizardQuest(root string) error {
 			if !ok {
 				continue
 			}
-			if mob != n.monster() || id == 30037 && !isLevian(n) || !mob && id != 30037 && !strings.Contains(n.data.pages[0], `"bypass Script"`) {
+			if mob != n.monster() || id == 30037 && !isLevian(n) || !mob && id != 30037 && !hasBypass(n.data.pages[0], "Script") {
 				return fmt.Errorf("invalid NPC or menu %d", id)
 			}
 			delete(needed, id)
@@ -78,7 +77,7 @@ func (p *gamePack) loadWizardQuest(root string) error {
 		}
 	}
 	for from, to := range map[string]string{"30391-04": "30391-08", "30410-01": "30410-02", "30410-02": "30410-03"} {
-		if !strings.Contains(pages[from+".htm"], `"bypass `+wizardScript+to+`.htm"`) {
+		if !hasBypass(pages[from+".htm"], wizardScript+to+".htm") {
 			return fmt.Errorf("missing action on %s", from)
 		}
 	}
@@ -88,7 +87,11 @@ func (p *gamePack) loadWizardQuest(root string) error {
 }
 
 func (s *play) ownsCharacter() bool {
-	return s.inside && s.selected != nil && s.actor != nil && s.health > 0 && s.actor.id == s.selected.ObjectID && s.actor.owner == s.user && s.selected.OwnerName == s.user
+	return s.health > 0 && s.ownsSessionCharacter()
+}
+
+func (s *play) ownsSessionCharacter() bool {
+	return s.inside && s.selected != nil && s.actor != nil && s.actor.id == s.selected.ObjectID && s.actor.owner == s.user && s.selected.OwnerName == s.user
 }
 
 func (s *play) applyWizard(e q404.Event) error {
@@ -181,8 +184,16 @@ func (s *play) wizardDialog(cmd string) (bool, error) {
 	if id != 30391 && (id < 30409 || id > 30413) {
 		return false, nil
 	}
-	if n.id != s.target || s.pageSource != n || !s.ownsCharacter() || s.serviceNPC() != n || !strings.Contains(s.page, `"bypass `+cmd+`"`) {
+	if n.id != s.target || s.pageSource != n || !s.ownsCharacter() || s.serviceNPC() != n || !hasBypass(s.page, cmd) {
 		return true, s.send(packet{37})
+	}
+	// Only a displayed ScriptLink choice means onTalk. Keep explicit
+	// events separate, especially Parina's acceptance and turn-in.
+	if scriptSelection(cmd, s.target) == wizardQuest {
+		if id != 30391 && s.journal[404] <= 0 {
+			return true, s.send(packet{37})
+		}
+		cmd = "Script"
 	}
 	stage := s.journal[404]
 	page := ""

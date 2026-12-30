@@ -208,9 +208,16 @@ func (s *play) thifiellMenu(n *npc, html string) string {
 		`</a><br><a action="bypass Script ` + name + ` talk">` + name + "</a>" + after
 }
 
+func darkQuestAction(cmd, name string, target int32) (string, bool) {
+	if cmd == "Script" || scriptSelection(cmd, target) == name {
+		return "talk", true
+	}
+	return strings.CutPrefix(cmd, "Script "+name+" ")
+}
+
 func (s *play) darkDialog(cmd string) (bool, error) {
 	n := s.serviceNPC()
-	if n == nil || s.pageSource != n || !s.ownsCharacter() || !hasBypass(s.page, cmd) {
+	if n == nil || n.id != s.target || s.pageSource != n || !s.ownsCharacter() || !hasBypass(s.page, cmd) {
 		return false, nil
 	}
 	choices := s.darkOptions(n)
@@ -237,16 +244,12 @@ func (s *play) darkDialog(cmd string) (bool, error) {
 		}
 	}
 	for _, q := range choices {
-		action := "talk"
-		if cmd != "Script" {
-			var ok bool
-			action, ok = strings.CutPrefix(cmd, "Script "+q.name+" ")
-			if !ok {
-				continue
-			}
+		action, ok := darkQuestAction(cmd, q.name, s.target)
+		if !ok {
+			continue
 		}
 		if repeat := s.game.darkRepeat[q.id]; repeat != nil {
-			return true, s.darkRepeatTalk(n, repeat, action)
+			return true, s.darkRepeatTalk(n, repeat, cmd)
 		}
 		if s.journal[q.id] < 0 {
 			return true, s.showPage(n, s.game.stories["alreadycompleted"])

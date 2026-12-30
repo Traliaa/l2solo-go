@@ -1010,7 +1010,7 @@ const consumeMysticProof = `-- name: ConsumeMysticProof :execrows
 DELETE FROM interlude_items i USING interlude_characters c
 WHERE c.object_id=i.character_id AND c.object_id=$1 AND c.owner_name=$2
 AND ((c.class_id=11 AND i.item_id=1292) OR (c.class_id=15 AND i.item_id=1201))
-AND i.quantity=1 AND i.equipped_slot=-1
+AND i.quantity>0 AND i.equipped_slot=-1
 `
 
 type ConsumeMysticProofParams struct {

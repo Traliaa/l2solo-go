@@ -217,7 +217,7 @@ func (s *play) damageCompanion(amount int32) []packet {
 		return []packet{packet{14}.ints(id, 1, 9, s.companion.hp)}
 	}
 	if s.companion.stored.ControlID != 0 {
-		s.companion.recovery = herbEffect{}
+		s.companion.recovery, s.companion.chantRecovery = herbEffect{}, herbEffect{}
 		s.pet.dead = true
 		s.companion.stop()
 		s.publishPeer()

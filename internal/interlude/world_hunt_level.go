@@ -80,6 +80,11 @@ func (t *huntingParty) chooseField(now time.Time) {
 			if now.Before(t.survey.until) && distance3(at, t.survey.avoid) < 900 && absDelta(at.z, t.survey.avoid.z) <= 64 {
 				continue
 			}
+			// An empty visibility scan can overwrite survey.avoid before
+			// the failed field's exclusion expires.
+			if lead.qaPilot && now.Before(lead.qaTravel.failedUntil) && distance3(at, lead.qaTravel.failedField) < 900 && absDelta(at.z, lead.qaTravel.failedField.z) <= 64 {
+				continue
+			}
 			if level < 20 {
 				if d > 20000 && distance3(t.origin, at) > 20000 {
 					continue

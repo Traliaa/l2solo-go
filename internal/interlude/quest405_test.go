@@ -199,6 +199,13 @@ func TestClericWorld(t *testing.T) {
 			t.Fatal("restart with proof")
 		}
 		levian(22)
+		// Quest.takeItems(..., -1) consumes a positive stack once. Keep
+		// the normal one-item transfer in the other route.
+		quantity := int32(1)
+		if mob == 20029 {
+			quantity = 2
+			exec("UPDATE interlude_items SET quantity=$2 WHERE character_id=$1 AND item_id=1201", c.id, quantity)
+		}
 		exec("UPDATE interlude_characters SET xp=$2 WHERE object_id=$1", c.id, p.experience.ToLevel[20])
 		reconnect()
 		if mob == 20026 {
@@ -213,14 +220,14 @@ func TestClericWorld(t *testing.T) {
 		click(levianScript)
 		click(levianScript + " 30037-02.htm")
 		click(levianScript + " 11")
-		if s.page != p.levian[21] || s.count(1201) != 1 {
+		if s.page != p.levian[21] || s.count(1201) != quantity {
 			t.Fatal("Cleric proof accepted for Wizard")
 		}
 		visit(30037)
 		click(levianScript)
 		click(levianScript + " 30037-05.htm")
 		click(levianScript + " 11")
-		if s.selected.ClassID != 10 || s.count(1201) != 1 {
+		if s.selected.ClassID != 10 || s.count(1201) != quantity {
 			t.Fatal("wrong profession")
 		}
 		click(levianScript + " 15")

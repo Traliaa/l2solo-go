@@ -18,6 +18,7 @@ type duelPet struct {
 	xp                 petExperience
 	body               *wolfBody
 	offered            bool
+	reviveRequest      uint32
 }
 
 func (s *play) petDead() bool {

@@ -102,12 +102,23 @@ type dwarfPack struct {
 	summons     map[int32]*npcData
 }
 
-func dwarfHunt(id int32) bool {
+func warsmithTrial(q int32) bool { return q == 216 || q == 221 || q == 231 }
+
+// Java addKillId for the three Artisan trials, including shared monsters.
+func warsmithHunt(id int32) bool {
 	switch id {
-	case 20079, 20080, 20083, 20154, 20155, 20156, 20168, 20200, 20201, 20202, 20269, 20270, 20271, 20223, 20228, 20157, 20230, 20232, 20234, 20231, 20233, 20144, 20551, 20555, 20781, 27093, 20225, 20229, 27133, 27214, 27215, 27216:
+	case 20079, 20080, 20083, 20154, 20155, 20156, 20168, 20200, 20201, 20202, 20269, 20270, 20271, 20223, 20228, 20157, 20230, 20232, 20234, 20231, 20233, 20225, 20229, 27133:
 		return true
 	}
-	return supplyMob(id) || id >= 21646 && id <= 21651
+	return false
+}
+
+func dwarfHunt(id int32) bool {
+	switch id {
+	case 20144, 20551, 20555, 20781, 27093, 27214, 27215, 27216:
+		return true
+	}
+	return warsmithHunt(id) || supplyMob(id) || id >= 21646 && id <= 21651
 }
 func dwarfField(id int32) bool {
 	switch id {
@@ -139,7 +150,7 @@ func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
 	var tunatunMenu string
 	extraNPCs := map[int32]bool{}
 	for _, q := range dwarfQuests {
-		if !full && !villageOrIsland(q.id) {
+		if !full && !villageOrIsland(q.id) && (!p.report.Warsmith || !warsmithTrial(q.id)) {
 			continue
 		}
 		if q.id == 631 || q.id == 20 && !farm || destinyQuest(q.id) && !d.destiny {
@@ -147,7 +158,7 @@ func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
 		}
 		route, meeting := meetings[q.id]
 		delivery, isDelivery := deliveries[q.id]
-		if q.id >= 11 && q.id <= 25 || q.id >= 31 && q.id <= 39 || familyRoutes[q.id] != nil || homeQuest(q.id) || villageOrIsland(q.id) || baitFor(q.id) != nil {
+		if q.id >= 11 && q.id <= 25 || q.id >= 31 && q.id <= 39 || familyRoutes[q.id] != nil || homeQuest(q.id) || villageOrIsland(q.id) || baitFor(q.id) != nil || !full && warsmithTrial(q.id) {
 			if _, err := os.Stat(filepath.Join(dir, "scripts/quests", q.name)); os.IsNotExist(err) {
 				continue
 			} else if err != nil {
@@ -413,21 +424,46 @@ func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
 		d.pages[q.id] = pages
 		d.talks[q.id] = talk
 	}
-	if len(d.pages) == 0 {
+	if len(d.pages) == 0 && !p.report.Warsmith {
 		return nil
 	}
-	if full {
-		for _, pair := range [][2]int32{{1661, 1661}, {7202, 7205}, {7211, 7216}, {7221, 7226}, {7237, 7238}, {7242, 7243}, {2784, 2809}, {2864, 2878}, {2916, 2916}, {3023, 3025}, {3030, 3030}, {3119, 3139}, {3238, 3275}, {3428, 3428}, {7562, 7562}, {1867, 1867}, {6622, 6622}, {7080, 7081}, {7108, 7109}, {7297, 7298}, {7328, 7329}, {7359, 7360}, {7390, 7391}, {7421, 7422}, {7452, 7453}, {7514, 7515}, {7607, 7608}} {
-			for id := pair[0]; id <= pair[1]; id++ {
-				if _, ok := p.defs[id]; ok {
-					continue
-				}
-				item, err := p.readItem(root, id)
-				if err != nil {
-					return err
-				}
-				p.defs[id] = item
+	trials := p.report.Warsmith
+	var ranges [][2]int32
+	if trials {
+		for _, id := range []int32{216, 221, 231} {
+			if d.pages[id] == nil {
+				return fmt.Errorf("missing Warsmith trial %d", id)
 			}
+		}
+		if err := p.ensureTrialRecipes(root); err != nil {
+			return err
+		}
+		ranges = [][2]int32{{2864, 2878}, {2916, 2916}, {3023, 3025}, {3030, 3030}, {3119, 3139}, {3238, 3275}, {3428, 3428}, {7562, 7562}, {1867, 1867}}
+		if !full {
+			// npc.go preloads these fields only with DwarfWarehouseChange2.
+			for id := int32(20000); id < 30000; id++ {
+				if warsmithHunt(id) {
+					extraNPCs[id] = true
+				}
+			}
+			for _, id := range []int32{30621, 30622, 30673} {
+				extraNPCs[id] = true
+			}
+		}
+	}
+	if full {
+		ranges = append(ranges, [][2]int32{{1661, 1661}, {7202, 7205}, {7211, 7216}, {7221, 7226}, {7237, 7238}, {7242, 7243}, {2784, 2809}, {6622, 6622}, {7080, 7081}, {7108, 7109}, {7297, 7298}, {7328, 7329}, {7359, 7360}, {7390, 7391}, {7421, 7422}, {7452, 7453}, {7514, 7515}, {7607, 7608}}...)
+	}
+	for _, pair := range ranges {
+		for id := pair[0]; id <= pair[1]; id++ {
+			if _, ok := p.defs[id]; ok {
+				continue
+			}
+			item, err := p.readItem(root, id)
+			if err != nil {
+				return err
+			}
+			p.defs[id] = item
 		}
 	}
 	if d.destiny {
@@ -501,8 +537,11 @@ func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
 		}
 	}
 	var summons []int32
+	if trials {
+		summons = append(summons, 20150)
+	}
 	if full {
-		summons = []int32{20150, 27092, 30628, 27259, 27248, 27309, 27260, 27249, 27308, 31601, 31596}
+		summons = append(summons, 27092, 30628, 27259, 27248, 27309, 27260, 27249, 27308, 31601, 31596)
 	}
 	if d.pages[21] != nil {
 		summons = append(summons, 31524, 31525)
@@ -556,7 +595,7 @@ func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
 		}
 	}
 	for id := int32(20000); id < 30000; id++ {
-		if full && dwarfHunt(id) && !seen[id] {
+		if !seen[id] && (full && dwarfHunt(id) || trials && warsmithHunt(id)) {
 			missing[id] = true
 		}
 	}

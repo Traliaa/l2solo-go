@@ -17,9 +17,13 @@ func (a *qaActor) observeHunt(now time.Time, cursor int, previous *courseTrip) {
 	h.window.observe(p, now)
 	if previous != nil && previous != p.trip || p.focus != nil {
 		s.qaTravel.resetLeg()
+		s.qaCrystal.source = 0
 	}
 	if previous != nil && previous != p.trip && previous.step.restock != nil && previous.step.sale == nil {
 		s.qaShop.returned(now, s.selected.Xp, previous.back)
+		if previous.step.restock.qaRemote {
+			s.qaShop.remoteUntil = now.Add(qaLimit * qaInterval)
+		}
 	}
 	if trip := p.trip; trip != nil && trip.step.lesson.ID != 0 {
 		if trip != previous || h.lesson != trip.step.lesson.ID {
@@ -99,16 +103,45 @@ func (a *qaActor) huntDetails(now time.Time) []any {
 		state = "focused"
 	}
 	w := h.window
-	args := []any{"state", state, "selected", s.target, "hp", int(s.health), "mp", s.mp, "sp", s.selected.Sp,
+	kind := s.huntShotKind()
+	args := []any{"field_level", p.fieldLevel, "weapon", s.dutyHand(), "adena", s.count(57), "charge_item", s.ownedCharge(kind), "charged", s.shots.loaded[kind] != 0, "state", state, "selected", s.target, "hp", int(s.health), "mp", s.mp, "sp", s.selected.Sp,
 		"path", len(s.move.path), "segments", len(s.move.remaining), "walk_attempts", s.huntWalk.attempts,
 		"field_distance", int(distance3(from, p.home)), "field_found", p.fieldFound, "ticks", w.ticks,
 		"moving_ticks", w.moving, "rest_ticks", w.resting, "action_ticks", w.casting, "control_ticks", w.control, "cooldown_ticks", w.cooldown, "no_target", w.none, "assigned", w.assigned, "attacks", w.started,
 		"lost_live", w.lostLive, "refusals", h.stall.refusals, "rejected_object", h.stall.rejected}
+	args = append(args, "field_x", p.home.x, "field_y", p.home.y, "field_z", p.home.z, "hunt_only", s.qaHunting(now))
+	if p.campus != nil && a.current.quest != 0 && a.current.quest == a.path.quest && s.selected.ClassID == a.path.starter {
+		step := s.careerStep(p.campus)
+		if step.npc != 0 {
+			args = append(args, "objective_npc", step.npc)
+		} else if len(step.mobs) > 0 {
+			args = append(args, "objective_mobs", step.mobs)
+		}
+	}
+	if q := s.qaTravel; q.hasClick {
+		args = append(args, "last_goal_x", q.lastGoal.x, "last_goal_y", q.lastGoal.y, "last_goal_z", q.lastGoal.z,
+			"last_click_x", q.lastClick.x, "last_click_y", q.lastClick.y, "last_click_z", q.lastClick.z)
+	}
+	if q := s.qaTravel; q.hasFailedField {
+		args = append(args, "failed_field_x", q.failedField.x, "failed_field_y", q.failedField.y, "failed_field_z", q.failedField.z)
+	}
 	if q := s.qaTravel; q.failures > 0 || !q.deadline.IsZero() {
 		args = append(args, "route_failures", q.failures, "last_route_failure", q.reason, "failed_npc", q.npc, "walk_rejected", q.rejected, "walk_goal", q.goal)
 	}
+	if s.qaArtisan() && (s.journal[216] == 6 || s.journal[221] == 8) {
+		var rank int32
+		for _, skill := range s.learned {
+			if skill.ID == 248 && !skill.disabled {
+				rank = skill.DisplayLevel
+			}
+		}
+		args = append(args, "crystallize_rank", rank, "d_crystals", s.count(1458), "rings", s.count(3139), "titan_key", s.count(3030), "crystal_target", s.qaCrystal.item)
+	}
+	if pair := s.qaPair; len(pair.blocked) > 0 {
+		args = append(args, "pair_blocked", len(pair.blocked), "pair_restore", pair.restore.ObjectID)
+	}
 	if shop := s.qaShop; shop.trips > 0 {
-		args = append(args, "shop_trips", shop.trips, "shop_npc", shop.npc, "shop_list", shop.list, "shop_result", shop.result, "shop_failures", shop.failures, "shop_deferred", shop.blocked(now, s.selected.Xp))
+		args = append(args, "shop_trips", shop.trips, "shop_npc", shop.npc, "shop_list", shop.list, "shop_result", shop.result, "shop_failures", shop.failures, "shop_deferred", s.qaHunting(now) || shop.blocked(now, s.selected.Xp))
 	}
 	if !h.stall.since.IsZero() {
 		args = append(args, "idle_seconds", int(now.Sub(h.stall.since).Seconds()))
@@ -123,7 +156,7 @@ func (a *qaActor) huntDetails(now time.Time) []any {
 		target.mu.Lock()
 		hp := target.hp
 		target.mu.Unlock()
-		args = append(args, "target_npc", target.data.ID, "target_object", target.id, "target_hp", hp,
+		args = append(args, "target_npc", target.data.ID, "target_object", target.id, "target_hp", hp, "target_x", to.x, "target_y", to.y, "target_z", to.z,
 			"distance", int(distance3(from, to)), "visible", s.visible[target.id] == target)
 		if s.game.geo != nil && distance3(from, to) <= 900 {
 			args = append(args, "sight", s.game.geo.huntSight(from, to), "direct_walk", s.game.geo.canMoveToTarget(from, to, geoPolicy{}))
@@ -146,7 +179,9 @@ func (a *qaActor) huntDetails(now time.Time) []any {
 // pulse still applies target priority, visibility, combat and movement rules.
 func (a *qaActor) reselectHunt(now time.Time) (string, error) {
 	p := &a.party
-	if len(p.members) != 1 || p.trip != nil || a.current.quest != 0 {
+	waitingForLevel := a.current.level == 19 && a.current.class == a.path.starter &&
+		a.current.quest == a.path.quest && a.current.goal.proof
+	if len(p.members) != 1 || p.trip != nil || a.current.quest != 0 && !waitingForLevel {
 		return "protected", nil
 	}
 	s := p.members[0]

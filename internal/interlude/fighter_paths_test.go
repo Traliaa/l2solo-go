@@ -219,6 +219,13 @@ func TestFighterPathsWorld(t *testing.T) {
 				talk(30327)
 				check(3)
 				talk(30317)
+				reconnect()
+				click(elfKnightScript + "30317-02.htm")
+				check(3)
+				if s.count(1202) != 1 || s.count(1205) != 20 {
+					t.Fatal("lost Sorius letter or topaz")
+				}
+				talk(30317)
 				click(elfKnightScript + "30317-02.htm")
 				check(4)
 				reconnect()
@@ -513,5 +520,70 @@ func TestFighterPathElfGates(t *testing.T) {
 				t.Fatal(id, roll)
 			}
 		}
+	}
+}
+
+func TestKnightPathCreditAfterDeath(t *testing.T) {
+	for _, tc := range []struct {
+		q, class, mob, stage, mark int32
+		slot, roll                 int
+	}{
+		{406, 18, 20035, 1, 1202, 2, 6},
+		{406, 18, 20782, 4, 1276, 3, 4},
+		{410, 31, 20049, 1, 1237, 1, 0},
+		{410, 31, 20038, 4, 1240, 4, 0},
+		{410, 31, 20043, 4, 1240, 5, 0},
+	} {
+		t.Run(fmt.Sprint(tc.mob), func(t *testing.T) {
+			g := &Game{}
+			g.pathPages = map[string]string{}
+			g.report.DarkFighters = true
+			s := &play{inside: true, user: "fighter", game: g, actor: &participant{id: 1, owner: "fighter"}, selected: &character{ObjectID: 1, OwnerName: "fighter", ClassID: tc.class}}
+			s.health = 1
+			s.journal[tc.q] = tc.stage
+			s.bags = map[int32]bag{1: {{InterludeItem: storage.InterludeItem{ItemID: tc.mark, Quantity: 1, EquippedSlot: -1}}}}
+			draws := 0
+			s.pathDraw = func(n int) int {
+				draws++
+				if n != 10 || tc.q != 406 || draws > 1 {
+					t.Fatal("unexpected roll")
+				}
+				return tc.roll
+			}
+			hit := s.knightPathHit(tc.mob)
+			s.health = 0
+			e, ok := hit.take(s)
+			if !ok || s.ownsCharacter() || e.roll != tc.roll {
+				t.Fatal("lost kill or allowed live action", e)
+			}
+			next, _ := s.pathState(tc.q).advance(tc.q, e, tc.class, 20)
+			if next.items[tc.slot] != 1 {
+				t.Fatal("missing item", next)
+			}
+			if _, ok := hit.take(s); ok {
+				t.Fatal("replayed kill")
+			}
+
+			s.health = 1
+			hit = s.knightPathHit(tc.mob)
+			s.journal[tc.q] = 0
+			if _, ok := hit.take(s); ok {
+				t.Fatal("cancelled quest")
+			}
+			s.journal[tc.q] = tc.stage
+			if _, ok := hit.take(s); ok {
+				t.Fatal("reused rejected kill")
+			}
+			hit = s.knightPathHit(tc.mob)
+			s.actor = &participant{id: 1, owner: s.user}
+			if _, ok := hit.take(s); ok {
+				t.Fatal("kill crossed reconnect")
+			}
+			hit = s.knightPathHit(tc.mob)
+			s.selected.OwnerName = "other"
+			if _, ok := hit.take(s); ok {
+				t.Fatal("wrong owner")
+			}
+		})
 	}
 }

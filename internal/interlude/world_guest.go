@@ -33,6 +33,7 @@ func assistRank(rank int, n, assist *npc) int {
 
 // One immutable offer per death. Only the player's session can accept it.
 type partyRaise struct {
+	request    uint32
 	caster     *participant
 	group      *partyRoster
 	generation uint64
@@ -40,11 +41,18 @@ type partyRaise struct {
 }
 
 func (o *partyRaise) valid(a *participant) bool {
-	if a.roster() != o.group || o.caster.roster() != o.group || a.match.Load() != nil || o.caster.match.Load() != nil {
+	// PC_BODY has no party restriction. Only the bot's party offer is roster-bound.
+	if o.request == 0 && (a.roster() != o.group || o.caster.roster() != o.group) {
+		return false
+	}
+	if a.world == nil || a.world != o.caster.world || a.field.Load() != nil || o.caster.field.Load() != nil {
+		return false
+	}
+	if a.match.Load() != nil || o.caster.match.Load() != nil {
 		return false
 	}
 	v, h := a.view.Load(), o.caster.view.Load()
-	return v != nil && v.dead && !v.blessing && v.generation == o.generation && h != nil && !h.dead
+	return v != nil && v.dead && !v.blessing && !v.siegeBlocksRaise && v.generation == o.generation && h != nil && !h.dead
 }
 
 // Serialize delivery with publication of a new life or logout.
@@ -100,13 +108,24 @@ func (s *play) raiseGuest(now time.Time) error {
 	return nil
 }
 
+// The target session may already have synchronized a new siege before
+// publishing its next peer view. Recheck locally at display and consent.
+func (s *play) siegeBlocksRaise() bool {
+	f := s.battlefield
+	if !s.inSiege(f) || f.retired.Load() {
+		return false
+	}
+	clan := s.actor.clan.id
+	return clan == 0 || !f.castle.Attackers[clan] && !f.castle.Defenders[clan]
+}
+
 func (s *play) receivePartyRaise(now time.Time) error {
 	o := s.actor.raise.Load()
-	if o == nil || o == s.partyOffer || !now.Before(o.until) || !o.valid(s.actor) {
+	if o == nil || o == s.partyOffer || !now.Before(o.until) || !o.valid(s.actor) || s.siegeBlocksRaise() {
 		return nil
 	}
 	s.partyOffer = o
-	return s.send(packet{0xed}.ints(revivePrompt, 1, 0).text(o.caster.name).ints(0, 0))
+	return s.send(packet{0xed}.ints(revivePrompt, 1, 0).text(o.caster.name).ints(0, int32(o.request)))
 }
 func (s *play) answerPartyRaise(b []byte) error {
 	if len(b) != 13 {
@@ -117,12 +136,14 @@ func (s *play) answerPartyRaise(b []byte) error {
 	}
 	o := s.partyOffer
 
-	if o == nil || o != s.actor.raise.Load() || !s.commandTime().Before(o.until) || !o.valid(s.actor) {
+	// Claim exactly the displayed offer. A disconnected caster can be
+	// replaced between validation and the response. The expired marker
+	// suppresses automatic retries until the next life.
+	if o == nil || o.request != le.Uint32(b[9:]) || !s.commandTime().Before(o.until) || !o.valid(s.actor) || s.siegeBlocksRaise() || !s.actor.raise.CompareAndSwap(o, &partyRaise{}) {
 		return nil
 	}
+	s.partyOffer = nil
 	if le.Uint32(b[5:]) != 1 {
-		s.partyOffer = nil
-		s.actor.raise.Store(&partyRaise{}) // Expired marker suppresses retries until the next life.
 		return nil
 	}
 	t, _, _ := s.attributes()

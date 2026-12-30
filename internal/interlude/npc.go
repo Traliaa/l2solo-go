@@ -794,6 +794,16 @@ func (n *npc) inPeriod(night bool) bool {
 	return n.forestPeriod == "" || (n.forestPeriod == "night") == night
 }
 
+func (s *play) loseNPCSelection(id int32) {
+	if s.target != id {
+		return
+	}
+	s.target = 0
+	if !s.keepsCastTarget() || s.pending[0].target == s.visible[id] {
+		s.pending = nil
+	}
+}
+
 func (s *play) syncNPCs() error {
 	if !s.inside || len(s.game.npcs) == 0 {
 		return nil
@@ -914,10 +924,7 @@ func (s *play) syncNPCs() error {
 		if next[id] == nil {
 			delete(s.hp, id)
 			msgs = append(msgs, packet{0x12}.ints(id, 0))
-			if s.target == id {
-				s.target = 0
-				s.pending = nil
-			}
+			s.loseNPCSelection(id)
 		}
 	}
 	s.cell, s.visible = k, next

@@ -24,6 +24,7 @@ type hitBonus struct {
 	Low   bonusValue `xml:"low"`
 }
 type impact struct {
+	sweepClaim    *spoilClaim
 	servitorID    int32
 	melee         bool
 	announced     bool
@@ -230,7 +231,7 @@ func (s *play) tickWithNPCs(now time.Time, observe func(*play, time.Time) error)
 			}
 			continue
 		}
-		if h.spell != nil && !resurrectionBlessing(h.spell.id) && h.spell.id != 341 && h.spell.id != 1409 && !seedSpell(h.spell.id) && !protection(h.spell.id) && !memberBlessing(h.spell.id) && elementalSpell(h.spell.id) {
+		if h.support == nil && h.spell != nil && !resurrectionBlessing(h.spell.id) && h.spell.id != 341 && h.spell.id != 1409 && !seedSpell(h.spell.id) && !protection(h.spell.id) && !memberBlessing(h.spell.id) && elementalSpell(h.spell.id) {
 			if err := s.elementImpact(h, now, rand.IntN); err != nil {
 				return err
 			}
@@ -273,7 +274,32 @@ func (s *play) tickWithNPCs(now time.Time, observe func(*play, time.Time) error)
 			continue
 		}
 		n := h.target
-		if n == nil || !h.poleSecondary && n != s.visible[s.target] || h.poleSecondary && (s.visible[n.id] != n || !s.poleHostile(n)) {
+		if h.spell != nil && starterPhysical(h.spell.id) {
+			if n != nil && s.visible[n.id] == n {
+				if err := s.physicalImpact(now, h, n); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		if h.spell.directMysticAttack() {
+			if s.health <= 0 || n == nil || s.visible[n.id] != n {
+				out = append(out, packet{0x49}.ints(s.selected.ObjectID))
+				continue
+			}
+			if h.launch {
+				from, to := position(s.selected), n.location()
+				radius := math.Trunc(s.game.classes[s.selected.ClassID].radius[s.selected.Sex])
+				if distance3(from, to) >= float64(h.spell.escape)+radius || h.checkSight && (s.game.geo == nil || !s.game.geo.canSeeTarget(from, to)) {
+					out = append(out, packet{0x49}.ints(s.selected.ObjectID))
+					continue
+				}
+				h.launch = false
+				h.at = h.at.Add(shieldFlight)
+				s.pending = append(s.pending, h)
+				continue
+			}
+		} else if n == nil || !h.poleSecondary && n != s.visible[s.target] || h.poleSecondary && (s.visible[n.id] != n || !s.poleHostile(n)) {
 			continue
 		}
 		if h.spell != nil && (h.spell.id == 42 || h.spell.id == 254) {
@@ -282,7 +308,10 @@ func (s *play) tickWithNPCs(now time.Time, observe func(*play, time.Time) error)
 			}
 			continue
 		}
-		if n.health(now, 0) == 0 {
+		// CT0 charges a launched direct spell even if its visible victim died.
+		// Never feed that corpse to damage, drain or reward processing.
+		dead := n.health(now, 0) == 0
+		if dead && !h.spell.directMysticAttack() {
 			if h.spell == nil && !h.poleSecondary {
 				out = append(out, packet{0x25})
 			}
@@ -294,7 +323,7 @@ func (s *play) tickWithNPCs(now time.Time, observe func(*play, time.Time) error)
 			}
 		}
 		if h.spell != nil && h.spell.curse != nil {
-			if err := s.curseHit(n, h, now); err != nil {
+			if err := s.curseHit(n, h, now, rand.IntN(100)); err != nil {
 				return err
 			}
 			continue
@@ -321,17 +350,18 @@ func (s *play) tickWithNPCs(now time.Time, observe func(*play, time.Time) error)
 			}
 			out = append(out, s.mana())
 		}
+		if dead {
+			continue
+		}
 		var applied int32
 		if err := s.landMeasured(n, now, h.damage, false, &applied); err != nil {
 			return err
 		}
-		if h.melee && applied > 0 && s.health > 0 && now.Before(s.boosts[1357].until) && h.damage >= 20 {
-			s.health = s.recoverHP(s.base().hp, float64(h.damage/20))
-			out = append(out, s.vitals())
-		}
-		if buff := s.boosts[5187]; h.melee && applied > 0 && s.health > 0 && now.Before(buff.until) {
-			s.health = s.recoverHP(s.base().hp, math.Trunc(float64(applied)*buff.amount/100))
-			out = append(out, s.vitals())
+		if h.melee && applied > 0 && s.health > 0 {
+			if amount := meleeAbsorption(s.boosts, now, h.damage, applied); amount > 0 {
+				s.health = s.recoverHP(s.base().hp, amount)
+				out = append(out, s.vitals())
+			}
 		}
 		if applied > 0 && h.spell != nil && h.spell.drain > 0 && s.health > 0 {
 			t, _, _ := s.attributes()
@@ -364,10 +394,7 @@ func (s *play) tickWithNPCs(now time.Time, observe func(*play, time.Time) error)
 				out = append(out, packet{0x12}.ints(id, 0))
 			}
 			s.hp[id] = -1
-			if s.target == id {
-				s.target = 0
-				s.pending = nil
-			}
+			s.loseNPCSelection(id)
 			continue
 		}
 		if known && hp == old {
@@ -613,6 +640,10 @@ func (s *play) cast(now time.Time, n *npc, t template, w *attackSkill, armed boo
 	return s.castPoint(now, n, t, w, armed, point{})
 }
 func (s *play) castPoint(now time.Time, n *npc, t template, w *attackSkill, armed bool, center point) error {
+	// Area.java checks the centre before collecting any neighbours.
+	if w.id == 1181 && (!s.areaMonster(n) || s.visible[n.id] != n || n.health(now, 0) <= 0) {
+		return s.send(packet{0x25})
+	}
 	if w.id == 1429 && !s.gateCaster() {
 		return s.send(packet{37})
 	}
@@ -674,6 +705,9 @@ func (s *play) castPoint(now time.Time, n *npc, t template, w *attackSkill, arme
 			targets = s.spellTargets(n, w, now, rand.IntN)
 		}
 		s.pending = []impact{{targets: targets, target: n, launch: true, checkSight: hit > 550, at: s.ready.Add(-400 * time.Millisecond), spell: w, charged: mult > 1, shot: mult}}
+		if w.id == 1229 {
+			s.capturePartyHeal(&s.pending[0], now)
+		}
 		c, loc, id := s.selected, s.pet.pos, s.pet.id
 		if servitorTarget(w.id) {
 			s.pending[0].servitorID = id
@@ -717,6 +751,11 @@ func (s *play) castPoint(now time.Time, n *npc, t template, w *attackSkill, arme
 		d = 0
 	}
 	s.pending = []impact{{target: n, at: s.ready, damage: int32(d * randomFactor(t.spread)), spell: w, charged: mult > 1, shot: mult}}
+	if w.directMysticAttack() && w.escape > 0 {
+		h := &s.pending[0]
+		h.at = h.at.Add(-shieldFlight)
+		h.launch, h.checkSight = true, hit > 550
+	}
 	c := s.selected
 	loc := n.location()
 	c.Heading = combatHeading(position(c), loc)
@@ -776,6 +815,19 @@ func (s *play) skillAction(b []byte, now time.Time, center *point) error {
 	fail := func() error { return s.send(packet{0x25}) }
 	if err := s.syncCastle(now); err != nil {
 		return err
+	}
+	if b[0] == 4 && len(b) == 18 && b[17] == 0 && s.seat != nil {
+		id := int32(le.Uint32(b[1:]))
+		if v := s.enemyView(id); v != nil && v.pet.id == id {
+			if len(s.pending) > 0 {
+				return fail()
+			}
+			if err := s.stopAttack(); err != nil {
+				return err
+			}
+			s.target = id
+			return s.send(packet{0xa6}.ints(id).short(0).ints(0), packet{0x29}.ints(c.ObjectID, id, c.PosX, c.PosY, c.PosZ, 0))
+		}
 	}
 	if b[0] == 4 && len(b) == 18 && b[17] == 0 && s.liveRecoveryPet(int32(le.Uint32(b[1:])), now) {
 		if len(s.pending) > 0 {
@@ -844,10 +896,19 @@ func (s *play) skillAction(b []byte, now time.Time, center *point) error {
 					return s.toggleStance(now, d)
 				}
 				d = t.castDefinition(d)
+				if d.ID == 1016 && !s.worldBot {
+					return s.castPlayerRevival(now, t, d)
+				}
 				if d.ID == 1216 || d.ID == 1001 {
 					return s.self(now, &d, t)
 				}
 				w = d.Attack
+				if w != nil && w.id == 1151 {
+					return s.castCorpseDrain(now, t, n, w)
+				}
+				if w != nil && enemyMagic(w.id) && (w.id != 1398 || n == nil || !n.monster()) {
+					return s.castEnemyMagic(now, t, w)
+				}
 				if w != nil && fighterSelf(w.id) {
 					return s.castFighterSelf(now, t, w)
 				}
@@ -920,7 +981,11 @@ func (s *play) skillAction(b []byte, now time.Time, center *point) error {
 					return s.castAt(now, nil, t, w, knownPeer{})
 				}
 				if w != nil && w.id == 42 {
-					if n == nil || !n.monster() || n.health(now, 0) != 0 || distance2(n.location(), position(c)) > s.attackLimit(t, n, w) || s.mp < w.cost || now.Before(s.ready) || now.Before(s.skillReuse[w.id]) || len(s.pending) > 0 {
+					if n == nil || !n.monster() || n.health(now, 0) != 0 || distance2(n.location(), position(c)) >= s.attackLimit(t, n, w) || s.game.geo == nil || !s.game.geo.canSeeTarget(position(c), n.location()) || s.mp < w.cost || now.Before(s.ready) || now.Before(s.skillReuse[w.id]) || len(s.pending) > 0 {
+						return fail()
+					}
+					claim := s.sweepCandidate(n, now)
+					if claim == nil {
 						return fail()
 					}
 					if err := s.stopAttack(); err != nil {
@@ -928,7 +993,7 @@ func (s *play) skillAction(b []byte, now time.Time, center *point) error {
 					}
 					s.startReuse(w.id, w.rank, now, w.reuse)
 					s.ready = now.Add(time.Duration(w.hit) * time.Millisecond)
-					s.pending = []impact{{target: n, at: s.ready, spell: w}}
+					s.pending = []impact{{target: n, at: s.ready, spell: w, sweepClaim: claim}}
 					loc := n.location()
 					return s.send(packet{0x48}.ints(c.ObjectID, n.id, w.id, w.rank, w.hit, w.reuse, c.PosX, c.PosY, c.PosZ, 0, loc.x, loc.y, loc.z))
 				}
@@ -990,7 +1055,9 @@ func (s *play) skillAction(b []byte, now time.Time, center *point) error {
 				return err
 			}
 			s.target = id
-			s.pending = nil
+			if !s.keepsCastTarget() {
+				s.pending = nil
+			}
 			return s.send(packet{0xa6}.ints(id).short(0).ints(0), packet{0x29}.ints(id, id, c.PosX, c.PosY, c.PosZ, 0))
 		}
 		if peer, known := s.peers[id]; known && s.seat != nil && s.target == id && b[17] <= 1 {
@@ -1015,7 +1082,9 @@ func (s *play) skillAction(b []byte, now time.Time, center *point) error {
 				return err
 			}
 			s.target = id
-			s.pending = nil
+			if !s.keepsCastTarget() {
+				s.pending = nil
+			}
 			var delta int32
 			if n.monster() {
 				delta = t.level - n.data.Level

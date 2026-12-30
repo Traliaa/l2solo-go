@@ -4,20 +4,19 @@ package interlude
 import (
 	"fmt"
 	"math"
-	"math/rand/v2"
 	"strconv"
 	"time"
 )
 
 type npcCurse struct {
-	blocksTrait, abyss bool
-	resist             [6]float64
-	vortex             *vortexEffect
-	group              string
-	priority           int32
-	life, period       time.Duration
-	value              float64
-	con                bool
+	blocksTrait, abyss, fractionalDot bool
+	resist                            [6]float64
+	vortex                            *vortexEffect
+	group                             string
+	priority                          int32
+	life, period                      time.Duration
+	value                             float64
+	con                               bool
 }
 type appliedCurse struct {
 	*npcCurse
@@ -61,6 +60,7 @@ func (d skillDefinition) resolveCurse(w *attackSkill) error {
 		if e.Ticks <= 0 || !supported {
 			return bad
 		}
+		m.fractionalDot = hostileMagic(w.id)
 		m.period = time.Duration(e.Ticks) * 666 * time.Millisecond
 		m.value, err = d.scalar(e.Power)
 	case "Debuff":
@@ -69,6 +69,12 @@ func (d skillDefinition) resolveCurse(w *attackSkill) error {
 		}
 		m.value, err = d.scalar(e.Mul[0].Raw)
 	case "Fear", "Sleep":
+		if w.id == 1097 {
+			if m.group != "SLEEP" || e.Name != "Sleep" || d.Trait != "SLEEP" || d.Wake != "true" || len(d.Effects) != 2 || d.Effects[1].Name != "DefenceTrait" || d.Effects[1].ResistSleep != "100" {
+				return bad
+			}
+			m.blocksTrait = true
+		}
 		if m.group != "TURN_FLEE" && m.group != "SLEEP" {
 			return bad
 		}
@@ -86,7 +92,7 @@ func (w *attackSkill) elementChance(d *npcData, mods *statMods, magic, shot, att
 		return 100
 	}
 	stat := d.Stats.Men
-	if w.curse.con {
+	if w.curse != nil && w.curse.con {
 		stat = d.Stats.Con
 	}
 	if shot != 4 {
@@ -112,13 +118,13 @@ func (w *attackSkill) elementChance(d *npcData, mods *statMods, magic, shot, att
 			}
 		}
 	}
-	// Player.ini bounds for 0.1.27. Keep the existing starter skills independent.
-	if elementalSpell(w.id) || w.reflectable {
+	// Player.ini overrides the Java defaults for these CT0 spells.
+	if hostileMagic(w.id) || w.id == 1164 || elementalSpell(w.id) || w.reflectable {
 		return max(0, min(25, chance*attribute*1.01))
 	}
 	return max(10, min(90, chance*attribute*1.01))
 }
-func (s *play) curseHit(n *npc, h impact, now time.Time) error {
+func (s *play) curseHit(n *npc, h impact, now time.Time, roll int) error {
 	w := h.spell
 	if n.castleTower || n.castleGuard && !s.guardHostile(n) || s.health <= 0 || s.mp < w.cost || s.game.geo == nil || distance3(position(s.selected), n.location()) > float64(w.escape)+s.base().radius[s.selected.Sex] || !s.game.geo.canSeeTarget(position(s.selected), n.location()) {
 		return s.send(packet{0x49}.ints(s.selected.ObjectID))
@@ -136,11 +142,15 @@ func (s *play) curseHit(n *npc, h impact, now time.Time) error {
 		}
 	}
 	m := w.curse
-	landed := float64(rand.IntN(100)) < w.curseChance(n.data, t.mods, t.magic, h.shot)
+	landed := float64(roll) < w.curseChance(n.data, t.mods, t.magic, h.shot)
 	n.mu.Lock()
 	if n.hp > 0 && !n.resolving {
 		n.provoke(s.actor)
 		if landed {
+			// A refresh must not erase damage already due from the old effect.
+			if len(n.curses) > 0 {
+				n.tickCurses(now)
+			}
 			n.setCurse(now, m, position(s.selected), s.game.geo)
 		}
 	}
@@ -204,8 +214,18 @@ func (n *npc) tickCurses(now time.Time) {
 	for key, v := range n.curses {
 		if v.vortex == nil && !v.manaTicks() && v.period > 0 && !now.Before(v.next) {
 			for !now.Before(v.next) && v.next.Before(v.until) {
-				amount := min(n.hp-1, int32(v.value*float64(float32(v.period.Milliseconds())/1000)))
-				if amount > 0 {
+				damage := v.value * float64(float32(v.period.Milliseconds())/1000)
+				if v.fractionalDot {
+					// DamOverTime passes a double to CreatureStatus. Preserve the
+					// same HP remainder used by regeneration and never kill.
+					hp := float64(n.hp) + n.fraction
+					if n.hp > 0 && hp > 1 && damage > 0 {
+						left := max(1, hp-damage)
+						n.hp = int32(left)
+						n.fraction = left - float64(n.hp)
+						delete(n.curses, "SLEEP")
+					}
+				} else if amount := min(n.hp-1, int32(damage)); amount > 0 {
 					n.hp -= amount
 					delete(n.curses, "SLEEP")
 				}

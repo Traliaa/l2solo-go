@@ -158,6 +158,9 @@ func (g *Game) effectCatalog() map[[2]int32]herbEffect {
 			if _, ok := index[key]; !ok {
 				index[key] = herbEffect{}
 			}
+			if d.Attack != nil && d.ID == 1231 {
+				index[key] = d.Attack.flareEffect(time.Time{})
+			}
 			if d.Attack != nil && greaterHeal(d.ID) {
 				index[key] = d.Attack.greaterEffect(time.Time{})
 			}

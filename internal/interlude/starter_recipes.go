@@ -32,7 +32,30 @@ type craftRecipe struct {
 	} `xml:"statUse"`
 }
 
+func (p *gamePack) ensureTrialRecipes(root string) error {
+	// The trial scripts can be installed without the optional starter zones.
+	// Keep the general recipe book and private workshops disabled in that mode.
+	if p.recipes == nil {
+		if err := p.loadRecipeSet(root, true); err != nil {
+			return err
+		}
+	}
+	for _, spec := range []struct{ id, scroll, output, count int32 }{
+		{314, 3023, 3030, 1}, {315, 3024, 3139, 1}, {316, 3025, 3136, 5},
+	} {
+		r := p.recipes[spec.id]
+		if r.Scroll != spec.scroll || p.scrolls[spec.scroll] != spec.id || r.Output != (craftItem{spec.output, spec.count}) || r.Chance != 100 || r.Level > dwarfCraftLimit(56) {
+			return fmt.Errorf("invalid Warsmith trial recipe %d", spec.id)
+		}
+	}
+	return nil
+}
+
 func (p *gamePack) loadRecipes(root string) error {
+	return p.loadRecipeSet(root, false)
+}
+
+func (p *gamePack) loadRecipeSet(root string, trialsOnly bool) error {
 	var doc struct {
 		Rows []craftRecipe `xml:"item"`
 	}
@@ -47,10 +70,11 @@ func (p *gamePack) loadRecipes(root string) error {
 	} else if err := readDataXML(filepath.Join(root, "data/Recipes.xml"), &doc); err != nil {
 		return err
 	}
+	p.trialRecipesOnly = trialsOnly
 	p.recipes = map[int32]craftRecipe{}
 	p.scrolls = map[int32]int32{}
 	for _, r := range doc.Rows {
-		if r.Kind != "dwarven" {
+		if r.Kind != "dwarven" || trialsOnly && (r.ID < 314 || r.ID > 316) {
 			continue
 		}
 		if r.ID <= 0 || p.recipes[r.ID].ID != 0 || r.Level < 1 || r.Level > 9 || r.Chance < 1 || r.Chance > 100 || len(r.Materials) == 0 || r.Cost.Name != "MP" || r.Cost.MP <= 0 {
@@ -126,6 +150,22 @@ func dwarfCraftLimit(class int32) int32 {
 		return 9
 	}
 	return 0
+}
+
+// Expand Dwarven Craft costs fishing proofs instead of SP. It is
+// inherited from Dwarven Fighter and raises the limit by six per rank.
+func recipeExpansion(v skillLearn) bool {
+	prices := [...]int32{2000, 4000, 6000, 10000, 10000, 10000, 20000, 20000}
+	levels := [...]int32{5, 20, 28, 36, 43, 49, 55, 62}
+	d := v.Def
+	if v.ID != 1368 || v.Level < 1 || int(v.Level) > len(levels) || v.Required != levels[v.Level-1] || v.Cost != 0 || !v.NPC || v.Auto || len(v.Books) != 1 || v.Books[0].ID != fishingProof || v.Books[0].Count != prices[v.Level-1] {
+		return false
+	}
+	if d.ID != 1368 || d.DisplayLevel != v.Level || d.Mode != "P" || d.TargetKind != "SELF" || d.Ranks != "8" || len(d.Effects) != 1 || d.Effects[0].Name != "Buff" || d.Effects[0].Add.Stat != "dwarfRecipeLimit" || d.Effects[0].Add.Value != "#power" {
+		return false
+	}
+	extra, err := d.scalar("#power")
+	return err == nil && extra == float64(6*v.Level)
 }
 
 func (s *play) craftRank() int32 {

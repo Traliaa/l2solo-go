@@ -100,6 +100,8 @@ func checkModifierRoster(t *testing.T, p gamePack, careers bool) {
 		for _, id := range []int32{1040, 1059, 1068, 1077, 1085, 1087, 1182, 1189, 1191, 1240, 1242, 1304} {
 			want[id] = ranks{3, 3}
 		}
+		want[1045] = ranks{6, 6}
+		want[1268] = ranks{4, 4}
 		want[1036] = ranks{2, 2}
 		want[1086] = ranks{2, 2}
 		want[1164] = ranks{19, 19}

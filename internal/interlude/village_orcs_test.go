@@ -91,7 +91,12 @@ func TestVillagePackWithoutSecondClasses(t *testing.T) {
 		root := t.TempDir()
 		p := gamePack{}
 		p.report.Warsmith, p.report.BountyHunter = flags[0], flags[1]
-		if err := p.loadDwarfQuests(root, false); err != nil || p.dwarves != nil {
+		err := p.loadDwarfQuests(root, false)
+		if p.report.Warsmith {
+			if err == nil || !strings.Contains(err.Error(), "missing Warsmith trial 216") || p.dwarves != nil {
+				t.Fatal("enabled Warsmith without any trials", err)
+			}
+		} else if err != nil || p.dwarves != nil {
 			t.Fatal(flags, err)
 		}
 		for _, q := range dwarfQuests {

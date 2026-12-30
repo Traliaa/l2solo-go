@@ -9,12 +9,22 @@ import (
 	"time"
 )
 
+func starterPhysical(id int32) bool {
+	return id == 3 || id == 16 || id == 29 || id == 56
+}
+
+// Player.setTarget changes the selection, not the targets captured by
+// MagicUseTask. Explicit cancel and death still discard the pending cast.
+func (s *play) castingStarterStrike() bool {
+	return len(s.pending) == 1 && s.pending[0].spell != nil && starterPhysical(s.pending[0].spell.id)
+}
+
 func (w *attackSkill) physical() bool {
-	return w.id == 320 || w.id == 302 || daggerThreat(w.id) || w.id == 28 || fighterStrike(w.id) || energySkill(w.id) || hateAura(w.id) || w.id == 3 || w.id == 29 || w.id == 16 || w.id == 56
+	return w.id == 320 || w.id == 302 || daggerThreat(w.id) || w.id == 28 || fighterStrike(w.id) || energySkill(w.id) || hateAura(w.id) || starterPhysical(w.id)
 }
 
 func (s *play) canUsePhysical(now time.Time, w *attackSkill) bool {
-	if s.health <= float64(w.hpCost) && w.hpCost > 0 || s.mp < w.cost || now.Before(s.skillReuse[w.id]) {
+	if s.health <= float64(w.hpCost) || s.mp < w.cost || now.Before(s.skillReuse[w.id]) {
 		return false
 	}
 	if w.id == 342 {
@@ -87,6 +97,12 @@ func (s *play) castPhysical(now time.Time, n *npc, t template, w *attackSkill) e
 	return s.send(packet{0x48}.ints(c.ObjectID, n.id, w.id, w.rank, duration, reuse, c.PosX, c.PosY, c.PosZ, 0, to.x, to.y, to.z))
 }
 
+// CT0 Player.ini enables RandomizePhysicalSkillDamage in addition to
+// the unconditional weapon roll in Formulas.calcPhysDam.
+func physicalSkillSpread(spread int32, roll func(int32) int32) float64 {
+	return rollFactor(spread, roll) * rollFactor(spread, roll)
+}
+
 func physicalSkillDamage(attack, power, proximity, defence, spread float64, charged bool) int32 {
 	return physicalDamageWithAttribute(attack, power, proximity, defence, spread, charged, 1)
 }
@@ -94,12 +110,11 @@ func physicalDamageWithAttribute(attack, power, proximity, defence, spread float
 	if defence <= 0 {
 		return 0
 	}
-	d := attack + power
-	// Both skills are in SOULSHOT_DOUBLED_POWER_SKILLS.
+	// CT0 Formulas.calcPhysDam applies the soulshot before skill power.
 	if charged {
-		d *= 2
+		attack *= 2
 	}
-	d = 76 * d * proximity / defence * spread
+	d := 76 * (attack + power) * proximity / defence * spread
 	if d > 0 && d < 1 {
 		d = 1
 	}
@@ -114,7 +129,7 @@ func (s *play) physicalImpact(now time.Time, h impact, n *npc) error {
 	}
 	if h.launch {
 		from, to := position(s.selected), n.location()
-		if distance3(from, to) > float64(w.escape)+t.radius[s.selected.Sex] || h.checkSight && (s.game.geo == nil || !s.game.geo.canSeeTarget(from, to)) {
+		if distance3(from, to) >= float64(w.escape)+math.Trunc(t.radius[s.selected.Sex]) || h.checkSight && (s.game.geo == nil || !s.game.geo.canSeeTarget(from, to)) {
 			return s.send(packet{0x49}.ints(s.selected.ObjectID))
 		}
 		h.launch = false
@@ -123,6 +138,16 @@ func (s *play) physicalImpact(now time.Time, h impact, n *npc) error {
 		return s.send(packet{0x76}.ints(s.selected.ObjectID, w.id, w.rank, 1, n.id))
 	}
 	s.mp -= w.cost
+	// A visible corpse is still in the launched skill's target list.
+	// Skill.activateSkill consumes the charged shot, but cannot hit it again.
+	if n.health(now, 0) == 0 {
+		if s.shots.loaded[1] != 0 {
+			if err := s.reload(1); err != nil {
+				return err
+			}
+		}
+		return s.send(s.mana())
+	}
 	_, pos := s.game.bonus.condition(position(s.selected), n, gameMinutes(s.game.reference, now) < 360)
 	def := n.activeFactor("PD_UP", now) * n.stunDefence(now) * math.Trunc(n.data.Stats.Defence.Physical) * (float64(n.data.Level+89) / 100)
 	charged := s.shots.loaded[1] != 0
@@ -135,13 +160,9 @@ func (s *play) physicalImpact(now time.Time, h impact, n *npc) error {
 	case 16:
 		damage = t.mortalBlow(w, t.attack, t.mods.dexAt(t.dex), pos, def, randomFactor(t.spread), charged, rand.IntN(100), t.critAdd)
 	case 56:
-		attack := t.attack
-		if charged {
-			attack *= 2
-		}
-		damage = physicalDamageWithAttribute(attack, float64(w.power), pos, def, randomFactor(t.spread)*n.bowMultiplier(now), false, attr)
+		damage = physicalDamageWithAttribute(t.attack, float64(w.power), pos, def, physicalSkillSpread(t.spread, rand.Int32N)*n.bowMultiplier(now), charged, attr)
 	default:
-		damage = physicalDamageWithAttribute(t.attack, float64(w.power), pos, def, randomFactor(t.spread), charged, attr)
+		damage = physicalDamageWithAttribute(t.attack, float64(w.power), pos, def, physicalSkillSpread(t.spread, rand.Int32N), charged, attr)
 	}
 	if err := s.landSkill(n, now, damage, w.overHit); err != nil {
 		return err
@@ -155,7 +176,7 @@ func (s *play) physicalImpact(now time.Time, h impact, n *npc) error {
 		return err
 	}
 	// The target can walk out of melee range during the cast.
-	if w.follow && n.health(now, 0) > 0 {
+	if w.follow && s.target == n.id && n.health(now, 0) > 0 {
 		return s.attackOrFollow(now, n, t, weapon, nil)
 	}
 	return nil

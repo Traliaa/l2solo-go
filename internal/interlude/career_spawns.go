@@ -71,6 +71,55 @@ func (s *play) clearCareer(id int) {
 	delete(s.career.worlds, id)
 	delete(s.career.dialogs, id)
 }
+
+// A different player can kill the shared monster without running the
+// owner's quest callbacks. Do not change careerOwns: the owner's own
+// killing blow is credited after HP reaches zero.
+func (s *play) pruneZeruel(now time.Time) bool {
+	c := s.career
+	live, dead := false, false
+	for n, id := range c.objects {
+		if id != 229 || n.data.ID != 27101 {
+			continue
+		}
+		n.mu.Lock()
+		pending := n.resolving && !n.killUncertain
+		alive := n.hp > 0
+		n.mu.Unlock()
+		if pending || alive && s.careerOwns(n, id, now) {
+			live = true
+			continue
+		}
+		dead = dead || !alive
+		s.removeCareerNPC(n)
+	}
+	// Java despawns at 299s but releases Evert at 300s. A confirmed
+	// death can release him earlier, even when another player killed it.
+	if !live && !dead && now.Before(c.timers[careerTimer{229, "zeruel_cleanup"}].due) {
+		return false
+	}
+	if !live {
+		delete(c.worlds[229], "_drevanulPrinceZeruel")
+		delete(c.worlds[229], "_swordOfBinding")
+		delete(c.timers, careerTimer{229, "zeruel_cleanup"})
+	}
+	return live
+}
+
+func (s *play) pruneCareerSpawns(now time.Time) bool {
+	trial := s.journal[229] == 4 || s.journal[229] == 9
+	busy := trial && s.pruneZeruel(now)
+	for n, id := range s.career.objects {
+		if trial && id == 229 && n.data.ID == 27101 {
+			continue
+		}
+		if !s.careerOwns(n, id, now) {
+			s.removeCareerNPC(n)
+		}
+	}
+	return busy
+}
+
 func (s *play) careerTick(now time.Time) error {
 	c := s.career
 	if c == nil {
@@ -99,11 +148,7 @@ func (s *play) careerTick(now time.Time) error {
 	if err := s.duelTick(now); err != nil {
 		return err
 	}
-	for n, id := range c.objects {
-		if !s.careerOwns(n, id, now) {
-			s.removeCareerNPC(n)
-		}
-	}
+	zeruelBusy := s.pruneCareerSpawns(now)
 	if err := s.tickFarm(now); err != nil {
 		return err
 	}
@@ -111,7 +156,7 @@ func (s *play) careerTick(now time.Time) error {
 		return err
 	}
 	for key, t := range c.timers {
-		if now.Before(t.due) {
+		if now.Before(t.due) || zeruelBusy && key == (careerTimer{229, "zeruel_cleanup"}) {
 			continue
 		}
 		delete(c.timers, key)
@@ -221,4 +266,29 @@ func (s *play) careerEffects(id int, n *npc, r pr.Transition, now time.Time) {
 	if r.Stage < 0 {
 		s.clearCareer(id)
 	}
+}
+
+// Logout removes private summons, but the original conversations consume
+// their inputs before the encounter. Restore only the pending encounter.
+func (s *play) restoreTrialEncounter(id, npcID int, p pr.Progress, now time.Time) {
+	var template int
+	var pos point
+	var end time.Time
+	switch {
+	case id == 219 && npcID == 30476 && p.Stage == 10:
+		template, pos = 30613, position(s.selected)
+	case id == 229 && npcID == 30630 && p.Stage == 4 && p.Bag[3323] > 0:
+		if s.pruneZeruel(now) {
+			return
+		}
+		template, pos, end = 27101, point{70381, 109638, -3726}, now.Add(120*time.Second)
+	default:
+		return
+	}
+	for n, quest := range s.career.objects {
+		if quest == id && int(n.data.ID) == template && s.careerOwns(n, id, now) {
+			return
+		}
+	}
+	s.spawnCareer(id, template, pos, end)
 }

@@ -146,7 +146,8 @@ func (s *play) spawnCompanion(t *petTemplate, control int32, now time.Time) erro
 	return s.send(out...)
 }
 
-func (s *play) dismissPet() error {
+func (s *play) dismissPet() error { return s.removePet(false) }
+func (s *play) removePet(erase bool) error {
 	id := s.pet.id
 	if id == 0 {
 		return s.send(packet{37})
@@ -155,7 +156,7 @@ func (s *play) dismissPet() error {
 		return s.send(packet{0x64}.ints(589, 0))
 	}
 	if s.career != nil && s.hasPetControl() {
-		if err := s.changePet(func(r *petRow) error { r.Active = false; return nil }); err != nil {
+		if err := s.storeDismissal(erase); err != nil {
 			return err
 		}
 	}
@@ -168,7 +169,11 @@ func (s *play) dismissPet() error {
 			return err
 		}
 	}
-	s.rememberServitor(s.snapshotServitor(s.commandTime(), false))
+	if !erase {
+		s.rememberServitor(s.snapshotServitor(s.commandTime(), false))
+	} else if s.pet.servitor() {
+		delete(s.pausedServitors, [2]int32{s.activeSlot, s.pet.template.summon.ID})
+	}
 	kind := s.pet.kind()
 	if s.target == id {
 		s.target = 0
@@ -252,7 +257,7 @@ func (s *play) followPet() error {
 	if s.health <= 0 || !s.pet.servitor() && !s.hasPetControl() {
 		return s.dismissPet()
 	}
-	if s.petRooted(s.commandTime()) || s.career != nil && s.career.pet.cast != nil {
+	if s.betrayed(s.commandTime()) || s.petRooted(s.commandTime()) || s.career != nil && s.career.pet.cast != nil {
 		return nil
 	}
 	if s.career != nil && (s.career.attack.target != nil || s.career.attack.pickup != nil) {

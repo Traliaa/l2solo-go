@@ -10,6 +10,17 @@ func directServitorRecovery(id int32) bool {
 }
 func servitorOne(id int32) bool { return secondBoon(id).ranks > 0 || directServitorRecovery(id) }
 
+func petHealOverTime(id int32) bool { return id == 1229 || greaterHeal(id) }
+
+// Chant of Life occupies its own abnormal slot. A late weaker chant
+// cannot replace the stronger one, and an identical delivery is inert.
+func acceptPetHeal(old, h herbEffect, now time.Time) bool {
+	if !petHealOverTime(h.id) || !now.Before(h.until) {
+		return false
+	}
+	return h.id != 1229 || !now.Before(old.until) || h.priority > old.priority || h.priority == old.priority && h.until.After(old.until)
+}
+
 type summonHealing struct {
 	mana             float64
 	cure, magicLevel int32
@@ -19,26 +30,28 @@ type summonHealing struct {
 }
 
 func (s *play) healSummon(v summonHealing, now time.Time) bool {
-	if !s.liveServitor(v.id, now) {
+	if !s.recoverableServitor(v.id, now) {
 		return false
 	}
 	c := &s.companion
 	if !s.blocksServitorRecovery(now) {
 		c.hp += min(max(0, s.servitorMaxHP(now)-c.hp), int32(v.amount))
 	}
-	if h := v.effect; greaterHeal(h.id) && now.Before(h.until) {
+	if h := v.effect; acceptPetHeal(c.boons[h.id], h, now) {
 		if c.boons == nil {
 			c.boons = map[int32]herbEffect{}
 		}
-		delete(c.boons, 1217)
-		delete(c.boons, 1219)
+		if greaterHeal(h.id) {
+			delete(c.boons, 1217)
+			delete(c.boons, 1219)
+		}
 		c.boons[h.id] = h
 	}
 	return true
 }
 
 func (s *play) summonHealTick(now time.Time, h herbEffect) bool {
-	if h.period <= 0 || h.next.IsZero() || now.Before(h.next) || !s.liveServitor(s.pet.id, now) {
+	if h.period <= 0 || h.next.IsZero() || now.Before(h.next) || !s.recoverableServitor(s.pet.id, now) {
 		return false
 	}
 	before := s.companion.hp
@@ -53,12 +66,12 @@ func (s *play) summonHealTick(now time.Time, h herbEffect) bool {
 }
 
 func (s *play) partyPetOwner(p knownPeer) *peerView {
-	if p.actor == nil || p.view == nil || p.actor == s.actor || s.actor.match.Load() != nil || p.actor.match.Load() != nil || s.peers[p.actor.id].actor != p.actor {
+	if s.actor == nil || p.actor == nil || p.actor.world != &s.game.visibility || s.actor.world != p.actor.world || p.view == nil || p.actor == s.actor || s.actor.match.Load() != nil || p.actor.match.Load() != nil || s.peers[p.actor.id].actor != p.actor {
 		return nil
 	}
 	party := s.actor.roster()
 	v := p.actor.view.Load()
-	if party == nil || p.actor.roster() != party || !v.selectable(position(s.selected)) || v.generation != p.view.generation || v.pet.template == nil || v.pet.template.npc == nil || !v.pet.servitor() && (v.pet.template.controlID <= 0 || v.pet.template.controlID == manacles) || v.petDead || v.pet.id == 0 {
+	if party == nil || p.actor.roster() != party || v == nil || v.pet.template == nil || v.pet.template.npc == nil || !v.pet.servitor() && (v.pet.template.controlID <= 0 || v.pet.template.controlID == manacles) || v.petDead || v.pet.id == 0 {
 		return nil
 	}
 	return v
@@ -120,9 +133,20 @@ func (s *play) launchPartyHeal(h impact) error {
 	return s.send(launch)
 }
 
+func (s *play) applyPartyPetHeal(h summonHealing, now time.Time) error {
+	ok, err := s.receivePetHeal(h, now)
+	if err != nil || !ok {
+		return err
+	}
+	return s.send(s.recoveryInfo())
+}
+
 func (s *play) deliverPartyPets(h impact, amount float64) (bool, error) {
 	heal := summonHealing{id: h.servitorID, amount: amount}
-	if h.spell.id == 1219 {
+	if h.spell.id == 1229 {
+		heal.effect = h.spell.buff(h.at)
+		heal.effect.next = h.at.Add(heal.effect.period)
+	} else if h.spell.id == 1219 {
 		heal.effect = h.spell.greaterEffect(h.at)
 	}
 	own, err := s.receivePetHeal(heal, h.at)

@@ -88,6 +88,9 @@ func (s *play) careerDialog(cmd string) (bool, error) {
 		if r.Script() != script || !r.Master(int(n.data.ID)) {
 			continue
 		}
+		if script == "DarkElfChange2" && s.activeSlot > 0 {
+			return true, s.showPage(n, s.game.stories["noquest"])
+		}
 		if arg == "" {
 			return true, s.showPage(n, pages[r.Entry()])
 		}
@@ -98,7 +101,11 @@ func (s *play) careerDialog(cmd string) (bool, error) {
 		if err != nil || !r.Action(a) {
 			continue
 		}
-		bag := s.progress(0).Bag
+		// Match ConsumeFighterProof: only unequipped marks are spendable.
+		bag := make(map[int]int, 3)
+		for _, proof := range r.Proofs() {
+			bag[proof] = int(s.count(int32(proof)))
+		}
 		lvl := int(s.base().level)
 		page := pages[r.Response(lvl, bag)]
 		if page == "" {
@@ -109,8 +116,13 @@ func (s *play) careerDialog(cmd string) (bool, error) {
 			for _, proof := range r.Proofs() {
 				step.proofs = append(step.proofs, int32(proof))
 			}
-			if _, err = s.attemptPromotion(step); err != nil {
+			if err := s.promoteFighter(step); err != nil {
 				return true, s.exchangeResult(err)
+			}
+			if script == "DarkElfChange2" {
+				if err := s.send(packet{0x98}.ints(0).text("ItemSound.quest_fanfare_2").zero(24)); err != nil {
+					return true, err
+				}
 			}
 		}
 		return true, s.showPage(n, page)
@@ -141,12 +153,15 @@ func (s *play) careerTrial(id int, n *npc, e pr.Request, now time.Time) error {
 	p := s.progress(id)
 	e.Class, e.Level, e.Player = int(s.selected.ClassID), int(s.base().level), int(s.selected.ObjectID)
 	e.Roll = s.pathRoll
+	if id == 229 && p.Stage == 9 && e.Kind == "onTalk" && n.data.ID == 30633 {
+		s.pruneZeruel(now)
+	}
 	e.World = c.worlds[id]
 	e.Weapon = int(s.dutyHand())
 	e.Object, e.NPC = int(n.id), int(n.data.ID)
 	e.ScriptValue = c.flags[n]
 	if id == 230 {
-		slot = s.game.duels.bind(&e)
+		slot = s.game.duels.bind(&e, p)
 	}
 	if slices.Contains(q.Summons, e.NPC) && e.Kind != "timer" && !s.careerOwns(n, id, now) {
 		return nil
@@ -178,6 +193,9 @@ func (s *play) careerTrial(id int, n *npc, e pr.Request, now time.Time) error {
 		s.game.duels.publish(s, slot, e.NPC, r)
 	}
 	s.careerEffects(id, n, r, now)
+	if e.Kind == "onTalk" && p.Stage == r.Stage && r.Page != "" {
+		s.restoreTrialEncounter(id, e.NPC, p, now)
+	}
 	if r.Stage >= 0 {
 		c.worlds[id] = r.World
 	}

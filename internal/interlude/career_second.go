@@ -19,6 +19,10 @@ type boonLine struct {
 
 func secondBoon(id int32) boonLine {
 	switch id {
+	case 1045:
+		return boonLine{"maxHp", "MAX_HP_UP", 6}
+	case 1268:
+		return boonLine{"absorbDam", "VAMPIRIC_ATTACK", 4}
 	case 1036:
 		return boonLine{"mDef", "MD_UP", 2}
 	case 1059:

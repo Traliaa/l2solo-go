@@ -20,6 +20,7 @@ type peerLook struct {
 	walking                                          bool
 }
 type peerView struct {
+	siegeBlocksRaise              bool
 	knowsRecharge                 bool
 	farmProtected                 bool
 	farmExpiry                    [4]int64
@@ -81,6 +82,7 @@ func (s *play) publishPeer() {
 			v.forceEnd = ch.end.UnixNano()
 		}
 	}
+	v.siegeBlocksRaise = v.dead && s.siegeBlocksRaise()
 	v.knowsRecharge = t.knowsRecharge()
 	v.bowDeflect = s.boosts[112].amount
 	if s.boosts[327].id != 0 {
@@ -226,7 +228,12 @@ func (v *peerView) selectable(from point) bool {
 func (s *play) selectPeer(peer knownPeer) error {
 	id := peer.actor.id
 	v := peer.actor.view.Load()
-	if s.health <= 0 || len(s.pending) > 0 || !v.selectable(position(s.selected)) || v.generation != peer.view.generation {
+	// PlayerClick separates a new selection from a second-click interaction.
+	// Keep the cast's captured victim and block interactions until it ends.
+	if len(s.pending) > 0 && (s.target == id || !s.keepsCastTarget()) {
+		return s.send(packet{37})
+	}
+	if s.health <= 0 || (!v.selectable(position(s.selected)) && !s.selectableBody(peer.actor, v)) || v.generation != peer.view.generation {
 		return s.send(packet{37})
 	}
 	if s.target == id {
@@ -258,11 +265,15 @@ func (s *play) syncPeers() error {
 	for id, prev := range s.peers {
 		peer := next[id]
 		gone := peer.actor != prev.actor || peer.view.generation != prev.view.generation
-		if s.target == id && (gone || s.health <= 0 || !peer.view.selectable(position(c)) && !s.raising()) {
+		if s.target == id && (gone || s.health <= 0 || !peer.view.selectable(position(c)) && !s.raising() && !s.selectableBody(peer.actor, peer.view)) {
 			s.target = 0
 			out = append(out, peerPacket(0x2a, c.ObjectID, c.PosX, c.PosY, c.PosZ, 0))
 		}
 		if prev.view.pet.id != 0 && (gone || peer.view.pet.id != prev.view.pet.id) {
+			if s.target == prev.view.pet.id {
+				s.target = 0
+				out = append(out, peerPacket(0x2a, c.ObjectID, c.PosX, c.PosY, c.PosZ, 0))
+			}
 			out = append(out, packet{0x12}.ints(prev.view.pet.id, 0))
 		}
 		if gone {

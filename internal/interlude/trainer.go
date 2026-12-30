@@ -3,6 +3,8 @@ package interlude
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"slices"
 	"time"
 
@@ -110,12 +112,36 @@ func (s *play) available() []skillLearn {
 	return s.lessons(t, known)
 }
 
+func linkOrFlareLesson(class int32, v skillLearn) bool {
+	if class >= 88 {
+		class = int32(profession.Parent(int(class)))
+	}
+	w := v.Def.Attack
+	if w == nil || w.id != v.ID || w.rank != v.Level || v.Level < 1 || w.power <= 0 || !combatBook(v) {
+		return false
+	}
+	return v.ID == 1159 && (class == 13 || class == 40) && v.Level <= 22 || v.ID == 1231 && (class == 12 || class == 27) && v.Level <= 28
+}
+
 func combatBook(v skillLearn) bool {
 	if v.Level != 1 {
 		return len(v.Books) == 0
 	}
-	id := map[int32]int32{15: 1513, 1069: 1394, 1201: 1415, 1031: 1386, 1172: 1411, 1217: 3429, 1219: 3431, 1013: 1385, 1020: 3068, 1401: 8401, 1402: 8402}[v.ID]
+	id := map[int32]int32{1181: 1052, 1274: 4916, 1175: 1370, 1178: 1371, 1220: 1372, 1105: 1534, 1229: 1856, 1251: 3116, 1045: 3096, 1268: 4910, 1016: 1514, 1126: 1404, 1151: 1516, 1380: 8380, 1395: 8395, 1398: 8398, 1159: 3066, 1231: 3081, 15: 1513, 1069: 1394, 1201: 1415, 1031: 1386, 1172: 1411, 1217: 3429, 1219: 3431, 1013: 1385, 1020: 3068, 1401: 8401, 1402: 8402}[v.ID]
 	return len(v.Books) == 1 && v.Books[0].ID == id && v.Books[0].Count == 1
+}
+
+func mysticSpellUpgrade(class int32, v skillLearn) bool {
+	if v.Required < 20 || v.Required >= 40 {
+		return false
+	}
+	if class >= 88 {
+		class = int32(profession.Parent(int(class)))
+	}
+	if profession.IsAdvanced(int(class)) {
+		class = int32(profession.Parent(int(class)))
+	}
+	return firstMysticSpell(class, v.ID, v.Level)
 }
 
 // A nil rank map lists supported lessons for the GM catalog without
@@ -130,7 +156,7 @@ func (s *play) lessons(t template, known map[int32]int32) []skillLearn {
 	}
 	for _, v := range training {
 		advanced := advancedClass || dwarf && dwarfCombatSkill(v.ID)
-		if (advanced || secondBoon(v.ID).ranks > 0) && (v.Def.ID != v.ID || v.Def.DisplayLevel != v.Level || v.Auto || !v.NPC || v.Cost <= 0) {
+		if v.ID != 1368 && (advanced || secondBoon(v.ID).ranks > 0) && (v.Def.ID != v.ID || v.Def.DisplayLevel != v.Level || v.Auto || !v.NPC || v.Cost <= 0) {
 			continue
 		}
 		if promotedFighter(t.class) && t.class != 4 && t.class != 5 && v.Def.ID == 0 {
@@ -147,6 +173,15 @@ func (s *play) lessons(t template, known map[int32]int32) []skillLearn {
 			if s.game.careers == nil || (!advanced && !firstCombatSkill(t.class, v.ID, v.Level)) ||
 				v.Def.ID != v.ID || v.Def.DisplayLevel != v.Level || v.Def.stance == nil ||
 				!v.NPC || v.Auto || v.Cost <= 0 || len(v.Books) != 0 {
+				continue
+			}
+		case 1151:
+			if s.game.careers == nil || !corpseDrainLesson(t.class, v) {
+				continue
+			}
+		case 1175, 1178, 1181, 1220, 1274:
+			w := v.Def.Attack
+			if s.game.careers == nil || !mysticSpellUpgrade(t.class, v) || !v.NPC || v.Auto || v.Cost <= 0 || !combatBook(v) || v.Def.ID != v.ID || v.Def.DisplayLevel != v.Level || w == nil || w.id != v.ID || w.rank != v.Level || w.power <= 0 || w.hate <= 0 {
 				continue
 			}
 		case 15, 1031, 1069, 1172, 1201:
@@ -178,7 +213,15 @@ func (s *play) lessons(t template, known map[int32]int32) []skillLearn {
 			if !v.Def.Attack.peerShield() {
 				continue
 			}
-		case 1010, 1040, 1068, 1164, 1304:
+		case 1040, 1068:
+			if v.Level > 1 {
+				if s.game.careers == nil || !supportLesson(t.class, v) || v.Def.Attack == nil || v.Def.Attack.modifier == nil {
+					continue
+				}
+				break
+			}
+			fallthrough
+		case 1010, 1164, 1304:
 			if advanced && advancedModifier(v.ID) && v.Def.Attack != nil && v.Def.Attack.modifier != nil {
 				break
 			}
@@ -190,7 +233,7 @@ func (s *play) lessons(t template, known map[int32]int32) []skillLearn {
 			if capRank == 0 || len(s.game.recipes) == 0 || v.Def.ID != v.ID || !v.NPC || v.Auto {
 				continue
 			}
-			if v.ID == 172 && v.Level > capRank || v.ID == 1368 && (v.Required > 20 || len(v.Books) != 1) {
+			if v.ID == 172 && v.Level > capRank || v.ID == 1368 && !recipeExpansion(v) {
 				continue
 			}
 		case 295:
@@ -201,16 +244,72 @@ func (s *play) lessons(t template, known map[int32]int32) []skillLearn {
 			if v.Def.Period <= 0 {
 				continue
 			}
+		case 1045, 1268, 1105, 1229, 1251:
+			w := v.Def.Attack
+			if s.game.careers == nil || !supportLesson(t.class, v) || w == nil || w.id != v.ID || w.rank != v.Level || w.cost <= 0 || w.initial <= 0 || w.reuse <= 0 {
+				continue
+			}
+			if v.ID == 1105 {
+				if w.activation != 20 || w.hate <= 0 || w.area != 0 {
+					continue
+				}
+			} else if w.modifier == nil || careerChant(w.id) && (!w.aura || w.area != 1000) || !careerChant(w.id) && !w.peerShield() {
+				continue
+			}
+		case 1126:
+			if s.game.careers == nil || !supportLesson(t.class, v) || v.Def.Attack == nil || v.Def.Attack.id != v.ID || v.Def.Attack.rank != v.Level || v.Def.Attack.heal <= 0 {
+				continue
+			}
 		case 1016:
+			if !s.worldBot {
+				if _, ok := supportRank(v.Def); !ok || s.game.careers == nil || v.Def.TargetKind != "PC_BODY" || !supportLesson(t.class, v) {
+					continue
+				}
+				break
+			}
+			if v.Def.TargetKind == "PC_BODY" {
+				continue
+			}
 			if _, ok := supportRank(v.Def); !ok || !s.worldBot || t.class != 15 || v.Def.ID != 1016 || v.Cost <= 0 || !v.NPC || v.Auto {
 				continue
 			}
-		case 1012, 42, 254, 1092, 1095, 1097, 1100, 1168, 1184, 1206, 16, 56, 58, 70, 77, 91, 1007, 1011, 1015, 1027, 1090, 1147:
+		case 1011, 1015, 1090, 1147, 1184:
+			if v.Required >= 20 {
+				w := v.Def.Attack
+				if s.game.careers == nil || !mysticSpellUpgrade(t.class, v) || !combatBook(v) || v.Def.ID != v.ID || v.Def.DisplayLevel != v.Level || w == nil || w.id != v.ID || w.rank != v.Level {
+					continue
+				}
+				if (v.ID == 1011 || v.ID == 1015) && w.heal <= 0 || (v.ID == 1090 || v.ID == 1147) && (w.drain <= 0 || w.power <= 0) || v.ID == 1184 && (w.curse == nil || w.power <= 0) {
+					continue
+				}
+			}
+			fallthrough
+		case 1012, 42, 254, 1092, 1095, 1097, 1100, 1168, 1206, 16, 56, 58, 70, 77, 91, 1007, 1027:
 			if v.Def.Attack == nil || v.Cost <= 0 || v.Auto || !v.NPC {
 				continue
 			}
 		case 1013, 1020, 1401, 1402:
 			if s.game.careers == nil || !recoveryLesson(t.class, v) {
+				continue
+			}
+		case 1380, 1395, 1398:
+			class := t.class
+			if class >= 88 {
+				class = int32(profession.Parent(int(class)))
+			}
+			w := v.Def.Attack
+			if !advanced || w == nil || w.id != v.ID || w.rank != v.Level || v.Level < 1 || v.Level > 10 || !combatBook(v) {
+				continue
+			}
+			if v.ID == 1380 {
+				if class != 14 && class != 28 && class != 41 {
+					continue
+				}
+			} else if class != 16 && class != 17 && class != 30 && class != 43 {
+				continue
+			}
+		case 1159, 1231:
+			if !advanced || !linkOrFlareLesson(t.class, v) {
 				continue
 			}
 		case 1217, 1219:
@@ -255,6 +354,25 @@ func (s *play) trainingMenu(n *npc) error {
 	s.trainer = n.id
 	return s.send(msg)
 }
+func equipmentMastery(id int32) bool {
+	switch id {
+	case 141, 142, 147, 153, 205, 216, 217, 227, 231, 232, 257, 293:
+		return true
+	}
+	return false
+}
+
+func startingMysticLesson(class int32, v skillLearn) bool {
+	switch class {
+	case 10, 25, 38, 49:
+		switch v.ID {
+		case 1177, 1184, 1011, 1012, 1168, 1147, 1015, 1027, 1164, 1206, 1090, 1097, 1100, 1095, 1092:
+			return v.Required < 20 && v.NPC && !v.Auto
+		}
+	}
+	return false
+}
+
 func (s *play) learn(b []byte) error {
 	n := s.serviceNPC()
 	if n == nil || s.trainer != n.id || len(b) != 13 {
@@ -283,9 +401,11 @@ func (s *play) learn(b []byte) error {
 		}
 		c := s.selected
 		var gain storage.SpendSPRow
+		mystic := kind == 0 && !s.worldBot && !s.localMapBot && (startingMysticLesson(c.ClassID, v) || mysticSpellUpgrade(c.ClassID, v))
+		var refusal int32
 		before := s.actor.progress.Load()
 		err := s.exchange(func(ctx context.Context, q *storage.Queries) error {
-			if s.worldBot || firstBoonRank(c.ClassID, v.ID, v.Level) || firstCombatSkill(c.ClassID, v.ID, v.Level) || firstPassive(&v) || profession.IsAdvanced(int(c.ClassID)) || promotedFighter(c.ClassID) || v.ID == 172 || s.game.gludio != nil && s.game.gludio.bySkill[[2]int32{v.ID, v.Level}] != nil {
+			if mystic || s.worldBot || v.ID == 42 || equipmentMastery(v.ID) || firstBoonRank(c.ClassID, v.ID, v.Level) || firstCombatSkill(c.ClassID, v.ID, v.Level) || firstPassive(&v) || profession.IsAdvanced(int(c.ClassID)) || promotedFighter(c.ClassID) || v.ID == 172 || v.ID == 1368 || s.game.gludio != nil && s.game.gludio.bySkill[[2]int32{v.ID, v.Level}] != nil {
 				if s.game.experience == nil || v.Required < 1 || int(v.Required) >= len(s.game.experience.ToLevel) {
 					return errRefused
 				}
@@ -297,11 +417,11 @@ func (s *play) learn(b []byte) error {
 					return errRefused
 				}
 			}
-			// TrainSkill checks the previous rank on UPDATE only. These lines
-			// have no innate rank, so a missing row cannot start above one.
-			requiresPrevious := firstPassive(&v) || advancedDwarf(c.ClassID) && dwarfCombatSkill(v.ID)
+			// TrainSkill checks the previous rank on UPDATE only. Guard INSERT too.
+			// Only Wind Strike I is innate among the starting mystics' multi-rank spells.
+			requiresPrevious := mystic && !(v.ID == 1177 && v.Level == 2) || equipmentMastery(v.ID) || firstPassive(&v) || advancedDwarf(c.ClassID) && dwarfCombatSkill(v.ID)
 			switch v.ID {
-			case 15, 28, 100, 112, 223, 245, 248, 255, 285, 302, 312, 320, 1031, 1069, 1172, 1201, 1217, 1219, 1013, 1020, 1401, 1402:
+			case 1105, 1229, 1251, 1045, 1268, 1016, 1040, 1068, 1126, 15, 28, 100, 112, 223, 245, 248, 255, 285, 302, 312, 320, 1368, 1031, 1069, 1172, 1201, 1151, 1380, 1395, 1398, 1159, 1231, 1217, 1219, 1013, 1020, 1401, 1402:
 				requiresPrevious = true
 			}
 			if requiresPrevious && v.Level > 1 {
@@ -315,8 +435,28 @@ func (s *play) learn(b []byte) error {
 					return errRefused
 				}
 			}
+			spendSP := func() error {
+				var err error
+				gain, err = q.SpendSP(ctx, storage.SpendSPParams{OwnerName: s.user, ObjectID: c.ObjectID, Cost: v.Cost})
+				return err
+			}
+			// RequestAcquireSkill checks SP before books. Use the locked balance;
+			// the exchange rolls back the debit if any later check fails.
+			if mystic {
+				if e := spendSP(); e != nil {
+					if errors.Is(e, sql.ErrNoRows) {
+						refusal = 278
+					}
+					return e
+				}
+			}
 			for _, book := range v.Books {
-				if e := s.spend(ctx, q, s.findItem(book.ID), book.Count); e != nil {
+				item := s.findItem(book.ID)
+				if mystic && (item == nil || item.Quantity < book.Count) {
+					refusal = 276
+					return errRefused
+				}
+				if e := s.spend(ctx, q, item, book.Count); e != nil {
 					return e
 				}
 			}
@@ -327,9 +467,17 @@ func (s *play) learn(b []byte) error {
 			if count != 1 {
 				return errRefused
 			}
-			gain, e = q.SpendSP(ctx, storage.SpendSPParams{OwnerName: s.user, ObjectID: c.ObjectID, Cost: v.Cost})
-			return e
+			if mystic {
+				return nil
+			}
+			return spendSP()
 		})
+		if refusal != 0 && errors.Is(err, errRefused) {
+			if err := s.send(packet{0x64}.ints(refusal, 0)); err != nil {
+				return err
+			}
+			return s.trainingMenu(n)
+		}
 		if err != nil {
 			return s.exchangeResult(err)
 		}

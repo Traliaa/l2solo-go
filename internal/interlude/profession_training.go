@@ -49,8 +49,39 @@ func firstKnight(class int32) bool {
 	return class == 4 || class == 19 || class == 32
 }
 
-func firstCombatSkill(class, skill, rank int32) bool {
+// These chains continue the starter tree or introduce a wizard's elemental attack.
+// Costs and required character levels come from the owning class tree.
+func firstMysticSpell(class, skill, rank int32) bool {
 	switch skill {
+	case 1181:
+		return (class == 11 || class == 26 || class == 39) && rank >= 1 && rank <= 3
+	case 1274:
+		return (class == 11 || class == 26) && rank >= 1 && rank <= 4
+	case 1220, 1175, 1178:
+		return rank >= 1 && rank <= 8 && (class == 11 && skill == 1220 || class == 26 && skill == 1175 || class == 39 && skill == 1178)
+	case 1184:
+		return (class == 11 || class == 26 || class == 39) && rank >= 5 && rank <= 6
+	case 1147:
+		return (class == 11 || class == 39) && rank >= 3 && rank <= 6
+	case 1090:
+		return class == 50 && rank >= 3 && rank <= 6
+	case 1011, 1015:
+		return (class == 15 || class == 29 || class == 42) && (skill == 1011 && rank >= 7 && rank <= 18 || skill == 1015 && rank >= 4 && rank <= 15)
+	}
+	return false
+}
+
+func firstCombatSkill(class, skill, rank int32) bool {
+	if firstMysticSpell(class, skill, rank) {
+		return true
+	}
+	switch skill {
+	case 1229, 1105:
+		return class == 50 && rank >= 1 && rank <= 4
+	case 1016:
+		return (class == 15 || class == 29 || class == 42) && rank >= 1 && rank <= 2
+	case 1126:
+		return (class == 11 || class == 26 || class == 39) && rank >= 1 && rank <= 6
 	case 1013:
 		return (class == 29 || class == 42) && rank >= 1 && rank <= 4
 	case 302:
@@ -59,6 +90,8 @@ func firstCombatSkill(class, skill, rank int32) bool {
 		return class == 56 && rank == 1
 	case 15:
 		return (class == 19 || class == 22) && rank >= 1 && rank <= 15
+	case 1151:
+		return (class == 11 || class == 39) && rank >= 1 && rank <= 2
 	case 1172:
 		return (class == 11 || class == 26 || class == 39) && rank >= 1 && rank <= 8
 	case 1031:
@@ -109,6 +142,9 @@ func firstCombatSkill(class, skill, rank int32) bool {
 
 // Only ranks from the first class's own XML tree can be bought before transfer.
 func firstBoonRank(class, id, rank int32) bool {
+	if id == 1040 || id == 1068 {
+		return rank == 2 && (class == 15 || class == 29 || class == 42)
+	}
 	switch class {
 	case 15:
 		return id == 1085 && (rank == 1 || rank == 2) || (id == 1077 || id == 1191) && rank == 1
@@ -117,7 +153,7 @@ func firstBoonRank(class, id, rank int32) bool {
 	case 29:
 		return id == 1087 && rank == 1
 	case 42:
-		return (id == 1077 || id == 1059 || id == 1189) && rank == 1
+		return (id == 1077 || id == 1059 || id == 1189 || id == 1268) && rank == 1
 	}
 	return false
 }
@@ -176,7 +212,7 @@ func (p *gamePack) bindProfessionTraining(root string) error {
 				continue
 			}
 			switch v.ID {
-			case 248, 1275, 146, 150, 249, 250, 251, 252, 253, 1001, 328, 329:
+			case 1016, 248, 1275, 146, 150, 249, 250, 251, 252, 253, 1001, 328, 329:
 			default:
 				if !advancedModifier(v.ID) && !fighterSelf(v.ID) && !elementalSpell(v.ID) && !starterAttack(v.ID) && !professionToggle(v.ID) && passiveLayouts[v.ID] == "" {
 					continue
@@ -203,6 +239,11 @@ func (p *gamePack) bindProfessionTraining(root string) error {
 				return fmt.Errorf("missing profession skill %d", v.ID)
 			}
 			d.DisplayID, d.DisplayLevel = v.ID, v.Level
+			if d.ID == 1016 {
+				if err := d.bindPlayerRevival(); err != nil {
+					return err
+				}
+			}
 			if d.ID == 262 || d.ID == 1218 || d.ID == 1275 {
 				if d.Mode != "A1" || d.TargetKind != "ONE" || d.MagicKind != "1" || d.OverHit == "true" || d.Conditions.Using.Kind != "" {
 					return fmt.Errorf("unsupported spell %d", d.ID)
@@ -390,7 +431,7 @@ func inheritedProfessionLessons(root string) (map[int][]skillLearn, error) {
 			if (src.id == 19 || src.id == 22) && v.ID != 102 && v.ID != 101 && v.ID != 15 && v.ID != 28 {
 				continue
 			}
-			if v.ID == 1013 || passiveLayouts[v.ID] != "" || elementalSpell(v.ID) || advancedModifier(v.ID) {
+			if firstMysticSpell(int32(src.id), v.ID, v.Level) || v.ID == 1016 || v.ID == 1013 || passiveLayouts[v.ID] != "" || elementalSpell(v.ID) || advancedModifier(v.ID) {
 				if v.Required < 20 || v.Required >= 40 || v.Auto || !v.NPC || v.Cost <= 0 {
 					return nil, fmt.Errorf("unexpected lesson %d/%d for %s", v.ID, v.Level, src.name)
 				}

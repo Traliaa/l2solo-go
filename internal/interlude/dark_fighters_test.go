@@ -333,6 +333,13 @@ func TestDarkFighterWorld(t *testing.T) {
 				t.Fatal("excess skulls")
 			}
 			talk(30329)
+			reconnect()
+			click(palusScript + "30329-10.htm")
+			check(2)
+			if s.count(1237) != 1 || s.count(1238) != 13 {
+				t.Fatal("lost talisman or skulls")
+			}
+			talk(30329)
 			click(palusScript + "30329-10.htm")
 			check(3)
 			talk(30422)

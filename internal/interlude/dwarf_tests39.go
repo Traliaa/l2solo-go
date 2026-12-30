@@ -235,6 +235,9 @@ func (x *dwarfStep) maestroTest() {
 			x.swap(2874)
 		}
 	case "kill":
+		if dwarfCond(231, x.stage) != 1 {
+			return
+		}
 		if n == 27133 && h(2869) && !h(2870) {
 			x.swap(2870)
 		}

@@ -271,21 +271,24 @@ func TestChampionFangs(t *testing.T) {
 	must(t, err)
 	q, err := ReadRules(b)
 	must(t, err)
-	for npc := 20577; npc <= 20582; npc++ {
-		for _, count := range []int{98, 99, 100} {
-			for _, roll := range []int{0, 999999} {
-				p := Progress{Stage: 12, Bag: map[int]int{3291: 7, 3292: count}}
-				r, err := q.apply(p, Request{Kind: "onKill", NPC: npc, Class: 1, Level: 40, Player: 1, Roll: func(int) int { return roll }})
-				must(t, err)
-				want, stage := count, 12
-				if count < 100 && roll < 500000+100000*(npc-20577) {
-					want++
-					if want == 100 {
-						stage = 13
+	for _, class := range []int{1, 45} {
+		for npc := 20577; npc <= 20582; npc++ {
+			for _, count := range []int{98, 99, 100} {
+				threshold := 500000 + 100000*(npc-20577)
+				for _, roll := range []int{0, threshold - 1, min(threshold, 999999), 999999} {
+					p := Progress{Stage: 12, Bag: map[int]int{3285: 1, 3291: 99, 3292: count}}
+					r, err := q.apply(p, Request{Kind: "onKill", NPC: npc, Class: class, Level: 39, Player: 1, Roll: func(int) int { return roll }})
+					must(t, err)
+					want, stage := count, 12
+					if count < 100 && roll < 500000+100000*(npc-20577) {
+						want++
+						if want == 100 {
+							stage = 13
+						}
 					}
-				}
-				if r.Bag[3292] != want || r.Bag[3291] != 7 || r.Stage != stage {
-					t.Fatalf("%d %d %d: %+v", npc, count, roll, r)
+					if r.Bag[3292] != want || r.Bag[3291] != 99 || r.Stage != stage {
+						t.Fatalf("%d %d %d: %+v", npc, count, roll, r)
+					}
 				}
 			}
 		}

@@ -12,6 +12,7 @@ import (
 // A plan contains only inputs to ordinary player commands. Quest state,
 // rolls, item consumption, skill ranks and transfers stay server-owned.
 type courseStep struct {
+	crystal     int32
 	use, unused int32
 	key         bool
 	buy         offer
@@ -67,6 +68,9 @@ func (s *play) careerStep(m *courseMap) courseStep {
 			return courseStep{mobs: mobs}
 		}
 		step := dialog(id, "Script")
+		if s.qaPilot && id == 30332 {
+			step.choice = knightScript + "talk"
+		}
 		for _, page := range pages {
 			step.commands = append(step.commands, fmt.Sprintf("%s%d-%02d.htm", knightScript, id, page))
 		}
@@ -141,6 +145,11 @@ func (s *play) nextLesson() skillLearn {
 			continue
 		}
 		switch v.ID {
+		case 248:
+			if !s.qaArtisan() || v.Level != 1 || v.Def.Mode != "P" {
+				continue
+			}
+			score = 0
 		case 172, 254, 42:
 			score = 1
 		case 1011, 1015, 1218:
@@ -225,7 +234,7 @@ func (s *play) visitCourse(n *npc, step courseStep, now time.Time) error {
 		if err := s.process(s.ctx, packet{0x21}.text(cmd)); err != nil {
 			return err
 		}
-		if cmd == "Script" && step.choice != "" && hasBypass(s.page, step.choice) {
+		if cmd == "Script" && step.choice != "" && (!s.qaPilot || s.pageSource == n) && hasBypass(s.page, step.choice) {
 			if err := s.process(s.ctx, packet{0x21}.text(step.choice)); err != nil {
 				return err
 			}

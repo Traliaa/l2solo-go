@@ -73,7 +73,7 @@ func (s *play) tickDots(now time.Time) bool {
 		if h.period <= 0 || h.next.IsZero() || now.Before(h.next) {
 			continue
 		}
-		if greaterHeal(id) {
+		if id == 1229 || greaterHeal(id) {
 			s.greaterTick(now, h)
 			continue
 		}

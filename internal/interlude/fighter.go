@@ -245,9 +245,45 @@ func (step fighterStep) menu(dir string, id int32) (fighterMenu, error) {
 	return m, nil
 }
 
+// Menu files alone do not guarantee that a player can use the transfer.
+// Accept any of the original shared masters with a complete dialog path.
+func (p *gamePack) checkKnightTransfers() error {
+	human, elf := p.knightPages == nil, !p.report.ElvenPaths
+	if human && elf {
+		return nil
+	}
+	for _, cell := range p.npcs {
+		for _, n := range cell {
+			id := n.data.ID
+			m, ok := p.fighters[id]
+			if !ok || m.class != 4 || n.data.Type != "VillageMasterFighter" {
+				continue
+			}
+			script := "Script " + m.script
+			if !hasBypass(m.root, script) {
+				continue
+			}
+			reachable := func(start, choice, class int) bool {
+				from := fmt.Sprintf("%d-%02d.htm", id, start)
+				to := fmt.Sprintf("%d-%02d.htm", id, choice)
+				return hasBypass(m.pages[from], script+" "+to) && hasBypass(m.pages[to], script+" "+strconv.Itoa(class))
+			}
+			human = human || reachable(1, 5, 4)
+			elf = elf || reachable(11, 12, 19)
+			if human && elf {
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("missing first knight transfer: human=%t elf=%t", !human, !elf)
+}
+
 func (s *play) fighterAction(cmd string) error {
+	if !s.ownsCharacter() {
+		return s.send(packet{37})
+	}
 	n := s.serviceNPC()
-	if n == nil || n != s.pageSource || n.id != s.master || n.id != s.target || n.data.Type != "VillageMasterFighter" || (!strings.Contains(s.page, `"bypass `+cmd+`"`) && !strings.Contains(s.page, `"bypass -h `+cmd+`"`)) {
+	if n == nil || n != s.pageSource || n.id != s.master || n.id != s.target || n.data.Type != "VillageMasterFighter" || !hasBypass(s.page, cmd) {
 		return s.send(packet{37})
 	}
 	m, ok := s.game.fighters[n.data.ID]
@@ -313,6 +349,9 @@ func (s *play) attemptPromotion(step fighterStep) (int, error) {
 }
 
 func (s *play) promoteFighter(step fighterStep) error {
+	if step.level == 40 && s.game.classes[step.class].class != step.class {
+		return errRefused
+	}
 	id := s.selected.ObjectID
 	err := s.exchange(func(ctx context.Context, q *storage.Queries) error {
 		changed, e := q.PromoteFighter(ctx, storage.PromoteFighterParams{OwnerName: s.user, ObjectID: id, PreviousClass: step.parent, NextClass: step.class, MinXp: s.game.experience.ToLevel[step.level]})
@@ -338,8 +377,7 @@ func (s *play) promoteFighter(step fighterStep) error {
 	}
 	s.selected.ClassID = step.class
 	if s.knight != nil {
-		s.knight.pending = nil
-		s.knight.source = nil
+		s.knight.promoted(step.class)
 	}
 	s.game.mu.Lock()
 	s.actor.profession = step.class

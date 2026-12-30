@@ -33,7 +33,7 @@ func modifierStat(id int32) string {
 	if id == 112 {
 		return "bowDefence"
 	}
-	if id == 297 {
+	if id == 297 || id == 1251 {
 		return "pAtkSpd"
 	}
 	if id == 451 {
@@ -114,7 +114,7 @@ func (d skillDefinition) attackModifier(rank int32) (*attackModifier, error) {
 	stat := modifierStat(d.ID)
 	var raw string
 	switch stat {
-	case "rEvas", "accCombat", "waterRes", "windRes", "fireRes":
+	case "absorbDam", "rEvas", "accCombat", "waterRes", "windRes", "fireRes":
 		if len(e.Mul) != 0 || e.Add.Stat != stat || e.Add.Using.Kind != "" || e.Add.Nested != "" {
 			return nil, invalid("additive stat")
 		}

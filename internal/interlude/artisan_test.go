@@ -201,7 +201,12 @@ func TestArtisanWorld(t *testing.T) {
 				if s.selected.ClassID != parent || s.count(8869) != 0 {
 					t.Fatal("missing proof")
 				}
-				exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,$2,1)", c.id, proof)
+				// Java takes the whole proof stack and awards one set of coupons.
+				quantity := 1
+				if route == 0 && !concurrent {
+					quantity = 2
+				}
+				exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,$2,$3)", c.id, proof, quantity)
 				reconnect()
 				promote(masters[3], after)
 				click(fmt.Sprintf("%s %d", script, class))

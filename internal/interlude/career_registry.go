@@ -41,16 +41,25 @@ func (d *duelRegistry) syncOwner(s *play) {
 	}
 }
 
-func (d *duelRegistry) bind(e *pr.Request) *duelRegistration {
+func (d *duelRegistry) bind(e *pr.Request, p pr.Progress) *duelRegistration {
 	if e.NPC < 27102 || e.NPC > 27107 || e.Kind != "onAttack" && e.Kind != "onKill" {
 		return nil
 	}
-	slot := &d.slots[e.NPC-27102]
-	owner := 0
+	i := e.NPC - 27102
+	slot := &d.slots[i]
+	owner, pet := 0, 0
 	if slot.owner != nil {
-		owner = int(slot.owner.id)
+		owner, pet = int(slot.owner.id), slot.pet
+	} else if e.Kind == "onAttack" && e.Pet && e.Summon > 0 && e.HP == e.MaxHP && e.MaxHP > 0 && p.Stage > 0 {
+		// Logout discards the live registration, but not the paid challenge.
+		// Rebind on the same opening hit required by Java. Never issue another
+		// crystal or infer a victory from a kill without that opening hit.
+		fields := [...]string{"Almors", "Camoniell", "Belthus", "Basilla", "Celestiel", "Brynthea"}
+		if p.Vars[fields[i]] == 3 && p.Bag[3361+5*i] > 0 {
+			owner, pet = e.Player, e.Summon
+		}
 	}
-	e.World = pr.WithDuel(e.World, e.NPC, owner, slot.pet)
+	e.World = pr.WithDuel(e.World, e.NPC, owner, pet)
 	return slot
 }
 

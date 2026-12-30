@@ -352,6 +352,9 @@ func dutyWorld(t *testing.T, afterTrust func(*play, func() *play)) {
 			place(s, n)
 			must(s.process(ctx, packet{4}.ints(n.id, n.x, n.y, n.z).bytes(0)))
 			click("Script")
+			if id == 30327 && hasBypass(s.page, healerChoice) {
+				click(healerChoice)
+			}
 			script := trustScript
 			if healerNPC[id] != 0 {
 				script = healerScript

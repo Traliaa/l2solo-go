@@ -25,6 +25,14 @@ func (t *huntingParty) pulse(now time.Time) error {
 		}
 	}
 	lead := t.members[0]
+	if lead.qaPilot && len(t.members) == 1 && lead.selected != nil {
+		// Defer decisions such as a level-40 free gate to the next tick
+		// when the committed award has changed the effective level.
+		level, xp := lead.qaLevelXP()
+		if level >= 50 || xp > lead.selected.Xp && lead.health > 0 && level != lead.base().level {
+			return nil
+		}
+	}
 	for _, s := range t.members {
 		if s.actor.match.Load() != nil {
 			return nil
@@ -312,10 +320,11 @@ func (t *huntingParty) pulse(now time.Time) error {
 			continue
 		}
 		if t.campus != nil {
-			if s.qaPilot && t.qaAvoidField(now) {
+			gate, index := t.campus.gate(s, dest, now)
+			if s.qaPilot && t.qaAvoidField(now, gate) {
 				continue
 			}
-			if err := t.campus.walk(s, dest, now); err != nil {
+			if err := s.walkViaGate(dest, gate, index, now); err != nil {
 				return err
 			}
 			continue
@@ -361,6 +370,9 @@ func (t *huntingParty) priorityWithin(n *npc, now time.Time, radius float64) int
 			enemy != nil && distance3(n.location(), position(lead.selected)) > 900 {
 			return 0
 		}
+	}
+	if enemy == nil && lead.qaPilot && !huntSpawn(n) {
+		return 0
 	}
 	if enemy == nil && t.fieldLevel > 0 && (n.data.Level > t.fieldLevel+1 || t.fieldFound && n.data.Level+3 < t.fieldLevel || n.data.Level+7 < t.fieldLevel) {
 		return 0

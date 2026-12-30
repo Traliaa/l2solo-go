@@ -405,12 +405,68 @@ func (s *play) pathState(q int32) fighterState {
 	return state
 }
 
+// A batched monster death can settle after the killer dies. CT0 checks
+// the quest condition on kill, not the killer's remaining HP. enter creates
+// a new participant even when the same character reconnects.
+type knightPathCredit struct {
+	killer            *participant
+	quest, stage, mob int32
+}
+
+func (s *play) knightPathHit(mob int32) *knightPathCredit {
+	if !s.inside || s.selected == nil || s.actor == nil {
+		return nil
+	}
+	var q int32
+	switch s.selected.ClassID {
+	case 18:
+		if s.game.pathPages != nil && s.journal[406] > 0 && s.pathState(406).elvenChance(406, mob) > 0 {
+			q = 406
+		}
+	case 31:
+		if s.game.report.DarkFighters && s.journal[410] > 0 && (mob == 20049 || mob == 20038 || mob == 20043) {
+			q = 410
+		}
+	}
+	if q == 0 {
+		return nil
+	}
+	return &knightPathCredit{s.actor, q, s.journal[q], mob}
+}
+
+func (c *knightPathCredit) take(s *play) (pathEvent, bool) {
+	if c == nil {
+		return pathEvent{}, false
+	}
+	killer := c.killer
+	c.killer = nil
+	if killer == nil || !s.inside || killer != s.actor || killer.owner != s.user || s.selected == nil ||
+		s.selected.OwnerName != s.user || s.selected.ObjectID != killer.id || s.journal[c.quest] != c.stage {
+		return pathEvent{}, false
+	}
+	e := pathEvent{npc: c.mob, cmd: pathKill}
+	switch c.quest {
+	case 406:
+		if s.selected.ClassID != 18 {
+			return pathEvent{}, false
+		}
+		e.roll = s.pathRoll(10)
+	case 410:
+		if s.selected.ClassID != 31 {
+			return pathEvent{}, false
+		}
+	default:
+		return pathEvent{}, false
+	}
+	return e, true
+}
+
 func (s *play) fighterKill(id int32) error {
 	draw := s.pathDraw
 	if draw == nil {
 		draw = rand.IntN
 	}
-	for _, q := range []int32{401, 403, 406, 407} {
+	for _, q := range []int32{401, 403, 407} {
 		if s.journal[q] <= 0 {
 			continue
 		}
@@ -435,6 +491,10 @@ func (s *play) fighterEvent(q int32, e pathEvent, n *npc) error {
 	if !s.ownsCharacter() {
 		return s.send(packet{37})
 	}
+	return s.applyPathEvent(q, e, n)
+}
+
+func (s *play) applyPathEvent(q int32, e pathEvent, n *npc) error {
 	before := s.pathState(q)
 	after, page := before.advance(q, e, s.selected.ClassID, s.base().level)
 	if before != after {
@@ -510,7 +570,73 @@ func (s *play) fighterEvent(q int32, e pathEvent, n *npc) error {
 	return s.showPage(n, pages[fmt.Sprintf("%d-%s.htm", n.data.ID, page)])
 }
 
+func (s *play) monkContact(id int32) bool {
+	stage := s.journal[415]
+	switch id {
+	case 30587:
+		return true
+	case 30501:
+		return stage >= 9 && stage <= 13
+	case 30590, 30591, 32056, 31979:
+		return stage > 0
+	}
+	return false
+}
+
+func (s *play) fighterChoice(cmd, name string) (bool, error) {
+	n := s.serviceNPC()
+	if n == nil {
+		return false, nil
+	}
+	id := n.data.ID
+	var q int32
+	switch {
+	case name == warriorName && (id == 30010 || id == 30253 && s.journal[401] > 0):
+		q = 401
+	case name == rogueName && (id == 30379 || id == 30425 && s.journal[403] > 0):
+		q = 403
+	case name == elfScoutName && elvenNPC(id) == 407 && (id == 30328 || s.journal[407] > 0):
+		q = 407
+	case name == assassinName && darkNPC(id) == 411 && (id == 30416 || s.journal[411] > 0):
+		q = 411
+	case name == monkName && s.monkContact(id):
+		q = 415
+	case name == scavengerName && northernNPC(id) == 417 && (id == 30524 || s.journal[417] > 0):
+		q = 417
+	case name == elfKnightName && elvenNPC(id) == 406:
+		q = 406
+	case name == mageName && mageNPC(id) == 408 && (id == 30414 || s.journal[408] > 0):
+		q = 408
+	case name == oracleName && mageNPC(id) == 409 && (id == 30293 || s.journal[409] > 0):
+		q = 409
+	case name == darkWizardName && darkMysticNPC(id) == 412 && (id == 30421 || s.journal[412] > 0):
+		q = 412
+	case name == shillienName && darkMysticNPC(id) == 413 && (id == 30330 || s.journal[413] > 0):
+		q = 413
+	case name == shamanName && northernNPC(id) == 416 && (id == 30585 || s.journal[416] > 0):
+		q = 416
+	case name == palusName && darkNPC(id) == 410:
+		q = 410
+	case name == raiderName && (id == 30570 || id == 31978 && s.journal[414] > 0 || id == 30501 && (s.journal[414] == 3 || s.journal[414] == 4)):
+		q = 414
+	case name == artisanName && artisanTalk[id][s.journal[418]] != "":
+		q = 418
+	default:
+		return false, nil
+	}
+	if !s.game.hasFighterPath(q) || n.id != s.target || n != s.pageSource || !s.ownsCharacter() || !hasBypass(s.page, cmd) {
+		return true, s.send(packet{37})
+	}
+	if q == 417 {
+		return s.northernDialog(n, "Script")
+	}
+	return true, s.fighterEvent(q, pathEvent{npc: id, cmd: "Script"}, n)
+}
+
 func (s *play) fighterDialog(cmd string) (bool, error) {
+	if name := scriptSelection(cmd, s.target); name != "" {
+		return s.fighterChoice(cmd, name)
+	}
 	if cmd != "Script" {
 		name, ok := strings.CutPrefix(cmd, "Script ")
 		if !ok {
@@ -560,12 +686,15 @@ func (s *play) fighterDialog(cmd string) (bool, error) {
 		if q == 0 {
 			q = elvenNPC(n.data.ID)
 		}
-		if !s.game.hasFighterPath(q) || n.data.ID == 30327 && s.journal[226] > 0 {
+		if !s.game.hasFighterPath(q) {
 			return false, nil
 		}
 	}
-	if n.id != s.target || n != s.pageSource || !s.ownsCharacter() || s.serviceNPC() != n || !strings.Contains(s.page, `"bypass `+cmd+`"`) {
+	if n.id != s.target || n != s.pageSource || !s.ownsCharacter() || s.serviceNPC() != n || !hasBypass(s.page, cmd) {
 		return true, s.send(packet{37})
+	}
+	if cmd == "Script" && n.data.ID == 30327 && s.journal[226] > 0 {
+		return true, s.showPage(n, fmt.Sprintf(`<html><body><a action="bypass npc_%d_Script %s">%s</a><br><a action="bypass %s">%s</a></body></html>`, n.id, elfKnightName, elfKnightName, healerChoice, strings.TrimPrefix(healerChoice, "Script ")))
 	}
 	if n.data.ID == 30334 && cmd == elfScoutScript+"talk" {
 		cmd = "Script"

@@ -436,6 +436,8 @@ type play struct {
 	worldBot        bool
 	qaPilot         bool
 	qaShop          qaShopRun
+	qaCrystal       qaCrystalRun
+	qaPair          qaPairState
 	qaTravel        qaTravel
 	qaMiss          *qaCommand
 	huntWalk        huntWalk
@@ -768,6 +770,16 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
 					return s.storeManage(1)
 				case 28:
 					return s.storeManage(3)
+				}
+			}
+			if b[0] == 0x45 && len(b) == 10 && s.betrayed(s.commandTime()) {
+				cmd := le.Uint32(b[1:])
+				switch cmd {
+				case 15, 16, 17, 19, 21, 22, 23, 32, 41, 52, 53, 54, 1000, 1003, 1004, 1005, 1006, 1039, 1040:
+					return s.send(packet{0x64}.ints(1864, 0), packet{37})
+				}
+				if m := s.game.gludio; m != nil && m.Powers[s.pet.template.npc.ID][cmd] != nil {
+					return s.send(packet{37})
 				}
 			}
 			if b[0] == 0x45 && len(b) == 10 && s.career != nil && s.pet.id != 0 {

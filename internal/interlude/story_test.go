@@ -168,8 +168,8 @@ func checkPhysical(t *testing.T, s *play, talk func(int32), login func()) {
 }
 
 func TestPhysicalFormula(t *testing.T) {
-	if physicalSkillDamage(20, 25, 1, 76, 1, true) != 90 || physicalSkillDamage(20, 25, 1, 76, 1, false) != 45 {
-		t.Fatal("soulshot doubles both terms")
+	if physicalSkillDamage(20, 25, 1, 76, 1, true) != 65 || physicalSkillDamage(20, 25, 1, 76, 1, false) != 45 {
+		t.Fatal("soulshot doubles P.Atk only")
 	}
 	if storyTalk(2, 30223, 0, 9, 2, "").page != "30223-00" || storyTalk(1, 30048, 0, 1, 0, "").page != "30048-01" {
 		t.Fatal("quest conditions")

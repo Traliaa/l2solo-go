@@ -107,7 +107,7 @@ func (s *play) loadPetTimers(ctx context.Context) error {
 		if !now.Before(until) {
 			continue
 		}
-		if greaterHeal(r.SkillID) {
+		if petHealOverTime(r.SkillID) {
 			h := s.game.effectCatalog()[[2]int32{r.SkillID, r.SkillRank}]
 			if h.id == r.SkillID && h.period > 0 && until.Sub(now) <= h.duration && until.After(p.ailments[h.group].until) {
 				h.next = now.Add(h.period)

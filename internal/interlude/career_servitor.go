@@ -51,7 +51,7 @@ func (s *play) servitorEffect(now time.Time) int32 {
 }
 
 func (s *play) servitorMaxHP(now time.Time) int32 {
-	hp := s.pet.template.stats["org_hp"]
+	hp := int32(float64(s.pet.template.stats["org_hp"]) * s.servitorBonus(1045, now, 1))
 	switch s.servitorEffect(now) {
 	case 1346, 1349:
 		return hp + hp/5
@@ -61,11 +61,14 @@ func (s *play) servitorMaxHP(now time.Time) int32 {
 func (s *play) expireServitor(now time.Time) bool {
 	changed := false
 	for id, h := range s.companion.boons {
-		if greaterHeal(id) && s.summonHealTick(now, h) {
+		if petHealOverTime(id) && s.summonHealTick(now, h) {
 			changed = true
 		}
 		if !now.Before(h.until) {
 			delete(s.companion.boons, id)
+			if id == 1045 && s.pet.servitor() {
+				s.companion.hp = min(s.companion.hp, s.servitorMaxHP(now))
+			}
 			changed = true
 		}
 	}
@@ -192,7 +195,11 @@ func (s *play) servitorMagicCritical(now time.Time) int {
 }
 
 func (s *play) liveServitor(id int32, now time.Time) bool {
-	return id != 0 && id == s.pet.id && s.ownsCharacter() && s.pet.servitor() && !s.pet.dead && s.companion.hp > 0 && now.Before(s.companion.expires)
+	return s.health > 0 && s.recoverableServitor(id, now)
+}
+
+func (s *play) recoverableServitor(id int32, now time.Time) bool {
+	return id != 0 && id == s.pet.id && s.ownsSessionCharacter() && s.pet.servitor() && !s.pet.dead && s.companion.hp > 0 && now.Before(s.companion.expires)
 }
 
 // Creature.onMagicLaunchedTimer checks ONE buffs once, before the flight.

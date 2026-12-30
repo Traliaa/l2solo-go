@@ -264,6 +264,12 @@ func testKnightPath(t *testing.T, route int32) {
 			t.Fatal("early quest kill")
 		}
 		now = now.Add(2500 * time.Millisecond)
+		if route == fiveKnightJobs && n.data.ID == 20775 && len(r.pending) > 0 && before.Count(1169) == 0 {
+			// Simulate death during the delay after the first killing blow.
+			hp := s.health
+			defer func() { s.health = hp }()
+			s.health = 0
+		}
 		must(s.knightTick(now))
 	}
 	for i, h := range jobs {
@@ -324,6 +330,13 @@ func testKnightPath(t *testing.T, route int32) {
 					t.Fatal("premature exchange", h.id)
 				}
 			}
+			if route == fiveKnightJobs && h.id == 30332 && k == 0 {
+				login()
+				if s.base().level != 20 || s.journal[402] != 1 || s.count(1168) != 1 || s.count(1169) != 1 || r.saved.Count(1169) != 1 {
+					t.Fatal("Bathis progress at level 20", s.base().level, r.saved)
+				}
+				visit(30332, 3)
+			}
 			if k == 4 {
 				login()
 				if s.count(h.item) != 5 {
@@ -331,7 +344,7 @@ func testKnightPath(t *testing.T, route int32) {
 				}
 			}
 		}
-		if checkLimit {
+		if checkLimit || route == fiveKnightJobs && h.id == 30332 {
 			now = now.Add(n.respawn + time.Second)
 			near(n)
 			land(n, n.health(now, 0))
@@ -442,6 +455,9 @@ func testKnightPath(t *testing.T, route int32) {
 	}
 	if route == allKnightJobs {
 		promote()
+		if s.knight.saved.Count(q402.Proof) != 0 || s.knight.saved.Class != 4 {
+			t.Fatal("stale knight snapshot after transfer")
+		}
 		if s.selected.ClassID != 4 || s.count(1161) != 0 || s.count(8869) != 15 || s.page != p.fighters[30066].pages["30066-27.htm"] {
 			t.Fatal("failed Knight promotion")
 		}
@@ -505,7 +521,7 @@ func TestKnightIncompletePages(t *testing.T) {
 func TestKnightDelayAndOwnership(t *testing.T) {
 	now := time.Now()
 	r := &route402{j: q402.Journal{Owner: "fighter", Character: 1}, pending: []knightKill{{now, 27024}}}
-	s := &play{inside: true, user: "fighter", knight: r, selected: &storage.InterludeCharacter{ObjectID: 1}}
+	s := &play{inside: true, user: "fighter", knight: r, selected: &storage.InterludeCharacter{ObjectID: 1, OwnerName: "fighter"}}
 	s.actor = &participant{id: 2, owner: s.user}
 	s.health = 1
 	if err := s.knightTick(now.Add(-time.Millisecond)); err != nil || len(r.pending) != 1 {
@@ -516,5 +532,19 @@ func TestKnightDelayAndOwnership(t *testing.T) {
 	}
 	if err := s.knightTick(now); err != nil || len(r.pending) != 0 {
 		t.Fatal("foreign event retained", err)
+	}
+	s.actor.id = 1
+	s.health = 0
+	if !r.sameSession(s) || r.owns(s) {
+		t.Fatal("kill credit and live dialogue must use distinct health checks")
+	}
+	s.selected.OwnerName = "other"
+	if r.sameSession(s) {
+		t.Fatal("changed owner accepted")
+	}
+	s.selected.OwnerName = s.user
+	s.knight = &route402{j: r.j}
+	if r.sameSession(s) {
+		t.Fatal("event survived session replacement")
 	}
 }

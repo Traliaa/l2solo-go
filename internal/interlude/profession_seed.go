@@ -44,6 +44,22 @@ func (v seedWindows) permits(id int32, now time.Time) bool {
 	return id < 1289 || id > 1291 || now.Before(v[id-1289][1])
 }
 func (s *play) spellAttribute(n *npc, w *attackSkill, now time.Time) float64 {
+	// Formulas.calcAttributeBonus uses the strongest active attack element
+	// for neutral Energy Bolt. Seed windows track prerequisites, not power.
+	if w.id == 1274 && w.element < 0 {
+		var power elements
+		if b := s.boosts[423]; b.spirit != nil && now.Before(b.until) {
+			power[0] = int32(b.amount)
+		}
+		for i := range int32(3) {
+			if b := s.boosts[1285+i]; now.Before(b.until) {
+				power[i] += int32(b.amount)
+			}
+		}
+		bolt := *w
+		bolt.element, bolt.elementPower = power.attack(w)
+		return n.elementBonus(&bolt, now)
+	}
 	if b := s.boosts[423]; b.spirit != nil && now.Before(b.until) && w.element <= 0 {
 		power := *w
 		power.element = 0

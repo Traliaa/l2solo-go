@@ -67,7 +67,7 @@ func (s *play) tickPetArea(now time.Time) error {
 	var gain int32
 	var damage float64
 	for group, h := range p.ailments {
-		if greaterHeal(h.id) {
+		if petHealOverTime(h.id) {
 			gain += collarTicks(&h, now)
 			p.ailments[group] = h
 		} else if h.period > 0 && !h.next.IsZero() {

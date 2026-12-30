@@ -196,6 +196,7 @@ func (s *play) distributeLoot(r *partyRoster, loot map[int32]int32, center point
 		}
 	}
 	var notices []partyNotice
+	var receipt storage.InterludeItem
 	cursor := r.cursor.index
 	ids := make([]int32, 0, len(loot))
 	for id := range loot {
@@ -243,7 +244,11 @@ func (s *play) distributeLoot(r *partyRoster, loot map[int32]int32, center point
 				if !m.fits(id, d) {
 					return errRefused
 				}
-				if err = recipient.give(ctx, q, id, amount); err != nil {
+				var capture *storage.InterludeItem
+				if s.qaPilot && membership == nil && drop != nil && drop == s.qaCrystal.drop && id == drop.item && !d.stackable && loot[id] == 1 && m.a == s.actor {
+					capture = &receipt
+				}
+				if err = recipient.giveWithReceipt(ctx, q, id, amount, capture); err != nil {
 					return err
 				}
 				if !d.stackable || recipient.receivingStack(id) == nil {
@@ -254,6 +259,9 @@ func (s *play) distributeLoot(r *partyRoster, loot map[int32]int32, center point
 	}
 	if err = tx.Commit(); err != nil {
 		return errors.Join(errPartyCommit, err)
+	}
+	if receipt.ObjectID > 0 {
+		s.qaReceiveDrop(drop, receipt)
 	}
 	r.cursor.index = cursor
 	s.game.mu.Lock()

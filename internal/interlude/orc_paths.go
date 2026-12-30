@@ -488,7 +488,7 @@ func (s *play) orcTransfer(cmd string) error {
 	if s.selected.ClassID != step.parent {
 		return s.send(packet{37})
 	}
-	proof := s.count(step.proofs[0]) == 1
+	proof := s.count(step.proofs[0]) > 0
 	switch {
 	case s.base().level < 20 && proof:
 		return show(step.low)

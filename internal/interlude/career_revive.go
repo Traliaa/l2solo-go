@@ -175,7 +175,8 @@ func (s *play) tickWolfRevival(now time.Time) error {
 	if p.body != nil && !p.offered {
 		if offer := p.body.offer.Load(); offer != nil {
 			p.offered = true
-			return s.send(packet{0xed}.ints(revivePrompt, 1, 0).text(offer.name).ints(0, 0))
+			p.reviveRequest = nextRevivalRequest()
+			return s.send(packet{0xed}.ints(revivePrompt, 1, 0).text(offer.name).ints(0, int32(p.reviveRequest)))
 		}
 	}
 	return nil
@@ -219,7 +220,7 @@ func (s *play) answerWolfRevival(b []byte, now time.Time) error {
 		return errPacket
 	}
 	p := &s.career.pet
-	if le.Uint32(b[1:]) != revivePrompt || !p.offered || !s.petDead() || !s.ownsCharacter() || s.duelControlItem() == nil || now.UnixMilli() > p.until.UnixMilli() {
+	if le.Uint32(b[1:]) != revivePrompt || p.reviveRequest == 0 || le.Uint32(b[9:]) != p.reviveRequest || !p.offered || !s.petDead() || !s.ownsCharacter() || s.duelControlItem() == nil || now.UnixMilli() > p.until.UnixMilli() {
 		return nil
 	}
 	p.offered = false

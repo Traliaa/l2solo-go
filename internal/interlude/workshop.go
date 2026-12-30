@@ -119,7 +119,7 @@ func (s *play) closeShop() error {
 }
 func (s *play) manage(b []byte) error {
 	reject := func() error { return s.send(packet{37}) }
-	if !s.ownsCharacter() || (s.selected.ClassID != 57 && s.selected.ClassID != 118) || s.craftRank() == 0 || !s.game.report.Warsmith || len(s.game.recipes) == 0 {
+	if !s.ownsCharacter() || (s.selected.ClassID != 57 && s.selected.ClassID != 118) || s.craftRank() == 0 || !s.game.report.Warsmith || s.game.trialRecipesOnly || len(s.game.recipes) == 0 {
 		return reject()
 	}
 	switch b[0] {

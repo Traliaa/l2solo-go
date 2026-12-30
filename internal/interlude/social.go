@@ -288,8 +288,10 @@ func (s *play) talk(n *npc, page int) error {
 		html = m.root
 		s.master = n.id
 	}
-	if page == 0 && s.game.levian != nil && isLevian(n) {
-		html = s.game.levian[0]
+	if page == 0 && (isLevian(n) || s.selected != nil && s.selected.ClassID == 10) {
+		if pages := s.game.humanMenu(n); pages != nil {
+			html = pages[0]
+		}
 	}
 	if page == 0 && s.selected != nil && (s.selected.ClassID != 38 || s.game.report.DarkMystics) && s.game.darkMasters[n.data.ID] != nil {
 		html = s.game.darkMasters[n.data.ID][""]
@@ -363,6 +365,19 @@ func hasBypass(html, cmd string) bool {
 	return strings.Contains(html, `"bypass `+cmd+`"`) || strings.Contains(html, `"bypass -h `+cmd+`"`)
 }
 
+// ScriptLink selects onTalk only for a name without an event. Callers
+// still validate the unmodified command against the displayed page.
+func scriptSelection(cmd string, target int32) string {
+	if strings.HasPrefix(cmd, "npc_") {
+		cmd = strings.TrimPrefix(cmd, fmt.Sprintf("npc_%d_", target))
+	}
+	name, ok := strings.CutPrefix(cmd, "Script ")
+	if !ok || !strings.HasPrefix(name, "Q") || strings.ContainsAny(name, " \t\r\n") {
+		return ""
+	}
+	return name
+}
+
 func (s *play) bypass(b []byte) error {
 	cmd, rest := readText(b, 128)
 	if len(rest) == 0 && (strings.HasPrefix(cmd, "_bbs") || cmd == "bbs_add_fav") {
@@ -414,8 +429,13 @@ func (s *play) bypass(b []byte) error {
 		}
 		return s.gmCommand(cmd)
 	}
-	if len(rest) == 0 && (s.game.darkPages != nil || len(s.game.darkRepeat) > 0) && (cmd == "Script" || strings.HasPrefix(cmd, "Script Q00")) {
+	if len(rest) == 0 && (s.game.darkPages != nil || len(s.game.darkRepeat) > 0) && (cmd == "Script" || strings.HasPrefix(cmd, "Script Q00") || scriptSelection(cmd, s.target) != "") {
 		if handled, err := s.darkDialog(cmd); handled {
+			return err
+		}
+	}
+	if len(rest) == 0 && (s.journal[4] > 0 || s.journal[5] > 0) && (cmd == "Script" || scriptSelection(cmd, s.target) != "") {
+		if handled, err := s.collectionChoice(cmd); handled {
 			return err
 		}
 	}
@@ -485,15 +505,21 @@ func (s *play) bypass(b []byte) error {
 			return err
 		}
 	}
-	if len(rest) == 0 && s.game.clericPages != nil && (cmd == "Script" || cmd == clericAccept) {
+	if len(rest) == 0 && s.game.clericPages != nil && (cmd == "Script" || cmd == clericAccept || scriptSelection(cmd, s.target) == clericQuest) {
 		if n := s.visible[s.target]; n != nil && n.data != nil && clericNPC(n.data.ID) {
-			if n.id != s.target || s.pageSource != n || !s.ownsCharacter() || s.serviceNPC() != n || !strings.Contains(s.page, `"bypass `+cmd+`"`) {
+			if n.id != s.target || s.pageSource != n || !s.ownsCharacter() || s.serviceNPC() != n || !hasBypass(s.page, cmd) {
 				return s.send(packet{37})
+			}
+			if scriptSelection(cmd, s.target) == clericQuest {
+				if n.data.ID != 30022 && s.journal[405] <= 0 {
+					return s.send(packet{37})
+				}
+				cmd = "Script"
 			}
 			return s.clericEvent(n.data.ID, cmd, n)
 		}
 	}
-	if len(rest) == 0 && s.game.wizardPages != nil && (cmd == "Script" || strings.HasPrefix(cmd, wizardScript)) {
+	if len(rest) == 0 && s.game.wizardPages != nil && (cmd == "Script" || strings.HasPrefix(cmd, wizardScript) || scriptSelection(cmd, s.target) == wizardQuest) {
 		if handled, err := s.wizardDialog(cmd); handled {
 			return err
 		}

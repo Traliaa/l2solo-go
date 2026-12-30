@@ -8,7 +8,7 @@ import (
 )
 
 func areaInstant(id int32) bool {
-	return id == 1350 || id == 1351 || id == 1412 || id == 1213 || id == 1273 || id == 1381 || id == 1344 || id == 1345
+	return id == 1350 || id == 1351 || id == 1412 || id == 1105 || id == 1213 || id == 1273 || id == 1381 || id == 1344 || id == 1345
 }
 
 func (d skillDefinition) bindAreaInstant(w *attackSkill, p map[*int32]string) error {
@@ -34,6 +34,11 @@ func (d skillDefinition) bindAreaInstant(w *attackSkill, p map[*int32]string) er
 		}
 		w.dispelSlots = strings.Split(e.Dispel, ";")
 		p[&w.activation] = e.Rate
+	case 1105:
+		if d.TargetKind != "ONE" || d.Trait != "" || d.Ranks != "18" || w.rank < 1 || w.rank > 18 || e.Name != "Confuse" || e.Chance != "20" || d.AreaRange != "" {
+			return bad
+		}
+		p[&w.activation] = e.Chance
 	case 1213:
 		if e.Name != "Confuse" || e.Chance != "20" || d.Trait != "DERANGEMENT" {
 			return bad
@@ -66,23 +71,16 @@ func (d skillDefinition) bindAreaInstant(w *attackSkill, p map[*int32]string) er
 // Caller holds n.mu. CT0 CancelReturn is off. Rolls are per slot.
 func (s *play) instantArea(n *npc, w *attackSkill, now time.Time, roll func(int) int) {
 	switch w.id {
-	case 1213:
+	case 1105, 1213:
 		if roll(100) < int(w.magicLevel+w.activation-n.data.Level+30-n.data.Stats.Int) {
 			n.running = false
 			n.step = now
 			n.travel = 0
-			if target := s.mirageTarget(n, roll); target != 0 && n.fleeOnce == nil && (n.magic == nil || n.magic.target == nil) {
-				// CreatureAI stops following on a change of attack intention.
-				// AttackableAI reselects most hate before striking. A scheduled
-				// hit (victim) belongs to the previous swing and is not redirected.
-				enemy := n.enemy()
-				if enemy == nil || target != enemy.id {
-					n.step = time.Time{}
-				}
-			}
+			n.confuseAttack(s.mirageTarget(n, roll), now)
 		}
 	case 1273:
 		if roll(100) < int(w.magicLevel+w.activation-n.data.Level+30-n.data.Stats.Int) {
+			n.attackTarget = 0
 			n.scriptedHate = 0
 			n.hate = nil
 			n.damage = nil
@@ -120,6 +118,24 @@ func (s *play) instantArea(n *npc, w *attackSkill, now time.Time, roll func(int)
 				delete(n.curses, slot)
 			}
 		}
+	}
+}
+
+// Confuse.onStart sets ATTACK even for a visible creature with no hate.
+// Store its object ID only. CreatureAI stops following on a target change;
+// the next AI decision will validate the target against the hate list.
+func (n *npc) confuseAttack(id int32, now time.Time) {
+	if id == 0 || n.castleGuard || n.fleeOnce != nil || n.magic != nil && (n.magic.target != nil || len(n.magic.targets) > 0) {
+		return
+	}
+	for _, group := range []string{"TURN_FLEE", "TURN_STONE", "STUN", "SLEEP", "PARALYZE"} {
+		if now.Before(n.curses[group].until) {
+			return
+		}
+	}
+	if n.attackTarget != id {
+		n.attackTarget = id
+		n.step = time.Time{}
 	}
 }
 
