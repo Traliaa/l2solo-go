@@ -83,6 +83,12 @@ func (s *play) gearEvaluator() func(*held) int64 {
 	b := s.bag()
 	base := s.base()
 	mage := starterFor(s.selected.ClassID) == 10
+	bartz := s.bartzGear()
+	var class int32
+	if bartz {
+		class = classFamily(s.selected.ClassID)
+		mage = bartzMage(class)
+	}
 	var worn [13]*held
 	for i := range b {
 		if slot := b[i].EquippedSlot; slot >= 0 && slot < 13 {
@@ -137,10 +143,24 @@ func (s *play) gearEvaluator() func(*held) int64 {
 			}
 		}
 		if slot == 10 && d.mask == 0x8000 && worn[11] != nil {
+			if bartz && worn[11].def.category == 3 {
+				return 0
+			}
 			delta -= score(worn[11].def)
 		}
 		if slot == 7 && d.mask == 16384 && worn[8] != nil {
+			if bartz && worn[8].def.category == 3 {
+				return 0
+			}
 			delta -= score(worn[8].def)
+		}
+		if bartz {
+			if !bartzSuitable(class, d) {
+				return 0
+			}
+			if delta > 0 {
+				return bartzGearPriority(class, v, worn[slot], base.level)
+			}
 		}
 		return delta
 	}

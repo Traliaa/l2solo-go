@@ -219,6 +219,7 @@ func (t *huntingParty) pulse(now time.Time) error {
 		return err
 	}
 	hold := t.march(now)
+	spacing := t.bartzSpacing(now, hold)
 	for i, s := range t.members {
 		if s.auto != nil || s.closingOn != nil || len(s.pending) > 0 || now.Before(s.ready) {
 			continue
@@ -272,6 +273,14 @@ func (t *huntingParty) pulse(now time.Time) error {
 			continue
 		}
 		if dest == home {
+			if spacing && i > 0 {
+				if handled, err := t.spaceAtCamp(i, now); handled || err != nil {
+					if err != nil {
+						return err
+					}
+					continue
+				}
+			}
 			dest = t.fieldSlot(i, dest)
 		}
 		if distance3(from, dest) < 90 && absDelta(from.z, dest.z) <= 64 {

@@ -232,6 +232,8 @@ func testCareerHunt(t *testing.T, g *Game) {
 	if os.Getenv("TEST_TRIO_RACIAL") == "1" {
 		must(w.close())
 		testRacialHunt(t, g)
+	} else {
+		t.Run("bartz", func(t *testing.T) { testBartzField(t, &w) })
 	}
 }
 

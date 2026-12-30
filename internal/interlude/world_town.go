@@ -97,7 +97,7 @@ func (s *play) enableHuntShots(now time.Time) error {
 // One purchase, at most ten percent of available adena including tax.
 // Reserve a potion first, then whole charges within the remaining budget.
 func (s *play) stockCart(items []offer, k int, shots bool) [2]offer {
-	return s.budgetCart(items, k, shots, s.count(57)/10)
+	return s.budgetCart(items, k, shots, s.stockBudget())
 }
 func (s *play) budgetCart(items []offer, k int, shots bool, budget int32) [2]offer {
 	var cart [2]offer
@@ -108,8 +108,8 @@ func (s *play) budgetCart(items []offer, k int, shots bool, budget int32) [2]off
 		if v.price <= 0 {
 			continue
 		}
-		if v.id == 1060 && v.price <= budget && s.canBuySupply(v) {
-			v.count = 1
+		if count := s.potionOrder(v, budget); count > 0 {
+			v.count = count
 			cart[0] = v
 			continue
 		}
@@ -122,12 +122,15 @@ func (s *play) budgetCart(items []offer, k int, shots bool, budget int32) [2]off
 	}
 	if v := cart[1]; v.id != 0 {
 		cost := s.shotCost(s.game.defs[v.id])
-		packs := min(s.shotUse[k].packs(), (budget-cart[0].price)/v.price/cost)
+		packs := min(s.shotUse[k].packs(), (budget-cart[0].price*cart[0].count)/v.price/cost)
 		if packs <= 0 {
 			cart[1] = offer{}
 		} else {
 			cart[1].count = packs * cost
 		}
+	}
+	if cart != [2]offer{} && s.bartzStock() && !s.fitsStock(cart) {
+		return [2]offer{}
 	}
 	return cart
 }
@@ -138,11 +141,18 @@ func (s *play) townSupplies(m *courseMap) courseStep {
 	from := position(s.selected)
 	k := s.huntShotKind()
 	shots := s.shots.loaded[k] == 0 && s.ownedCharge(k) == 0
-	if !shots && (s.count(1060) > 0 || !s.potion.next.IsZero()) {
+	minStock := int32(1)
+	if s.bartzStock() {
+		minStock = 5
+	}
+	if !shots && (s.count(1060) >= minStock || !s.potion.next.IsZero()) {
 		return courseStep{}
 	}
 	var best courseStep
-	budget := s.count(57) / 10
+	budget := s.stockBudget()
+	if budget <= 0 {
+		return courseStep{}
+	}
 	now := s.commandTime()
 	bestCount, bestScore := 0, 0.0
 	for _, shop := range m.stores {
@@ -167,7 +177,7 @@ func (s *play) townSupplies(m *courseMap) courseStep {
 			score := legs[0].seconds + legs[1].seconds + float64(budget-left)
 			if cart[0].count > 0 {
 				count++
-				score += float64(cart[0].price)
+				score += float64(cart[0].price * cart[0].count)
 			}
 			if v := cart[1]; v.count > 0 {
 				count++
@@ -191,6 +201,12 @@ func (s *play) buyStock(n *npc, step courseStep) error {
 	}
 	k := s.huntShotKind()
 	available := s.count(57) - run.back.fare
+	if s.bartzStock() {
+		if !s.stockReady(s.commandTime()) {
+			return nil
+		}
+		available -= stockReserve(s.base().level)
+	}
 	if current := s.budgetCart(s.offers(n), k, s.shots.loaded[k] == 0 && s.ownedCharge(k) == 0, min(available, run.budget)); current != run.cart {
 		return nil
 	}

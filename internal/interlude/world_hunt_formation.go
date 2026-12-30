@@ -4,6 +4,7 @@ import "time"
 
 // One deadline per pull, even if a different neutral mob wins the next scan.
 type huntFormation struct {
+	spots                  [3]bartzSpot // one per world trio slot; reset with roster
 	pullSince              time.Time
 	pauseUntil, retryAfter time.Time
 	anchor                 point
@@ -61,7 +62,11 @@ func (p *huntingParty) march(now time.Time) float64 {
 		return 0
 	}
 	near, far := 1e9, 0.
-	for _, s := range p.members {
+	for i, s := range p.members {
+		// Support roles can intentionally rest beyond the 130-unit march gap.
+		if p.atSpacingSpot(i) {
+			continue
+		}
 		d := distance3(position(s.selected), p.home)
 		near, far = min(near, d), max(far, d)
 	}

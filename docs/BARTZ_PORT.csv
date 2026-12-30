@@ -53,8 +53,8 @@
 "Front.java","9208397943b2d05caf266c2400e09c2566e3cb375150fcf2058e4a0b924930df","pending",
 "FrostPass.java","22dce090d173bdcd346cc28cdcd8c0ea691d2d19385faa7300535b7381ad405f","excluded",
 "GearDeal.java","52be41668dd63c52c3d3e8351b8a46d3176ca1052e6bd4000ae1b1adf3b5a9f0","pending",
-"GearItem.java","3305c75dfaa968536ea31acca8b60ddb02bc6d5058744179e986231d4034a16f","pending",
-"GearPlan.java","feb347478813e75d97731f4ce0ef43209bf72e0bfc95741dce283e26b65a4ba4","pending",
+"GearItem.java","3305c75dfaa968536ea31acca8b60ddb02bc6d5058744179e986231d4034a16f","partial","world_bartz_gear.go"
+"GearPlan.java","feb347478813e75d97731f4ce0ef43209bf72e0bfc95741dce283e26b65a4ba4","partial","world_bartz_gear.go, world_gear.go"
 "GearSA.java","fbbb29bce208406c8d2b7260857f977054294b01b90afb0089a6cdfb4d88b3db","pending",
 "GearTalk.java","8125acaf5f250ad1c9f2c854ab99a1208fec9237c0cbb52ccad980f69531168c","pending",
 "GiranAfter.java","75b80e8a24fab0d5dabd204cd12c44d13ab8b106953b2b13dedf87af2a704d4e","pending",
@@ -76,7 +76,7 @@
 "GuildLife.java","373f082161f8b2cc02eeac8c6db33a6c88dcce0bf0e4fc0a66527e4bf3732381","pending",
 "GuildRecruit.java","d4d82a56eae6a6963a7e69589fc6726f6157b5190654fa89d3b7f089e96015a8","pending",
 "GuildSiege.java","7b221fd68a32687cf134244cc2d4ebc93cd4ef5a4d98831b0b7f6765e26a9af5","pending",
-"HealthStock.java","7d101cd293e31416b8e8a578e7de17a8c05b86d333019f7d64d6a3e7562d442b","pending",
+"HealthStock.java","7d101cd293e31416b8e8a578e7de17a8c05b86d333019f7d64d6a3e7562d442b","partial","world_bartz_stock.go, world_supply.go, world_town.go"
 "Hunt.java","5c1a45316794291a6104fd28c6debd481224d7fcb5e129c7fe030d763972765f","pending",
 "HuntBand.java","60c53338ae91db02d5f60cd538eace722e431059af5670f0da9e1306e79f70b3","partial","world_bartz_party.go, world_bartz_hunt.go"
 "HuntCluster.java","dc436f51a97cf089cc9bcbec8fbab079b8ff8adb9f27e9ea5b42dae88d34bb92","pending",
@@ -120,7 +120,7 @@
 "PartyCoach.java","8c2c0fdfa69ab7d535d17a59ab2ab13bad473e856fa51ff739f76d6d329bb833","pending",
 "PartyInvite.java","a19076c9c247610957cbb90eb92c387b9190efaa24e7fdb0edaf4475789af439","pending",
 "PartyMemory.java","9e7847d04858d7cc4eb3378d190aa493539461cacd8278713a5e1da5f690fcf8","pending",
-"PartySpacing.java","07705fc72c795eb84ae0c3312649ca0076df7ebc19ee038f84c0e181a5f8e197","pending",
+"PartySpacing.java","07705fc72c795eb84ae0c3312649ca0076df7ebc19ee038f84c0e181a5f8e197","partial","world_bartz_spacing.go, world_trio_hunt.go"
 "PartyTalk.java","4f479cdb9dee32a71fedf830e58cbd71b8cea473decb234f470e51a5157965b5","pending",
 "PeerAds.java","143046097e09412224f9fc0b4d781b170ca5cb53cb776e46a08d9ace134f6181","pending",
 "PeerMarket.java","df03105b8e0d8168a6471fb6e2ff704a8209ea11b811901e0ebcdccecafb9919","pending",
@@ -177,7 +177,7 @@
 "Standing.java","cad2b568bb65e9ad91558435a94e9dbf34fddca2d6af17bfd33023b56f0d144f","pending",
 "Stories.java","2d72b5d1211cfa268852233d1a6eb567ad29b09bd8a7d8b670b7cb97414423f5","pending",
 "Street.java","3fb99c1bc4437c08c50f5abc77f38b38122b41b5b200719b11e60d084e18180a","pending",
-"Supplies.java","519c3cc2cc607d3cb9349117a748affcdc5add59acc32b0148fdde5046508ff0","pending",
+"Supplies.java","519c3cc2cc607d3cb9349117a748affcdc5add59acc32b0148fdde5046508ff0","partial","world_bartz_gear.go"
 "SupplySchedule.java","9367f8a77a73c58310b5ef0897c798c6cf9f01b1516ccd622cdede96585bdb68","pending",
 "Support.java","7ce085e734b108efda0904226ce79b9ba9739608fcd8a182e9d29902ec0d95a8","pending",
 "Tactics.java","589c3eacaa089744249e54639a9c3ce5500b05310e109465af740ca8a9339159","pending",

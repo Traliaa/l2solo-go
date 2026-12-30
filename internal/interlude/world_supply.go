@@ -7,7 +7,14 @@ import (
 )
 
 func (s *play) emergencyPotion(now time.Time, maxHP float64) error {
-	if s.health > 0 && s.health < .25*maxHP && len(s.pending) == 0 && s.potion.next.IsZero() && !now.Before(s.potion.ready) {
+	if s.health > 0 && s.health < .70*maxHP && len(s.pending) == 0 && s.potion.next.IsZero() && !now.Before(s.potion.ready) {
+		if s.bartzStock() {
+			if !s.stockReady(now) || now.Before(s.skillReuse[2031]) {
+				return nil
+			}
+		} else if s.health >= .25*maxHP {
+			return nil
+		}
 		for _, item := range s.bag() {
 			if item.ItemID == 1060 && item.def.potion != nil && item.Quantity > 0 {
 				return s.process(s.ctx, packet{0x14}.ints(item.ObjectID, 0))
