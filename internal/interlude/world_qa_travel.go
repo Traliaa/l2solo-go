@@ -6,6 +6,7 @@ import "time"
 // keep alternating between two sides of an obstacle.
 type qaTravel struct {
 	holyRetry, holyPickup time.Time
+	holyRecall            time.Time
 	goal                  point
 	best                  float64
 	deadline              time.Time

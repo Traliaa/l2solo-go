@@ -364,7 +364,11 @@ func (t *huntingParty) chooseCourse(now time.Time) *courseTrip {
 			if quest {
 				step = s.careerStep(t.campus)
 				if step.use == 0 && step.npc == 0 && len(step.mobs) == 0 {
-					step = s.supplyStep(t.campus, now)
+					if t.qaHolyRecall(s, now) {
+						step.use = 736
+					} else {
+						step = s.supplyStep(t.campus, now)
+					}
 				}
 			} else {
 				if s.qaHunting(now) {
@@ -550,6 +554,14 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 	n := trip.target
 	if n == nil {
 		t.trip = nil
+		if trip.step.use == 736 && s.qaPilot {
+			if !t.qaHolyRecall(s, now) {
+				return false, nil
+			}
+			s.qaTravel.holyRecall = now.Add(qaInterval)
+			t.fieldLevel = 0
+			return true, s.processAt(s.ctx, packet{0x14}.ints(s.findItem(736).ObjectID, 0), now)
+		}
 		if v := s.findItem(trip.step.use); v != nil {
 			return true, s.process(s.ctx, packet{0x14}.ints(v.ObjectID, 0))
 		}

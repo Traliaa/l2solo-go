@@ -33,3 +33,47 @@ func (s *play) qaCanApproachIvory(to point, now time.Time) bool {
 	}
 	return validTownScroll(s.findItem(736)) && s.canTownScroll(now)
 }
+
+// All ordinary return points must have an advertised Paladin teacher
+// inside the same walking budget used by qaLessonDistance. The item
+// handler still chooses the actual town point at cast completion.
+func (m *courseMap) qaOrenLessons(s *play, at point) bool {
+	name := s.game.restart.townName(at, 0)
+	if name != "oren_castle_town" || s.game.geo == nil {
+		return false
+	}
+	found := false
+	for _, origin := range s.game.restart.towns[name] {
+		if _, ok := s.game.geo.entrySurface(origin); !ok {
+			continue
+		}
+		nearby := false
+		for _, n := range m.teachers[5] {
+			if n == nil || n.data == nil || n.data.Type != "Trainer" || !qaMerchantFloor(s.game.geo, n.location()) {
+				continue
+			}
+			if distance3(origin, n.location())+60 <= 120*float64(s.speed()) {
+				nearby = true
+				break
+			}
+		}
+		if !nearby {
+			return false
+		}
+		found = true
+	}
+	return found
+}
+
+// Do not consume a scroll unless the book and SP are already available.
+// Training and travel use the standard commands on separate pulses.
+func (t *huntingParty) qaHolyRecall(s *play, now time.Time) bool {
+	if !s.qaPilot || len(t.members) != 1 || !s.worldBot || !s.ownsCharacter() || s.selected.ClassID != 5 ||
+		!qaIvoryFloor(position(s.selected)) || s.count(holyBookID) < 1 || !validTownScroll(s.findItem(736)) ||
+		now.Before(s.qaTravel.holyRecall) || s.qaSavingForTrial() || s.qaHunting(now) || !s.partyReady(now) ||
+		s.auto != nil || s.closingOn != nil || len(s.move.path)+len(s.move.remaining) > 0 || !t.safeDeparture() {
+		return false
+	}
+	v := s.nextLesson()
+	return v.ID == 262 && v.Level == 1 && t.campus != nil && t.campus.qaOrenLessons(s, position(s.selected)) && s.canTownScroll(now)
+}
