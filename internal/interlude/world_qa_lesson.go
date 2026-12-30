@@ -38,6 +38,9 @@ func qaStrikeForClass(class, id int32) bool {
 func qaFirstLesson(class, id int32) bool {
 	switch class {
 	case 4, 19, 32, 5, 20, 33:
+		if id == 262 {
+			return class == 5
+		}
 		if id == 45 {
 			return class == 4 || class == 5
 		}
@@ -57,6 +60,9 @@ func (s *play) qaShieldEquipped() bool {
 
 func (s *play) qaLessonFits(v skillLearn) bool {
 	switch v.ID {
+	case 262:
+		// This is a drop-only book in the regular CT0 world.
+		return v.Level == v.Def.DisplayLevel && combatBook(v) && qaHolyBlessing(s.base(), v.Def)
 	case 112:
 		return s.qaArrowLesson(v)
 	case 191:
@@ -206,18 +212,31 @@ func (s *play) qaSecondStrike(now time.Time, n *npc, t template) int32 {
 	return best
 }
 
-// Only at engagement, before starting an attack. Leave the selected mob
-// alone: the ordinary skill handler resolves self-only casts.
+// Unlike Divine Heal, Holy Blessing requires an explicit ONE target.
+func qaHolyBlessing(t template, d skillDefinition) bool {
+	w := d.Attack
+	return t.class == 5 && t.level >= 40 && d.ID == 262 && d.Mode == "A1" && d.MagicKind == "1" &&
+		d.TargetKind == "ONE" && !d.disabled && w != nil && w.id == d.ID && w.rank == d.DisplayLevel &&
+		w.rank > 0 && w.rank <= 37 && w.reach == 600 && w.escape == 1100 && w.hit > 0 && w.reuse > 0 &&
+		w.initial == 0 && w.cost > 0 && w.heal > 0 && float64(w.cost) <= t.mp*.75
+}
+
 func (s *play) qaSelfSkill(now time.Time, t template) int32 {
-	var aura int32
+	var aura, heal int32
 	for _, d := range t.skills {
 		w := d.Attack
-		if d.disabled || w == nil || w.id != d.ID || w.rank != d.DisplayLevel || !(qaStarterLesson(t.class, d.ID) || d.ID == 45 && qaFirstLesson(t.class, d.ID)) || !w.selfOnly() || !s.canCastModifier(now, t, w) || float64(s.mp-w.initial-w.cost) < t.mp*.25 {
+		if d.disabled || w == nil || w.id != d.ID || w.rank != d.DisplayLevel || !s.canCastModifier(now, t, w) || float64(s.mp-w.initial-w.cost) < t.mp*.25 {
+			continue
+		}
+		if d.ID == 262 && s.health < t.hp*.55 && qaHolyBlessing(t, d) {
+			return d.ID
+		}
+		if !w.selfOnly() || !qaStarterLesson(t.class, d.ID) && !(d.ID == 45 && qaFirstLesson(t.class, d.ID)) {
 			continue
 		}
 		if d.ID == 45 || d.ID == 58 {
 			if w.heal > 0 && s.health < t.hp*.55 {
-				return d.ID
+				heal = d.ID
 			}
 			continue
 		}
@@ -239,6 +258,9 @@ func (s *play) qaSelfSkill(now time.Time, t template) int32 {
 		if !active && (aura == 0 || d.ID == 91) {
 			aura = d.ID
 		}
+	}
+	if heal != 0 {
+		return heal
 	}
 	return aura
 }

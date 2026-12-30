@@ -205,6 +205,16 @@ func (s *play) attackWithSkill(now time.Time, n *npc) (bool, error) {
 	base := s.base()
 	if s.qaPilot {
 		id := s.qaSelfSkill(now, base)
+		if id == 262 {
+			// ONE requires an explicit self target. Restore only the visible
+			// hunt target after the cast has captured its recipient.
+			old := s.target
+			err := s.partySkill(now, s.selected.ObjectID, id)
+			if err == nil && n != nil && old == n.id && s.visible[old] == n && s.target != old {
+				err = s.action(packet{4}.ints(old, 0, 0, 0).bytes(0), now)
+			}
+			return len(s.pending) > 0, err
+		}
 		if id == 0 && s.qaArrowReady(now, n, base) {
 			id = 112
 		}
