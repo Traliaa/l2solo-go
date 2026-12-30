@@ -23,6 +23,8 @@ func bartzClanTopic(text string) string {
 		return "thanks"
 	case "клан", "клан инфо", "состав", "состав клана", "кто онлайн", "сколько нас онлайн", "кто в сети", "кто в клане":
 		return "online"
+	case "статус клана":
+		return "status"
 	case "кто кл", "кто лидер", "кто наш кл", "кто лидер клана", "кл онлайн":
 		return "leader"
 	case "роли", "кто по ролям", "кто на хиле", "есть хил", "есть танк":
@@ -85,6 +87,10 @@ func (s *play) bartzClanChatLocked(text string, now time.Time) {
 		return
 	}
 	gathering := topic == "availability" || topic == "aid" || topic == "party"
+	status := topic == "status"
+	if status && (!g.bartzClanStatusEnabled() || !s.clanSenderLocked(clan)) {
+		return
+	}
 	explain := gathering && g.clanAvailabilityEnabled()
 	if topic == "availability" && !explain || explain && !s.clanSenderLocked(clan) {
 		return
@@ -102,9 +108,10 @@ func (s *play) bartzClanChatLocked(text string, now time.Time) {
 		}
 	}
 	var group bartzClanGroup
+	var activity bartzClanStatus
 	var candidates []*participant
 	for m, in := range g.chat {
-		if in == nil || m.clan.id != clan || m.clan.name != a.clan.name || m.bartzClanID() != clan {
+		if in == nil || m == nil || m.clan.id != clan || m.clan.name != a.clan.name || m.bartzClanID() != clan {
 			continue
 		}
 		candidate := m.worldHunter && m.mapBot && (!directed || strings.EqualFold(name, m.name))
@@ -113,6 +120,10 @@ func (s *play) bartzClanChatLocked(text string, now time.Time) {
 		}
 		pos := m.here.Load()
 		if pos == nil {
+			continue
+		}
+		v := m.view.Load()
+		if status && !activity.observe(m, v, now) {
 			continue
 		}
 		group.online++
@@ -127,10 +138,9 @@ func (s *play) bartzClanChatLocked(text string, now time.Time) {
 		default:
 			group.damage++
 		}
-		if !candidate || m.match.Load() != nil {
+		if !candidate || m.match.Load() != nil || status && m.deal != nil {
 			continue
 		}
-		v := m.view.Load()
 		if v == nil || v.dead || v.store != nil || v.shop != nil {
 			continue
 		}
@@ -141,6 +151,12 @@ func (s *play) bartzClanChatLocked(text string, now time.Time) {
 	}
 	if group.speaker == nil {
 		return
+	}
+	if status {
+		if !s.clanSenderLocked(clan) || !s.clanSpeakerLocked(group.speaker, clan) || group.speaker.deal != nil {
+			return
+		}
+		group.report = activity.line(group.online)
 	}
 	if gathering {
 		group.helper, group.report = clanGathering(candidates, a, now, explain)
@@ -175,6 +191,8 @@ func (s *play) bartzClanLine(topic string, c bartzClanGroup, now time.Time) stri
 		return "Спроси «кто онлайн», «кто КЛ», «роли», «где сбор», «сколько на ап» или «го кач»."
 	case "online":
 		return fmt.Sprintf("В клане онлайн %d.", c.online)
+	case "status":
+		return c.report
 	case "leader":
 		if c.leader == nil {
 			return "Лидера клана сейчас нет в игре."
