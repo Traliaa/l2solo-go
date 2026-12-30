@@ -29,6 +29,8 @@ func bartzClanTopic(text string) string {
 		return "roles"
 	case "где вы", "где сбор", "где собираемся", "где качаетесь", "где ты":
 		return "meeting"
+	case "кто на сбор", "кто на сборе", "кто готов на сбор", "кто может на сбор", "кто свободен", "почему не берете", "почему не берете в пати":
+		return "availability"
 	case "го кач", "го пати", "лфп", "нужна пати", "возьмите в пати":
 		return "party"
 	case "помогите", "нужна помощь", "кто поможет", "хелп", "сос", "помощь":
@@ -46,6 +48,7 @@ func bartzClanTopic(text string) string {
 type bartzClanGroup struct {
 	online, front, damage, support int
 	leader, speaker, helper        *participant
+	report                         string
 }
 
 // GuildAid: show the actual requirements of clanMaster, never spend SP,
@@ -81,6 +84,11 @@ func (s *play) bartzClanChatLocked(text string, now time.Time) {
 	if topic == "" || !g.bartzClanEnabled() && topic != "raise" && topic != "rank" {
 		return
 	}
+	gathering := topic == "availability" || topic == "aid" || topic == "party"
+	explain := gathering && g.clanAvailabilityEnabled()
+	if topic == "availability" && !explain || explain && !s.clanSenderLocked(clan) {
+		return
+	}
 	q := &s.clanQuestions
 	if q.clan != clan {
 		*q = bartzClanQuestions{clan: clan}
@@ -94,10 +102,14 @@ func (s *play) bartzClanChatLocked(text string, now time.Time) {
 		}
 	}
 	var group bartzClanGroup
-	best := 1251.
+	var candidates []*participant
 	for m, in := range g.chat {
 		if in == nil || m.clan.id != clan || m.clan.name != a.clan.name || m.bartzClanID() != clan {
 			continue
+		}
+		candidate := m.worldHunter && m.mapBot && (!directed || strings.EqualFold(name, m.name))
+		if gathering && candidate {
+			candidates = append(candidates, m)
 		}
 		pos := m.here.Load()
 		if pos == nil {
@@ -115,7 +127,7 @@ func (s *play) bartzClanChatLocked(text string, now time.Time) {
 		default:
 			group.damage++
 		}
-		if !m.worldHunter || !m.mapBot || m.match.Load() != nil || directed && !strings.EqualFold(name, m.name) {
+		if !candidate || m.match.Load() != nil {
 			continue
 		}
 		v := m.view.Load()
@@ -126,19 +138,20 @@ func (s *play) bartzClanChatLocked(text string, now time.Time) {
 		if current == nil || m.clan.leader || !current.clan.leader && m.id < current.id {
 			group.speaker = m
 		}
-		if topic != "aid" && topic != "party" {
-			continue
-		}
-		d := distance3(here.point, pos.point)
-		if d > 1250 || d > best || d == best && m.id > group.helper.id || !bartzClanAvailable(m, a, now) {
-			continue
-		}
-		group.helper, best = m, d
 	}
 	if group.speaker == nil {
 		return
 	}
+	if gathering {
+		group.helper, group.report = clanGathering(candidates, a, now, explain)
+		if explain && (!s.clanSenderLocked(clan) || !s.clanSpeakerLocked(group.speaker, clan)) {
+			return
+		}
+	}
 	if group.helper != nil {
+		if explain && (!s.clanSpeakerLocked(group.helper, clan) || !bartzClanAvailable(group.helper, a, now)) {
+			return
+		}
 		group.speaker = group.helper
 	}
 	line := s.bartzClanLine(topic, group, now)
@@ -150,38 +163,6 @@ func (s *play) bartzClanChatLocked(text string, now time.Time) {
 		copy(q.recent[1:], q.recent[:])
 		q.recent[0] = bartzRecentTopic{topic: topic, until: now.Add(10 * time.Second)}
 	}
-}
-
-// Match the local invitation distance and guest cap. Do not recruit on
-// behalf of a human leader or replace members of an existing party.
-func bartzClanAvailable(bot, guest *participant, now time.Time) bool {
-	if guest.roster() != nil || guest.match.Load() != nil || guest.invite != nil && now.Before(guest.invite.until) || bot.invite != nil && now.Before(bot.invite.until) {
-		return false
-	}
-	if v := guest.view.Load(); v == nil || v.dead || v.store != nil || v.shop != nil {
-		return false
-	}
-	level := guest.matchLevel()
-	if level <= 0 || bot.matchLevel() <= 0 || absDelta(level, bot.matchLevel()) > 5 {
-		return false
-	}
-	if r := bot.roster(); r != nil {
-		if len(r.members) == 0 || len(r.members) >= 4 || r.members[0] != bot {
-			return false
-		}
-		low, high := level, level
-		for _, m := range r.members {
-			l := m.matchLevel()
-			if !m.worldHunter || l <= 0 {
-				return false
-			}
-			low, high = min(low, l), max(high, l)
-		}
-		if high-low > bartzPartySpan {
-			return false
-		}
-	}
-	return true
 }
 
 func (s *play) bartzClanLine(topic string, c bartzClanGroup, now time.Time) string {
@@ -224,11 +205,19 @@ func (s *play) bartzClanLine(topic string, c bartzClanGroup, now time.Time) stri
 			}
 		}
 		return "Не знаю названия района. Для совместной охоты напиши «го кач»."
+	case "availability":
+		if c.helper == nil {
+			return c.report
+		}
+		return "Я рядом и могу принять в группу. Для приглашения напиши «го кач»."
 	case "party", "aid":
 		if s.actor.roster() != nil {
 			return "Ты уже в группе. Обратись за помощью в пати."
 		}
 		if c.helper == nil {
+			if c.report != "" {
+				return c.report
+			}
 			return "Рядом нет свободного лидера подходящего уровня."
 		}
 		if topic == "aid" {

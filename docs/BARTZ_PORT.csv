@@ -71,7 +71,7 @@
 "GiranVisit.java","95ce13ccaf11dee34ae7e3b5566e0c1a3f00e0351240705d73b2a4ca18adc3f4","partial","world_bartz_giran_travel.go"
 "Grounds.java","f30c8b59756f7d57835cff931a361d105a42533dfcaa38a11004037d689953c7","partial","world_bartz_fields.go, world_hunt_level.go"
 "GuildAid.java","f36ae0a0d417adca27be7f93a7f43f732a4de0737ea16955a4ad66627aef9d94","partial","world_bartz_clan_chat.go + world_bartz_clan_supply.go + world_bartz_clan_supply_ledger.go + world_bartz_clan_supply_restock.go"
-"GuildAvailability.java","3fa11b58fca1b7515ae611eb7dcd1e289926a2a95fa30aad81629e9f6ae50a25","pending",
+"GuildAvailability.java","3fa11b58fca1b7515ae611eb7dcd1e289926a2a95fa30aad81629e9f6ae50a25","partial","world_bartz_clan_availability.go"
 "GuildCall.java","085b9b8daa75247b8b26f5daf151c69e5af31a97851325e2aa7503463cc9a577","partial","world_bartz_clan_expedition.go"
 "GuildLife.java","373f082161f8b2cc02eeac8c6db33a6c88dcce0bf0e4fc0a66527e4bf3732381","pending",
 "GuildRecruit.java","d4d82a56eae6a6963a7e69589fc6726f6157b5190654fa89d3b7f089e96015a8","pending",
@@ -110,7 +110,7 @@
 "OnlinePace.java","3cf318a95a5dfa63ce650a1984dc21eaba7cc188b7919f98bc8e692003943431","logic","pace.go"
 "OpenGoods.java","4458bd1f5bea122519060e44a96df85924f742b1fa47e48d6c5f445de0bfcf36","pending",
 "OpenKits.java","46332878e69ddb5c99ec527e142b31fa66522857352953ecc9e0ae510ec1fa32","pending",
-"OutingEnd.java","6b86be6986d5bb24d5e843a5a82ddc98f9c39f8cc42ec38ef7fd246219146c34","pending",
+"OutingEnd.java","6b86be6986d5bb24d5e843a5a82ddc98f9c39f8cc42ec38ef7fd246219146c34","partial","world_bartz_outing_end.go"
 "OwnHouse.java","d52748c0375ac976229483bd7fa20ef0c2233292c15e7490ab6030b642a3c360","pending",
 "OwnQuest.java","3d9e12446a5a7ab7e4897fac8da6b521b3b98d7ebae05fcbf685b964b4955e4d","pending",
 "PackCare.java","bc818aa6eef494e262936e4c2a6b9efbb861bf81e5130acd8f79788ef612610d","partial","world_bartz_kit_pack.go, world_unload.go"
@@ -186,7 +186,7 @@
 "TownNames.java","a5f4121bb738c84482750336aedbaf698064406ff3bb47dc7119b789ce58097b","pending",
 "TradeHelp.java","e74fe22a263afb272d19ac7f8f535e0f465c52ce068a0ba2d7a40dcdf404e8f6","pending",
 "TradeMoney.java","d42afa6fa524386a5420aeed9047b703f621144972ded7d57ca3984c7ae81a68","pending",
-"TradeTalk.java","4f903fea2dab7ba139f276dd79e20e3d48bfd76df8cce193237c1789d46d9730","pending",
+"TradeTalk.java","4f903fea2dab7ba139f276dd79e20e3d48bfd76df8cce193237c1789d46d9730","partial","world_bartz_trade_talk.go"
 "TradeWait.java","2a63a3b55b4b66e005b2fe8a0421a3f5bf3df01737d44fdc57d5d75d7932f040","pending",
 "Trail.java","2792fa88d68a201bb60a045d205d913af7261412eadfd47d05c5094fd6968b0a","pending",
 "TravelLog.java","59ce5a5962f226bd93d9522613a0fe39c091cc7e3d13ac21be8b8a77711b849b","pending",

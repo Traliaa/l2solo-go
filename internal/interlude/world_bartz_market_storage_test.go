@@ -328,6 +328,11 @@ func testGiranJourney(t *testing.T, w *worldTrio, start point) {
 
 func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid bool) {
 	t.Helper()
+	tradeTalk := os.Getenv("TEST_TRIO_TRADETALK") == "1"
+	if tradeTalk {
+		t.Setenv("L2SOLO_BARTZ_CHAT", "1")
+		t.Setenv("L2SOLO_BARTZ_TRADETALK", "1")
+	}
 	after := os.Getenv("TEST_TRIO_AFTER") == "1"
 	if after {
 		t.Setenv("L2SOLO_BARTZ_GIRAN_AFTER", "1")
@@ -454,16 +459,19 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 	}
 	if bid {
 		rows := int32(1)
-		if after {
+		if after || tradeTalk {
 			rows = 2
 			order(4, 8)
-			if book.fills != 1 || book.spent != 32 || book.receipts != 0 || book.lines[1060].filled != 4 || book.result != giranOpen {
+			if tradeTalk {
+				testTradeWhisper(t, w, seller, buyer, now, "хилки есть?", "Покупаю зелье здоровья, осталось 6 шт. по 8 аден")
+			}
+			if after && (book.fills != 1 || book.spent != 32 || book.receipts != 0 || book.lines[1060].filled != 4 || book.result != giranOpen) {
 				t.Fatal("partial buy", book)
 			}
 			view()
 			order(6, 8)
-			if book.fills != 2 || book.spent != 80 || book.lines[1060].filled != 10 || book.result != giranFilled ||
-				seller.bazaar.reopen.Sub(book.closed) != 90*time.Second || w.peerTrade.bought[[2]int32{id, 1060}].Sub(book.closed) != 30*time.Minute {
+			if after && (book.fills != 2 || book.spent != 80 || book.lines[1060].filled != 10 || book.result != giranFilled ||
+				seller.bazaar.reopen.Sub(book.closed) != 90*time.Second || w.peerTrade.bought[[2]int32{id, 1060}].Sub(book.closed) != 30*time.Minute) {
 				t.Fatal("closed buy", book)
 			}
 		} else {
@@ -475,6 +483,9 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 			t.Fatal("bot purchase", seller.store, seller.count(1060), buyer.count(1060), seller.count(57), buyer.count(57))
 		}
 		audit("bid", 8, rows)
+		if tradeTalk && seller.tradeQuestions[0].player != nil {
+			t.Fatal("closed bid kept dialogue")
+		}
 		t.Log("player sold 10 potions at 8, purchase logged and stall closed")
 		return
 	}
@@ -489,6 +500,9 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 	order(4, 9)
 	if seller.store == nil || seller.store.lines[0].qty != 6 || buyer.count(1060) != 4 {
 		t.Fatal("partial fill", seller.store, buyer.count(1060))
+	}
+	if tradeTalk {
+		testTradeWhisper(t, w, seller, buyer, now, "почём хилки?", "Продаю зелье здоровья, осталось 6 шт. по 9 аден")
 	}
 	order(4, 9)
 	if buyer.count(1060) != 4 {
@@ -506,6 +520,9 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 		t.Fatal("sellout", seller.store, seller.sitting, seller.count(1060), buyer.count(1060), seller.count(57), buyer.count(57))
 	}
 	audit("ask", 9, 2)
+	if tradeTalk && seller.tradeQuestions[0].player != nil {
+		t.Fatal("closed ask kept dialogue")
+	}
 	if after {
 		if book.result != giranFilled || book.fills != 2 || book.receipts != 90 || book.lines[1060].filled != 10 ||
 			seller.bazaar.reopen.Sub(book.closed) != 30*time.Second {

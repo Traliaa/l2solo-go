@@ -18,7 +18,7 @@ func raidKitFixture(g *Game) {
 	}
 }
 
-func verifyRaidKitStorage(t *testing.T, w *worldTrio, now time.Time) {
+func verifyRaidKitStorage(t *testing.T, w *worldTrio, now time.Time, guards int) {
 	t.Helper()
 	for _, s := range w.members {
 		if err := s.autoCollect(now); err != nil {
@@ -40,20 +40,24 @@ func verifyRaidKitStorage(t *testing.T, w *worldTrio, now time.Time) {
 		var qty, items, recipients int
 		err := w.g.db.QueryRowContext(t.Context(), `SELECT coalesce(sum(quantity),0),count(DISTINCT item_id),count(DISTINCT character_id)
 		FROM interlude_items WHERE item_id BETWEEN $1 AND $2`, first, first+2).Scan(&qty, &items, &recipients)
-		if err != nil || qty != 3 || items != 3 || recipients != 3 {
+		expected := 3
+		if first == 1864 && guards == 2 {
+			expected = 6
+		}
+		if err != nil || qty != expected || items != 3 || recipients != 3 && (expected != 6 || recipients != 6) {
 			t.Fatal("raid drops", first, qty, items, recipients, err)
 		}
 		var winners int
 		for _, s := range w.members {
-			if s.count(first)+s.count(first+1)+s.count(first+2) == 1 {
+			if s.count(first)+s.count(first+1)+s.count(first+2) == int32(expected/recipients) {
 				winners++
 			}
 		}
-		if winners != 3 {
+		if winners != recipients {
 			t.Fatal("unexpected recipient", first, winners)
 		}
 	}
-	t.Log("weapons equipped, guard and boss each delivered three items to three distinct hunters")
+	t.Log("weapons equipped, drops and recipients verified for boss and guards")
 }
 
 func testClanFundStorage(t *testing.T, w *worldTrio, guest *play, now time.Time) {
