@@ -45,15 +45,31 @@ func TestQABathisDirectTarget(t *testing.T) {
 	check(far)
 	m.byID[20775] = []*npc{far, near}
 	check(far)
+	s.knight = &route402{}
+	s.knight.saved.State = state
+	lost := &npc{id: 73, data: near.data, point: point{regionX + 24 + 9797, regionY + 56, -4000}, hp: 100, maxHP: 100}
+	m.byID[20775] = append(m.byID[20775], lost)
+	if m.qaBathisTarget(s, step, lost, now) != far || m.qaBathisTarget(s, step, far, now) != far {
+		t.Fatal("expected a stable local replacement for the unseen raider")
+	}
 	if state.Count(1169) != 1 || state.Kill(far.data.ID, 9).Count(1169) != 2 {
 		t.Fatal("Bathis trophy count")
 	}
 	delete(s.visible, far.id)
 	check(near)
+	if m.qaBathisTarget(s, step, lost, now) != lost {
+		t.Fatal("changed route without a direct alternative")
+	}
 	s.visible[far.id] = far
 	far.hp = 0
 	check(near)
 	far.hp = 100
+	for range 9 {
+		s.knight.saved.State = s.knight.saved.State.Kill(20775, 9)
+	}
+	if m.qaBathisTarget(s, step, lost, now) != lost {
+		t.Fatal("reacquired after quota")
+	}
 	s.qaPilot = false
 	check(near)
 }

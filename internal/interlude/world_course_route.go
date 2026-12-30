@@ -96,13 +96,22 @@ func (m *courseMap) index(g *Game) {
 	}
 }
 
+func (s *play) qaBathisHunt(step courseStep) bool {
+	return s.qaPilot && s.journal[402] == 1 && len(step.mobs) == 1 && step.mobs[0] == 20775
+}
+
+func (s *play) qaDirectMob(n *npc, from, to point) bool {
+	return s.visible[n.id] == n && distance3(from, to) < 900 && s.game.geo != nil &&
+		s.game.geo.huntSight(from, to) && s.game.geo.canMoveToTarget(from, to, geoPolicy{})
+}
+
 func (m *courseMap) find(s *play, step courseStep, now time.Time) *npc {
 	var best *npc
 	from := position(s.selected)
 	distance := math.Inf(1)
 	// Bathis can have several nearby spawns behind different obstacles.
 	// Keep the nearest fallback for ordinary detours and distant travel.
-	bathis := s.qaPilot && s.journal[402] == 1 && len(step.mobs) == 1 && step.mobs[0] == 20775
+	bathis := s.qaBathisHunt(step)
 	bestDirect := false
 	consider := func(group []*npc) {
 		for _, n := range group {
@@ -121,8 +130,7 @@ func (m *courseMap) find(s *play, step courseStep, now time.Time) *npc {
 					continue
 				}
 			}
-			direct := bathis && d < 900 && s.visible[n.id] == n && s.game.geo != nil &&
-				s.game.geo.huntSight(from, to) && s.game.geo.canMoveToTarget(from, to, geoPolicy{})
+			direct := bathis && s.qaDirectMob(n, from, to)
 			if bestDirect && !direct {
 				continue
 			}
@@ -196,6 +204,22 @@ func (m *courseMap) find(s *play, step courseStep, now time.Time) *npc {
 		}
 	}
 	return best
+}
+
+// A long walk can pass a newly respawned raider. Only break the original
+// route for a local attack, without extending either deadline.
+func (m *courseMap) qaBathisTarget(s *play, step courseStep, target *npc, now time.Time) *npc {
+	if !s.qaBathisHunt(step) || s.visible[target.id] == target || s.knight == nil {
+		return target
+	}
+	_, _, mobs := s.knight.saved.Objective()
+	if !slices.Equal(mobs, step.mobs) {
+		return target
+	}
+	if next := m.find(s, step, now); next != nil && s.qaDirectMob(next, position(s.selected), next.location()) {
+		return next
+	}
+	return target
 }
 
 // A gate is useful only if the total walking distance actually decreases.
@@ -494,6 +518,10 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 		return true, nil
 	}
 	if n.monster() {
+		if s.auto == nil && s.closingOn == nil {
+			n = t.campus.qaBathisTarget(s, trip.step, n, now)
+			trip.target = n
+		}
 		if n.data.ID == 29020 && trip.step.trial == 234 {
 			if s.count(4673) > 0 {
 				if s.auto != nil || s.closingOn != nil {
