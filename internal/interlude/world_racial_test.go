@@ -183,8 +183,9 @@ func testRacialHunt(t *testing.T, g *Game) {
 			visited[p.home] = true
 			if !restarted && s.base().level >= 10 && s.base().level < 20 {
 				old := s.selected
-				pos := position(old)
 				must(w.close())
+				// savePosition advances an in-flight walk before committing it.
+				pos := position(old)
 				must(w.refresh(ctx))
 				p = starter(id)
 				s = p.members[0]

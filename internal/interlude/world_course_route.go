@@ -10,6 +10,7 @@ import (
 // Read-only spawn lists shared by all parties in a world. NPC positions,
 // health and hostility are checked again at the time of each decision.
 type courseMap struct {
+	stores                                       []townStore
 	arena                                        bool
 	noble                                        bool
 	masters                                      []*npc
@@ -251,14 +252,22 @@ func (t *huntingParty) chooseCourse(now time.Time) *courseTrip {
 			if step.npc == 0 && step.lesson.ID == 0 && len(step.mobs) == 0 {
 				continue
 			}
-			n := t.campus.find(s, step, now)
+			var n *npc
+			if step.restock != nil {
+				if t.playerPull() != nil || t.underAttack() {
+					continue
+				}
+				n = step.restock.vendor
+			} else {
+				n = t.campus.find(s, step, now)
+			}
 			if n == nil {
 				continue
 			}
 			if step.key {
 				step.commands = []string{fmt.Sprintf("npc_%d_Buy 3000400", n.id)}
 			}
-			if step.buy.id != 0 {
+			if step.buy.id != 0 || step.restock != nil {
 				step.commands = []string{fmt.Sprintf("npc_%d_Buy %d", n.id, step.list)}
 			}
 			if step.lesson.ID != 0 {
@@ -319,10 +328,17 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 	}
 	if trip.back {
 		dest := t.home
+		if run := trip.step.restock; run != nil {
+			dest = run.field
+		}
 		if trip.step.lesson.ID != 0 {
 			dest = t.rendezvous(s)
 		}
 		if distance3(from, dest) < 240 {
+			if trip.step.restock != nil {
+				s.nextSupply = now.Add(time.Minute)
+				t.nextCourse = now.Add(10 * time.Second)
+			}
 			if trip.step.lesson.ID != 0 {
 				t.nextCourse = now.Add(time.Minute)
 				t.fieldLevel = 0
@@ -330,7 +346,7 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 			t.trip = nil
 			return false, nil
 		}
-		return true, t.campus.walk(s, dest, now)
+		return true, trip.walk(t.campus, dest, now)
 	}
 	n := trip.target
 	if n == nil {
@@ -418,13 +434,13 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 		}
 		return true, t.continueCourse(now)
 	}
-	return true, t.campus.walk(s, n.location(), now)
+	return true, trip.walk(t.campus, n.location(), now)
 }
 
 func (t *huntingParty) continueCourse(now time.Time) error {
 	trip := t.trip
 	s := trip.actor
-	if trip.step.lesson.ID == 0 {
+	if trip.step.lesson.ID == 0 && trip.step.restock == nil {
 		step := s.careerStep(t.campus)
 		if n := t.campus.find(s, step, now); !step.key && n != nil && (n != trip.target || !slices.Equal(step.commands, trip.step.commands)) {
 			trip.target, trip.step = n, step

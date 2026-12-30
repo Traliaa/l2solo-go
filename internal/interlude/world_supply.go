@@ -24,27 +24,6 @@ func (s *play) canBuySupply(v offer) bool {
 	return v.price <= s.count(57)/2 && s.candidateScore()(v.id) > 0
 }
 
-// Keep one emergency dose. Never send a party across the map or
-// spend the equipment budget for a single consumable.
-func (s *play) reserveDose(m *courseMap) courseStep {
-	if s.game.defs[1060].potion == nil || !s.potion.next.IsZero() || s.count(1060) != 0 {
-		return courseStep{}
-	}
-	var best vendorItem
-	for _, v := range m.vendors {
-		if v.id != 1060 || !s.canBuySupply(v.offer) || best.id != 0 && (v.price > best.price || v.price == best.price && (v.npc > best.npc || v.npc == best.npc && v.list >= best.list)) {
-			continue
-		}
-		for _, n := range m.byID[v.npc] {
-			if distance3(position(s.selected), n.location()) <= 3000 {
-				best = v
-				break
-			}
-		}
-	}
-	return courseStep{npc: best.npc, list: best.list, buy: best.offer}
-}
-
 type vendorItem struct {
 	npc, list int32
 	offer
@@ -55,10 +34,18 @@ func (m *courseMap) indexVendor(g *Game, n *npc) {
 		if !slices.Contains(shop.NPCs, n.data.ID) || !hasBypass(n.data.pages[0], fmt.Sprintf("npc_%%objectId%%_Buy %d", list)) {
 			continue
 		}
+		stock := false
 		for _, v := range g.buyOffers(n, list) {
-			if v.id == 1060 && g.defs[v.id].potion != nil || g.defs[v.id].grade == "C" || g.defs[v.id].grade == "B" || g.defs[v.id].grade == "A" || g.defs[v.id].grade == "S" {
+			if v.id == 1060 && g.defs[v.id].potion != nil || g.defs[v.id].shot() != 0 {
+				stock = true
+				continue
+			}
+			if g.defs[v.id].grade == "C" || g.defs[v.id].grade == "B" || g.defs[v.id].grade == "A" || g.defs[v.id].grade == "S" {
 				m.vendors = append(m.vendors, vendorItem{n.data.ID, list, v})
 			}
+		}
+		if stock {
+			m.stores = append(m.stores, townStore{n, list})
 		}
 	}
 }
@@ -219,7 +206,7 @@ func (s *play) supplyStep(m *courseMap, now time.Time) courseStep {
 		}
 	}
 	if secondParent(s.selected.ClassID) == 0 || supplyGrade(s.base().level) == "" || s.gearUpgrade() != 0 {
-		return s.reserveDose(m)
+		return s.townSupplies(m)
 	}
 	grade := supplyGrade(s.base().level)
 	gainFor := s.candidateScore()
@@ -239,7 +226,7 @@ func (s *play) supplyStep(m *courseMap, now time.Time) courseStep {
 		}
 	}
 	if best.id == 0 {
-		return s.reserveDose(m)
+		return s.townSupplies(m)
 	}
 	return courseStep{npc: best.npc, list: best.list, buy: best.offer}
 }

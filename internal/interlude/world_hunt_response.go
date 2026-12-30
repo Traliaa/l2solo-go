@@ -14,6 +14,9 @@ func (s *play) engageMob(n *npc, now time.Time) error {
 			return err
 		}
 	}
+	if err := s.enableHuntShots(now); err != nil {
+		return err
+	}
 	if cast, err := s.attackWithSkill(now, n); cast || err != nil {
 		return err
 	}

@@ -203,7 +203,7 @@ func testSecondHunt(t *testing.T, g *Game, start int64) {
 			party = p
 		}
 	}
-	if !w.campus.extended || len(w.campus.vendors) != 3 || party.members[0] != s {
+	if !w.campus.extended || len(w.campus.vendors) != 2 || len(w.campus.stores) != 1 || party.members[0] != s {
 		t.Fatal("supply admission", len(w.campus.vendors))
 	}
 	for i := 0; i < 500 && s.base().level < 52; i++ {
@@ -256,6 +256,10 @@ func testSecondHunt(t *testing.T, g *Game, start int64) {
 	t.Log("level 52, purchase with 10% tax, B gear persisted, emergency potion consumed")
 	must(w.close())
 	w.campus = courseMap{}
+	if os.Getenv("TEST_TRIO_TOWN") == "1" {
+		testSupplyReturn(t, &w, home, spawn)
+		return
+	}
 	// Fixture with a trained smith, a component recipe and an equipment scroll.
 	sql(fmt.Sprintf("UPDATE interlude_characters SET xp=%d,class_id=57 WHERE object_id=(SELECT actor FROM world_one_starters WHERE slot=8)", exp.ToLevel[40]))
 	sql("INSERT INTO interlude_items(character_id,item_id,quantity) SELECT actor,6201,1 FROM world_one_starters WHERE slot=8; INSERT INTO interlude_training(character_id,skill_id,skill_level) SELECT actor,172,4 FROM world_one_starters WHERE slot=8; UPDATE bot_profile SET settings=jsonb_set(settings,'{BotPopulation.maxPlayingPopulation}','8') WHERE server_id=1")
