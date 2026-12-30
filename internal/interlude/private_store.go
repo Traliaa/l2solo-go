@@ -15,6 +15,7 @@ type privateStore struct {
 	requests chan goodsRequest // set only on world-managed Giran stalls
 }
 type retailState struct {
+	tradeQuestions     [8]bartzTradeQuestion
 	store, viewedStore *privateStore
 	storeMenu          byte
 	storeTitle         string
