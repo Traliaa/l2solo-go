@@ -142,6 +142,7 @@ func (s *play) guildReplyLocked(c clanRecord, candidates []guildVolunteer, now t
 		return false
 	}
 	g.guildRecruitAfter[best.id] = now.Add(time.Minute)
+	g.promiseGuildHelpLocked(best, s.actor, now)
 	return true
 }
 
@@ -153,6 +154,7 @@ func (g *Game) beginGuildSearchLocked(id int32, now time.Time) bool {
 		g.guildRecruitAfter = make(map[int32]time.Time)
 	}
 	maps.DeleteFunc(g.guildRecruitAfter, func(_ int32, until time.Time) bool { return !now.Before(until) })
+	g.cleanGuildPromisesLocked(now)
 	// Limit failed lookups too. A full clan cannot force repeated DB scans.
 	g.guildRecruitAfter[id] = now.Add(time.Minute)
 	return true

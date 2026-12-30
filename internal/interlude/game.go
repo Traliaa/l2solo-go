@@ -48,7 +48,8 @@ type Game struct {
 	distanceBowDamage bool // Player.ini 0.1.27 defaults to false.
 	rates             liveRates
 	chat              map[*participant]chan packet
-	guildRecruitAfter map[int32]time.Time // Game.mu, leader and volunteer cooldowns
+	guildRecruitAfter map[int32]time.Time         // Game.mu, leader and volunteer cooldowns
+	guildPromises     map[int32]bartzGuildPromise // Game.mu, keyed by volunteer ID
 	ground            lootStore
 	db                *sql.DB
 	gamePack
