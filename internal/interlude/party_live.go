@@ -41,6 +41,11 @@ func (g *Game) socialLocked(a *participant, b []byte, now time.Time) bool {
 		if v.id != int32(le.Uint32(b[1:])) {
 			continue
 		}
+		// A volunteer can reply while the bot founder reads the clan roster.
+		// Serialize this last check with delivery of both chat and invitation.
+		if a.worldHunter && a.mapBot && g.guildPromisedLocked(v, now) {
+			return false
+		}
 		if v == a || now.Before(v.clanInvite.until) || v.clan.id != 0 || !g.notifyLocked(v, packet{0x32}.ints(a.id).text(a.clan.name)) {
 			return false
 		}

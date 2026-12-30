@@ -129,7 +129,7 @@ func TestBartzGuildRecruitOnePrivateReply(t *testing.T) {
 }
 
 // Only called from TestWorldOneTrio on the isolated PostgreSQL cluster.
-func testBartzRecruitStorage(t *testing.T, g *Game) {
+func guildStoragePlayers(t *testing.T, g *Game) func(string, string, bool, string) *play {
 	t.Helper()
 	t.Setenv(guildRecruitFlag, "1")
 	ctx := t.Context()
@@ -148,17 +148,17 @@ func testBartzRecruitStorage(t *testing.T, g *Game) {
 	g.npcs = cells{}
 	g.defs = itemDefs{1419: {slot: -1, stackable: true}}
 	g.nobleSkills = []skillDefinition{{ID: 1323}}
-	makePlayer := func(user, name string, bot bool) *play {
+	return func(user, name string, bot bool, clan string) *play {
 		t.Helper()
 		exec("INSERT INTO player_accounts(username,password_hash) VALUES ($1,'ordinary')", user)
 		var id int32
 		must(g.db.QueryRowContext(ctx, `INSERT INTO interlude_characters(owner_name,slot,name,class_id,sex,hair,color,face,pos_x,pos_y,pos_z,xp,sp)
  VALUES ($1,0,$2,0,0,0,0,0,-71354,258267,-3104,0,300000) RETURNING object_id`, user, name).Scan(&id))
 		exec("INSERT INTO interlude_bags(character_id) VALUES ($1)", id)
-		if bot {
+		if clan == "" {
 			exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,1419,1)", id)
 		} else {
-			exec("INSERT INTO interlude_clans(leader,name,rank) VALUES ($1,'Hunters',2)", id)
+			exec("INSERT INTO interlude_clans(leader,name,rank) VALUES ($1,$2,2)", id, clan)
 			exec("INSERT INTO interlude_members(member,clan) VALUES($1,$1)", id)
 		}
 		s := &play{ctx: ctx, game: g, user: user, worldBot: bot, stream: &stream{Conn: &packetSink{}}}
@@ -168,9 +168,26 @@ func testBartzRecruitStorage(t *testing.T, g *Game) {
 		s.publishPeer()
 		return s
 	}
-	h := makePlayer("recruit_test", "Founder", false)
+}
+
+func testBartzRecruitStorage(t *testing.T, g *Game) {
+	t.Helper()
+	makePlayer := guildStoragePlayers(t, g)
+	ctx := t.Context()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec := func(query string, args ...any) {
+		t.Helper()
+		_, err := g.db.ExecContext(ctx, query, args...)
+		must(err)
+	}
+	h := makePlayer("recruit_test", "Founder", false, "Hunters")
 	defer h.leave()
-	b := makePlayer("w1_starter_4", "Volunteer", true)
+	b := makePlayer("w1_starter_4", "Volunteer", true, "")
 	defer b.leave()
 	now := time.Now()
 	want := packet{0x4a}.ints(b.actor.id, 2).text(b.actor.name).text(guildRecruitReply)

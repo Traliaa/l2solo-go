@@ -33,6 +33,12 @@ func (w *worldTrio) tryBartzClanRecruit(now time.Time) (*huntingParty, error) {
 		return nil, nil
 	}
 	state.recruit = now.Add(5 * time.Second)
+	promises := w.g.bartzPromiseEnabled()
+	if promises {
+		w.g.mu.Lock()
+		w.g.cleanGuildPromisesLocked(now)
+		w.g.mu.Unlock()
+	}
 	for i := range w.parties {
 		index := (state.recruitTurn + i) % len(w.parties)
 		p := w.parties[index]
@@ -42,6 +48,9 @@ func (w *worldTrio) tryBartzClanRecruit(now time.Time) (*huntingParty, error) {
 		}
 		for _, mate := range p.members {
 			if mate == lead || mate.actor.clan.id != 0 || mate.actor.clan.leader || absDelta(lead.base().level, mate.base().level) > bartzPartySpan {
+				continue
+			}
+			if promises && w.g.guildPromised(mate.actor, now) {
 				continue
 			}
 			state.recruitTurn = (index + 1) % len(w.parties)
