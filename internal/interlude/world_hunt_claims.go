@@ -38,6 +38,9 @@ func (w *worldTrio) hunt(p *huntingParty, now time.Time) error {
 	p.claims = w.claims
 	err := p.pulse(now)
 	p.claims = nil
+	if err == nil && w.notebook != nil {
+		w.observeBartzPull(p, now)
+	}
 	if old != nil && w.claims[old] == p {
 		delete(w.claims, old)
 	}

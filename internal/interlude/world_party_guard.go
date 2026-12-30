@@ -1,6 +1,9 @@
 package interlude
 
-import "time"
+import (
+	"os"
+	"time"
+)
 
 // Read the server's actual hate list. A selected NPC alone is not aggro.
 func botEnemy(n *npc) *participant {
@@ -43,7 +46,8 @@ func (t *huntingParty) coverParty(now time.Time) error {
 		return nil
 	}
 	var target *npc
-	best := 0
+	tactics := os.Getenv("L2SOLO_BARTZ_TACTICS") == "1"
+	best, bestScore := 0, 0
 	for _, n := range tank.visible {
 		if n == nil || !n.monster() || n.raid != nil || n.castleGuard || n.castleTower || n.dwarfOwner != 0 {
 			continue
@@ -59,8 +63,12 @@ func (t *huntingParty) coverParty(now time.Time) error {
 		if healer != nil && a == healer.actor {
 			priority = 3
 		}
-		if priority > best || priority == best && n.id < target.id {
-			target, best = n, priority
+		score := 0
+		if tactics {
+			score = bartzRescueScore(tank, a, n, t.focus)
+		}
+		if priority > best || priority == best && (score > bestScore || score == bestScore && n.id < target.id) {
+			target, best, bestScore = n, priority, score
 		}
 	}
 	if n := t.coverMob; n != nil && tank.auto == n && n == t.focus && tank.partyReadyForHate(n) {
@@ -78,6 +86,9 @@ func (t *huntingParty) coverParty(now time.Time) error {
 		if t.coverMob != nil && now.Before(t.coverUntil.Add(-2*time.Second)) {
 			t.coverTank = tank
 		}
+		if tactics {
+			return t.bartzHoldAggro(tank, now)
+		}
 		return nil
 	}
 	if best == 3 && target != t.focus {
@@ -94,10 +105,20 @@ func (t *huntingParty) coverParty(now time.Time) error {
 	if tank.raising() || len(tank.move.path) > 0 || tank.closingOn != nil {
 		return nil
 	}
-	for _, id := range []int32{28, 18} {
-		for _, d := range tank.base().skills {
-			w := d.Attack
-			if d.disabled || d.ID != id || w == nil || w.id != id || w.rank <= 0 || w.rank != d.DisplayLevel || w.hate <= 0 || w.cost <= 0 || w.initial < 0 || w.hit <= 0 || w.reuse <= 0 || tank.mp < w.initial+w.cost || now.Before(tank.skillReuse[id]) {
+	skills := tank.base().skills
+	order := [2]int32{28, 18}
+	if tactics {
+		for _, d := range skills {
+			if w := tank.readyTaunt(d, 18, now); w != nil && tank.safeHateCount(now, w, target) >= 2 {
+				order = [2]int32{18, 28}
+				break
+			}
+		}
+	}
+	for _, id := range order {
+		for _, d := range skills {
+			w := tank.readyTaunt(d, id, now)
+			if w == nil {
 				continue
 			}
 			if id == 18 {
@@ -167,19 +188,27 @@ func (t *huntingParty) yieldDamage(s *play, n *npc, now time.Time) bool {
 
 // An aura must not pull a neutral mob or interfere with another party.
 func (s *play) safeHateAura(now time.Time, w *attackSkill, target *npc) bool {
+	return s.safeHateCount(now, w, target) > 0
+}
+
+func (s *play) safeHateCount(now time.Time, w *attackSkill, target *npc) int {
 	r := s.actor.roster()
 	if w.id != 18 || !w.aura || w.area <= 0 || r == nil {
-		return false
+		return 0
 	}
 	found := false
-	for _, n := range s.spellTargets(nil, w, now, nil) {
+	hits := s.spellTargets(nil, w, now, nil)
+	for _, n := range hits {
 		a := botEnemy(n)
 		if n.raid != nil || n.castleGuard || n.dwarfOwner != 0 || a == nil || a.roster() != r {
-			return false
+			return 0
 		}
 		found = found || n == target
 	}
-	return found
+	if !found {
+		return 0
+	}
+	return len(hits)
 }
 
 // Break a repeat attack or an unlaunched buff, never a paid hit or revival.

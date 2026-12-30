@@ -25,6 +25,7 @@ func testJointHunt(t *testing.T, g *Game) {
 	g.npcs = cells{}
 	w := worldTrio{g: g}
 	now := time.Now()
+	verifyMemory := jointMemory(t, &w, now)
 	var guests []*play
 	for i := range 3 {
 		at := point{-71354 + int32(i)*2000, 258267, -3104}
@@ -195,6 +196,7 @@ func testJointHunt(t *testing.T, g *Game) {
 		}
 		t.Log("joint completed round", round+1)
 	}
+	verifyMemory(now)
 	// First life: decline, reject an obsolete yes, then use an ordinary
 	// town restart. The fixture town is close enough to get back into range.
 	for _, s := range guests {

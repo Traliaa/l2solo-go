@@ -66,6 +66,12 @@ func (t *huntingParty) aid(now time.Time) error {
 		}
 	}
 	for _, heal := range []bool{true, false} {
+		if heal && bartzAidEnabled() {
+			if used, err := t.bartzHeal(now); used || err != nil {
+				return err
+			}
+			continue
+		}
 		if !heal {
 			for _, s := range t.members {
 				if s.partyReady(now) && len(s.move.path) == 0 && s.closingOn == nil {
