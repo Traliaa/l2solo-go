@@ -107,16 +107,20 @@ func (s *play) clanMaster(cmd string) error {
 		return s.exchangeResult(err)
 	}
 	if !create {
-		s.selected.Sp = sp
-		if prior := s.actor.progress.Load(); prior != nil && prior.Sp > sp {
-			s.actor.progress.CompareAndSwap(prior, nil)
-		}
+		s.applyClanSP(sp)
 	}
 	if err = s.resumeClan(); err != nil {
 		return err
 	}
 	s.publishPeer()
 	return s.send(s.info(), s.base().skillList(), s.bag().list(0), packet{0x4a}.ints(0, 0).text("Clan").text(fmt.Sprintf("%s level %d", s.actor.clan.name, s.actor.clan.rank)))
+}
+
+func (s *play) applyClanSP(sp int32) {
+	s.selected.Sp = sp
+	if prior := s.actor.progress.Load(); prior != nil && prior.Sp > sp {
+		s.actor.progress.CompareAndSwap(prior, nil)
+	}
 }
 func (s *play) clanRequest(b []byte) error {
 	fail := func() error { return s.send(packet{37}) }
