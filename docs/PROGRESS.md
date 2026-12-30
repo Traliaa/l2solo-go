@@ -1995,3 +1995,9 @@ TestGMWorld с детектором гонок и временной PostgreSQL 
 Объединены fe77081 (запас зарядов, маршрут мага, выбор торговца и ворот) и 94d3bb4 (разгрузка, отказ и повторная проверка перед продажей). На отдельных PostgreSQL проверены сохранение выручки и возврат на охоту. [Сценарии, измерения и границы](BOT_ROADMAP.md). Следующая проверка — координация поездок в трёх группах.
 
 Регрессия на объединённом коде прошла до 80-го уровня и в TEST_TRIO_JOINT (три группы по десять боёв, по 330 XP гостю, восстановление лидера). Успешны сборка web, go vet, golangci-lint и сборки Windows и Linux. В локальном наборе localdev botworldtest на Windows отдельно запускались четыре ранее известных сбоя. TestOIDC/owner вернул login=failed, TestDownload не смог создать символическую ссылку, TestRollingExchange и TestPersistentLoginLimit сообщили unsafe session directory. Остальной набор прошёл.
+
+### 2026-12-30 — дорожная карта 07–12
+
+Объединены 96dc050 и a6fbfd8, проверка угрозы лекарю дополнена в 5752ff0. Пройдены TEST_TRIO_JOINT, TEST_TRIO_RESET, TEST_TRIO_FIVE, восстановление TEST_TRIO_TOWN с TEST_TRIO_RESTART, TEST_TRIO_UNLOAD и отдельный контрольный сценарий TEST_TRIO_SECOND до 80-го уровня. На десяти группах пройдены 9000 тактов ускоренно и отдельно за полчаса с реальными часами. [Результаты по группам и миграция](BOT_ROADMAP.md). [Границы сетевых проверок и блокирующие задания](BOT_CLIENT_CHECKS.md).
+
+Локально прошли сборка web, go vet, golangci-lint и сборки Windows и Linux. В наборе localdev botworldtest на Windows пропустили четыре известных сбоя TestOIDC, TestDownload, TestRollingExchange и TestPersistentLoginLimit. Проверка TestWorldPartyProfessionSources пропущена без реального пакета CT0. Действующие игровые сессии и БД не использовались.
