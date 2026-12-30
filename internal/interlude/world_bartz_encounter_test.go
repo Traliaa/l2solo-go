@@ -28,7 +28,12 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 	}
 	mass := os.Getenv("TEST_TRIO_MASS") == "1"
 	route := os.Getenv("TEST_TRIO_ROUTE") == "1"
+	coach := os.Getenv("TEST_TRIO_COACH") == "1"
 	initialXP := int64(200000)
+	if coach {
+		t.Setenv("L2SOLO_BARTZ_RAID_COACH", "1")
+		initialXP = 360000
+	}
 	if route {
 		initialXP = 410000
 	}
@@ -78,7 +83,7 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 	c.maxLoad = 50000
 	c.pAtk, c.pDef, c.pSpeed, c.reach = 100, 100, 450, 100
 	c.curve = &experienceData{Max: 22, ToLevel: make([]int64, 23)}
-	if route {
+	if route || coach {
 		c.curve = &experienceData{Max: 43, ToLevel: make([]int64, 44)}
 	}
 	g.experience = c.curve
@@ -91,6 +96,9 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 	g.kits = map[int32]json.RawMessage{0: json.RawMessage("[]"), 4: json.RawMessage("[]")}
 	mixedTemplates(g, c)
 	c.class = 4
+	if coach {
+		c.training = append(c.training, skillLearn{ID: 28, Level: 12, Required: 36, Def: raidCoachAggression()})
+	}
 	g.classes[4] = c
 	g.defs = itemDefs{57: {slot: -1, stackable: true}}
 	if treasury {
@@ -154,6 +162,9 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 		}
 		if class == 11 || class == 15 {
 			exec("INSERT INTO interlude_training(character_id,skill_id,skill_level) VALUES ($1,$2,1)", id, []int32{0, 1177, 1011}[i%4])
+		}
+		if coach && class == 4 {
+			exec("INSERT INTO interlude_training(character_id,skill_id,skill_level) VALUES ($1,28,12)", id)
 		}
 		if mass && i == 0 {
 			exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,8871,1)", id)
@@ -252,6 +263,10 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 	guard := &npcData{ID: 25039, Type: "Monster", Level: 20}
 	var privates raidPrivateList
 	must(xml.Unmarshal([]byte(`<list name="Privates"><npc id="25039" count="1"/></list>`), &privates))
+	if coach {
+		privates.Members[0].Count = 2
+		boss.Level, guard.Level = 36, 36
+	}
 	boss.Privates = []raidPrivateList{privates}
 	if kit {
 		// Give each fight its own three guaranteed rolls. A command channel
@@ -289,7 +304,7 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 	}
 	r, err := g.addRaid(raidSpawn{id: boss.ID, x: home.x + offsetX, y: home.y, z: home.z, hp: 300, delay: 3600}, map[int32]*npcData{boss.ID: boss, guard.ID: guard}, func(int32) int32 { return 0 })
 	must(err)
-	if len(r.guards) != 1 {
+	if len(r.guards) != int(privates.Members[0].Count) {
 		t.Fatal("guard registration")
 	}
 	if buy {
@@ -317,9 +332,33 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 		g.restart.towns = map[string][]point{"talking_island_town": {home}}
 	}
 	veto := coalition && os.Getenv("TEST_TRIO_VETO") == "1"
+	var coached, taunt, covered bool
 	for i := 0; i < 6500 && !r.down.Load(); i++ {
 		now = now.Add(100 * time.Millisecond)
 		must(w.partyTick(now))
+		if coach {
+			guard := r.guards[1]
+			if i == 0 {
+				if p.raid.target != r.guards[0] {
+					t.Fatal("expected ordinary first pull")
+				}
+				guard.provoke(p.raid.medic.actor)
+			} else if i == 1 && p.raid.target != guard {
+				t.Fatal("ignored guard threatening medic")
+			}
+			if tank := p.raid.tank; tank != nil && p.raid.target == guard {
+				coached = true
+				for _, hit := range tank.pending {
+					if hit.target == guard && hit.spell != nil && hit.spell.id == 28 {
+						taunt = true
+					}
+				}
+				covered = covered || taunt && botEnemy(guard) == tank.actor
+			}
+			if guard.hp > 0 && r.boss.hp < r.boss.maxHP {
+				t.Fatal("skipped second guard")
+			}
+		}
 		if regroup && !loss.IsZero() && !resumed {
 			if p.raid.regroup != nil {
 				if p.raid.regroup != registered || w.parties[1].raid.regroup != registered || p.members[0].actor.cc != nil || p.raid.travel != nil || r.guards[0].hp != r.guards[0].maxHP {
@@ -423,6 +462,12 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 	}
 	if !r.down.Load() {
 		t.Fatal("raid did not finish", r.guards[0].hp, r.boss.hp, p.members[0].base().level, p.members[0].health)
+	}
+	if coach {
+		if !coached || !taunt || !covered {
+			t.Fatal("raid cover", coached, taunt, covered)
+		}
+		t.Log("CT0 Aggression redirected second guard from healer before boss kill")
 	}
 	if kit {
 		verifyRaidKitStorage(t, &w, now)
