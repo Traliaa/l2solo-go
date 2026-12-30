@@ -139,6 +139,14 @@ func TestWorldOneTrio(t *testing.T) {
 		t.Fatal("first world refused")
 	}
 	if os.Getenv("TEST_TRIO_PACK") == "" {
+		if os.Getenv("TEST_TRIO_MEETUPS") == "1" {
+			testBartzMeetupsStorage(t, g)
+			return
+		}
+		if os.Getenv("TEST_TRIO_PROMISE") == "1" {
+			testBartzPromiseStorage(t, g)
+			return
+		}
 		if os.Getenv("TEST_TRIO_ARRIVAL") == "1" {
 			testBartzArrivalStorage(t, g)
 			return

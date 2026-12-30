@@ -214,6 +214,7 @@ func testBartzMeetupsStorage(t *testing.T, g *Game) {
 	g.npcs[cellID(n.point)] = []*npc{n}
 	for range 200 {
 		now = now.Add(100 * time.Millisecond)
+		w.beginHunts()
 		must(w.hunt(duo, now))
 		if n.hp == 0 && duo.focus == nil && mate.auto == nil && known.auto == nil && len(mate.pending)+len(known.pending) == 0 {
 			break
