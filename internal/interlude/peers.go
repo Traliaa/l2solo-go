@@ -27,7 +27,8 @@ type peerView struct {
 	stock                         *stockBook
 	maxLoad                       int32
 	partyAttackUp, partyDefenceUp bool
-	partyBuffs                    uint8 // AI-only effect groups, never serialized
+	partyBuffs                    uint8        // AI-only effect groups, never serialized
+	poison, bleeding              partyAilment // AI-only CT0 dispel slots
 	forceEnd                      int64
 	forceID                       int32
 	leaderTarget                  *npc // Private AI observation, never serialized.
@@ -153,6 +154,10 @@ func (s *play) publishPeer() {
 			v.farmExpiry[effect.id-5196] = effect.until.UnixNano()
 		}
 		switch effect.group {
+		case "POISON":
+			v.poison.observe(effect)
+		case "BLEEDING":
+			v.bleeding.observe(effect)
 		case "PA_UP":
 			v.partyAttackUp = true
 		case "PD_UP":

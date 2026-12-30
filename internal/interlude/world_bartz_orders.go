@@ -10,10 +10,12 @@ func (g *Game) bartzOrdersEnabled() bool {
 	return g.server.ID == 1 && os.Getenv("L2SOLO_BARTZ_ORDERS") == "1"
 }
 
-// Bartz PartyCamp.command/step, FOLLOW and AUTO. The roster owns the
+// Bartz PartyCamp.command/step, FOLLOW, STAY and AUTO. The roster owns the
 // immutable order so that even a transfer back to the same leader resets it.
 type bartzCampOrder struct {
 	until, nextCall time.Time
+	stay            bool
+	anchor          point
 }
 
 // Game.mu is held by the sender's party chat handler or the owning bot loop.
@@ -30,6 +32,11 @@ func (g *Game) bartzOrderLocked(r *partyRoster, sender *participant, text string
 	switch strings.ToLower(strings.TrimRight(strings.TrimSpace(text), " !?.")) {
 	case "за мной", "все за мной", "пати за мной", "ко мне", "все ко мне", "сбор у меня", "догоняйте", "идите за мной", "сбор на мне":
 		order.until = now.Add(30 * time.Second)
+	case "оставайтесь", "оставайтесь тут", "оставайтесь на споте", "стойте на споте", "фармите тут", "фармите", "фармите без меня", "качайтесь без меня", "продолжайте кач", "продолжайте фарм", "остаться на споте":
+		order.anchor, order.stay = bartzCampAnchor(r)
+		if !order.stay {
+			return false
+		}
 	case "авто", "авторежим", "обычный режим", "я вернулся", "отмена сбора", "снова вместе":
 	default:
 		return false
@@ -57,6 +64,9 @@ func (p *huntingParty) bartzRegroup(now time.Time) (bool, error) {
 	}
 	leader := r.members[0]
 	order := r.campOrder.Load()
+	if order != nil && order.stay {
+		return false, nil
+	}
 	active := order != nil && now.Before(order.until)
 	if !active && (!leader.mapBot || order != nil && now.Before(order.nextCall)) {
 		return false, nil
@@ -98,7 +108,7 @@ func (p *huntingParty) bartzRegroup(now time.Time) (bool, error) {
 			return false, nil
 		}
 		g.mu.Lock()
-		if g.bartzOrderLocked(r, leader, "ко мне", now) {
+		if r.campOrder.Load() == order && g.bartzOrderLocked(r, leader, "ко мне", now) {
 			order = r.campOrder.Load()
 			msg := packet{0x4a}.ints(leader.id, 3).text(leader.name).text("[Бот] Ко мне!")
 			for _, a := range r.members[1:] {

@@ -23,6 +23,7 @@ func mixedTemplates(g *Game, f template) {
 			add(skillDefinition{ID: 1177, DisplayLevel: 1, Attack: &attackSkill{id: 1177, rank: 1, magicLevel: 1, power: 4, hit: 900, reach: 600, cost: 8, initial: 2, reuse: 1800}})
 		} else {
 			add(shieldSkill(1040))
+			add(skillDefinition{ID: 1012, DisplayLevel: 1, Attack: &attackSkill{id: 1012, rank: 1, cure: 3, cost: 8, initial: 2, hit: 900, reach: 600, escape: 900, reuse: 1800}})
 			add(skillDefinition{ID: 1219, DisplayID: 1219, DisplayLevel: 1, Attack: &attackSkill{id: 1219, rank: 1, area: 1000, hit: 7000, reuse: 25000, initial: 23, cost: 92, heal: 249, hot: 7}})
 			add(skillDefinition{ID: 1011, DisplayLevel: 1, Attack: &attackSkill{id: 1011, rank: 1, heal: 40, cost: 8, initial: 2, hit: 900, reach: 600, escape: 900, reuse: 1800}})
 			add(skillDefinition{ID: 1016, DisplayLevel: 1, Cost: 59, Hit: 1200, Delay: 120000, RawRange: "400"})
@@ -58,6 +59,11 @@ func testMixedParty(t *testing.T, base *Game) {
  SELECT actor,id,1 FROM world_one_trio_ready CROSS JOIN unnest(ARRAY[1011,1016,1040,1177]) AS id
  WHERE slot=2 AND id=1177 OR slot=3 AND id<>1177;
  UPDATE bot_profile SET revision=revision+1,settings='{"BotPopulation.enabled":"true","BotPopulation.maxPlayingPopulation":"3"}' WHERE server_id=1`)
+	cleanse := os.Getenv("L2SOLO_BARTZ_CLEANSE") == "1"
+	if cleanse {
+		exec(`INSERT INTO interlude_training(character_id,skill_id,skill_level)
+ SELECT actor,1012,1 FROM world_one_trio_ready WHERE slot=3`)
+	}
 	g := &Game{db: base.db, q: base.q, reference: base.reference, active: map[string]bool{}, pending: map[string]pass{}}
 	g.server.ID = 1
 	g.geo, g.mods, g.classes = base.geo, base.mods, fixtureRoster()
@@ -74,14 +80,26 @@ func testMixedParty(t *testing.T, base *Game) {
 		t.Fatal("split party", len(w.parties), len(w.members))
 	}
 	lead, h := w.members[0], w.members[2]
-	if len(h.learned) != 3 {
+	wantSkills := 3
+	if cleanse {
+		wantSkills++
+	}
+	if len(h.learned) != wantSkills {
 		t.Fatal("missing training", len(h.learned))
 	}
 	now := time.Now().Add(-10 * time.Second)
 	pulse := func() { t.Helper(); now = now.Add(200 * time.Millisecond); must(w.parties[0].pulse(now)) }
 	lead.health = 20
-	for range 9 {
+	if cleanse {
+		mage := w.members[1]
+		mage.applyModifier(now, herbEffect{id: 4035, group: "POISON", priority: 2, cleansable: true, duration: time.Minute, until: now.Add(time.Minute)})
+		mage.publishPeer()
+	}
+	for i := range 9 {
 		pulse()
+		if cleanse && i == 0 && (len(h.pending) != 1 || h.pending[0].spell == nil || h.pending[0].spell.id != 1011) {
+			t.Fatal("cure or buff displaced emergency heal")
+		}
 	}
 	if lead.health < 60 || h.mp >= 250 {
 		t.Fatal("heal", lead.health, h.mp)
@@ -92,6 +110,12 @@ func testMixedParty(t *testing.T, base *Game) {
 	}
 	if lead.boosts[1040].id != 1040 {
 		t.Fatal("missing shield")
+	}
+	if cleanse {
+		if w.members[1].boosts[4035].id != 0 || h.skillReuse[1012].IsZero() {
+			t.Fatal("poison was not cured by the healer")
+		}
+		t.Log("Cure Poison removed 4035 after emergency healing")
 	}
 	t.Log("shield active")
 	lead.health = 0
@@ -202,6 +226,27 @@ func TestBartzSupportPriority(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestBartzSupportDuringSong(t *testing.T) {
+	t.Setenv("L2SOLO_BARTZ_AID", "1")
+	t.Setenv("L2SOLO_BARTZ_BUFFS", "1")
+	p, singer, healer := chantPair(t, 100, 363)
+	healer.worldBot, healer.actor.mapBot = true, true
+	healer.learned = []skillDefinition{aidRank(1011), shieldSkill(1040)}
+	p.members = append(p.members, healer)
+	now := time.Now()
+	if err := p.aid(now); err != nil || len(singer.pending) != 1 {
+		t.Fatal("song not started", err)
+	}
+	if err := p.aid(now); err != nil || len(healer.pending) != 0 {
+		t.Fatal("routine buff overlapped song", err)
+	}
+	singer.health = 20
+	singer.publishPeer()
+	if err := p.aid(now); err != nil || len(healer.pending) != 1 || healer.pending[0].spell.id != 1011 || healer.target != singer.actor.id {
+		t.Fatal("song blocked emergency support", err)
 	}
 }
 

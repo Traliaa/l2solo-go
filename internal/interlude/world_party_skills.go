@@ -54,7 +54,9 @@ func (t *huntingParty) aid(now time.Time) error {
 	if err := t.emergency(now); err != nil {
 		return err
 	}
-	// One support cast per group at a time, including the launch phase.
+	// A song in progress blocks duplicate buffs, but a different bot
+	// can still intervene if an ally needs help during the performance.
+	chanting := false
 	for _, s := range t.members {
 		if s.raising() {
 			return nil
@@ -62,6 +64,9 @@ func (t *huntingParty) aid(now time.Time) error {
 		for _, h := range s.pending {
 			if h.spell != nil && (h.spell.peerShield() || partyHeal(h.spell.id)) {
 				return nil
+			}
+			if h.spell != nil && (song(h.spell.id) || h.spell.id == 1363) {
+				chanting = true
 			}
 		}
 	}
@@ -85,13 +90,19 @@ func (t *huntingParty) aid(now time.Time) error {
 					}
 				}
 			}
+			if used, err := t.bartzCleanse(now); used || err != nil {
+				return err
+			}
 			// Recharge may keep a healer casting during a fight. Routine
 			// buffs wait until the party has no target or guest pull.
 			if used, err := t.bartzRecharge(now); used || err != nil {
 				return err
 			}
-			if t.focus != nil || t.playerPull() != nil {
+			if chanting || t.focus != nil || t.playerPull() != nil {
 				break
+			}
+			if used, err := t.bartzChant(now); used || err != nil {
+				return err
 			}
 			if bartzBuffsEnabled() {
 				_, err := t.bartzBuff(now)

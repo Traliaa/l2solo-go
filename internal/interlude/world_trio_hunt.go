@@ -71,6 +71,7 @@ func (t *huntingParty) pulse(now time.Time) error {
 			return t.guardCamp(now)
 		}
 	}
+	camp := t.bartzStay()
 	allowed := t.allowed(t.focus, now)
 	blocked := allowed && t.response.stalled(t.focus, t.members, now)
 	if blocked {
@@ -106,12 +107,15 @@ func (t *huntingParty) pulse(now time.Time) error {
 		if busy, err := t.bartzRegroup(now); busy || err != nil {
 			return err
 		}
-		if t.dispatchUnload(now) {
+		if camp == nil && t.dispatchUnload(now) {
 			_, err := t.coursePulse(now)
 			return err
 		}
 		for _, s := range t.members {
 			for id, d := range s.seen {
+				if camp != nil && distance3(camp.anchor, d.point) > 900 {
+					continue
+				}
 				if !s.game.autoLoot && d.owner == s.actor.id && s.canReceivePile(d) && distance3(position(s.selected), d.point) <= 800 && now.Sub(d.at) >= 500*time.Millisecond {
 					return s.process(s.ctx, packet{4}.ints(id, 0, 0, 0).bytes(0))
 				}
@@ -128,14 +132,20 @@ func (t *huntingParty) pulse(now time.Time) error {
 			}
 		} else {
 			t.regroupUntil = time.Time{}
-			if busy, err := t.coursePulse(now); busy || err != nil {
-				if err != nil {
-					return err
+			if camp == nil {
+				if busy, err := t.coursePulse(now); busy || err != nil {
+					if err != nil {
+						return err
+					}
+					return t.guardCamp(now)
 				}
-				return t.guardCamp(now)
 			}
 		}
-		t.chooseField(now)
+		if camp == nil {
+			t.chooseField(now)
+		} else if lead.health < .65*lead.base().hp {
+			rest = true
+		}
 		recovering := rest
 		for _, s := range t.members {
 			if s.arenaRecovery() {
@@ -184,7 +194,7 @@ func (t *huntingParty) pulse(now time.Time) error {
 				bestRank, best, t.focus = rank, d, n
 			}
 		}
-		if t.focus == nil && !recovering && !apart {
+		if camp == nil && t.focus == nil && !recovering && !apart {
 			t.focus = t.bartzPull(now)
 			if t.focus != nil {
 				bestRank = 1
@@ -207,7 +217,7 @@ func (t *huntingParty) pulse(now time.Time) error {
 				return nil
 			}
 		}
-		if t.campus != nil && !recovering {
+		if camp == nil && t.campus != nil && !recovering {
 			busy := t.waitingParty || t.focus != nil || len(lead.move.path) > 0 || len(lead.move.remaining) > 0 || apart && now.Before(t.regroupUntil)
 			from := position(lead.selected)
 			rescan := t.survey.scan(now, from, t.home, busy)
@@ -225,6 +235,9 @@ func (t *huntingParty) pulse(now time.Time) error {
 				t.chooseField(now)
 			}
 		}
+	}
+	if camp != nil && t.focus == nil {
+		return t.holdBartzCamp(camp, now)
 	}
 	home := t.home
 	if err := t.matchPace(now); err != nil {
@@ -273,7 +286,7 @@ func (t *huntingParty) pulse(now time.Time) error {
 			}
 			continue
 		}
-		if !t.formation.pullSince.IsZero() && distance3(position(s.selected), home) < 240 {
+		if camp != nil || !t.formation.pullSince.IsZero() && distance3(position(s.selected), home) < 240 {
 			continue
 		}
 		from := position(s.selected)
@@ -331,12 +344,24 @@ func (t *huntingParty) priorityWithin(n *npc, now time.Time, radius float64) int
 		return 0
 	}
 	lead := t.members[0]
-	if lead.visible[n.id] != n || n.data.Level > lead.base().level+2 || distance2(n.location(), t.home) > radius || n.health(now, 0) <= 0 {
+	if lead.visible[n.id] != n || n.data.Level > lead.base().level+2 {
+		return 0
+	}
+	camp := t.bartzStay()
+	if camp == nil && distance2(n.location(), t.home) > radius || n.health(now, 0) <= 0 {
 		return 0
 	}
 	n.mu.Lock()
 	enemy := n.enemy()
 	n.mu.Unlock()
+	if camp != nil {
+		// CT0's 900-unit local pull limit is stricter than PartyCamp.good.
+		// Respond to nearby attackers even at the edge of camp.
+		if enemy == nil && distance3(n.location(), camp.anchor) > 900 ||
+			enemy != nil && distance3(n.location(), position(lead.selected)) > 900 {
+			return 0
+		}
+	}
 	if enemy == nil && t.fieldLevel > 0 && (n.data.Level > t.fieldLevel+1 || t.fieldFound && n.data.Level+3 < t.fieldLevel || n.data.Level+7 < t.fieldLevel) {
 		return 0
 	}

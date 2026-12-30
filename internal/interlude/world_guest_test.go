@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"os"
 	"testing"
 	"time"
 )
@@ -210,6 +211,10 @@ func testJointHunt(t *testing.T, g *Game) {
 		if order := r.campOrder.Load(); r.members[0] != guest.actor || order == nil || order.until.IsZero() {
 			t.Fatal("leader order missing after transfer")
 		}
+		must(guest.process(ctx, packet{0x38}.text("фармите тут").ints(3)))
+		if order := w.parties[0].bartzStay(); order == nil || order != r.campOrder.Load() {
+			t.Fatal("leader could not replace regroup with camp order")
+		}
 		must(guest.process(ctx, packet{0xd0}.short(4).text(leader.selected.Name)))
 		if next := leader.actor.roster(); next.members[0] != leader.actor || next.campOrder.Load() != nil {
 			t.Fatal("old leader order survived transfer")
@@ -349,4 +354,72 @@ func testJointHunt(t *testing.T, g *Game) {
 		}
 		t.Log("cover, emergency heal, leader recovery and resumed combat", i+1)
 	}
+	if os.Getenv("L2SOLO_BARTZ_CHANTS") == "1" {
+		testBartzChantStorage(t, g)
+	}
+}
+
+// Separate characters in the disposable joint-hunt database. Exercise the
+// bot decision, real inventory transaction and session delivery together.
+func testBartzChantStorage(t *testing.T, g *Game) {
+	t.Helper()
+	ctx := t.Context()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	cls := g.classes[0]
+	cls.class, cls.mp = 116, 500
+	cls.training = []skillLearn{{ID: 1363, Level: 1, Required: 1, Def: bartzChantSkill(1363)}}
+	g.classes[116] = cls
+	g.kits[116] = json.RawMessage("[]")
+	if g.defs == nil {
+		g.defs = itemDefs{}
+	}
+	g.defs[3031] = itemDef{slot: -1, stackable: true}
+	p := &huntingParty{}
+	for i, class := range []int{116, 0} {
+		user := fmt.Sprintf("voice%d", i)
+		_, err := g.db.ExecContext(ctx, "INSERT INTO player_accounts(username,password_hash) VALUES ($1,'ordinary')", user)
+		must(err)
+		var id int32
+		must(g.db.QueryRowContext(ctx, `INSERT INTO interlude_characters(owner_name,slot,name,class_id,sex,hair,color,face,pos_x,pos_y,pos_z)
+ VALUES ($1,0,$2,$3,0,0,0,0,-71354,258267,-3104) RETURNING object_id`, user, fmt.Sprintf("Singer%d", i), class).Scan(&id))
+		_, err = g.db.ExecContext(ctx, "INSERT INTO interlude_bags(character_id) VALUES ($1)", id)
+		must(err)
+		if i == 0 {
+			_, err = g.db.ExecContext(ctx, "INSERT INTO interlude_training(character_id,skill_id,skill_level) VALUES ($1,1363,1)", id)
+			must(err)
+			_, err = g.db.ExecContext(ctx, "INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,3031,41)", id)
+			must(err)
+		}
+		s := &play{ctx: ctx, game: g, user: user, worldBot: true, stream: &stream{Conn: &packetSink{}}}
+		must(s.list(ctx))
+		must(s.process(ctx, packet{13}.ints(0)))
+		must(s.process(ctx, packet{3}))
+		defer s.leave()
+		s.publishPeer()
+		p.members = append(p.members, s)
+	}
+	s, ally := p.members[0], p.members[1]
+	now := time.Now().Add(-5 * time.Second)
+	if !p.assemble(now) || s.count(3031) != 41 {
+		t.Fatal("chant setup", s.count(3031))
+	}
+	must(s.syncPeers())
+	must(ally.syncPeers())
+	must(p.aid(now))
+	if len(s.pending) != 1 || s.count(3031) != 1 {
+		t.Fatal("chant launch", len(s.pending), s.count(3031), len(s.learned), s.mp)
+	}
+	must(s.tick(s.ready))
+	must(ally.tick(s.ready))
+	var left int
+	must(g.db.QueryRowContext(ctx, "SELECT quantity FROM interlude_items WHERE character_id=$1 AND item_id=3031", s.actor.id).Scan(&left))
+	if left != 1 || s.boosts[1363].id != 1363 || ally.boosts[1363].id != 1363 {
+		t.Fatal("chant payment or delivery", left, s.boosts[1363].id, ally.boosts[1363].id)
+	}
+	t.Log("Chant of Victory applied to both members, 41 to 1 Spirit Ore")
 }
