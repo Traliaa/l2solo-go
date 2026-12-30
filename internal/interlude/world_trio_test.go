@@ -139,7 +139,11 @@ func TestWorldOneTrio(t *testing.T) {
 		t.Fatal("first world refused")
 	}
 	if os.Getenv("TEST_TRIO_PACK") == "" {
-		if os.Getenv("TEST_TRIO_AVAILABILITY") == "1" {
+		if os.Getenv("TEST_TRIO_CONTACT") == "1" {
+			testBartzContactStorage(t, g)
+			return
+		}
+		if os.Getenv("TEST_TRIO_AVAILABILITY") == "1" || os.Getenv("TEST_TRIO_CLAN_STATUS") == "1" {
 			t.Setenv("TEST_TRIO_CLAN_GROWTH", "1")
 		}
 		if os.Getenv("TEST_TRIO_COACH") == "1" || os.Getenv("TEST_TRIO_OUTING") == "1" {
@@ -148,7 +152,7 @@ func TestWorldOneTrio(t *testing.T) {
 		if os.Getenv("TEST_TRIO_ESCORT") == "1" {
 			t.Setenv("TEST_TRIO_TREASURY", "1")
 		}
-		if os.Getenv("TEST_TRIO_AFTER") == "1" || os.Getenv("TEST_TRIO_TRADETALK") == "1" {
+		if os.Getenv("TEST_TRIO_AFTER") == "1" || os.Getenv("TEST_TRIO_TRADETALK") == "1" || os.Getenv("TEST_TRIO_SHIFT") == "1" {
 			t.Setenv("TEST_TRIO_STALLS", "1")
 		}
 		if os.Getenv("TEST_TRIO_ROUTE") == "1" {
