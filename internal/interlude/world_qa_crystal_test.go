@@ -7,7 +7,7 @@ import (
 	"l2solo/internal/storage"
 )
 
-func qaSmithFixture(t *testing.T) *play {
+func qaArtisanFixture(t *testing.T) *play {
 	t.Helper()
 	s := qaMidHunter(t, qaPaths[4])
 	s.selected.Name, s.selected.Xp = qaPaths[4].name, 3600
@@ -20,10 +20,15 @@ func qaSmithFixture(t *testing.T) *play {
 	tpl.training = []skillLearn{{ID: 248, Level: 1, NPC: true, Required: 20, Cost: 3700, Def: lesson}}
 	s.game.classes[56] = tpl
 	s.learned = []skillDefinition{{ID: 172, DisplayLevel: 1}, lesson}
-	s.game.recipes = map[int32]craftRecipe{315: {ID: 315, Level: 1, Scroll: 3024, Materials: []craftItem{{3138, 1}, {3134, 1}, {1458, 10}}, Output: craftItem{3139, 1}}}
+	trialRecipeFixture(&s.game.gamePack)
 	s.game.defs[1458] = itemDef{stackable: true}
 	s.game.defs[847] = itemDef{slot: 1, mask: 6, price: 26900, category: 2, grade: "D", crystalBase: 48, stats: map[string]int32{"mDef": 24}}
 	s.game.defs[890] = itemDef{slot: 4, mask: 48, price: 18000, category: 2, grade: "D", crystalBase: 32, stats: map[string]int32{"mDef": 16}}
+	return s
+}
+
+func qaSmithFixture(t *testing.T) *play {
+	s := qaArtisanFixture(t)
 	s.journal[216] = 6
 	s.botBook = []int32{315}
 	for _, id := range []int32{3138, 3134} {

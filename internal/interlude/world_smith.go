@@ -259,18 +259,11 @@ func (s *play) smithCraft() error {
 			return err
 		}
 	}
-	r := s.production()
-	if r.ID == 0 || r.Level > s.craftRank() || s.mp < r.Cost.MP || s.missing(r) != 0 {
+	r, scroll := s.smithOrder()
+	if r.ID == 0 {
 		return nil
 	}
-	if !slices.Contains(s.botBook, r.ID) {
-		if len(s.botBook) >= s.craftLimit() {
-			return nil
-		}
-		scroll := s.findItem(r.Scroll)
-		if scroll == nil {
-			return nil
-		}
+	if scroll != nil {
 		if err := s.process(s.ctx, packet{0x14}.ints(scroll.ObjectID, 0)); err != nil {
 			return err
 		}
@@ -279,4 +272,19 @@ func (s *play) smithCraft() error {
 		}
 	}
 	return s.process(s.ctx, packet{0xaf}.ints(r.ID))
+}
+
+func (s *play) smithOrder() (craftRecipe, *held) {
+	r := s.production()
+	if r.ID == 0 || r.Level > s.craftRank() || s.mp < r.Cost.MP || s.missing(r) != 0 {
+		return craftRecipe{}, nil
+	}
+	if slices.Contains(s.botBook, r.ID) {
+		return r, nil
+	}
+	scroll := s.findItem(r.Scroll)
+	if !r.canRegister(s.botBook, s.craftLimit(), scroll) {
+		return craftRecipe{}, nil
+	}
+	return r, scroll
 }

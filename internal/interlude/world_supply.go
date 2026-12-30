@@ -202,17 +202,26 @@ func (s *play) finalRecipe() craftRecipe {
 	return best
 }
 
+func (s *play) smithSupply() int32 {
+	// The receipt (3260) is later exchanged for the certificate (3241)
+	// while the player is still on the same step of Testimony of Prosperity.
+	if s.journal[221] == 1 && s.count(3255) > 0 && s.count(3254) == 0 && s.count(1867) < 100 {
+		return 1867
+	}
+	if s.journal[216] == 0 && s.count(57) < 2000 || s.journal[221] == 1 && s.count(3260) == 0 && s.count(3241) == 0 && s.count(57) < 5000 {
+		return 57
+	}
+	return 0
+}
+
 func (s *play) supplyStep(m *courseMap, now time.Time) courseStep {
 	if !s.worldBot || s.game.server.ID != 1 || !s.ownsCharacter() || now.Before(s.nextSupply) {
 		return courseStep{}
 	}
 	s.nextSupply = now.Add(30 * time.Second)
 	if s.selected.ClassID == 56 && s.game.dwarves != nil && s.game.report.Warsmith && s.base().level >= 35 && m.populationSecond {
-		if s.journal[221] == 1 && s.count(3255) > 0 && s.count(3254) == 0 && s.count(1867) < 100 {
-			return s.gather(m, 1867)
-		}
-		if s.journal[216] == 0 && s.count(57) < 2000 || s.journal[221] == 1 && s.count(57) < 5000 {
-			return s.gather(m, 57)
+		if item := s.smithSupply(); item != 0 {
+			return s.gather(m, item)
 		}
 	}
 	if r := s.production(); r.ID != 0 && r.Level <= s.craftRank() {
