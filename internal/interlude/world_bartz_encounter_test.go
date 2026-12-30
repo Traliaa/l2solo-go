@@ -329,6 +329,13 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 		now = testRaidGatePayment(t, &w, r, now)
 	}
 	joined, walking := false, false
+	var trail []point
+	if os.Getenv("TEST_TRIO_TRAIL") == "1" {
+		if !coalition || !march || route || buy {
+			t.Fatal("TRAIL requires the two-clan walking scenario")
+		}
+		trail = prepareTrail(t, g, home)
+	}
 	var scheduled time.Time
 	var registered *raidCoalition
 	proposalTick := -1
@@ -345,6 +352,9 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 	for i := 0; i < 6500 && !r.down.Load(); i++ {
 		now = now.Add(100 * time.Millisecond)
 		must(w.partyTick(now))
+		if i == 0 && trail != nil {
+			checkTrailDeparture(t, &w, home, trail)
+		}
 		if coach {
 			guard := r.guards[1]
 			if !coalition && i == 0 && p.raid.target != r.guards[0] {
@@ -411,6 +421,16 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 				if march {
 					if registered == nil || registered != c {
 						t.Fatal("registration lost on arrival")
+					}
+					if trail != nil {
+						for _, s := range w.members {
+							var cash int64
+							must(g.db.QueryRowContext(ctx, "SELECT COALESCE(SUM(quantity),0) FROM interlude_items WHERE character_id=$1 AND item_id=57", s.actor.id).Scan(&cash))
+							if cash != 0 || s.count(57) != 0 || position(s.selected) != trail[len(trail)-1] {
+								t.Fatal("unexpected fare or raid landing", s.user, cash, position(s.selected))
+							}
+						}
+						t.Log("six walkers used 4 instead of 5 clicks after CT0 postFilter, no fare")
 					}
 					for _, member := range w.members {
 						if distance3(position(member.selected), home) < 500 {

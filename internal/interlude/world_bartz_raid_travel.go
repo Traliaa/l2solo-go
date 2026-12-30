@@ -53,7 +53,25 @@ func (g *Game) raidPath(from, to point) []point {
 		if !geo.validHuntRoute(from, to, path, 32) {
 			return nil
 		}
+		if g.server.ID == 1 && len(path) > 1 && os.Getenv("L2SOLO_BARTZ_TRAIL") == "1" {
+			original := g.raidSteps(from, path)
+			if len(original) == 0 {
+				return nil
+			}
+			short := g.bartzTrail(from, path)
+			if len(short) < len(path) {
+				if steps := g.raidSteps(from, short); len(steps) > 0 && len(steps) < len(original) {
+					return steps
+				}
+			}
+			return original
+		}
 	}
+	return g.raidSteps(from, path)
+}
+
+func (g *Game) raidSteps(from point, path []point) []point {
+	geo := g.geo
 	var legs []point
 	for _, end := range path {
 		if from == end {
