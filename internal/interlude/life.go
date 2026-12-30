@@ -192,7 +192,7 @@ func (s *play) info() packet {
 }
 func (s *play) enter() {
 	t := s.base()
-	s.life = life{visualLevel: t.level, actor: &participant{mapBot: s.worldBot || s.localMapBot, id: s.selected.ObjectID, owner: s.user, name: s.selected.Name, profession: s.selected.ClassID}, entered: time.Now(), health: t.hp}
+	s.life = life{visualLevel: t.level, actor: &participant{questDwarf: t.race == 4, questRadius: int(t.radius[s.selected.Sex]), mapBot: s.worldBot || s.localMapBot, id: s.selected.ObjectID, owner: s.user, name: s.selected.Name, profession: s.selected.ClassID}, entered: time.Now(), health: t.hp}
 	if !s.worldBot && !s.localMapBot {
 		s.actor.gmRequests = make(chan gmRequest)
 		s.actor.goods = make(chan goodsRequest)

@@ -141,11 +141,13 @@ func (g *Game) Host(parent context.Context, loginAddr net.Addr, ready func()) er
 	if err := g.restoreVisible(ctx); err != nil {
 		return err
 	}
-	if groups == nil && g.trioEnabled() {
-		g.dialogue = make(chan botQuestion, 3)
-		stopped := make(chan struct{})
-		go func() { defer close(stopped); g.serveDialogue(ctx) }()
-		defer func() { cancel(); <-stopped }()
+	if groups == nil && (g.trioEnabled() || g.qaEnabled()) {
+		if g.trioEnabled() {
+			g.dialogue = make(chan botQuestion, 3)
+			stopped := make(chan struct{})
+			go func() { defer close(stopped); g.serveDialogue(ctx) }()
+			defer func() { cancel(); <-stopped }()
+		}
 		done := make(chan struct{})
 		go func() { defer close(done); g.runTrio(ctx) }()
 		defer func() { cancel(); <-done }()

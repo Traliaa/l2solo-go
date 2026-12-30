@@ -421,11 +421,14 @@ type play struct {
 	mp           int32
 	cell         point
 	visible      map[int32]*npc
+	arrival      *npcArrival
 	target       int32
 	bags         map[int32]bag
 	*stream
 	game            *Game
 	worldBot        bool
+	qaPilot         bool
+	qaMiss          *qaCommand
 	huntWalk        huntWalk
 	maestroAccepted bool
 	sagaAlly        bool
@@ -859,6 +862,9 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
 			}
 			return s.send(s.movement(b, s.commandTime())...)
 		case 0x30:
+			if s.arrival != nil && len(b) == 1 {
+				s.arrival.ready = true
+			}
 			s.advance(time.Now())
 			return s.send(location(*s.selected))
 		}
@@ -978,6 +984,7 @@ func (s *play) returnToSelection(ctx context.Context) error {
 	s.walking = false
 	s.inside = false
 	s.visible = nil
+	s.arrival = nil
 	s.observed = nil
 	s.target = 0
 	s.energy = chargeState{}

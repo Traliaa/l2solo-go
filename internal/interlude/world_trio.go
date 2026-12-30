@@ -37,6 +37,7 @@ func (trioSink) Write(b []byte) (int, error) { return len(b), nil }
 
 type worldTrio struct {
 	huntTurn   int
+	qa         bool
 	claims     huntClaims
 	huntStats  huntWindow
 	league     botLeague
@@ -54,6 +55,11 @@ type worldTrio struct {
 }
 
 func (g *Game) runTrio(ctx context.Context) {
+	if g.qaEnabled() {
+		done := make(chan struct{})
+		go func() { defer close(done); g.runQA(ctx) }()
+		defer func() { <-done }()
+	}
 	if !g.trioEnabled() {
 		return
 	}
@@ -391,7 +397,7 @@ func (t *worldTrio) hasTemplate(index int, class int32) bool {
 	if !ok {
 		return false
 	}
-	if t.g.server.ID == 1 && index < 3 {
+	if !t.qa && t.g.server.ID == 1 && index < 3 {
 		if t.campus.trioThird && class == []int32{90, 94, 97}[index] {
 			return true
 		}
@@ -418,7 +424,7 @@ func (t *worldTrio) open(ctx context.Context, ids []trioID) error {
 	}
 	for _, id := range ids[start:] {
 		g.active[id.user] = true
-		t.members = append(t.members, &play{ctx: ctx, game: g, user: id.user, worldBot: true, stream: &stream{Conn: trioSink{}}})
+		t.members = append(t.members, &play{ctx: ctx, game: g, user: id.user, worldBot: true, qaPilot: t.qa, stream: &stream{Conn: trioSink{}}})
 	}
 	g.mu.Unlock()
 	t.ids = ids

@@ -36,7 +36,7 @@ func (s *play) careerStep(m *courseMap) courseStep {
 		return courseStep{}
 	}
 	class := s.selected.ClassID
-	expanded := m.racial && strings.HasPrefix(s.user, "w1_starter_")
+	expanded := m.racial && (s.qaPilot || strings.HasPrefix(s.user, "w1_starter_"))
 	if expanded && m.noble && s.game.dwarves != nil && s.game.dwarves.destiny {
 		if s.activeSlot != 0 || class == 118 || m.arena && class >= 88 || (class == 5 || class == 57) && s.journal[247] != -1 && (level == 75 || s.journal[234] != 0) {
 			return s.destinyStep(m, level)
@@ -196,7 +196,7 @@ func (s *play) visitCourse(n *npc, step courseStep, now time.Time) error {
 	if err := s.talk(n, 0); err != nil {
 		return err
 	}
-	for _, cmd := range step.commands {
+	for index, cmd := range step.commands {
 
 		if step.trial >= 234 && destinyQuest(int32(step.trial)) && cmd != "Script" && !hasBypass(s.page, cmd) {
 			for _, mid := range destinyLinks(s.page, cmd, s.game.dwarves.pages[int32(step.trial)]) {
@@ -209,6 +209,10 @@ func (s *play) visitCourse(n *npc, step courseStep, now time.Time) error {
 			}
 		}
 		if s.pageSource != n || !hasBypass(s.page, cmd) {
+			if s.qaPilot {
+				missing := qaMissing(n.data.ID, index, cmd)
+				s.qaMiss = &missing
+			}
 			return nil
 		}
 		if err := s.process(s.ctx, packet{0x21}.text(cmd)); err != nil {

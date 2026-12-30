@@ -27,13 +27,16 @@ type presence struct {
 	level int32
 }
 type participant struct {
-	raise        atomic.Pointer[partyRaise]
-	gmRequests   chan gmRequest
-	offenseUntil atomic.Int64 // Unix nanoseconds. Concurrent hits can only extend combat.
-	goods        chan goodsRequest
-	deal         *tradeEnd // Game.mu
-	tradeClosed  bool      // Game.mu
-	mapBot       bool      // Immutable after entry, independent of character and account names.
+	seal, craftsman atomic.Pointer[sealRun]
+	questDwarf      bool
+	questRadius     int
+	raise           atomic.Pointer[partyRaise]
+	gmRequests      chan gmRequest
+	offenseUntil    atomic.Int64 // Unix nanoseconds. Concurrent hits can only extend combat.
+	goods           chan goodsRequest
+	deal            *tradeEnd // Game.mu
+	tradeClosed     bool      // Game.mu
+	mapBot          bool      // Immutable after entry, independent of character and account names.
 	localSocial
 	indexed    bool // Written and read only by the owning session.
 	cellSlot   int  // guarded by peerIndex.mu

@@ -463,6 +463,10 @@ func (p *gamePack) loadSpawnSet(root string, include func(int32) bool, missing m
 	if err != nil {
 		return err
 	}
+	towns, err := loadSpawnZones(dir, "TownZone", "custom_town.xml")
+	if err != nil {
+		return err
+	}
 	money, err := p.readItem(root, 57)
 	if err != nil {
 		return err
@@ -618,7 +622,7 @@ func (p *gamePack) loadSpawnSet(root string, include func(int32) bool, missing m
 						return fmt.Errorf("invalid dwarf spawn %d", d.ID)
 					}
 				} else if missing != nil {
-					if row.Delay <= 0 || d.Type != "FeedableBeast" && d.Type != "Monster" && d.Type != "Folk" && d.Type != "VillageMaster" && d.Type != "Merchant" {
+					if row.Delay <= 0 || d.Type != "FeedableBeast" && d.Type != "Monster" && d.Type != "Folk" && d.Type != "VillageMaster" && d.Type != "Merchant" && !darkSpawn(row.ID, d.Type) {
 						continue
 					}
 				} else if field && !extra && !dutyZone && !trialZone {
@@ -694,6 +698,9 @@ func (p *gamePack) loadSpawnSet(root string, include func(int32) bool, missing m
 							}
 						} else if _, ok := p.geo.nearest(n.point); !ok {
 							continue
+						}
+						if !n.monster() && !field {
+							n.alignTownFloor(p.geo, towns, water)
 						}
 					} else if len(group.Zone.Nodes) > 0 {
 						var ok bool
@@ -774,6 +781,18 @@ func (s *play) syncNPCs() error {
 	if !s.inside || len(s.game.npcs) == 0 {
 		return nil
 	}
+	now := s.commandTime()
+	var msgs []packet
+	if a := s.arrival; a != nil {
+		if !a.ready && now.Before(a.deadline) {
+			return nil
+		}
+		for _, id := range a.previous {
+			msgs = append(msgs, packet{0x12}.ints(id, 0))
+		}
+		s.visible = nil // Force a rebuild even when the cell did not change.
+		s.arrival = nil
+	}
 	k := cellID(position(s.selected))
 	var ghosts []*npc
 	if s.game.careers != nil || s.game.wing != nil || s.game.duty != nil || s.game.report.ElvenMystics || s.game.report.OrcPaths {
@@ -811,7 +830,6 @@ func (s *play) syncNPCs() error {
 		}
 	}
 	next := map[int32]*npc{}
-	var msgs []packet
 	seen := map[int32]point{}
 	for _, n := range s.game.mobiles {
 		loc := n.location()

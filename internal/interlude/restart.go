@@ -151,5 +151,5 @@ func (s *play) restartTown(b []byte) error {
 	s.move = motion{dirty: true}
 	s.target = 0
 	s.restoreLife(t.hp*0.65, t.level)
-	return s.send(packet{0x28}.ints(c.ObjectID, at.x, at.y, at.z, 0, 0), packet{7}.ints(c.ObjectID), s.info())
+	return s.send(s.teleportPacket(c.ObjectID, at), packet{7}.ints(c.ObjectID), s.info())
 }

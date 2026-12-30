@@ -144,6 +144,13 @@ func (s *play) socialTick() error {
 	for range 16 {
 		select {
 		case msg := <-s.inbox:
+			// The owning session alone may inspect its visible NPC map.
+			if len(msg) >= 15 && msg[0] == 0x02 && le.Uint32(msg[9:]) == 1000000+27022 && !s.knowsSpeaker(msg) {
+				continue
+			}
+			if s.qaPilot {
+				continue
+			}
 			if s.worldBot {
 				s.trioChat(msg)
 				s.hearQuestion(msg)
@@ -303,6 +310,9 @@ func (s *play) talk(n *npc, page int) error {
 		}
 		html = s.careerMenu(n, html)
 	}
+	if page == 0 && n.data.ID == 30358 {
+		html = s.thifiellMenu(n, html)
+	}
 	return s.showPage(n, s.enchantLink(n, html))
 }
 func (s *play) showPage(n *npc, html string) error {
@@ -377,6 +387,11 @@ func (s *play) bypass(b []byte) error {
 			return s.send(packet{37})
 		}
 		return s.gmCommand(cmd)
+	}
+	if len(rest) == 0 && (s.game.darkPages != nil || len(s.game.darkRepeat) > 0) && (cmd == "Script" || strings.HasPrefix(cmd, "Script Q00")) {
+		if handled, err := s.darkDialog(cmd); handled {
+			return err
+		}
 	}
 	if len(rest) == 0 && s.game.dwarves != nil && strings.HasPrefix(cmd, "Script") {
 		if handled, err := s.dwarfDialog(cmd); handled {

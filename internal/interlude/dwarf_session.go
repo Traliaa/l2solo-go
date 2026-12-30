@@ -12,6 +12,8 @@ import (
 )
 
 type dwarfStep struct {
+	race                      int32
+	noviceAwards              int
 	choice                    destinyChoice
 	sub                       bool
 	bit                       int32
@@ -86,6 +88,9 @@ func dwarfCond(q, stage int32) int32 {
 	return stage
 }
 func dwarfClass(q, c int32) bool {
+	if darkVillage[q].start != 0 {
+		return true
+	}
 	if destinyQuest(q) {
 		return true
 	}
@@ -254,6 +259,16 @@ func (x *dwarfStep) resolve() {
 		x.page = x.action
 	}
 	switch x.q {
+	case 165, 166, 167, 168, 169, 170:
+		x.darkErrand()
+	case 3:
+		x.sealTalk()
+	case 8:
+		x.adventureBegins()
+	case 103:
+		x.craftsman()
+	case 106:
+		x.forgottenTruth()
 	case 605, 611:
 		x.alliance()
 	case 609, 615:
@@ -281,6 +296,26 @@ func (x *dwarfStep) cleanup() {
 	for id := range x.items {
 		var remove bool
 		switch x.q {
+		case 165:
+			remove = id == 1160
+		case 166:
+			remove = id >= 1088 && id <= 1091
+		case 167:
+			remove = id == 1076 || id == 1106
+		case 168:
+			remove = id >= 1153 && id <= 1157
+		case 169:
+			remove = id == 1030 || id == 1031
+		case 170:
+			remove = id == 1046
+		case 3:
+			remove = id >= 1081 && id <= 1083
+		case 8:
+			remove = id == 7573
+		case 103:
+			remove = id >= 968 && id <= 974 || id == 1107
+		case 106:
+			remove = id >= 984 && id <= 988
 		case 348:
 			remove = id >= 4287 && id <= 4294 || id >= 4397 && id <= 4399
 		case 234:
@@ -326,6 +361,10 @@ func (s *play) runDwarf(x *dwarfStep) error {
 	if destinyQuest(x.q) && (s.game.dwarves == nil || !s.game.dwarves.destiny) {
 		return errRefused
 	}
+	dark := darkVillage[x.q].start != 0
+	if dark && s.game.darkPages[x.q] == nil {
+		return errRefused
+	}
 	var gain storage.AwardInterludeRow
 	id := s.actor.id
 	var changed bool
@@ -342,6 +381,12 @@ func (s *play) runDwarf(x *dwarfStep) error {
 			return errRefused
 		}
 		x.class = c.ClassID
+		if dark {
+			x.race = s.game.classes[c.ClassID].race
+			if s.activeSlot > 0 {
+				x.race = s.game.classes[s.baseClass].race
+			}
+		}
 		x.level = s.game.classes[c.ClassID].atXP(c.Xp).level
 		x.first = true
 		x.roll = s.pathRoll
@@ -350,6 +395,9 @@ func (s *play) runDwarf(x *dwarfStep) error {
 			return e
 		}
 		for _, row := range rows {
+			if dark && darkShotsReceived(row) {
+				x.noviceAwards++
+			}
 			if row.QuestID == x.q {
 				x.first = false
 				x.stage = row.Stage
@@ -389,7 +437,11 @@ func (s *play) runDwarf(x *dwarfStep) error {
 				}
 			}
 		} else {
-			stock, e = db.LockDwarfStock(ctx, id)
+			if dark {
+				stock, e = db.LockMarketBag(ctx, id)
+			} else {
+				stock, e = db.LockDwarfStock(ctx, id)
+			}
 		}
 		if e != nil {
 			return e
@@ -397,6 +449,9 @@ func (s *play) runDwarf(x *dwarfStep) error {
 		x.items = map[int32]int32{}
 		x.delta = map[int32]int32{}
 		for _, v := range stock {
+			if dark && v.EquippedSlot >= 0 {
+				continue
+			}
 			x.items[v.ItemID] += v.Quantity
 		}
 		x.resolve()
@@ -408,6 +463,13 @@ func (s *play) runDwarf(x *dwarfStep) error {
 		}
 		if x.stage <= 0 {
 			x.cleanup()
+		}
+		if dark {
+			if slots := x.darkSlots(stock, s.game.defs); slots > len(stock) {
+				if err := s.actor.checkQuestSlots(ctx, db, slots); err != nil {
+					return err
+				}
+			}
 		}
 		changed = true
 		var count int64
@@ -429,6 +491,9 @@ func (s *play) runDwarf(x *dwarfStep) error {
 			return errRefused
 		}
 		for _, v := range stock {
+			if dark && v.EquippedSlot >= 0 {
+				continue
+			}
 			if x.delta[v.ItemID] < 0 {
 				amount := min(v.Quantity, -x.delta[v.ItemID])
 				if e = s.spend(ctx, db, &held{InterludeItem: v}, amount); e != nil {
@@ -497,6 +562,9 @@ func (s *play) runDwarf(x *dwarfStep) error {
 	}
 	s.journal[x.q] = dwarfCond(x.q, x.stage)
 	s.rememberDestiny(x.q, x.stage)
+	if dark {
+		s.actor.darkRun(x.q, x.stage)
+	}
 	if x.stage < 0 {
 		s.actor.publishAward(gain)
 		s.selected.Xp, s.selected.Sp = gain.Xp, gain.Sp
@@ -509,6 +577,19 @@ func (s *play) runDwarf(x *dwarfStep) error {
 		s.publishPeer()
 	}
 	out := []packet{s.bag().list(0), s.journal.list(), s.info()}
+	if (x.q == 103 || x.q == 106) && x.stage < 0 {
+		for _, item := range []int32{5789, 5790} {
+			if x.delta[item] > 0 {
+				out = append(out, packet{0xa1}.ints(26), s.shotVoice(gift{id: item}))
+			}
+		}
+		msg := packet{0x2d}.ints(id, 3)
+		s.game.broadcast(s.actor, position(s.selected), msg)
+		out = append(out, msg)
+	}
+	if dark && x.action == "kill" {
+		out = append(out, darkSound(x.q != 165 && x.q != 169 || x.delta[1031] > 0 || x.q == 165 && x.stage == 2))
+	}
 	if x.profession != 0 || x.q == 247 && x.stage == -1 {
 		out = append(out, s.base().skillList())
 	}
@@ -523,7 +604,7 @@ func (s *play) runDwarf(x *dwarfStep) error {
 		if x.q != 247 {
 			s.bugbears = time.Now().Add(5 * time.Second)
 		}
-		out = append(out, packet{0x28}.ints(id, at.x, at.y, at.z, 0, 0), s.info())
+		out = append(out, s.teleportPacket(id, at), s.info())
 	}
 	return s.send(out...)
 }

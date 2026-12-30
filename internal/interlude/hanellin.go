@@ -250,5 +250,5 @@ func (s *play) enterVortex() error {
 	s.page = ""
 	s.selected.PosX, s.selected.PosY, s.selected.PosZ, s.selected.Heading = at.x, at.y, at.z, 0
 	s.actor.here.Store(&presence{at, s.base().level})
-	return s.send(s.bag().list(0), packet{0x28}.ints(s.actor.id, at.x, at.y, at.z, 0, 0), s.info())
+	return s.send(s.bag().list(0), s.teleportPacket(s.actor.id, at), s.info())
 }

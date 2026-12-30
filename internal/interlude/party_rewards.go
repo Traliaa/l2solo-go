@@ -268,13 +268,39 @@ func (s *play) syncPartyLoot() error {
 	if s.actor == nil || !s.actor.lootDirty.Swap(false) {
 		return nil
 	}
+	seal, craft := s.actor.seal.Load(), s.actor.craftsman.Load()
+	if seal != nil && !seal.dirty.Swap(false) {
+		seal = nil
+	}
+	if craft != nil && !craft.dirty.Swap(false) {
+		craft = nil
+	}
 	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
 	defer cancel()
 	if err := s.loadBags(ctx); err != nil {
+		if seal != nil {
+			seal.dirty.Store(true)
+		}
+		if craft != nil {
+			craft.dirty.Store(true)
+		}
 		s.actor.lootDirty.Store(true)
 		return err
 	}
-	return s.send(s.bag().list(0), s.info())
+	msgs := []packet{s.bag().list(0), s.info()}
+	if seal != nil && s.actor.seal.Load() == seal && s.journal[3] == 1 {
+		msgs = append(msgs, darkSound(false))
+		if seal.ready.Load() {
+			s.journal[3] = 2
+			msgs = append(msgs, s.journal.list(), darkSound(true))
+		}
+	}
+	if craft != nil && s.actor.craftsman.Load() == craft && s.journal[103] > 0 {
+		msgs = append(msgs, darkSound(s.journal[103] != craft.stage))
+		s.journal[103] = craft.stage
+		msgs = append(msgs, s.journal.list())
+	}
+	return s.send(msgs...)
 }
 func (s *play) partyPickup(r *partyRoster, v *pile, source int32) error {
 	err := s.shareDrop(r, map[int32]int32{v.item: v.count}, position(s.selected), false, v)
