@@ -6,6 +6,7 @@ import (
 )
 
 type bartzRaid struct {
+	routeBoss                  *npc
 	regroup                    *raidCoalition
 	coalition                  *raidCoalition
 	plan                       *raidWatch
