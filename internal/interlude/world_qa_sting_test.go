@@ -180,7 +180,7 @@ func TestQAStingCombat(t *testing.T) {
 
 func TestQAStingImpact(t *testing.T) {
 	d := qaStingLessons(t)[0].Def
-	for _, mode := range []string{"land", "resist", "escape", "lost", "corpse", "mp"} {
+	for _, mode := range []string{"land", "resist", "immune", "escape", "lost", "corpse", "mp"} {
 		t.Run(mode, func(t *testing.T) {
 			s := spellFixture(t, d, 2)
 			n, other := s.visible[29], s.visible[30]
@@ -196,6 +196,8 @@ func TestQAStingImpact(t *testing.T) {
 			}
 			s.target = other.id
 			switch mode {
+			case "immune":
+				n.data.SkillList = []npcSkillRef{{ID: 4437, Level: "5"}}
 			case "escape":
 				n.y = s.selected.PosY + 500
 			case "lost":
@@ -213,7 +215,7 @@ func TestQAStingImpact(t *testing.T) {
 				h := s.pending[0]
 				s.pending = nil
 				if err := s.elementImpact(h, h.at, func(k int) int {
-					if k == 100 && mode == "land" {
+					if k == 100 && (mode == "land" || mode == "immune") {
 						return 0
 					}
 					return k / 2
@@ -225,7 +227,7 @@ func TestQAStingImpact(t *testing.T) {
 				t.Fatal("redirected")
 			}
 			switch mode {
-			case "land", "resist":
+			case "land", "resist", "immune":
 				if s.mp != 0 || s.shots.loaded[1] != 0 || n.hp >= n.maxHP || (n.curses["BLEEDING"].npcCurse != nil) != (mode == "land") {
 					t.Fatal("hit", s.mp, n.hp)
 				}
@@ -239,5 +241,47 @@ func TestQAStingImpact(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestQAStingTraits(t *testing.T) {
+	w := qaStingLessons(t)[0].Def.Attack
+	n := &npc{data: &npcData{Level: 24}}
+	n.data.Stats.Con = 40
+	// Before the 25% cap, (22 - 24 + 3 + 50 + 30 - 40) * 1.01.
+	for _, tc := range []struct {
+		refs []npcSkillRef
+		want float64
+	}{
+		{nil, 25},
+		{[]npcSkillRef{{ID: 4045, Level: "1"}}, 25},
+		{[]npcSkillRef{{ID: 4284, Level: "5"}}, 20.705},
+		{[]npcSkillRef{{ID: 4437, Level: "4"}}, 4.141},
+		{[]npcSkillRef{{ID: 4437, Level: "5"}}, 0},
+		{[]npcSkillRef{{ID: 4437, Level: "5"}, {ID: 4437, Level: "4"}}, 4.141},
+		{[]npcSkillRef{{ID: 4284, Level: "5"}, {ID: 4437, Level: "4"}}, 2.0705},
+	} {
+		n.data.SkillList = tc.refs
+		if got := w.elementChance(n.data, &statMods{}, 0, 1, 1); math.Abs(got-tc.want) > .00001 {
+			t.Fatal(tc.refs, got, tc.want)
+		}
+	}
+	now := time.Now()
+	caster := template{}
+	caster.traits.power = elements{20, 0, 40}
+	power := caster.strikePower(w)
+	if power.element != 2 || power.elementPower != 40 {
+		t.Fatal("neutral strike element")
+	}
+	n.data.SkillList = []npcSkillRef{{ID: 4284, Level: "5"}}
+	n.data.elementDefence[2] = 60
+	attr := n.elementBonus(&power, now)
+	if got := w.elementChance(n.data, &statMods{}, 0, 1, attr); got >= 20.705 || got < 20 {
+		t.Fatal("resistance", attr, got)
+	}
+	n.data.elementDefence[2] = 20
+	attr = n.elementBonus(&power, now)
+	if got := w.elementChance(n.data, &statMods{}, 0, 1, attr); got <= 20.705 || got > 22 {
+		t.Fatal("weakness", attr, got)
 	}
 }

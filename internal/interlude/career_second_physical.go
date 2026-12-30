@@ -2,6 +2,7 @@ package interlude
 
 import (
 	"fmt"
+	"strconv"
 	"time"
 )
 
@@ -62,4 +63,32 @@ func (d skillDefinition) bindSecondPhysical(w *attackSkill, p map[*int32]string)
 		return bad
 	}
 	return nil
+}
+
+// CT0 0.1.27 NPC templates reference two passive BLEED defence lines.
+// As in NpcData the last rank of each ID wins. DefenceTrait multiplies
+// float factors, except 100% which grants immunity before the chance cap.
+func (d *npcData) stingTraitBonus() float64 {
+	var resist, greater int
+	for _, ref := range d.SkillList {
+		if ref.ID != 4284 && ref.ID != 4437 {
+			continue
+		}
+		rank, err := strconv.Atoi(ref.Level)
+		if err != nil || rank < 1 || rank > 5 {
+			continue
+		}
+		if ref.ID == 4284 {
+			resist = rank
+		} else {
+			greater = rank
+		}
+	}
+	if greater == 5 {
+		return 0
+	}
+	// #trait_bleed in 04200-04299.xml and 04400-04499.xml.
+	def := float32(100+[...]int{0, 10, 20, 30, 40, 50}[resist]) / 100
+	def *= float32(100+[...]int{0, 60, 70, 80, 90}[greater]) / 100
+	return max(.05, 2-float64(def))
 }
