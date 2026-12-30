@@ -237,6 +237,11 @@ func testRacialHunt(t *testing.T, g *Game) {
 			t.Fatal("class", i)
 		}
 	}
+	if os.Getenv("TEST_TRIO_FIVE") == "1" {
+		must(w.close())
+		testFiveSecondPaths(t, &w, home, spawn)
+		return
+	}
 	if os.Getenv("TEST_TRIO_SECOND") == "1" {
 		start := w.members[3].selected.Xp
 		must(w.close())

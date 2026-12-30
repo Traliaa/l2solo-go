@@ -1,6 +1,7 @@
 package interlude
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"testing"
@@ -58,7 +59,13 @@ func testJointHunt(t *testing.T, g *Game) {
 			}
 			must(p.members[0].syncPeers())
 			must(s.syncPeers())
-			must(p.members[0].process(ctx, packet{0x29}.text(name).ints(3)))
+			lead := p.members[0]
+			must(s.process(ctx, packet{0x38}.text(lead.selected.Name+", пати").ints(0)))
+			must(lead.socialTick())
+			must(s.socialTick())
+			if !bytes.Contains(s.Conn.(*packetSink).buf.Bytes(), packet{0x39}.text(lead.selected.Name).ints(3)) {
+				t.Fatal("missing invitation", i)
+			}
 			must(s.process(ctx, packet{0x2a}.ints(1)))
 			if s.actor.roster() == nil || s.actor.roster() != p.members[0].actor.roster() {
 				t.Fatal("guest join")
@@ -83,6 +90,9 @@ func testJointHunt(t *testing.T, g *Game) {
 		step()
 	}
 	for i, s := range guests {
+		if !bytes.Contains(s.Conn.(*packetSink).buf.Bytes(), packet{0x7f}.short(1).ints(1040).short(1)) {
+			t.Fatal("missing buff icon", i)
+		}
 		if s.health < 60 || s.boosts[1040].id != 1040 {
 			t.Fatal("joint support", i, s.health, s.boosts[1040].id)
 		}
@@ -109,6 +119,9 @@ func testJointHunt(t *testing.T, g *Game) {
 			click := packet{4}.ints(n.id, 0, 0, 0).bytes(0)
 			must(s.processAt(ctx, click, now))
 			s.publishPeer()
+			if !bytes.Contains(s.Conn.(*packetSink).buf.Bytes(), packet{0xa6}.ints(n.id)) {
+				t.Fatal("missing target", i, n.id)
+			}
 			if w.parties[i].playerPull() != nil {
 				t.Fatal("inspection triggered attack")
 			}
@@ -182,7 +195,47 @@ func testJointHunt(t *testing.T, g *Game) {
 		}
 		t.Log("joint completed round", round+1)
 	}
+	// First life: decline, reject an obsolete yes, then use an ordinary
+	// town restart. The fixture town is close enough to get back into range.
 	for _, s := range guests {
+		s.Conn.(*packetSink).buf.Reset()
+		s.health = 0
+		s.actor.here.Store(nil)
+		s.publishPeer()
+	}
+	for range 25 {
+		step()
+	}
+	for i, s := range guests {
+		prompt := packet{0xed}.ints(revivePrompt, 1, 0).text(w.parties[i].members[2].selected.Name)
+		if s.partyOffer == nil || bytes.Count(s.Conn.(*packetSink).buf.Bytes(), prompt) != 1 {
+			t.Fatal("missing first prompt", i)
+		}
+		must(s.processAt(ctx, packet{0xc5}.ints(revivePrompt, 0, 0), now))
+		must(s.processAt(ctx, packet{0xc5}.ints(revivePrompt, 1, 0), now))
+	}
+	now = now.Add(125 * time.Second)
+	for range 35 {
+		step()
+	}
+	old := g.restart
+	for i, s := range guests {
+		if s.health != 0 || s.partyOffer != nil || bytes.Count(s.Conn.(*packetSink).buf.Bytes(), packet{0xed}.ints(revivePrompt)) != 1 {
+			t.Fatal("retry after refusal", i)
+		}
+		g.restart = restartMap{towns: map[string][]point{"talking_island_town": {position(s.selected)}}}
+		must(s.processAt(ctx, packet{0x6d}.ints(0), now))
+		if s.health <= 0 || s.actor.here.Load() == nil {
+			t.Fatal("town restart", i)
+		}
+		s.publishPeer()
+	}
+	g.restart = old
+	for range 35 {
+		step()
+	}
+	for _, s := range guests {
+		s.Conn.(*packetSink).buf.Reset()
 		s.health = 0
 		s.actor.here.Store(nil)
 		s.publishPeer()
@@ -195,6 +248,9 @@ func testJointHunt(t *testing.T, g *Game) {
 			t.Fatal("joint missing prompt", i, w.parties[i].members[2].mp)
 		}
 		must(s.processAt(ctx, packet{0xc5}.ints(revivePrompt, 1, 0), now))
+		if !bytes.Contains(s.Conn.(*packetSink).buf.Bytes(), packet{7}.ints(s.selected.ObjectID)) || bytes.Count(s.Conn.(*packetSink).buf.Bytes(), packet{0xed}.ints(revivePrompt)) != 1 {
+			t.Fatal("second life packets", i)
+		}
 		if s.health <= 0 || s.actor.here.Load() == nil {
 			t.Fatal("joint revive", i)
 		}
