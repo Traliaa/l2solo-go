@@ -102,5 +102,33 @@ func (s *play) travelTo(at point, fee int32) error {
 	s.closingOn, s.closingSpell = nil, nil
 	s.page = ""
 	s.actor.here.Store(&presence{at, s.base().level})
-	return s.send(packet{0x28}.ints(c.ObjectID, at.x, at.y, at.z, 0, 0), s.bag().list(0), s.info())
+	return s.send(s.teleportPacket(c.ObjectID, at), s.bag().list(0), s.info())
+}
+
+// CT0 Appearing ends the map load. Keep the old IDs only for removal;
+// they must not suppress the new snapshot, even for a same-cell teleport.
+type npcArrival struct {
+	previous []int32
+	deadline time.Time
+	ready    bool
+}
+
+func (s *play) teleportPacket(id int32, at point) packet {
+	if !s.worldBot && !s.localMapBot && s.writes == nil {
+		if s.arrival == nil {
+			s.arrival = &npcArrival{previous: make([]int32, 0, len(s.visible))}
+			for oid := range s.visible {
+				s.arrival.previous = append(s.arrival.previous, oid)
+			}
+		}
+		// Player.ini recommends 60s when enabling TeleportWatchdogTask.
+		// routeReader polls syncNPCs even without another client command.
+		s.arrival.deadline = s.commandTime().Add(time.Minute)
+		s.arrival.ready = false
+		clear(s.visible)
+		s.observed = nil
+		s.hp = nil
+		s.spiritCount = 0
+	}
+	return packet{0x28}.ints(id, at.x, at.y, at.z, 0, 0)
 }

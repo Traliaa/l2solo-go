@@ -56,7 +56,7 @@ func (p *gamePack) loadStories(root string) error {
 }
 
 func (s *play) resumeStories(ctx context.Context) error {
-	if s.game.stories == nil {
+	if s.game.stories == nil && len(s.game.darkRepeat) == 0 {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -80,6 +80,19 @@ func (s *play) resumeStories(ctx context.Context) error {
 		return e
 	}
 	for _, r := range rows {
+		if s.game.darkPages[r.QuestID] != nil {
+			if r.Stage < -1 || r.Stage > darkVillage[r.QuestID].last {
+				return fmt.Errorf("invalid dark quest %d stage %d", r.QuestID, r.Stage)
+			}
+			s.journal[r.QuestID] = r.Stage
+			s.actor.darkRun(r.QuestID, r.Stage)
+		}
+		if q := s.game.darkRepeat[r.QuestID]; q != nil {
+			if !q.valid(r.Stage) {
+				return fmt.Errorf("invalid dark quest %d stage %d", q.id, r.Stage)
+			}
+			s.journal[q.id] = r.Stage
+		}
 		if s.game.hunts[r.QuestID] != nil {
 			if r.Stage < 0 || r.Stage > 2 {
 				return fmt.Errorf("invalid hunt quest %d stage %d", r.QuestID, r.Stage)
@@ -312,6 +325,12 @@ func (s *play) storyAction(cmd string) error {
 	var id int32
 	var name string
 	switch n.data.ID {
+	case 31361:
+		// ScriptLink shows the standard empty quest window for Kreed.
+		if cmd == "Script" && n == s.pageSource && s.ownsCharacter() {
+			return s.showPage(n, s.game.stories["noquest"])
+		}
+		return s.send(packet{37})
 	case nakusin, 30566, 30585, 30562, 30560, 30559, 30587:
 		if s.game.stories["30578-00"] == "" {
 			return s.send(packet{37})
@@ -403,7 +422,7 @@ func (s *play) abortStory(b []byte) error {
 		return errPacket
 	}
 	id := int32(le.Uint32(b[1:]))
-	if s.game.dwarves != nil && s.ownsCharacter() && dwarfClass(id, s.selected.ClassID) && s.journal[id] > 0 {
+	if (s.game.darkPages[id] != nil || s.game.dwarves != nil && darkVillage[id].start == 0) && s.ownsCharacter() && dwarfClass(id, s.selected.ClassID) && s.journal[id] > 0 {
 		s.page = ""
 		err := s.runDwarf(&dwarfStep{q: id, action: "abort"})
 		if err == errRefused {
@@ -430,6 +449,13 @@ func (s *play) abortStory(b []byte) error {
 	}
 	if id == 212 && s.duty != nil {
 		return s.abandonDuty()
+	}
+	if q := s.game.darkRepeat[id]; q != nil && s.journal[id] > 0 {
+		_, err := s.darkRepeatChange(q, "abort", 0, 0)
+		if err != nil {
+			return s.exchangeResult(err)
+		}
+		return nil
 	}
 	if q := s.game.hunts[id]; q != nil && s.journal[id] > 0 {
 		return s.changeHunt(q, huntCancel)

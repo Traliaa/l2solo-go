@@ -20,14 +20,20 @@ func quest404Type(d *npcData) bool {
 	return d.Type == "Monster"
 }
 
-type spawnWater struct {
+type spawnZone struct {
 	territory
 	Shape string
 }
 
+type spawnWater = spawnZone
+
 func loadSpawnWater(dir string) ([]spawnWater, error) {
-	var zones []spawnWater
-	for _, name := range []string{"water.xml", "custom_water.xml"} {
+	return loadSpawnZones(dir, "WaterZone", "water.xml", "custom_water.xml")
+}
+
+func loadSpawnZones(dir, kind string, files ...string) ([]spawnZone, error) {
+	var zones []spawnZone
+	for _, name := range files {
 		var doc struct {
 			Enabled bool `xml:"enabled,attr"`
 			Zones   []struct {
@@ -52,16 +58,16 @@ func loadSpawnWater(dir string) ([]spawnWater, error) {
 			continue
 		}
 		for _, raw := range doc.Zones {
-			if raw.Type != "WaterZone" {
+			if raw.Type != kind {
 				continue
 			}
 			if raw.Min == nil || raw.Max == nil {
-				return nil, fmt.Errorf("missing water bounds in %s", name)
+				return nil, fmt.Errorf("missing zone bounds in %s", name)
 			}
-			z := spawnWater{Shape: raw.Shape, territory: territory{Min: *raw.Min, Max: *raw.Max}}
+			z := spawnZone{Shape: raw.Shape, territory: territory{Min: *raw.Min, Max: *raw.Max}}
 			for _, node := range raw.Nodes {
 				if node.X == nil || node.Y == nil {
-					return nil, fmt.Errorf("missing water coordinate in %s", name)
+					return nil, fmt.Errorf("missing zone coordinate in %s", name)
 				}
 				z.Nodes = append(z.Nodes, xy{*node.X, *node.Y})
 			}
@@ -70,7 +76,7 @@ func loadSpawnWater(dir string) ([]spawnWater, error) {
 			}
 			validShape := z.Shape == "Cuboid" && len(z.Nodes) == 2 || z.Shape == "NPoly" && len(z.Nodes) >= 3
 			if z.Max < z.Min || !validShape {
-				return nil, fmt.Errorf("invalid water zone in %s", name)
+				return nil, fmt.Errorf("invalid spawn zone in %s", name)
 			}
 			zones = append(zones, z)
 		}
@@ -78,7 +84,7 @@ func loadSpawnWater(dir string) ([]spawnWater, error) {
 	return zones, nil
 }
 
-func (z spawnWater) covers(p point) bool {
+func (z spawnZone) covers(p point) bool {
 	if p.z < z.Min || p.z > z.Max {
 		return false
 	}

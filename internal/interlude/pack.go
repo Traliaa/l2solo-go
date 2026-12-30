@@ -104,6 +104,7 @@ type PackReport struct {
 type npcBatchReader func(string) ([]*npcData, error)
 
 type gamePack struct {
+	darkPages        darkPages
 	gmEffects        map[int32]herbEffect
 	gmSkills         map[[2]int32]skillDefinition
 	partyRevival     []skillLearn
@@ -122,6 +123,7 @@ type gamePack struct {
 	careers          *careerPack
 	advanced         *advancedPack
 	dots             map[[2]int32]*attackSkill
+	darkRepeat       map[int32]*darkRepeatQuest
 	hunts            map[int32]*huntQuest
 	repent           *repentPack
 	wing             *wingPack
@@ -324,6 +326,9 @@ func buildGamePack(root, dir string, catalog *gamedata.Catalog) (gamePack, error
 	if err = p.loadNPCs(root); err != nil {
 		return p, err
 	}
+	if err = p.loadDarkRepeat(root); err != nil {
+		return p, err
+	}
 	if err = p.checkHunts(); err != nil {
 		return p, err
 	}
@@ -426,6 +431,9 @@ func buildGamePack(root, dir string, catalog *gamedata.Catalog) (gamePack, error
 		if err = p.loadProfessionTrees(root); err != nil {
 			return p, err
 		}
+	}
+	if err = p.loadDarkVillage(root); err != nil {
+		return p, err
 	}
 	if err = p.loadDwarfQuests(root); err != nil {
 		return p, err

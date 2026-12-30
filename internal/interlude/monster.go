@@ -446,6 +446,11 @@ func (s *play) landResolved(n *npc, now time.Time, damage int32, overHit bool, a
 				}
 			}
 		}
+		if !summonExpired && (s.game.darkPages != nil || len(s.game.darkRepeat) > 0) {
+			if err := s.darkQuestKill(n); err != nil {
+				return err
+			}
+		}
 		if !summonExpired && s.game.dwarves != nil {
 			if err := s.dwarfKill(n, spoiledByKiller); err != nil {
 				return err

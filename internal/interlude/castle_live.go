@@ -143,7 +143,7 @@ func (s *play) syncCastle(now time.Time) error {
 			if _, loaded := g.geo.nearest(dest); loaded {
 				s.selected.PosX, s.selected.PosY, s.selected.PosZ = dest.x, dest.y, dest.z
 				s.move = motion{dirty: true}
-				return s.send(packet{0x28}.ints(s.actor.id, dest.x, dest.y, dest.z, 0, 0))
+				return s.send(s.teleportPacket(s.actor.id, dest))
 			}
 		}
 	}
