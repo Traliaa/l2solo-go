@@ -49,6 +49,7 @@ func main() {
 		return
 	}
 	root := &cobra.Command{Use: "l2solo", SilenceUsage: true, SilenceErrors: true}
+	root.AddCommand(bartzCommand())
 	if localCommand != nil {
 		root.AddCommand(localCommand)
 	}

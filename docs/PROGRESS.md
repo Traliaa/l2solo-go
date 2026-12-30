@@ -2001,3 +2001,7 @@ TestGMWorld с детектором гонок и временной PostgreSQL 
 Объединены 96dc050 и a6fbfd8, проверка угрозы лекарю дополнена в 5752ff0. Пройдены TEST_TRIO_JOINT, TEST_TRIO_RESET, TEST_TRIO_FIVE, восстановление TEST_TRIO_TOWN с TEST_TRIO_RESTART, TEST_TRIO_UNLOAD и отдельный контрольный сценарий TEST_TRIO_SECOND до 80-го уровня. На десяти группах пройдены 9000 тактов ускоренно и отдельно за полчаса с реальными часами. [Результаты по группам и миграция](BOT_ROADMAP.md). [Границы сетевых проверок и блокирующие задания](BOT_CLIENT_CHECKS.md).
 
 Локально прошли сборка web, go vet, golangci-lint и сборки Windows и Linux. В наборе localdev botworldtest на Windows пропустили четыре известных сбоя TestOIDC, TestDownload, TestRollingExchange и TestPersistentLoginLimit. Проверка TestWorldPartyProfessionSources пропущена без реального пакета CT0. Действующие игровые сессии и БД не использовались.
+
+## Bartz HF5 · расписание и состав
+
+На базе c8f7dae добавлена [автономная проверка](BARTZ_PORT.md). Go 1.26.10, Windows. Сборка web и l2solo, go vet ./..., тесты internal/bots/... и TestBartz прошли. Сверены минутные переходы пяти профилей с DayPlan.java за три дня. За 1440 минут с --scheduled получено 2498 входов, 2297 выходов, в конце 201 из 201. В общем прогоне до подключения команды падали TestOIDC, TestDownload, TestRollingExchange и TestPersistentLoginLimit в cmd/l2solo. Полный make check и игровой клиент не проверены.
