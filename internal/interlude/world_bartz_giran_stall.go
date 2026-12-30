@@ -7,6 +7,8 @@ import (
 )
 
 type bartzStallMarket struct {
+	after     map[int32]*giranAfter
+	sweep     time.Time
 	quotes    map[*play]*giranStallQuote
 	nextQuote time.Time
 	travel    giranTravel
@@ -60,6 +62,7 @@ func (t *worldTrio) stallList(s *play, now time.Time) (byte, []goodsLine) {
 	lots := t.giranLots(s, now)
 	pressure := t.giranPressure(s, now)
 	t.rankGiranLots(lots, pressure)
+	t.preferGiranRepeat(s, lots, now)
 	for _, l := range lots {
 		id, ref := l.v.ItemID, l.v.def.price
 		if seen[id] {
@@ -163,12 +166,14 @@ func (s *play) openBartzStall(mode byte, lines []goodsLine) error {
 
 func (t *worldTrio) bartzStalls(now time.Time) error {
 	m := &t.giranStalls
+	t.expireGiranBooks(now)
 	enabled := !t.qa && bartzStallsEnabled(t.g)
 	if !enabled && len(m.active) == 0 {
 		return nil
 	}
 	for s, until := range m.active {
 		if s.actor == nil || !s.inside || s.store == nil || s.store.requests == nil {
+			t.closeGiranBook(s, giranInterrupted, now)
 			delete(m.quotes, s)
 			delete(m.active, s)
 			continue
@@ -181,6 +186,11 @@ func (t *worldTrio) bartzStalls(now time.Time) error {
 			delete(m.quotes, s)
 			delete(m.active, s)
 			s.bazaar.reopen = now.Add(time.Minute)
+			reason := giranInterrupted
+			if !now.Before(until) {
+				reason = giranExpired
+			}
+			t.closeGiranBook(s, reason, now)
 			if err := s.closePrivate(); err != nil {
 				return err
 			}
@@ -263,6 +273,7 @@ func (t *worldTrio) admitGiranStall(s *play, mode byte, lines []goodsLine, now t
 			m.active = map[*play]time.Time{}
 		}
 		m.active[s] = now.Add(5 * time.Minute)
+		t.openGiranBook(s, now)
 		if compete || demand {
 			if m.quotes == nil {
 				m.quotes = make(map[*play]*giranStallQuote)
