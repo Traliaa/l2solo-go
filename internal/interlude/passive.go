@@ -13,7 +13,7 @@ import (
 // CT0 0.1.27. Only complete reviewed Buff layouts are teachable. Every
 // value (including the multipliers) is read from the selected skill rank.
 var passiveLayouts = map[int32]string{
-	428: "*danceMpConsumeRate",
+	428: "*danceMpConsumeRate", 164: "*mReuse", 216: "+pAtk/POLE +atkCountMax/POLE",
 	113: "+pAtkRange/BOW", 137: "*critRate", 144: "+pAtk/DUAL", 148: "+regHp/resting +regMp/resting",
 	168: "*pAtkSpd", 169: "+runSpd", 171: "+regHp/running +regMp/running", 191: "+regMp",
 	193: "+critDmgAdd", 198: "+rEvas", 208: "+pAtk/BOW", 209: "+pAtk/DAGGER",
@@ -141,6 +141,9 @@ func (d *skillDefinition) bindPassive(effects []passiveNode) error {
 		if err != nil {
 			return err
 		}
+		if stat == "atkCountMax" && (ranks != 45 || d.DisplayLevel <= 8 && value != 5 || d.DisplayLevel >= 9 && value != 10) {
+			return fmt.Errorf("unexpected CT0 polearm target bonus %d/%d", d.ID, d.DisplayLevel)
+		}
 		if stat == "skillCritical" && (ranks != 1 || value != 2) {
 			return fmt.Errorf("unexpected CT0 mastery selector for %d", d.ID)
 		}
@@ -154,6 +157,7 @@ func (d *skillDefinition) bindPassive(effects []passiveNode) error {
 }
 
 type passiveState struct {
+	poleBonus                                int32
 	rhythm                                   float64
 	masterySelector                          int32
 	masteryMultiplier                        float64

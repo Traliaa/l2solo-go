@@ -83,8 +83,10 @@ func (w *attackSkill) peerShield() bool {
 	case 1323:
 		return w.rank == 1 && w.modifier.group == "PRESERVE_ABNORMAL"
 	case 1068:
-		return w.rank == 1 && w.modifier.group == "PA_UP"
-	case 1010, 1040:
+		return w.rank >= 1 && w.rank <= 3 && w.modifier.group == "PA_UP"
+	case 1040:
+		return w.rank >= 1 && w.rank <= 3 && w.modifier.group == "PD_UP"
+	case 1010:
 		return w.rank == 1 && w.modifier.group == "PD_UP"
 	case 1243:
 		return w.rank <= 6 && w.modifier.group == "SHIELD_PROB_UP"

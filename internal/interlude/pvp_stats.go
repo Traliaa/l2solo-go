@@ -29,7 +29,11 @@ type pvpSkill struct {
 	} `xml:"table"`
 	Effects []struct {
 		Name string `xml:"name,attr"`
-		Mul  []struct {
+		Add  []struct {
+			Stat string `xml:"stat,attr"`
+			Text string `xml:",chardata"`
+		} `xml:"add"`
+		Mul []struct {
 			Stat string `xml:"stat,attr"`
 			Text string `xml:",chardata"`
 		} `xml:"mul"`
@@ -46,6 +50,9 @@ func loadPvPSkills(root string) (map[int32]pvpSkill, error) {
 			return nil, err
 		}
 		for _, row := range doc.Skills {
+			if row.ID == 3599 && (row.Mode != "P" || len(row.Effects) != 1 || row.Effects[0].Name != "Buff" || len(row.Effects[0].Add) != 1 || row.Effects[0].Add[0].Stat != "atkCountMax" || strings.TrimSpace(row.Effects[0].Add[0].Text) != "4") {
+				return nil, fmt.Errorf("unexpected polearm multi-attack")
+			}
 			if row.Mode == "P" {
 				skills[row.ID] = row
 			}

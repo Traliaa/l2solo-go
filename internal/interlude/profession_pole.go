@@ -82,7 +82,7 @@ func (s *play) areaStrike(n *npc, t template, w *attackSkill, now time.Time, cha
 			element, power = 0, t.traits.fire
 		}
 		attr = n.elementBonus(&attackSkill{element: element, elementPower: power}, now)
-		if w.id == 344 {
+		if lethalDagger(w.id) {
 			shot := 1.0
 			if charged {
 				shot = 2

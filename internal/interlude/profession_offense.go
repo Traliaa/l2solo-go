@@ -10,6 +10,13 @@ import (
 type offenseSpec struct{ element, group string }
 
 var professionOffense = map[int32]offenseSpec{
+	49: {"4", ""}, 1028: {"4", ""}, 289: {"", ""}, 1245: {"", ""},
+	1069: {"", "SLEEP"}, 1394: {"", "SLEEP"}, 1201: {"", "ROOT_MAGICALLY"},
+	1042: {"", "PARALYZE"}, 1170: {"", "PARALYZE"}, 1064: {"", "SILENCE"},
+	65: {"", "TURN_FLEE"}, 1169: {"", "TURN_FLEE"}, 129: {"", "POISON"},
+	102: {"", "SPEED_DOWN"}, 127: {"", "SPEED_DOWN"}, 1160: {"", "SPEED_DOWN"},
+	115: {"", "PA_DOWN"}, 122: {"", "PD_DOWN"}, 1222: {"", "HIT_DOWN"},
+	1263: {"", "MD_DOWN"}, 1269: {"", "HEAL_EFFECT_DOWN"}, 1386: {"", "CASTING_TIME_UP"},
 	1336: {"", "SILENCE_ALL"}, 1337: {"", "ULTIMATE_DEBUFF"}, 1338: {"", "MULTI_DEBUFF"},
 	1350: {"", ""}, 1351: {"", ""}, 1358: {"", "PD_UP"}, 1359: {"", "SPEED_UP"}, 1412: {"", ""},
 	1049: {"", "TURN_PASSIVE"},
@@ -38,6 +45,9 @@ func (d skillDefinition) bindOffense(w *attackSkill, spec offenseSpec, params ma
 	if d.MagicKind != "1" || d.Element != spec.element || d.Group != spec.group || len(d.Effects) == 0 || d.Conditions.Using.Kind != "" {
 		return bad
 	}
+	if singleUndead(d.ID) != (d.Conditions.Target.Race == "UNDEAD") && d.ID != 1049 {
+		return bad
+	}
 	if d.ID == 1288 && d.Conditions.Player.Seeds != "2" || d.ID >= 1289 && d.ID <= 1291 && d.Conditions.Player.Seed != [3]string{"FIRE,2", "WATER,2", "WIND,2"}[d.ID-1289] {
 		return bad
 	}
@@ -62,7 +72,7 @@ func (d skillDefinition) bindOffense(w *attackSkill, spec offenseSpec, params ma
 	if d.ID == 1298 {
 		delete(params, &w.cost)
 		params[&w.hpCost] = d.HPConsume
-	} else if d.ID != 1108 {
+	} else if d.ID != 1108 && d.ID != 122 {
 		params[&w.initial] = d.RawInitial
 	}
 	switch d.ID {
@@ -149,13 +159,17 @@ func (d skillDefinition) bindOffense(w *attackSkill, spec offenseSpec, params ma
 		if d.Mode != "A1" || len(d.Effects) != 1 {
 			return bad
 		}
-		if d.ID == 1234 {
+		if d.ID == 1234 || d.ID == 289 || d.ID == 1245 {
 			if e.Name != "HpDrain" {
 				return bad
 			}
 			var err error
 			w.drain, err = d.scalar(e.Power)
-			if err != nil || w.drain != .4 {
+			want := .8
+			if d.ID == 1234 {
+				want = .4
+			}
+			if err != nil || w.drain != want {
 				return bad
 			}
 		} else if d.ID == 1399 {
@@ -168,7 +182,9 @@ func (d skillDefinition) bindOffense(w *attackSkill, spec offenseSpec, params ma
 		return nil
 	}
 	automatic := d.ID == 1289 || d.ID == 1291
-	if d.Mode != "A2" || d.Debuff != "true" || !automatic && d.Property != "MEN" && d.Property != "CON" {
+	// Horror has a fear effect but omits isDebuff in CT0.
+	debuff := d.Debuff == "true" || d.ID == 65 && d.Debuff == ""
+	if d.Mode != "A2" || !debuff || !automatic && d.Property != "MEN" && d.Property != "CON" {
 		return bad
 	}
 	combined := d.ID == 1210 || d.ID >= 1289 && d.ID <= 1291 || d.ID == 1237 || d.ID == 105 || d.ID == 1236
@@ -196,7 +212,7 @@ func (d skillDefinition) bindOffense(w *attackSkill, spec offenseSpec, params ma
 			return bad
 		}
 		e = d.Effects[1]
-	} else if d.ID != 1336 && d.ID != 1072 && d.ID != 1208 && len(d.Effects) != 1 {
+	} else if d.ID != 1336 && d.Group != "SLEEP" && d.Group != "ROOT_MAGICALLY" && len(d.Effects) != 1 {
 		return bad
 	}
 	switch d.Group {
@@ -230,6 +246,10 @@ func (d skillDefinition) bindOffense(w *attackSkill, spec offenseSpec, params ma
 	case "ROOT_MAGICALLY":
 		c.blocksTrait = true
 		if d.Trait != "HOLD" || len(d.Effects) != 2 || e.Name != "Root" || d.Effects[1].Name != "DefenceTrait" || d.Effects[1].ResistHold != "100" {
+			return bad
+		}
+	case "PARALYZE":
+		if e.Name != "Paralyze" || d.Trait != "PARALYZE" {
 			return bad
 		}
 	case "SILENCE":
@@ -296,8 +316,8 @@ func (d skillDefinition) bindOffense(w *attackSkill, spec offenseSpec, params ma
 			}
 		}
 		c.value = .7
-	case "HEAL_EFFECT_DOWN", "PD_UP", "SPEED_UP", "SPEED_DOWN", "MD_DOWN", "ATTACK_TIME_UP":
-		if e.Name != "Debuff" || len(e.Mul) != 1 || e.Mul[0].Stat != map[string]string{"HEAL_EFFECT_DOWN": "healEffect", "PD_UP": "pDef", "SPEED_UP": "runSpd", "SPEED_DOWN": "runSpd", "MD_DOWN": "mDef", "ATTACK_TIME_UP": "pAtkSpd"}[d.Group] {
+	case "PA_DOWN", "PD_DOWN", "CASTING_TIME_UP", "HEAL_EFFECT_DOWN", "PD_UP", "SPEED_UP", "SPEED_DOWN", "MD_DOWN", "ATTACK_TIME_UP":
+		if e.Name != "Debuff" || len(e.Mul) != 1 || e.Mul[0].Stat != map[string]string{"PA_DOWN": "pAtk", "PD_DOWN": "pDef", "CASTING_TIME_UP": "mAtkSpd", "HEAL_EFFECT_DOWN": "healEffect", "PD_UP": "pDef", "SPEED_UP": "runSpd", "SPEED_DOWN": "runSpd", "MD_DOWN": "mDef", "ATTACK_TIME_UP": "pAtkSpd"}[d.Group] {
 			return bad
 		}
 		c.value, err = d.scalar(e.Mul[0].Raw)

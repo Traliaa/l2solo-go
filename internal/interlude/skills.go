@@ -394,7 +394,12 @@ func (d skillDefinition) resolveAttack(rank int32) (*attackSkill, error) {
 	w := &attackSkill{id: d.ID, rank: rank, element: -1}
 	params := map[*int32]string{&w.magicLevel: d.RawMagic, &w.power: d.RawPower, &w.cost: d.RawCost, &w.reach: d.RawRange, &w.hit: d.RawHit, &w.reuse: d.RawDelay}
 	effect := "MagicalDamage"
-	if d.ID == 342 {
+	if d.ID == 15 || d.ID == 28 {
+		if err := d.bindSingleThreat(w, params); err != nil {
+			return nil, err
+		}
+		effect = "AddHate"
+	} else if d.ID == 342 {
 		if err := d.bindTouchDeath(w, params); err != nil {
 			return nil, err
 		}
@@ -633,7 +638,7 @@ func (d skillDefinition) resolveAttack(rank int32) (*attackSkill, error) {
 	if w.id == 42 && (len(d.Effects) != 2 || d.Effects[1].Name != "ConsumeBody") {
 		return nil, fmt.Errorf("invalid sweeper")
 	}
-	if w.id != 342 && w.id != 341 && !chargeDefence(w.id) && !careerChant(w.id) && !lethalSkill(w.id) && !energySkill(w.id) && !hateAura(w.id) && !areaInstant(w.id) && w.id != 1417 && !channelMagic(w.id) && !seedSpell(w.id) && w.curse == nil && (len(d.Effects) == 0 || d.Effects[0].Name != effect || w.id != 42 && w.id != 287 && len(d.Effects) != 1) {
+	if w.id != 28 && w.id != 342 && w.id != 341 && !chargeDefence(w.id) && !careerChant(w.id) && !lethalSkill(w.id) && !energySkill(w.id) && !hateAura(w.id) && !areaInstant(w.id) && w.id != 1417 && !channelMagic(w.id) && !seedSpell(w.id) && w.curse == nil && (len(d.Effects) == 0 || d.Effects[0].Name != effect || w.id != 42 && w.id != 287 && len(d.Effects) != 1) {
 		return nil, fmt.Errorf("invalid effect for skill %d", d.ID)
 	}
 	for dst, key := range params {

@@ -8,15 +8,22 @@ import (
 	"time"
 )
 
-func stunStrike(id int32) bool     { return id == 260 || id == 281 || id == 362 }
+func stunStrike(id int32) bool     { return id == 101 || id == 260 || id == 281 || id == 362 }
 func chargingStrike(id int32) bool { return id == 345 || id == 346 }
 
 // CT0 PhysicalDamage includes P.Atk even when the XML has no power term.
 func (w *attackSkill) dealsPhysicalDamage() bool { return w.power > 0 || w.focusLimit > 0 }
+func singleHold(id int32) bool                   { return id == 402 || id == 403 }
 func fighterStrike(id int32) bool {
-	return id == 342 || controlStrike(id) || lethalSkill(id) || bowStrike(id) || chargingStrike(id) || id == 81 || id == 95 || stunStrike(id) || id == 1 || id == 190 || id == 280
+	return secondPhysical(id) || singleHold(id) || id == 342 || controlStrike(id) || lethalSkill(id) || bowStrike(id) || chargingStrike(id) || id == 81 || id == 95 || stunStrike(id) || id == 1 || id == 190 || id == 280
 }
 func (d skillDefinition) bindStrike(w *attackSkill, p map[*int32]string) error {
+	if secondPhysical(d.ID) {
+		return d.bindSecondPhysical(w, p)
+	}
+	if singleHold(d.ID) {
+		return d.bindHate(w, p)
+	}
 	if lethalSkill(d.ID) {
 		return d.bindLethal(w, p)
 	}
@@ -216,7 +223,7 @@ func (w *attackSkill) strikeDebuff(target *peerView, caster template, roll func(
 
 func (w *attackSkill) affectsPeer(v *peerView, roll int) bool {
 	stat := v.con
-	if w.id == 367 || w.id == 95 || w.id == 354 || w.id == 353 {
+	if w.id == 412 || singleHold(w.id) || w.id == 367 || w.id == 95 || w.id == 354 || w.id == 353 {
 		stat = v.men
 	}
 	base := float64((w.magicLevel-v.level+3)*w.levelBonus + w.activation + 30 - stat)

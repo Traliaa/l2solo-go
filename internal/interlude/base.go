@@ -149,7 +149,8 @@ func (t *template) calculate(hit float64, baseSpeed int32) {
 	var attackBonus, armorBonus, evasionBonus float64
 	critical := 1.0
 	var runBonus int32
-	t.pass.blow, t.pass.magicCost = 1, 1
+	t.pass.blow, t.pass.magicCost, t.pass.reuse = 1, 1, 1
+	t.pass.poleBonus = 0
 	t.pass.masterySelector, t.pass.masteryMultiplier = 0, 1
 	for _, s := range t.skills {
 		for _, op := range s.passive {
@@ -176,6 +177,10 @@ func (t *template) calculate(hit float64, baseSpeed int32) {
 				attackBonus += v
 			case "pDef":
 				armorBonus += v
+			case "atkCountMax":
+				t.pass.poleBonus += int32(v)
+			case "mReuse":
+				t.pass.reuse *= v
 			case "pAtkRange":
 				t.reach += int32(v)
 			case "rEvas":
@@ -297,7 +302,7 @@ func (t *template) calculate(hit float64, baseSpeed int32) {
 			t.pass.magicCost *= v.mp
 		}
 		if v.reuse > 0 {
-			t.pass.reuse = v.reuse
+			t.pass.reuse *= v.reuse
 		}
 	}
 	spirit := t.spiritStats()

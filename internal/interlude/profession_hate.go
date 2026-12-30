@@ -15,6 +15,12 @@ func hateAura(id int32) bool {
 func (d skillDefinition) bindHate(w *attackSkill, p map[*int32]string) error {
 	bad := fmt.Errorf("unexpected threat skill %d", d.ID)
 	target := "AURA"
+	if singleHold(d.ID) {
+		target = "ONE"
+		if d.Conditions.Using.Kind != "" || d.RawPower != "" || d.AreaRange != "" || d.RawCool != "" || d.Lifetime != "15" || d.Priority != "1" || d.Activation != "60" || d.LevelBonus != "2" {
+			return bad
+		}
+	}
 	if rangedArea(d.ID) {
 		target = "AREA"
 	}
@@ -61,7 +67,7 @@ func (d skillDefinition) bindHate(w *attackSkill, p map[*int32]string) error {
 				return bad
 			}
 			c.value = .77
-		case 107, 404:
+		case 107, 402, 403, 404:
 			group := "ROOT_PHYSICALLY"
 			if d.ID == 107 {
 				group = "ROOT_MAGICALLY"
@@ -83,6 +89,11 @@ func (d skillDefinition) bindHate(w *attackSkill, p map[*int32]string) error {
 		delete(p, &w.magicLevel)
 	}
 	delete(p, &w.power)
+	if singleHold(d.ID) {
+		p[&w.escape], p[&w.hate] = d.RawEffectRange, d.EffectPoints
+		w.trait = d.Trait
+		return nil
+	}
 	delete(p, &w.reach)
 	w.aura = true
 	w.element = -1
@@ -132,7 +143,7 @@ func (s *play) hateImpact(n *npc, w *attackSkill, now time.Time, roll func(int) 
 		}
 	}
 	assist := false
-	if w.id == 18 {
+	if w.id == 18 || w.id == 28 {
 		targetMe := roll(100) < int(w.activation)
 		assist = roll(100) < int(w.activation)
 		if (targetMe || assist) && !n.castleGuard && n.enemy() != s.actor && n.fleeOnce == nil {

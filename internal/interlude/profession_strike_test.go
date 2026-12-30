@@ -55,7 +55,12 @@ func checkStrike(t *testing.T, d skillDefinition) {
 			t.Fatal(err)
 		}
 	}
-	if lethalSkill(d.ID) {
+	if d.ID == 263 {
+		w := d.Attack
+		if w.rank != 37 || w.reach != 40 || w.cost != 75 || w.halfLethal != 0 || w.blow != 20 || w.physicalCrit != 0 || w.cool != 720 || w.lethalRoll(w.magicLevel+6, 1, 49999) != fullLethal || w.lethalRoll(w.magicLevel, 1, 50000) != noLethal || w.lethalRoll(w.magicLevel+7, 1, 0) != noLethal {
+			t.Fatal("Deadly Blow", w)
+		}
+	} else if lethalSkill(d.ID) {
 		if d.Attack.magicLevel != 76 || d.Attack.reach != map[int32]int32{343: 900, 344: 40}[d.ID] || d.Attack.cost != map[int32]int32{343: 170, 344: 85}[d.ID] || d.Attack.fullLethal != map[int32]int32{343: 6, 344: 8}[d.ID] || d.Attack.halfLethal != 2 {
 			t.Fatal("lethal properties", d.ID)
 		}
@@ -74,6 +79,12 @@ func checkStrike(t *testing.T, d skillDefinition) {
 		a.gainCharge(d.Attack.focusLimit, a.ready.Add(time.Minute))
 		if old != a.energy {
 			t.Fatal("refreshed full charge")
+		}
+	}
+	if d.ID == 19 || d.ID == 101 {
+		w := d.Attack
+		if w.reach != 900 || w.escape != 1400 || w.cool != 1000 || w.hit != 3000 || !w.overHit || d.ID == 19 && (w.physicalCrit != 20 || w.reuse != 25000) || d.ID == 101 && (w.cancelRate != 40 || w.reuse != 10000) {
+			t.Fatal("archer skill", w)
 		}
 	}
 	if d.ID == 354 && a.visible[29].curseFactor("SPEED_DOWN") != 0.5 {

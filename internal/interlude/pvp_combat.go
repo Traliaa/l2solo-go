@@ -143,7 +143,7 @@ func (s *play) matchDamage(now time.Time, t template, v *peerView, w *attackSkil
 		power[0] = t.traits.fire
 	}
 	attr := v.traits.elementFactor(power, w)
-	if w == nil || w.id != 344 {
+	if w == nil || !lethalDagger(w.id) {
 		mult *= attr
 	}
 	if kind == pvpMagic {
@@ -188,7 +188,7 @@ func (s *play) matchDamage(now time.Time, t template, v *peerView, w *attackSkil
 		return dmg, 0
 	}
 
-	if w != nil && w.id == 344 {
+	if w != nil && lethalDagger(w.id) {
 		return w.blowDamage(t, def, proximity, shot, mult, attr, func(k int) int { return int(roll(int32(k))) }), 0
 	}
 	if w != nil && w.id == 16 {

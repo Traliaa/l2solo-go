@@ -67,7 +67,7 @@ func checkOffense(t *testing.T, s *play, d skillDefinition) {
 	near := a.visible[30]
 	far := a.visible[31]
 	far.x += 1200
-	if d.ID == 1049 {
+	if d.ID == 1049 || singleUndead(d.ID) {
 		cast()
 		if len(a.pending) > 0 || a.mp != 500 {
 			t.Fatal("accepted non-undead target")
@@ -191,7 +191,7 @@ func checkOffense(t *testing.T, s *play, d skillDefinition) {
 		now = a.ready
 	}
 	if w.curse == nil {
-		if d.ID == 1234 && a.health <= hp {
+		if w.drain > 0 && a.health <= hp {
 			t.Fatal("drain")
 		}
 		return
@@ -200,7 +200,7 @@ func checkOffense(t *testing.T, s *play, d skillDefinition) {
 	if !ok {
 		t.Fatal("missing debuff", d.ID)
 	}
-	if d.ID == 1208 || d.ID == 1072 {
+	if w.curse.blocksTrait {
 		n.setCurse(now.Add(time.Second), c.npcCurse, point{}, nil)
 		if n.curses[c.group].until != c.until {
 			t.Fatal("ignored trait immunity", d.ID)
@@ -284,7 +284,7 @@ func checkOffense(t *testing.T, s *play, d skillDefinition) {
 		if n.elementBonus(test, now) >= normal {
 			t.Fatal("opposite element")
 		}
-	case 1382:
+	case 1382, 1263:
 		if math.Abs(n.spellDefence(now)-.77) > 1e-6 {
 			t.Fatal("gloom")
 		}
@@ -311,17 +311,49 @@ func checkOffense(t *testing.T, s *play, d skillDefinition) {
 		if n.curseFactor("SPEED_DOWN") != .9 {
 			t.Fatal("block wind walk")
 		}
-	case 1096:
+	case 1096, 1222:
 		if n.accuracyPenalty() <= 0 {
 			t.Fatal("chaos")
 		}
-	case 105, 1236, 1099:
+	case 105, 1236, 1099, 102, 127, 1160:
 		if n.curseFactor("SPEED_DOWN") >= 1 {
 			t.Fatal("slow")
 		}
 	case 1104:
 		if n.curseFactor("ATTACK_TIME_UP") >= 1 {
 			t.Fatal("winter")
+		}
+	case 122:
+		if math.Abs(n.activeFactor("PD_UP", now)-.77) > 1e-6 {
+			t.Fatal("hex")
+		}
+	case 115:
+		if n.attackPower(100, now) >= 100 {
+			t.Fatal("break")
+		}
+	case 1269:
+		if n.receivedHeal(now, 100) != 50 {
+			t.Fatal("disease")
+		}
+	case 1386:
+		if math.Abs(n.curseFactor("vortexCast")-.77) > 1e-6 {
+			t.Fatal("disruption")
+		}
+	case 1201:
+		if !n.rooted() {
+			t.Fatal("root")
+		}
+	case 65, 1169:
+		if c.away == n.location() {
+			t.Fatal("fear destination")
+		}
+	case 1042, 1170:
+		if c.group != "PARALYZE" {
+			t.Fatal("paralysis")
+		}
+	case 1064:
+		if c.group != "SILENCE" {
+			t.Fatal("silence")
 		}
 	case 1049, 1208, 1246, 1272:
 		if c.group == "" {
@@ -331,7 +363,7 @@ func checkOffense(t *testing.T, s *play, d skillDefinition) {
 		if n.curseFactor("SPEED_DOWN") != .55 {
 			t.Fatal("slow")
 		}
-	case 1072:
+	case 1072, 1069, 1394:
 		if c.group != "SLEEP" {
 			t.Fatal("sleep")
 		}
