@@ -31,11 +31,19 @@ func (w *worldTrio) massBusy(p *huntingParty) bool {
 }
 
 func (w *worldTrio) massSeat(p *huntingParty, now time.Time) (bartzSeat, bool) {
+	return w.raidSeat(p, now, false)
+}
+
+func (w *worldTrio) raidSeat(p *huntingParty, now time.Time, preparing bool) (bartzSeat, bool) {
 	var seat bartzSeat
-	if p.raid.boss != nil || p.raid.travel != nil || len(p.members) != 3 || p.members[0].game != w.g {
+	if p.raid.boss != nil || p.raid.travel != nil || p.raid.plan != nil || len(p.members) != 3 || p.members[0].game != w.g {
 		return seat, false
 	}
-	r, ready := p.bartzRaidReady(now)
+	check := p.bartzRaidReady
+	if preparing {
+		check = p.raidRosterReady
+	}
+	r, ready := check(now)
 	if !ready || p.underAttack() {
 		return seat, false
 	}
