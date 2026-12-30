@@ -14,11 +14,12 @@ import (
 // boss. A second clan leader must still accept on a later world tick.
 // Neither the watch nor huntClaims confers CT0 raid or loot privileges.
 type raidCoalition struct {
-	watch           raidWatch
-	proposed, start time.Time
-	confirmed       bool
-	seats           [2]bartzSeat
-	clans           [2]clanRecord
+	travelled, retried bool
+	watch              raidWatch
+	proposed, start    time.Time
+	confirmed          bool
+	seats              [2]bartzSeat
+	clans              [2]clanRecord
 }
 
 func clanSeat(s bartzSeat) bool {
@@ -40,7 +41,10 @@ func (c *raidCoalition) sameClans(g *Game, now time.Time) bool {
 		}
 		for j, s := range p.members {
 			a := s.actor
-			if !a.mapBot || !a.worldHunter || s.activeSlot != 0 || a.here.Load() == nil || g.chat[a] == nil || a.roster() != r ||
+			// A lethal hit clears presence until CT0 restores life. Keep the
+			// seat only during regroup and only while the session is online.
+			recovering := p.raid.regroup == c && s.health <= 0
+			if !a.mapBot || !a.worldHunter || s.activeSlot != 0 || a.here.Load() == nil && !recovering || g.chat[a] == nil || a.roster() != r ||
 				!slices.Contains(r.members, a) || a.clan.rank != c.clans[i].rank || a.deal != nil || now.Before(a.clanInvite.until) {
 				return false
 			}
@@ -105,9 +109,18 @@ func (c *raidCoalition) cancel(now time.Time) {
 			r.retry = now.Add(time.Minute)
 		}
 	}
+	c.rememberLoss(now)
 }
 
 func (w *worldTrio) proposeCoalition(seats []bartzSeat, now time.Time) (bool, error) {
+	c := selectCoalition(seats)
+	if c == nil {
+		return false, nil
+	}
+	return w.scheduleCoalition(c, now)
+}
+
+func selectCoalition(seats []bartzSeat) *raidCoalition {
 	var clans []bartzSeat
 	for _, s := range seats {
 		if s.party.clanTeam(s.leader) && s.party.focus == nil && s.raid.roster.campOrder.Load() == nil {
@@ -116,14 +129,19 @@ func (w *worldTrio) proposeCoalition(seats []bartzSeat, now time.Time) (bool, er
 	}
 	selected := massSeats(clans)
 	if len(selected) < 2 {
-		return false, nil
+		return nil
 	}
 	a, b := selected[0], selected[1]
 	first, second := a.leader.actor.clan, b.leader.actor.clan
-	if first.id == second.id || strings.EqualFold(first.name, second.name) {
-		return false, nil
+	if first.id == second.id || strings.EqualFold(first.name, second.name) || a.raid.boss == nil || a.raid.boss != b.raid.boss {
+		return nil
 	}
-	c := &raidCoalition{watch: raidWatch{a.raid.boss, now.Add(10 * time.Second)}, proposed: now, seats: [2]bartzSeat{a, b}, clans: [2]clanRecord{first, second}}
+	return &raidCoalition{watch: raidWatch{boss: a.raid.boss}, seats: [2]bartzSeat{a, b}, clans: [2]clanRecord{first, second}}
+}
+
+func (w *worldTrio) scheduleCoalition(c *raidCoalition, now time.Time) (bool, error) {
+	c.watch.until = now.Add(10 * time.Second)
+	c.proposed, c.confirmed = now, false
 	earliest := now.Add(time.Second)
 	c.start = earliest.Truncate(5 * time.Second)
 	if c.start.Before(earliest) {
@@ -133,14 +151,14 @@ func (w *worldTrio) proposeCoalition(seats []bartzSeat, now time.Time) (bool, er
 		s.party.raid.coalition = c
 		s.party.raid.plan = &c.watch
 	}
-	if ok, err := c.confirm(w.g, now, false); !ok {
+	if ok, err := c.confirm(w.g, now, c.travelled); !ok {
 		c.cancel(now)
 		return false, err
 	}
 	if w.claims == nil {
 		w.claims = make(huntClaims)
 	}
-	w.claims[c.watch.boss] = a.party
+	w.claims[c.watch.boss] = c.seats[0].party
 	return true, nil
 }
 

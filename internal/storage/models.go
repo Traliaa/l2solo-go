@@ -23,6 +23,26 @@ type Avatar struct {
 	Shards    int64  `json:"shards"`
 }
 
+type BotClanIssue struct {
+	Actor           int32        `json:"actor"`
+	OwnerName       string       `json:"owner_name"`
+	Leader          int32        `json:"leader"`
+	ClanName        string       `json:"clan_name"`
+	Member1         int32        `json:"member_1"`
+	Member2         int32        `json:"member_2"`
+	Member3         int32        `json:"member_3"`
+	Owner1          string       `json:"owner_1"`
+	Owner2          string       `json:"owner_2"`
+	Owner3          string       `json:"owner_3"`
+	ItemID          int32        `json:"item_id"`
+	ObjectID        int32        `json:"object_id"`
+	InitialQuantity int32        `json:"initial_quantity"`
+	Issued          int32        `json:"issued"`
+	IssuedAt        time.Time    `json:"issued_at"`
+	Returned        int32        `json:"returned"`
+	ReturnedAt      sql.NullTime `json:"returned_at"`
+}
+
 type BotErrand struct {
 	Actor       int32 `json:"actor"`
 	FieldX      int32 `json:"field_x"`

@@ -79,15 +79,33 @@ func (t *worldTrio) giranPressure(s *play, now time.Time) map[int32]int32 {
 }
 
 func (t *worldTrio) rankGiranLots(lots []giranLot, pressure map[int32]int32) {
-	if len(pressure) == 0 {
+	if len(lots) < 2 {
 		return
+	}
+	special := t.specialtyEnabled() && t.giranQuoter(lots[0].seller)
+	if len(pressure) == 0 && !special {
+		return
+	}
+	var preferred giranKind
+	if special {
+		preferred = giranSpecialty(lots[0].seller.user)
+	}
+	score := func(l giranLot) int32 {
+		p := pressure[l.v.ItemID]
+		if special && preferred == l.product.kind {
+			p += 400
+		}
+		return p
 	}
 	slices.SortStableFunc(lots, func(a, b giranLot) int {
 		x, y := a.v.ItemID, b.v.ItemID
+		if left, right := score(a), score(b); left != right {
+			return int(right - left)
+		}
+		// Prefer the higher settled turnover on equally sought goods.
 		if pressure[x] != pressure[y] {
 			return int(pressure[y] - pressure[x])
 		}
-		// Prefer the higher settled turnover on equally sought goods.
 		if pressure[x] > 0 {
 			book := t.peerTrade.history.demand
 			if book[x].asks.adena > book[y].asks.adena {

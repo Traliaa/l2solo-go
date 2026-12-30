@@ -24,6 +24,7 @@ func testBartzPeerStorage(t *testing.T, g *Game) {
 	}
 	t.Setenv("L2SOLO_BARTZ_PEER", "1")
 	resale := os.Getenv("TEST_TRIO_RESALE") == "1"
+	specialty := os.Getenv("TEST_TRIO_SPECIALTY") == "1"
 	moving := os.Getenv("TEST_TRIO_GIRAN_TRAVEL") == "1" || resale
 	if resale {
 		t.Setenv("L2SOLO_BARTZ_COMPETITION", "")
@@ -65,6 +66,12 @@ func testBartzPeerStorage(t *testing.T, g *Game) {
 	g.classes[0] = c
 	w := worldTrio{g: g}
 	w.campus.gates = []*npc{{point: point{at.x + 300, at.y, at.z}, data: &npcData{Type: "Gatekeeper"}}}
+	if specialty {
+		t.Setenv("L2SOLO_BARTZ_GIRAN", "")
+		t.Setenv("L2SOLO_BARTZ_GIRAN_TRAVEL", "")
+		testSpecialtyStorage(t, &w, at)
+		return
+	}
 	if moving {
 		t.Setenv("L2SOLO_BARTZ_GIRAN_TRAVEL", "1")
 		g.gates = map[int32][]destination{30001: {{Name: "Giran", X: at.x, Y: at.y, Z: at.z, Fee: 1000, Item: 57}}}
