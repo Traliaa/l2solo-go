@@ -123,13 +123,17 @@ func (s *play) bartzFundKeeper() *npc {
 }
 
 func (s *play) bartzFundMenu(n *npc, now time.Time) (bool, error) {
+	return s.bartzWarehouseMenu(n, "DepositC", now)
+}
+
+func (s *play) bartzWarehouseMenu(n *npc, action string, now time.Time) (bool, error) {
 	if err := s.visitCourse(n, dialog(n.data.ID), now); err != nil {
 		return false, err
 	}
 	if s.pageSource != n || s.target != n.id {
 		return false, nil
 	}
-	cmd := fmt.Sprintf("npc_%d_DepositC", n.id)
+	cmd := fmt.Sprintf("npc_%d_%s", n.id, action)
 	if !hasBypass(s.page, cmd) {
 		page := 0
 		for i, html := range n.data.pages {
