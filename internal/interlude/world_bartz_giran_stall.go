@@ -63,6 +63,11 @@ func (t *worldTrio) stallList(s *play, now time.Time) (byte, []goodsLine) {
 			continue
 		}
 		price := min((ref*90+50)/100, t.giranCeiling(id, ref))
+		if l.product.kind == giranEquipment {
+			if p := t.peerTrade.history.prices[id]; p > 0 {
+				price = min(p, t.giranCeiling(id, ref))
+			}
+		}
 		value := int64(price) * int64(l.qty)
 		if price < giranFloor(ref) || value > room {
 			continue
@@ -242,6 +247,9 @@ func (t *worldTrio) admitGiranStall(s *play, mode byte, lines []goodsLine, now t
 	}
 	base := lines
 	compete := t.giranCompetition() && t.giranQuoter(s)
+	if j := m.travel.trips[s]; j != nil && j.cargo.item != 0 {
+		compete = false // A broker's fixed quote includes the fare.
+	}
 	if compete {
 		lines = t.competingLines(s, mode, lines, base, now)
 	}

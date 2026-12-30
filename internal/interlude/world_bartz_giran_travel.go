@@ -17,6 +17,7 @@ type giranTravel struct {
 }
 
 type giranJourney struct {
+	cargo        goodsLine
 	party        *huntingParty
 	legs         []giranLeg
 	spot         point
@@ -55,7 +56,8 @@ func (t *worldTrio) bartzGiranTravel(now time.Time) error {
 			delete(m.trips, s)
 			continue
 		}
-		done := !enabled || !now.Before(j.until) || !slices.Contains(t.parties, j.party) || !giranSolo(j.party, s, now)
+		done := !enabled || !now.Before(j.until) || !slices.Contains(t.parties, j.party) || !giranSolo(j.party, s, now) ||
+			j.cargo.item != 0 && !t.resaleEnabled()
 		if !done {
 			var err error
 			done, err = t.giranStep(s, j, now)
@@ -84,6 +86,9 @@ func (t *worldTrio) bartzGiranTravel(now time.Time) error {
 		}
 	}
 	if !enabled || now.Before(m.next) || len(m.trips) >= 8 || len(t.giranStalls.active)+len(m.trips) >= 120 || t.peerTrade.pending != nil {
+		return nil
+	}
+	if t.resaleEnabled() && t.peerTrade.history.loading != nil && t.peerTrade.history.prices == nil {
 		return nil
 	}
 	m.next = now.Add(3 * time.Second)
@@ -167,7 +172,7 @@ func (t *worldTrio) giranStep(s *play, j *giranJourney, now time.Time) (bool, er
 		}
 		// Recheck the exact NORMAL menu, stock and remaining budget at
 		// the counter. Never retry a rejected or uncertain teleport.
-		mode, lines := t.stallList(s, now)
+		mode, lines := t.giranCargo(s, j, now)
 		if mode != j.mode || len(lines) == 0 || s.visible[leg.gate.id] != leg.gate || !j.canPay(s) {
 			return true, nil
 		}
@@ -201,7 +206,7 @@ func (t *worldTrio) giranStep(s *play, j *giranJourney, now time.Time) (bool, er
 	if !ok || surface.mask != 15 || !t.peerFree(s, now) || !s.shopSite() {
 		return true, nil
 	}
-	mode, lines := t.stallList(s, now)
+	mode, lines := t.giranCargo(s, j, now)
 	if mode != j.mode || len(lines) == 0 {
 		return true, nil
 	}
