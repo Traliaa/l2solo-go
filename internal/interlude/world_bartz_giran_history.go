@@ -45,14 +45,13 @@ ORDER BY p.recorded_at DESC,p.event_id DESC`)
 	if err != nil {
 		return nil
 	}
-	defer rows.Close()
 	fills := make([]giranFill, 0)
 	owners := map[string]int32{}
 	for rows.Next() {
 		var f giranFill
 		var owner string
-		if rows.Scan(&owner, &f.item, &f.price, &f.units, &f.rate, &f.at) != nil {
-			return nil
+		if err = rows.Scan(&owner, &f.item, &f.price, &f.units, &f.rate, &f.at); err != nil {
+			break
 		}
 		if owners[owner] == 0 {
 			owners[owner] = int32(len(owners) + 1)
@@ -60,7 +59,7 @@ ORDER BY p.recorded_at DESC,p.event_id DESC`)
 		f.actor = owners[owner]
 		fills = append(fills, f)
 	}
-	if rows.Err() != nil {
+	if rows.Close() != nil || err != nil || rows.Err() != nil {
 		return nil
 	}
 	return fills
