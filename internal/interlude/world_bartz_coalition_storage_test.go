@@ -29,6 +29,10 @@ func testClanSupplyStorage(t *testing.T, w *worldTrio, guest *play, now time.Tim
 	b.visible = map[int32]*npc{n.id: n}
 	w.g.defs[1060] = itemDef{slot: -1, stackable: true, weight: 1, price: 10, potion: &potionEffect{Power: 16, Ticks: 3, Seconds: 14, Reuse: 9000}}
 	exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,57,50000),($2,1060,5)", b.actor.id, c.actor.id)
+	if os.Getenv("TEST_TRIO_RESTOCK") == "1" {
+		testClanRestockStorage(t, w, guest, n, now)
+		return
+	}
 	if os.Getenv("TEST_TRIO_LEDGER") == "1" {
 		testClanLedgerStorage(t, w, now)
 		return
