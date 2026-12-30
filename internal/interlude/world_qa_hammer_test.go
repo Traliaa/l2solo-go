@@ -117,7 +117,7 @@ func TestQAHammerGuards(t *testing.T) {
 	s.mp = 62
 	check := func(want bool) {
 		t.Helper()
-		if s.qaHammerReady(now, n, s.base()) != want {
+		if (s.qaSecondStrike(now, n, s.base()) == 260) != want {
 			t.Fatal("unexpected readiness", want)
 		}
 	}
@@ -150,7 +150,7 @@ func TestQAHammerGuards(t *testing.T) {
 	s.qaPilot = false
 	check(false)
 	s.qaPilot = true
-	for _, class := range []int32{5, 20, 33, 46, 56} {
+	for _, class := range []int32{5, 20, 33, 45, 56} {
 		s.selected.ClassID = class
 		if qaFirstLesson(class, 260) {
 			t.Fatal("unrelated class", class)
@@ -172,25 +172,31 @@ func TestQAHammerGuards(t *testing.T) {
 	check(false)
 }
 
+func qaCombatHunter(t *testing.T, class int32, mode, weapon string, skills ...skillDefinition) (*play, *npc) {
+	t.Helper()
+	s, n := combatHunter(t, class, 32, skills...)
+	t.Setenv("L2SOLO_BARTZ_COMBAT", mode)
+	s.qaPilot = true
+	tpl := s.game.classes[class]
+	s.selected.Xp = 4000
+	tpl.curve = &experienceData{Max: 41, ToLevel: make([]int64, 41)}
+	tpl.gains = map[int]levelGain{}
+	for level := 2; level <= 40; level++ {
+		tpl.curve.ToLevel[level] = int64(level) * 100
+		tpl.gains[level] = levelGain{Level: level, HP: 100, MP: 100}
+	}
+	s.game.classes[class] = tpl
+	equipTestWeapon(s, bartzTestWeapon(weapon, 40))
+	return s, n
+}
+
 func TestQAHammerEngagement(t *testing.T) {
 	for _, mode := range []string{"0", "1"} {
 		t.Run(mode, func(t *testing.T) {
 			d := qaHammerLessons(t)[0].Def
 			old := combatRank(100, 40)
 			old.Attack.weapons = []string{"BLUNT"}
-			s, n := combatHunter(t, 57, 32, old, d)
-			t.Setenv("L2SOLO_BARTZ_COMBAT", mode)
-			s.qaPilot = true
-			tpl := s.game.classes[57]
-			s.selected.Xp = 4000
-			tpl.curve = &experienceData{Max: 41, ToLevel: make([]int64, 41)}
-			tpl.gains = map[int]levelGain{}
-			for level := 2; level <= 40; level++ {
-				tpl.curve.ToLevel[level] = int64(level) * 100
-				tpl.gains[level] = levelGain{Level: level, HP: 100, MP: 100}
-			}
-			s.game.classes[57] = tpl
-			equipTestWeapon(s, bartzTestWeapon("BLUNT", 40))
+			s, n := qaCombatHunter(t, 57, mode, "BLUNT", old, d)
 			expectCombatSkill(t, s, n, 260)
 			if s.skillReuse[260].IsZero() || s.mp != 100 || len(s.pending[0].targets) != 1 || s.pending[0].targets[0] != n {
 				t.Fatal("reuse or premature MP charge")

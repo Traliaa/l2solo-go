@@ -101,8 +101,8 @@ func (s *play) bartzAttack(now time.Time, n *npc) (bool, error) {
 		order = []int32{19, 101, 56}
 	} else {
 		order = s.bartzCombatOrder(n, stats, class, distance)
-		if s.qaHammerReady(now, n, stats) {
-			order = append([]int32{260}, order...)
+		if id := s.qaSecondStrike(now, n, stats); id != 0 {
+			order = append([]int32{id}, order...)
 		}
 	}
 	reserve := s.bartzCombatReserve(class)

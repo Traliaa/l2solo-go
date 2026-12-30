@@ -21,12 +21,16 @@ func qaStarterLesson(class, id int32) bool {
 	return false
 }
 
+func qaStrikeForClass(class, id int32) bool {
+	return id == 260 && (class == 46 || class == 57) || id == 190 && class == 46
+}
+
 func qaFirstLesson(class, id int32) bool {
 	switch class {
 	case 4, 19, 32, 5, 20, 33:
-		return id == 147 || id == 217 || id == 232
+		return id == 147 || id == 153 || id == 217 || id == 232
 	case 45, 56, 46, 57:
-		return id == 260 && class == 57 || id == 100 || id == 211 || id == 212 || id == 227 || id == 231 ||
+		return qaStrikeForClass(class, id) || id == 100 || id == 211 || id == 212 || id == 227 || id == 231 ||
 			id == 205 && (class == 56 || class == 57) || id == 257 && (class == 45 || class == 46)
 	}
 	return false
@@ -36,6 +40,10 @@ func (s *play) qaLessonFits(v skillLearn) bool {
 	switch v.ID {
 	case 147:
 		return v.Def.Mode == "P" && v.Def.Bonus > 0
+	case 153:
+		return v.Def.Mode == "P" && v.Def.block.stat == "rShld" && v.Def.block.value > 1 && slices.ContainsFunc(s.bag(), func(h held) bool {
+			return h.EquippedSlot == 8 && h.def.isShield()
+		})
 	case 217, 232:
 		if v.Def.Mode != "P" || v.Def.Bonus <= 0 {
 			return false
@@ -54,8 +62,8 @@ func (s *play) qaLessonFits(v skillLearn) bool {
 		return v.Def.Bonus > 1
 	case 294, 295:
 		return v.Def.Bonus > 0
-	case 260:
-		if !qaFirstLesson(s.selected.ClassID, v.ID) || !qaHammerDefinition(v.Def) {
+	case 190, 260:
+		if !qaStrikeForClass(s.selected.ClassID, v.ID) || !qaStrikeDefinition(v.Def) {
 			return false
 		}
 	case 3, 16, 29, 56, 58, 70, 77, 91, 100:
@@ -86,35 +94,52 @@ func (s *play) qaLessonFits(v skillLearn) bool {
 }
 
 // bindStrike resolves the rank-specific CT0 costs, damage and stun.
-func qaHammerDefinition(d skillDefinition) bool {
+func qaStrikeDefinition(d skillDefinition) bool {
 	w := d.Attack
-	return d.ID == 260 && !d.disabled && d.Mode == "A2" && d.TargetKind == "ONE" &&
-		w != nil && w.id == d.ID && w.rank > 0 && w.rank == d.DisplayLevel && w.initial == 0 &&
-		w.power > 0 && w.cost > 0 && w.hit > 0 && w.reuse > 0 && w.reach > 0 && w.area == 0 && !w.aura &&
-		w.curse != nil && w.curse.group == "STUN" && len(w.weapons) == 1 && w.weapons[0] == "BLUNT"
-}
-
-// Prefer Hammer Crush over the inherited Stun Attack regardless of book
-// order. Leave movement, final target checks and charges to the normal cast.
-func (s *play) qaHammerReady(now time.Time, n *npc, t template) bool {
-	if !s.qaPilot || t.class != 57 || t.level < 40 || n == nil || n.data == nil || !huntSpawn(n) ||
-		s.visible[n.id] != n || s.physicalMuted(now) || !finitePositive(t.mp) {
+	if d.disabled || d.TargetKind != "ONE" || w == nil || w.id != d.ID || w.rank <= 0 || w.rank != d.DisplayLevel || w.initial != 0 ||
+		w.power <= 0 || w.cost <= 0 || w.hit <= 0 || w.reuse <= 0 || w.reach <= 0 || w.area != 0 || w.aura {
 		return false
 	}
-	for _, d := range t.skills {
-		if !qaHammerDefinition(d) {
+	switch d.ID {
+	case 260:
+		return d.Mode == "A2" && w.curse != nil && w.curse.group == "STUN" && slices.Equal(w.weapons, []string{"BLUNT"})
+	case 190:
+		return d.Mode == "A1" && w.curse == nil && slices.Equal(w.weapons, []string{"SWORD", "BLUNT"})
+	}
+	return false
+}
+
+// Prefer control with a blunt weapon, then Fatal Strike on its own
+// cooldown. Both go through the ordinary CT0 target and cast handlers.
+func (s *play) qaSecondStrike(now time.Time, n *npc, t template) int32 {
+	if !s.qaPilot || (t.class != 46 && t.class != 57) || t.level < 40 || n == nil || n.data == nil || !huntSpawn(n) ||
+		s.visible[n.id] != n || s.physicalMuted(now) || !finitePositive(t.mp) {
+		return 0
+	}
+	var best int32
+	for i := range t.skills {
+		d := &t.skills[i]
+		if !qaStrikeForClass(t.class, d.ID) || !qaStrikeDefinition(*d) {
 			continue
 		}
 		w := d.Attack
 		if float64(s.mp-w.cost) < t.mp*.25 || !s.canUsePhysical(now, w) {
-			return false
+			continue
 		}
+		best = d.ID
+		if best == 260 {
+			break
+		}
+	}
+	if best != 0 {
 		n.mu.Lock()
 		alive := n.hp > 0
 		n.mu.Unlock()
-		return alive
+		if !alive {
+			return 0
+		}
 	}
-	return false
+	return best
 }
 
 // Only at engagement, before starting an attack. Leave the selected mob

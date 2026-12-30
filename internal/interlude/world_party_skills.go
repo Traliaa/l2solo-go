@@ -212,8 +212,8 @@ func (s *play) attackWithSkill(now time.Time, n *npc) (bool, error) {
 	if s.bartzCombatEnabled(n) {
 		return s.bartzAttack(now, n)
 	}
-	if s.qaHammerReady(now, n, base) {
-		err := s.partySkill(now, n.id, 260)
+	if id := s.qaSecondStrike(now, n, base); id != 0 {
+		err := s.partySkill(now, n.id, id)
 		return len(s.pending) > 0 || s.closingOn != nil, err
 	}
 	for _, d := range base.skills {
