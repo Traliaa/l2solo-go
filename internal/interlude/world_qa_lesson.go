@@ -26,7 +26,7 @@ func qaFirstLesson(class, id int32) bool {
 	case 4, 19, 32, 5, 20, 33:
 		return id == 147 || id == 217 || id == 232
 	case 45, 56, 46, 57:
-		return id == 100 || id == 211 || id == 212 || id == 227 || id == 231 ||
+		return id == 260 && class == 57 || id == 100 || id == 211 || id == 212 || id == 227 || id == 231 ||
 			id == 205 && (class == 56 || class == 57) || id == 257 && (class == 45 || class == 46)
 	}
 	return false
@@ -54,6 +54,10 @@ func (s *play) qaLessonFits(v skillLearn) bool {
 		return v.Def.Bonus > 1
 	case 294, 295:
 		return v.Def.Bonus > 0
+	case 260:
+		if !qaFirstLesson(s.selected.ClassID, v.ID) || !qaHammerDefinition(v.Def) {
+			return false
+		}
 	case 3, 16, 29, 56, 58, 70, 77, 91, 100:
 	default:
 		return true
@@ -79,6 +83,38 @@ func (s *play) qaLessonFits(v skillLearn) bool {
 		return w.heal > 0
 	}
 	return v.ID == 70 || w.selfBuff()
+}
+
+// bindStrike resolves the rank-specific CT0 costs, damage and stun.
+func qaHammerDefinition(d skillDefinition) bool {
+	w := d.Attack
+	return d.ID == 260 && !d.disabled && d.Mode == "A2" && d.TargetKind == "ONE" &&
+		w != nil && w.id == d.ID && w.rank > 0 && w.rank == d.DisplayLevel && w.initial == 0 &&
+		w.power > 0 && w.cost > 0 && w.hit > 0 && w.reuse > 0 && w.reach > 0 && w.area == 0 && !w.aura &&
+		w.curse != nil && w.curse.group == "STUN" && len(w.weapons) == 1 && w.weapons[0] == "BLUNT"
+}
+
+// Prefer Hammer Crush over the inherited Stun Attack regardless of book
+// order. Leave movement, final target checks and charges to the normal cast.
+func (s *play) qaHammerReady(now time.Time, n *npc, t template) bool {
+	if !s.qaPilot || t.class != 57 || t.level < 40 || n == nil || n.data == nil || !huntSpawn(n) ||
+		s.visible[n.id] != n || s.physicalMuted(now) || !finitePositive(t.mp) {
+		return false
+	}
+	for _, d := range t.skills {
+		if !qaHammerDefinition(d) {
+			continue
+		}
+		w := d.Attack
+		if float64(s.mp-w.cost) < t.mp*.25 || !s.canUsePhysical(now, w) {
+			return false
+		}
+		n.mu.Lock()
+		alive := n.hp > 0
+		n.mu.Unlock()
+		return alive
+	}
+	return false
 }
 
 // Only at engagement, before starting an attack. Leave the selected mob

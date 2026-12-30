@@ -101,6 +101,9 @@ func (s *play) bartzAttack(now time.Time, n *npc) (bool, error) {
 		order = []int32{19, 101, 56}
 	} else {
 		order = s.bartzCombatOrder(n, stats, class, distance)
+		if s.qaHammerReady(now, n, stats) {
+			order = append([]int32{260}, order...)
+		}
 	}
 	reserve := s.bartzCombatReserve(class)
 	if !finitePositive(stats.mp) || !s.game.geo.huntSight(from, at) {

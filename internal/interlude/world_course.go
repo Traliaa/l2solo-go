@@ -177,6 +177,9 @@ func (s *play) nextLesson() skillLearn {
 			}
 			if s.qaPilot && (qaStarterLesson(s.selected.ClassID, v.ID) || qaFirstLesson(s.selected.ClassID, v.ID)) {
 				score = 6
+				if v.ID == 260 {
+					score = 3
+				}
 				break
 			}
 			if !arena || v.Def.Attack == nil || v.Def.Attack.hit <= 0 {
