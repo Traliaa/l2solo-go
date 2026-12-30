@@ -80,6 +80,9 @@ func (s *play) hearBartzTalk(msg packet, now time.Time) bool {
 		return false
 	}
 	topic := bartzTalkTopic(text)
+	if channel == 2 && (topic == "place" || topic == "field_shots") && s.bartzTradeTalkEnabled() {
+		return false // direct a stall whisper to TradeTalk before hunt chatter
+	}
 	if topic == "" {
 		return false
 	}

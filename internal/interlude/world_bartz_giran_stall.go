@@ -196,6 +196,13 @@ func (t *worldTrio) bartzStalls(now time.Time) error {
 			}
 			continue
 		}
+		// The hunting tick, including inbox delivery, is suspended for
+		// seated traders. Never process another message during settlement.
+		if len(s.inbox) > 0 && s.bartzTradeTalkEnabled() {
+			if err := s.socialTick(); err != nil {
+				return err
+			}
+		}
 		if t.peerTrade.pending == nil {
 			select {
 			case r := <-s.store.requests:
