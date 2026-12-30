@@ -104,3 +104,7 @@ internal/siegepreview/epic_effects.go и связанные изменения �
 Для [квестов доступа](BOT_EPIC_ACCESS.md) сверены этапы, шансы и параметры целей из заданий 337, 348 и 618 [Lisvus fdc7e33](https://gitlab.com/TheDnR/l2j-lisvus/-/tree/fdc7e33af5d69067b41a6ee7cc7c07fe7aa35975/datapack/data/scripts/quests). Код Go написан отдельно. Генератор testdata/travel.cjs извлекает также цены предметов 1831 и 1061 из NpcShopBuyLists закреплённой версии L2Solo.
 
 Для [навигации рейдов](BOT_EPIC_NAVIGATION.md) сверены правила GeodataEngine и C4GatekeeperTeleports из L2Solo a09aef1, точки появления и переходы ToIVortex и GrandBossTeleporters из Lisvus fdc7e33. Поиск пути реализован в Go поверх существующего чтения CT0. Файлы геодаты в репозиторий не добавлены.
+
+## Справочные файлы CT0 0.1.27
+
+Исключение из первоначального состава — [материалы №402](qa-402/README.md) из предоставленного патча. Сохранены [лицензия архива](qa-402/LICENSE) и исходное уведомление Java. Материалы не подключены к сборке сервера.
