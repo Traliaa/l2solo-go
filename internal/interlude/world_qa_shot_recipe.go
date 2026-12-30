@@ -28,22 +28,14 @@ func (s *play) qaShotPlan() (craftRecipe, *held, int32) {
 		return craftRecipe{}, nil, 0
 	}
 	p := s.shotPouch()
-	if p.kind != 1 || p.stock >= p.cost || s.usableCharge(p.preferred, 1) != p.cost {
+	if p.kind != 1 || p.stock >= p.cost {
 		return craftRecipe{}, nil, 0
 	}
-	var id int32
-	switch p.preferred {
-	case 1463:
-		id = 20
-	case 1464:
-		id = 21
-	default:
+	r := s.qaPouchRecipe(p)
+	if r.ID == 0 || s.mp < r.Cost.MP {
 		return craftRecipe{}, nil, 0
 	}
-	r := s.game.recipes[id]
-	if r.ID != id || r.Output.ID != p.preferred || r.Level > s.craftRank() || s.mp < r.Cost.MP {
-		return craftRecipe{}, nil, 0
-	}
+	id := r.ID
 	var scroll *held
 	preview := r
 	preview.Materials = slices.Clone(r.Materials)
@@ -76,4 +68,46 @@ func (s *play) qaOreOrder(n *npc, step courseStep) bool {
 	}
 	_, _, ore := s.qaShotPlan()
 	return ore > 0 && v.id == 1785 && v.count == ore && v.price > 0 && v.price <= min(run.budget, s.supplyBudget(true))/ore && run.cart == [2]offer{v} && s.fitsStock(run.cart) && s.qaLocalOffer(townStore{n, step.list}, 1785, ore) == v
+}
+
+// The D scroll drops around levels 21-24, before the second transfer.
+// Allow an Artisan to keep it for later. Never start a detour or hunt.
+func (s *play) qaShotScroll() int32 {
+	if !s.qaPilot || !s.worldBot || !s.ownsCharacter() || s.game.server.ID != 1 || s.botBook == nil || s.game.trialRecipesOnly || s.qaSavingForTrial() {
+		return 0
+	}
+	class := s.selected.ClassID
+	if class != 56 && class != 57 {
+		return 0
+	}
+	lv := s.base().level
+	if lv < 20 || lv >= 50 {
+		return 0
+	}
+	p := s.shotPouch()
+	if p.preferred == 1464 && (class != 57 || lv < 40) {
+		return 0
+	}
+	r := s.qaPouchRecipe(p)
+	if r.ID == 0 || s.game.scrolls[r.Scroll] != r.ID || s.count(r.Scroll) != 0 || slices.Contains(s.botBook, r.ID) || len(s.botBook) >= s.craftLimit() {
+		return 0
+	}
+	return r.Scroll
+}
+
+func (s *play) qaPouchRecipe(p shotPouch) craftRecipe {
+	var id int32
+	switch p.preferred {
+	case 1463:
+		id = 20
+	case 1464:
+		id = 21
+	default:
+		return craftRecipe{}
+	}
+	r := s.game.recipes[id]
+	if r.ID != id || r.Output.ID != p.preferred || r.Level > s.craftRank() || s.usableCharge(p.preferred, 1) != p.cost {
+		return craftRecipe{}
+	}
+	return r
 }

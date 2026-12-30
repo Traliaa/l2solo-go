@@ -91,13 +91,20 @@ func (t *huntingParty) qaFinishHolyTrip(now time.Time, failed bool) {
 // A recovered token may lack a source NPC. The pickup handler rechecks
 // the current ground object and performs the only inventory write.
 func (s *play) qaHolyPile(now time.Time) int32 {
-	if !s.qaPilot || !s.game.autoLoot || len(s.seen) == 0 || !s.qaNeedsHolyBook() || s.game.geo == nil {
+	if !s.qaPilot || !s.game.autoLoot || len(s.seen) == 0 || !s.qaNeedsHolyBook() {
+		return 0
+	}
+	return s.qaOwnedPile(now, holyBookID)
+}
+
+func (s *play) qaOwnedPile(now time.Time, item int32) int32 {
+	if item == 0 || s.game.geo == nil {
 		return 0
 	}
 	from := position(s.selected)
 	best, distance := int32(0), 801.
 	for id, d := range s.seen {
-		if d == nil || d.item != holyBookID || d.raidDrop || d.owner != s.actor.id || now.Sub(d.at) < 500*time.Millisecond || now.Sub(d.at) >= d.duration || !s.canReceivePile(d) {
+		if d == nil || d.item != item || d.raidDrop || d.owner != s.actor.id || now.Sub(d.at) < 500*time.Millisecond || now.Sub(d.at) >= d.duration || !s.canReceivePile(d) {
 			continue
 		}
 		dist := distance3(from, d.point)
@@ -109,25 +116,38 @@ func (s *play) qaHolyPile(now time.Time) int32 {
 	return best
 }
 
-func (t *huntingParty) qaPickupHolyBook(now time.Time) (bool, error) {
+func (t *huntingParty) qaPickupSupply(now time.Time) (bool, error) {
 	if len(t.members) != 1 || t.trip != nil && !t.trip.step.holyBook {
 		return false, nil
 	}
 	s := t.members[0]
-	if !s.qaPilot || !s.game.autoLoot || s.selected == nil || s.selected.ClassID != 5 {
+	if !s.qaPilot || !s.game.autoLoot || s.selected == nil || len(s.seen) == 0 {
 		return false, nil
+	}
+	item := int32(holyBookID)
+	if s.selected.ClassID != 5 {
+		if t.trip != nil {
+			return false, nil
+		}
+		item = s.qaShotScroll()
+		if item == 0 {
+			return false, nil
+		}
 	}
 	if s.picking != 0 {
-		return s.seen[s.picking] != nil && s.seen[s.picking].item == holyBookID, nil
+		return s.seen[s.picking] != nil && s.seen[s.picking].item == item, nil
 	}
-	if now.Before(s.qaTravel.holyPickup) || s.auto != nil || s.closingOn != nil || !s.partyReady(now) || len(s.move.path)+len(s.move.remaining) > 0 {
+	if now.Before(s.qaTravel.supplyPickup) || s.auto != nil || s.closingOn != nil || !s.partyReady(now) || len(s.move.path)+len(s.move.remaining) > 0 {
 		return false, nil
 	}
-	id := s.qaHolyPile(now)
+	if item == holyBookID && !s.qaNeedsHolyBook() {
+		return false, nil
+	}
+	id := s.qaOwnedPile(now, item)
 	if id == 0 || s.controlled(now, false) || !t.safeDeparture() {
 		return false, nil
 	}
-	s.qaTravel.holyPickup = now.Add(3 * time.Second)
+	s.qaTravel.supplyPickup = now.Add(3 * time.Second)
 	err := s.processAt(s.ctx, packet{4}.ints(id, 0, 0, 0).bytes(0), now)
-	return err != nil || s.picking != 0 || s.count(holyBookID) > 0 || s.seen[id] == nil, err
+	return err != nil || s.picking != 0 || s.count(item) > 0 || s.seen[id] == nil, err
 }

@@ -92,7 +92,7 @@ func (t *huntingParty) pulse(now time.Time) error {
 	}
 	ordered := t.bartzOrderedAssist(now)
 	t.resumeErrand(now)
-	if busy, err := t.qaPickupHolyBook(now); busy || err != nil {
+	if busy, err := t.qaPickupSupply(now); busy || err != nil {
 		return err
 	}
 	if t.trip != nil {

@@ -151,3 +151,49 @@ func TestQASmithShotOre(t *testing.T) {
 		t.Fatal("missing Buy link")
 	}
 }
+func TestQASmithShotPile(t *testing.T) {
+	geo, err := parseRegion(flatMap(spawnZ))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(100, 0)
+	for _, grade := range []string{"D", "C"} {
+		s, r := qaSmithShot(t, grade)
+		s.game.autoLoot, s.game.geo = true, geo
+		if grade == "D" {
+			s.selected.ClassID, s.selected.Xp = 56, 2100
+		}
+		d := &pile{item: r.Scroll, count: 1, owner: s.actor.id, point: position(s.selected), at: now.Add(-time.Second), duration: time.Minute}
+		d.x += 80
+		s.seen = map[int32]*pile{71: d}
+		check := func(want int32) {
+			t.Helper()
+			if got := s.qaOwnedPile(now, s.qaShotScroll()); got != want {
+				t.Fatal("scroll", grade, got, want)
+			}
+		}
+		check(0)
+		s.bags[1] = append(s.bag()[:1], s.bag()[2:]...)
+		check(71)
+		d.owner++
+		check(0)
+		d.owner--
+		d.raidDrop = true
+		check(0)
+		d.raidDrop = false
+		d.at = now.Add(-d.duration)
+		check(0)
+		d.at = now.Add(-time.Second)
+		d.x += 801
+		check(0)
+		d.x -= 801
+		s.journal[216] = 6
+		check(0)
+		s.journal[216] = 0
+		check(71)
+		s.botBook = []int32{r.ID}
+		check(0)
+		s.botBook = nil
+		check(0)
+	}
+}
