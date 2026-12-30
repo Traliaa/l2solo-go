@@ -151,6 +151,9 @@ func (s *play) budgetCart(items []offer, k int, shots bool, budget int32) [2]off
 		}
 	}
 	if cart != [2]offer{} && (s.bartzStock() || s.bartzShotsEnabled() || s.qaPilot) && !s.fitsStock(cart) {
+		if s.qaPilot {
+			return s.qaFitCart(cart, k)
+		}
 		return [2]offer{}
 	}
 	return cart
