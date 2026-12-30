@@ -170,11 +170,16 @@ func (s *play) qaSelfSkill(now time.Time, t template) int32 {
 		active := false
 		for id, b := range s.boosts {
 			if now.Before(b.until) && (id == d.ID || w.modifier.group != "" && b.group == w.modifier.group) {
+				// The learned second rank can supersede an active first
+				// rank in the same CT0 abnormal group. Keep unknown buffs.
+				if b.priority > 0 && b.priority < w.modifier.priority {
+					continue
+				}
 				active = true
 				break
 			}
 		}
-		if !active {
+		if !active && (aura == 0 || d.ID == 91) {
 			aura = d.ID
 		}
 	}

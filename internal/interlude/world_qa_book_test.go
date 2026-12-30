@@ -193,3 +193,80 @@ func TestQAKnightFirstSpellRanks(t *testing.T) {
 		t.Fatal("wrong tree")
 	}
 }
+
+func TestQAElfAuraUpgrade(t *testing.T) {
+	now := time.Now()
+	for _, path := range qaPaths[1:3] {
+		s := qaMidHunter(t, path)
+		s.health, s.mp = 100, 100
+		tpl := template{class: path.first, hp: 100, mp: 100, mSpeed: 333}
+		for _, a := range []struct {
+			id, initial, cost int32
+			group             string
+		}{{91, 2, 8, "PD_UP"}, {77, 3, 10, "PA_UP"}} {
+			tpl.skills = append(tpl.skills, skillDefinition{ID: a.id, DisplayLevel: 2, Attack: &attackSkill{id: a.id, rank: 2, initial: a.initial, cost: a.cost, modifier: &attackModifier{group: a.group, priority: 2, factor: 1.12}}})
+		}
+		check := func(want int32) {
+			t.Helper()
+			if got := s.qaSelfSkill(now, tpl); got != want {
+				t.Fatalf("class %d got %d want %d", tpl.class, got, want)
+			}
+		}
+		check(91)
+		until := now.Add(time.Minute)
+		s.boosts = map[int32]herbEffect{91: {group: "PD_UP", priority: 1, until: until}}
+		check(91)
+		s.boosts[91] = herbEffect{group: "PD_UP", priority: 2, until: until}
+		check(77)
+		s.boosts[1068] = herbEffect{group: "PA_UP", priority: 3, until: until}
+		check(0)
+		s.boosts[1068] = herbEffect{group: "PA_UP", priority: 1, until: until}
+		s.mp = 37
+		check(0)
+		s.mp = 38
+		check(77)
+		s.skillReuse = map[int32]time.Time{77: until}
+		check(0)
+		tpl.class = 4
+		s.skillReuse = nil
+		check(0)
+	}
+}
+
+func TestQAElfCompetingBooks(t *testing.T) {
+	t.Setenv("L2SOLO_BARTZ_STOCK", "0")
+	now := time.Now()
+	for _, path := range qaPaths[1:3] {
+		s := qaMidHunter(t, path)
+		s.selected.Xp, s.selected.Sp = 2000, 1070
+		s.findItem(57).Quantity = 75
+		tpl := s.game.classes[path.first]
+		for _, a := range []struct{ id, level, sp, book int32 }{{77, 10, 910, 1095}, {91, 5, 160, 1294}} {
+			var v skillLearn
+			if err := xml.Unmarshal([]byte(fmt.Sprintf(`<skill skillId="%d" skillLevel="1" getLevel="%d" levelUpSp="%d" learnedByNpc="true"><item id="%d" count="1"/></skill>`, a.id, a.level, a.sp, a.book)), &v); err != nil {
+				t.Fatal(err)
+			}
+			v.Def = skillDefinition{ID: v.ID, DisplayLevel: 1, Attack: &attackSkill{id: v.ID, rank: 1, cost: 5, hit: 4000, modifier: &attackModifier{priority: 1}}}
+			tpl.training = append(tpl.training, v)
+			s.game.defs[a.book] = itemDef{price: 75, weight: 1}
+		}
+		s.game.classes[path.first] = tpl
+		master := &npc{id: 71, point: position(s.selected), data: &npcData{Type: "Trainer", ID: 30155}}
+		vendor := &npc{id: 72, point: master.point, data: &npcData{Type: "Merchant", ID: 31414}}
+		if path.first == 32 {
+			master.data.ID, vendor.data.ID = 30360, 31415
+		}
+		s.game.teachers = map[int32][]int32{master.data.ID: {path.first}}
+		m := &courseMap{teachers: map[int32][]*npc{path.first: {master}}}
+		for _, id := range []int32{1095, 1294} {
+			m.books = append(m.books, qaOutfit{townStore{vendor, vendor.data.ID * 100}, offer{id: id, price: 75}})
+		}
+		if s.qaBookTrip(m, now).buy.id != 1294 {
+			t.Fatal("defense first")
+		}
+		m.books = m.books[:1]
+		if s.qaBookTrip(m, now).buy.id != 1095 {
+			t.Fatal("unavailable book blocked attack aura")
+		}
+	}
+}
