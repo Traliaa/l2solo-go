@@ -257,6 +257,7 @@ func (w *worldTrio) bartzMass(now time.Time) error {
 			s.raid.deadline, s.raid.pullUntil = now.Add(5*time.Minute), now.Add(20*time.Second)
 			p.raid, p.focus = s.raid, boss
 		}
+		openRaidLoot(boss, m.teams)
 		if w.claims != nil {
 			w.claims[boss] = lead.party
 		}

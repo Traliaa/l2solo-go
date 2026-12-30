@@ -27,6 +27,18 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 		must(err)
 	}
 	mass := os.Getenv("TEST_TRIO_MASS") == "1"
+	kit := os.Getenv("TEST_TRIO_RAID_KIT") == "1"
+	fund := os.Getenv("TEST_TRIO_CLAN_FUND") == "1"
+	if kit {
+		t.Setenv("L2SOLO_BARTZ_RAID_KIT", "1")
+		t.Setenv("L2SOLO_BARTZ_RAID_LOOT", "1")
+	} else {
+		t.Setenv("L2SOLO_BARTZ_RAID_KIT", "")
+	}
+	if fund {
+		t.Setenv("L2SOLO_BARTZ_CLAN_RECRUIT", "1")
+		t.Setenv("L2SOLO_BARTZ_CLAN_FUND", "1")
+	}
 	march := os.Getenv("TEST_TRIO_RAID_TRAVEL") == "1"
 	create := os.Getenv("TEST_TRIO_CLAN_CREATE") == "1"
 	if march {
@@ -50,6 +62,7 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 	clans := os.Getenv("L2SOLO_BARTZ_CLAN") == "1"
 	home := point{-71354, 258267, -3104}
 	c := g.classes[0]
+	c.maxLoad = 50000
 	c.pAtk, c.pDef, c.pSpeed, c.reach = 100, 100, 450, 100
 	c.curve = &experienceData{Max: 22, ToLevel: make([]int64, 23)}
 	g.experience = c.curve
@@ -64,8 +77,11 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 	c.class = 4
 	g.classes[4] = c
 	g.defs = itemDefs{57: {slot: -1, stackable: true}}
+	if kit {
+		raidKitFixture(g)
+	}
 	g.npcs = cells{}
-	if clans || create {
+	if clans || create || fund {
 		g.nobleSkills = []skillDefinition{{ID: 1323, DisplayLevel: 1}}
 	}
 	p := &huntingParty{home: home, origin: home}
@@ -88,6 +104,12 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 		must(g.db.QueryRowContext(ctx, `INSERT INTO interlude_characters(owner_name,slot,name,class_id,sex,hair,color,face,pos_x,pos_y,pos_z,xp)
  VALUES ($1,0,$2,$3,0,0,0,0,$4,$5,$6,200000) RETURNING object_id`, user, []string{"Tank", "Caster", "Healer", "Observer", "Shield", "Wizard", "Medic"}[i], class, home.x, home.y, home.z).Scan(&id))
 		exec("INSERT INTO interlude_bags(character_id) VALUES ($1)", id)
+		if kit && i != 3 {
+			exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,1,1),($1,1060,20),($1,1835,100),($1,2509,100)", id)
+		}
+		if fund && i == 1 {
+			exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,57,100000)", id)
+		}
 		if class == 11 || class == 15 {
 			exec("INSERT INTO interlude_training(character_id,skill_id,skill_level) VALUES ($1,$2,1)", id, []int32{0, 1177, 1011}[i%4])
 		}
@@ -102,10 +124,13 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 			exec("INSERT INTO interlude_clans(leader,name,rank) VALUES ($1,'IronOath',2)", id)
 			exec("INSERT INTO interlude_members(member,clan) VALUES ($1,$1)", id)
 		}
-		if !create && clans && (i == 0 || i == 3) {
+		if !create && (fund && i == 0 || !fund && clans && (i == 0 || i == 3)) {
 			if i == 0 {
 				leader = id
 				rank := 3
+				if fund {
+					rank = 1
+				}
 				if growth {
 					rank = 0
 					exec("UPDATE interlude_characters SET sp=25000 WHERE object_id=$1", leader)
@@ -142,6 +167,10 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 		testBartzFoundStorage(t, &w, guest, now)
 		return
 	}
+	if fund {
+		testClanFundStorage(t, &w, guest, now)
+		return
+	}
 	if clans {
 		if !p.members[0].actor.clan.leader || guest.actor.clan.id != leader {
 			t.Fatal("clan not loaded on entry")
@@ -169,6 +198,15 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 	var privates raidPrivateList
 	must(xml.Unmarshal([]byte(`<list name="Privates"><npc id="25039" count="1"/></list>`), &privates))
 	boss.Privates = []raidPrivateList{privates}
+	if kit {
+		// Give each fight its own three guaranteed rolls. A command channel
+		// may give the two kills to different parties.
+		for i, d := range []*npcData{guard, boss} {
+			for j := range 3 {
+				d.Groups = append(d.Groups, dropGroup{Chance: 100, Items: []dropEntry{{ID: int32(1864 + i*3 + j), Min: 1, Max: 1, Chance: 100}}})
+			}
+		}
+	}
 	for _, d := range []*npcData{boss, guard} {
 		d.Stats.HP.Value = 300
 		d.Stats.Defence.Physical, d.Stats.Defence.Magic = 50, 50
@@ -216,6 +254,9 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 	}
 	if !r.down.Load() {
 		t.Fatal("raid did not finish", r.guards[0].hp, r.boss.hp, p.members[0].base().level, p.members[0].health)
+	}
+	if kit {
+		verifyRaidKitStorage(t, &w, now)
 	}
 	deadline, err := g.q.RaidDeadline(ctx, boss.ID)
 	must(err)

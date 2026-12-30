@@ -36,6 +36,7 @@ type trioSink struct{ net.Conn }
 func (trioSink) Write(b []byte) (int, error) { return len(b), nil }
 
 type worldTrio struct {
+	clanWork    bartzClanWork
 	clanCreate  bartzClanCreate
 	giranStalls bartzStallMarket
 	peerTrade   bartzPeerMarket
@@ -150,20 +151,29 @@ func (t *worldTrio) run(ctx context.Context) error {
 
 func (t *worldTrio) partyTick(now time.Time) error {
 	t.beginHunts()
+	if err := t.bartzRaidKit(now); err != nil {
+		return err
+	}
 	if err := t.bartzRaidTravel(now); err != nil {
 		return err
 	}
 	if err := t.bartzMass(now); err != nil {
 		return err
 	}
-	created, err := t.tryBartzClanCreate(now)
+	clanParty, err := t.tryBartzClanCreate(now)
 	if err != nil {
 		return err
+	}
+	if clanParty == nil {
+		clanParty, err = t.tryBartzClanWork(now)
+		if err != nil {
+			return err
+		}
 	}
 parties:
 	for offset := range t.parties {
 		party := t.parties[t.huntIndex(offset)]
-		if party == created || t.peerTrade.busy(party) || bartzStallBusy(party) || t.giranTravelBusy(party) {
+		if party == clanParty || t.peerTrade.busy(party) || bartzStallBusy(party) || t.giranTravelBusy(party) {
 			continue
 		}
 		if party.raid.boss == nil && party.raid.travel == nil && party.trip == nil && party.focus == nil {
@@ -506,6 +516,7 @@ func (t *worldTrio) close() error {
 	return t.trim(0)
 }
 func (t *worldTrio) trim(n int) error {
+	t.releaseDepartingRaidLoot(t.members[n:])
 	if n == 0 {
 		t.league.stop()
 	}

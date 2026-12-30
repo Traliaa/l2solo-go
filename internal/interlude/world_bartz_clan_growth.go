@@ -9,8 +9,11 @@ import (
 )
 
 // ClanBudget and ClanFund.keep: savings stay in the leader's own bag.
-// There is no separate treasury or automatic contribution from members.
-type bartzClanGrowth struct{ next time.Time }
+// Warehouse deposits are never counted towards a leader's upgrade.
+type bartzClanGrowth struct {
+	next    time.Time
+	inviter *participant // Set only while handling one bot's own CT0 acceptance.
+}
 
 func (g *Game) bartzClanGrowthEnabled() bool {
 	return g != nil && g.server.ID == 1 && os.Getenv("L2SOLO_BARTZ_CLAN_GROWTH") == "1"

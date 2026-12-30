@@ -1,0 +1,106 @@
+package interlude
+
+import (
+	"slices"
+	"testing"
+	"time"
+)
+
+// Only called from TestWorldOneTrio on its isolated, migrated database.
+func raidKitFixture(g *Game) {
+	g.defs[1] = itemDef{slot: 7, mask: 128, weaponType: "SWORD", price: 500, ss: 1, sps: 1, grade: "NONE", stats: map[string]int32{"pAtk": 100, "mAtk": 100, "pAtkSpd": 379, "pAtkRange": 40}}
+	g.defs[1060] = itemDef{slot: -1, stackable: true, weight: 1, price: 10, potion: &potionEffect{Power: 16, Ticks: 3, Seconds: 14, Reuse: 9000}}
+	for id, handler := range map[int32]string{1835: "SoulShots", 2509: "BlessedSpiritShot"} {
+		g.defs[id] = itemDef{slot: -1, grade: "NONE", price: 2, handler: handler, shotSkill: 2039, shotLevel: 1, stackable: true}
+	}
+	for id := int32(1864); id <= 1869; id++ {
+		g.defs[id] = itemDef{slot: -1, stackable: true, price: 100, weight: 1}
+	}
+}
+
+func verifyRaidKitStorage(t *testing.T, w *worldTrio, now time.Time) {
+	t.Helper()
+	for _, s := range w.members {
+		if err := s.autoCollect(now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, s := range w.members {
+		if err := s.syncPartyLoot(); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.loadBags(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.ContainsFunc(s.bag(), func(v held) bool { return v.ItemID == 1 && v.EquippedSlot == 7 }) {
+			t.Fatal("missing equipped weapon", s.user)
+		}
+	}
+	for _, first := range []int32{1864, 1867} {
+		var qty, items, recipients int
+		err := w.g.db.QueryRowContext(t.Context(), `SELECT coalesce(sum(quantity),0),count(DISTINCT item_id),count(DISTINCT character_id)
+		FROM interlude_items WHERE item_id BETWEEN $1 AND $2`, first, first+2).Scan(&qty, &items, &recipients)
+		if err != nil || qty != 3 || items != 3 || recipients != 3 {
+			t.Fatal("raid drops", first, qty, items, recipients, err)
+		}
+		var winners int
+		for _, s := range w.members {
+			if s.count(first)+s.count(first+1)+s.count(first+2) == 1 {
+				winners++
+			}
+		}
+		if winners != 3 {
+			t.Fatal("unexpected recipient", first, winners)
+		}
+	}
+	t.Log("weapons equipped, guard and boss each delivered three items to three distinct hunters")
+}
+
+func testClanFundStorage(t *testing.T, w *worldTrio, guest *play, now time.Time) {
+	t.Helper()
+	p := w.parties[0]
+	lead, member := p.members[0], p.members[1]
+	if got, err := w.tryBartzClanRecruit(now); err != nil || got != p || member.actor.clan.id != lead.actor.id || member.actor.clan.leader {
+		t.Fatal("bot admission", err, member.actor.clan)
+	}
+	n := &npc{id: 810021, point: position(member.selected), data: &npcData{ID: 30140, Type: "Warehouse", pages: map[int]string{0: `<html><body><a action="bypass -h npc_%objectId%_DepositC" msg="1039">Deposit</a></body></html>`}}}
+	n.x += 100
+	member.visible = map[int32]*npc{n.id: n}
+	// Fail the warehouse insert after debiting the donor's bag. Sequence
+	// increments survive rollback and prove the test reached the write.
+	if _, err := w.g.db.ExecContext(t.Context(), `CREATE SEQUENCE fund_attempt;
+	CREATE FUNCTION reject_deposit() RETURNS trigger LANGUAGE plpgsql AS $$
+	BEGIN
+	IF nextval('fund_attempt')=1 THEN RAISE EXCEPTION 'test deposit rollback'; END IF;
+	RETURN NEW;
+	END $$;
+	CREATE TRIGGER test_fund_rollback BEFORE INSERT ON interlude_warehouse_items
+	FOR EACH ROW EXECUTE FUNCTION reject_deposit()`); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := w.tryBartzClanFund(now.Add(time.Second)); err == nil || got != nil {
+		t.Fatal("expected warehouse failure", err)
+	}
+	var paid int
+	var attempted bool
+	if err := w.g.db.QueryRowContext(t.Context(), `SELECT is_called,(SELECT quantity FROM interlude_items WHERE character_id=$1 AND item_id=57) FROM fund_attempt`, member.actor.id).Scan(&attempted, &paid); err != nil || !attempted || paid != 100000 || member.count(57) != 100000 {
+		t.Fatal("partial deposit or fee", attempted, paid, member.count(57), err)
+	}
+	if got, err := w.tryBartzClanFund(now.Add(20 * time.Second)); err != nil || got != p {
+		t.Fatal("deposit", err, member.count(57))
+	}
+	if got, err := w.tryBartzClanFund(now.Add(5 * time.Minute)); err != nil || got != nil {
+		t.Fatal("duplicate deposit", err)
+	}
+	if err := member.loadBags(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var count, balance, outsiders int
+	err := w.g.db.QueryRowContext(t.Context(), `SELECT (SELECT count(*) FROM interlude_members WHERE clan=$1),
+	(SELECT coalesce(sum(quantity),0) FROM interlude_warehouse_items WHERE clan_id=$1 AND item_id=57),
+	(SELECT count(*) FROM interlude_members WHERE member=$2)`, lead.actor.id, guest.actor.id).Scan(&count, &balance, &outsiders)
+	if err != nil || count != 2 || balance != 27323 || member.count(57) != 72647 || outsiders != 0 || guest.actor.clan.id != 0 {
+		t.Fatal("clan balances", err, count, balance, member.count(57), outsiders)
+	}
+	t.Log("one bot admitted, player excluded, rollback verified, deposit 27323, wallet 72647, fee 30, no repeat")
+}

@@ -124,11 +124,12 @@ func TestWorldOneTrio(t *testing.T) {
 	}
 	if os.Getenv("TEST_TRIO_PACK") == "" {
 		if os.Getenv("TEST_TRIO_RAID") == "1" || os.Getenv("TEST_TRIO_MASS") == "1" || os.Getenv("TEST_TRIO_CLAN_GROWTH") == "1" ||
-			os.Getenv("TEST_TRIO_RAID_TRAVEL") == "1" || os.Getenv("TEST_TRIO_CLAN_CREATE") == "1" {
+			os.Getenv("TEST_TRIO_RAID_TRAVEL") == "1" || os.Getenv("TEST_TRIO_CLAN_CREATE") == "1" ||
+			os.Getenv("TEST_TRIO_RAID_KIT") == "1" || os.Getenv("TEST_TRIO_CLAN_FUND") == "1" {
 			testBartzRaidStorage(t, g)
 			return
 		}
-		if os.Getenv("TEST_TRIO_PEER") == "1" || os.Getenv("TEST_TRIO_STALLS") == "1" || os.Getenv("TEST_TRIO_GIRAN_TRAVEL") == "1" {
+		if os.Getenv("TEST_TRIO_PEER") == "1" || os.Getenv("TEST_TRIO_STALLS") == "1" || os.Getenv("TEST_TRIO_GIRAN_TRAVEL") == "1" || os.Getenv("TEST_TRIO_COMPETITION") == "1" {
 			testBartzPeerStorage(t, g)
 			return
 		}

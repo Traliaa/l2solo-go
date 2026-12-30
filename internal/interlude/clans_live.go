@@ -19,6 +19,10 @@ type clanRecord struct {
 
 var clanRaiseCosts = [...]struct{ sp, item, count int32 }{{20000, 57, 650000}, {100000, 57, 2500000}, {350000, 1419, 1}, {1000000, 3874, 1}}
 
+func clanCapacity(rank int32) int32 {
+	return [...]int32{10, 15, 20, 30, 40}[min(4, max(0, rank))]
+}
+
 var clanName = regexp.MustCompile("^[A-Za-z0-9]{2,16}$")
 
 func (s *play) resumeClan() error {
@@ -131,6 +135,11 @@ func (s *play) clanRequest(b []byte) error {
 		g.mu.Lock()
 		i := a.clanInvite
 		valid := i.clan && g.chat[i.from] != nil && i.from.clan.leader && s.commandTime().Before(i.until)
+		if s.worldBot {
+			r := a.roster()
+			valid = valid && s.clanGrowth.inviter == i.from && i.from.worldHunter && i.from.mapBot &&
+				r != nil && len(r.members) == 3 && r == i.from.roster() && r.members[0] == i.from
+		}
 		if valid {
 			a.clanInvite = clanInvitation{}
 		}
@@ -143,7 +152,16 @@ func (s *play) clanRequest(b []byte) error {
 			if e != nil {
 				return e
 			}
-			_, e = q.Enlist(ctx, storage.EnlistParams{Member: a.id, Clan: c.Leader, Capacity: [...]int32{10, 15, 20, 30, 40}[min(4, c.Rank)]})
+			if s.worldBot {
+				live, err := q.LiveClan(ctx, i.from.id)
+				if err != nil {
+					return err
+				}
+				if live.Leader != c.Leader || live.Name != c.Name {
+					return errRefused
+				}
+			}
+			_, e = q.Enlist(ctx, storage.EnlistParams{Member: a.id, Clan: c.Leader, Capacity: clanCapacity(c.Rank)})
 			return e
 		})
 	case 0x26:

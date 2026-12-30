@@ -24,7 +24,12 @@ func testBartzPeerStorage(t *testing.T, g *Game) {
 	}
 	t.Setenv("L2SOLO_BARTZ_PEER", "1")
 	moving := os.Getenv("TEST_TRIO_GIRAN_TRAVEL") == "1"
-	stalls := os.Getenv("TEST_TRIO_STALLS") == "1" || moving
+	compete := os.Getenv("TEST_TRIO_COMPETITION") == "1"
+	stalls := os.Getenv("TEST_TRIO_STALLS") == "1" || moving || compete
+	if compete {
+		t.Setenv("L2SOLO_BARTZ_COMPETITION", "1")
+		t.Setenv("L2SOLO_BARTZ_GIRAN_TRAVEL", "")
+	}
 	bid := stalls && !moving && os.Getenv("TEST_TRIO_BID") == "1"
 	if stalls {
 		t.Setenv("L2SOLO_BARTZ_STALLS", "1")
@@ -79,7 +84,11 @@ func testBartzPeerStorage(t *testing.T, g *Game) {
 		}
 		g.classes[0], g.experience = c, c.curve
 	}
-	for i, user := range []string{"w1_starter_4", "w1_starter_5"} {
+	users := []string{"w1_starter_4", "w1_starter_5"}
+	if compete {
+		users = append(users, "w1_starter_6")
+	}
+	for i, user := range users {
 		if moving && i == 1 {
 			break
 		}
@@ -88,8 +97,12 @@ func testBartzPeerStorage(t *testing.T, g *Game) {
 		}
 		exec("INSERT INTO player_accounts(username,password_hash) VALUES ($1,'ordinary')", user)
 		var id int32
+		x := at.x + 80*int32(i)
+		if i == 2 {
+			x = at.x - 100
+		}
 		must(g.db.QueryRowContext(ctx, `INSERT INTO interlude_characters(owner_name,slot,name,class_id,sex,hair,color,face,pos_x,pos_y,pos_z)
- VALUES ($1,0,$3,0,0,0,0,0,$2,$4,$5) RETURNING object_id`, user, at.x+80*int32(i), []string{"Seller", "Buyer"}[i], at.y, at.z).Scan(&id))
+ VALUES ($1,0,$3,0,0,0,0,0,$2,$4,$5) RETURNING object_id`, user, x, []string{"Seller", "Buyer", "Rival"}[i], at.y, at.z).Scan(&id))
 		exec("INSERT INTO interlude_bags(character_id) VALUES ($1)", id)
 		if moving {
 			xp := 410000
@@ -99,9 +112,17 @@ func testBartzPeerStorage(t *testing.T, g *Game) {
 			exec("UPDATE interlude_characters SET xp=$2 WHERE object_id=$1", id, xp)
 			exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,57,50000)", id)
 		}
-		if stalls && i == 0 {
+		if stalls && i != 1 {
 			t.Setenv("L2SOLO_BARTZ_GIRAN", "")
 			g.defs[1060] = itemDef{slot: -1, stackable: true, weight: 1, price: 10, potion: &potionEffect{Power: 16, Ticks: 3, Seconds: 14, Reuse: 9000}}
+			if compete {
+				d := g.defs[1060]
+				d.price = 100
+				g.defs[1060] = d
+				if !bid {
+					exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,57,50000)", id)
+				}
+			}
 			if bid {
 				exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,1060,3),($1,57,50000)", id)
 			} else {
@@ -114,7 +135,7 @@ func testBartzPeerStorage(t *testing.T, g *Game) {
 		} else {
 			exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,57,50000)", id)
 		}
-		s := &play{ctx: ctx, game: g, user: user, worldBot: !stalls || i == 0, stream: &stream{Conn: &packetSink{}}}
+		s := &play{ctx: ctx, game: g, user: user, worldBot: !stalls || i != 1, stream: &stream{Conn: &packetSink{}}}
 		must(s.list(ctx))
 		must(s.process(ctx, packet{13}.ints(0)))
 		must(s.process(ctx, packet{3}))
@@ -132,6 +153,14 @@ func testBartzPeerStorage(t *testing.T, g *Game) {
 	must(seller.syncPeers())
 	must(buyer.syncPeers())
 	if stalls {
+		if compete {
+			rival := w.members[2]
+			must(rival.syncPeers())
+			w.members = []*play{seller, rival}
+			w.parties = []*huntingParty{w.parties[0], w.parties[2]}
+			testBartzStallStorage(t, &w, seller, buyer, bid)
+			return
+		}
 		w.members, w.parties = w.members[:1], w.parties[:1]
 		testBartzStallStorage(t, &w, seller, buyer, bid)
 		return
@@ -321,6 +350,47 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 		}
 	}
 	view()
+	if len(w.members) == 2 {
+		rival := w.members[1]
+		base, step, kind := int32(90), int32(-1), "ask"
+		if bid {
+			base, step, kind = 80, 1, "bid"
+		}
+		if seller.store.lines[0].price != base {
+			t.Fatal("opening price", seller.store)
+		}
+		must(rival.syncPeers())
+		must(w.market(now.Add(4 * time.Second)))
+		if rival.store == nil || rival.store.lines[0].price != base+step {
+			t.Fatal("rival quote", rival.store)
+		}
+		must(seller.syncPeers())
+		now = now.Add(91 * time.Second)
+		must(w.market(now))
+		price := base + 2*step
+		if seller.store == nil || seller.store.lines[0].price != price || seller.store == buyer.viewedStore {
+			t.Fatal("updated quote", seller.store)
+		}
+		order(10, base)
+		if seller.count(57) != 50000 {
+			t.Fatal("stale quote charged")
+		}
+		view()
+		order(10, price)
+		must(seller.loadBags(t.Context()))
+		must(buyer.loadBags(t.Context()))
+		must(rival.loadBags(t.Context()))
+		stock, playerStock, playerCash := int32(80), int32(0), int32(50000)
+		if bid {
+			stock, playerStock, playerCash = 3, 12, 0
+		}
+		if seller.store != nil || seller.count(57) != 50000-10*step*price || buyer.count(57) != playerCash+10*step*price || seller.count(1060) != stock+10*step || buyer.count(1060) != playerStock-10*step || rival.count(57) != 50000 || rival.count(1060) != stock {
+			t.Fatal("competitive sale", seller.store, seller.count(57), buyer.count(57), rival.count(57))
+		}
+		audit(kind, price, 1)
+		t.Log("stale quote rejected, ten potions settled at updated price", kind, base, base+step, price)
+		return
+	}
 	if bid {
 		order(10, 8)
 		must(seller.loadBags(t.Context()))
