@@ -5,17 +5,17 @@ import "time"
 // Optional errands must leave time for hunting even if successive clicks
 // keep alternating between two sides of an obstacle.
 type qaTravel struct {
-	holyRetry   time.Time
-	goal        point
-	best        float64
-	deadline    time.Time
-	rejected    int
-	failures    int
-	reason      string
-	npc         int32
-	huntUntil   time.Time
-	huntXP      int64
-	lessonRetry qaLessonRetry
+	holyRetry, holyPickup time.Time
+	goal                  point
+	best                  float64
+	deadline              time.Time
+	rejected              int
+	failures              int
+	reason                string
+	npc                   int32
+	huntUntil             time.Time
+	huntXP                int64
+	lessonRetry           qaLessonRetry
 
 	lastGoal, lastClick, failedField point
 	hasClick, hasFailedField         bool

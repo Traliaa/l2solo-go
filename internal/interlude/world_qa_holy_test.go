@@ -97,3 +97,44 @@ func TestQAHolyRoute(t *testing.T) {
 		}
 	}
 }
+
+func TestQAHolyPile(t *testing.T) {
+	_, s, _ := qaHolyHunter(t)
+	s.game.autoLoot = true
+	now := time.Unix(100, 0)
+	d := &pile{item: 3053, count: 1, owner: s.actor.id, point: position(s.selected), at: now.Add(-time.Second), duration: 5 * time.Minute}
+	d.x += 80
+	s.seen = map[int32]*pile{77: d}
+	check := func(want int32) {
+		t.Helper()
+		if got := s.qaHolyPile(now); got != want {
+			t.Fatal(got, want)
+		}
+	}
+	check(77)
+	d.owner++
+	check(0)
+	d.owner--
+	d.raidDrop = true
+	check(0)
+	d.raidDrop = false
+	d.x += 801
+	check(0)
+	d.x -= 801
+	d.at = now
+	check(0)
+	d.at = now.Add(-d.duration)
+	check(0)
+	d.at = now.Add(-time.Second)
+	d.item = 3056
+	check(0)
+	d.item = 3053
+	other := *d
+	s.seen[76] = &other
+	check(76)
+	s.game.autoLoot = false
+	check(0)
+	s.game.autoLoot = true
+	s.learned = []skillDefinition{qaPaladinLesson(t, 1).Def}
+	check(0)
+}

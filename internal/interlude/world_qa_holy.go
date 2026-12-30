@@ -41,6 +41,9 @@ func (t *huntingParty) qaHolyTrip(now time.Time) *courseTrip {
 		!s.canReceivePile(&pile{item: holyBookID, count: 1}) {
 		return nil
 	}
+	if s.qaHolyPile(now) != 0 {
+		return nil
+	}
 	if q := s.careerStep(m); q.npc != 0 || q.use != 0 || len(q.mobs) > 0 {
 		return nil
 	}
@@ -73,4 +76,49 @@ func (t *huntingParty) qaFinishHolyTrip(now time.Time, failed bool) {
 	t.trip = nil
 	t.nextCourse = now.Add(2 * time.Second)
 	t.fieldLevel = 0
+}
+
+// Failed automatic deliveries can reappear as ordinary owned drops.
+// A recovered token may lack a source NPC. The pickup handler rechecks
+// the current ground object and performs the only inventory write.
+func (s *play) qaHolyPile(now time.Time) int32 {
+	if !s.qaPilot || !s.game.autoLoot || len(s.seen) == 0 || !s.qaNeedsHolyBook() || s.game.geo == nil {
+		return 0
+	}
+	from := position(s.selected)
+	best, distance := int32(0), 801.
+	for id, d := range s.seen {
+		if d == nil || d.item != holyBookID || d.raidDrop || d.owner != s.actor.id || now.Sub(d.at) < 500*time.Millisecond || now.Sub(d.at) >= d.duration || !s.canReceivePile(d) {
+			continue
+		}
+		dist := distance3(from, d.point)
+		if dist > 800 || dist > distance || dist == distance && id >= best || !s.game.geo.canMoveToTarget(from, d.point, geoPolicy{}) {
+			continue
+		}
+		best, distance = id, dist
+	}
+	return best
+}
+
+func (t *huntingParty) qaPickupHolyBook(now time.Time) (bool, error) {
+	if len(t.members) != 1 || t.trip != nil && !t.trip.step.holyBook {
+		return false, nil
+	}
+	s := t.members[0]
+	if !s.qaPilot || !s.game.autoLoot || s.selected == nil || s.selected.ClassID != 5 {
+		return false, nil
+	}
+	if s.picking != 0 {
+		return s.seen[s.picking] != nil && s.seen[s.picking].item == holyBookID, nil
+	}
+	if now.Before(s.qaTravel.holyPickup) || s.auto != nil || s.closingOn != nil || !s.partyReady(now) || len(s.move.path)+len(s.move.remaining) > 0 {
+		return false, nil
+	}
+	id := s.qaHolyPile(now)
+	if id == 0 || s.controlled(now, false) || !t.safeDeparture() {
+		return false, nil
+	}
+	s.qaTravel.holyPickup = now.Add(3 * time.Second)
+	err := s.processAt(s.ctx, packet{4}.ints(id, 0, 0, 0).bytes(0), now)
+	return err != nil || s.picking != 0 || s.count(holyBookID) > 0 || s.seen[id] == nil, err
 }
