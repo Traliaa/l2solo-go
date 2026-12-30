@@ -152,10 +152,22 @@ func testRacialHunt(t *testing.T, g *Game) {
 	if len(w.members) != 8 || !w.campus.racial {
 		t.Fatal("population", len(w.members))
 	}
-	for _, p := range w.parties {
-		if len(p.members) != 1 {
-			continue
+	// Admission can reorder parties by spawn. Follow the persistent identity.
+	starter := func(id int32) *huntingParty {
+		for _, p := range w.parties {
+			if len(p.members) == 1 && p.members[0].selected.ObjectID == id {
+				return p
+			}
 		}
+		t.Fatal("missing starter", id)
+		return nil
+	}
+	var ids []int32
+	for _, m := range w.members[3:] {
+		ids = append(ids, m.selected.ObjectID)
+	}
+	for _, id := range ids {
+		p := starter(id)
 		s := p.members[0]
 		if s.base().level != 1 || s.selected.Xp != 0 {
 			t.Fatal("expected beginner")
@@ -163,13 +175,28 @@ func testRacialHunt(t *testing.T, g *Game) {
 		now := time.Now()
 		var stats huntWindow
 		visited := map[point]bool{}
+		restarted := false
 		for i := 0; i < 120 && s.base().level < 20; i++ {
 			now = now.Add(time.Second)
 			must(p.pulse(now))
 			stats.observe(p, now)
 			visited[p.home] = true
+			if !restarted && s.base().level >= 10 && s.base().level < 20 {
+				old := s.selected
+				pos := position(old)
+				must(w.close())
+				must(w.refresh(ctx))
+				p = starter(id)
+				s = p.members[0]
+				c := s.selected
+				if c.ObjectID != old.ObjectID || c.Xp != old.Xp || c.Sp != old.Sp || c.ClassID != old.ClassID || position(c) != pos {
+					t.Fatal("lost progress", s.user, old.Xp, c.Xp, old.Sp, c.Sp, pos, position(c))
+				}
+				restarted = true
+				t.Log("mid-hunt restart", s.user, s.base().level, c.Xp, c.Sp)
+			}
 		}
-		if s.base().level != 20 || s.selected.Sp != 20 || len(visited) < 4 {
+		if !restarted || s.base().level != 20 || s.selected.Sp != 20 || len(visited) < 4 {
 			for _, n := range w.campus.grounds[1] {
 				t.Log("mob", n.id, n.hp, p.priority(n, now), n.location())
 			}
@@ -205,7 +232,7 @@ func testRacialHunt(t *testing.T, g *Game) {
 		t.Fatal("readmission")
 	}
 	for i, class := range []int32{11, 19, 32, 45, 56} {
-		if w.members[i+3].selected.ClassID != class {
+		if s := w.members[i+3]; s.selected.ClassID != class || s.base().level != 20 || s.count(8869) != 15 {
 			t.Fatal("class", i)
 		}
 	}
