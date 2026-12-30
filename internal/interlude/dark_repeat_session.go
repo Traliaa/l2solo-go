@@ -9,9 +9,9 @@ import (
 	"l2solo/internal/storage"
 )
 
-func (s *play) darkRepeatTalk(n *npc, q *darkRepeatQuest, action string) error {
-	if n == nil || n.data.ID != q.npc || n != s.serviceNPC() || n != s.pageSource ||
-		!hasBypass(s.page, "Script "+q.name+" "+action) && (action != "talk" || !hasBypass(s.page, "Script")) {
+func (s *play) darkRepeatTalk(n *npc, q *darkRepeatQuest, cmd string) error {
+	action, ok := darkQuestAction(cmd, q.name, s.target)
+	if !ok || n == nil || n.id != s.target || n != s.serviceNPC() || n.data.ID != q.npc || n != s.pageSource || !hasBypass(s.page, cmd) {
 		return s.send(packet{37})
 	}
 	x, err := s.darkRepeatChange(q, action, 0, 0)

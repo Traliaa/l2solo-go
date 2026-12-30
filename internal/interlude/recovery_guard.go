@@ -43,6 +43,9 @@ func (s *play) actionTargetExists(id int32, click bool, now time.Time) bool {
 	if id == s.selected.ObjectID || id == s.pet.id && (s.pet.dead || s.liveRecoveryPet(id, now)) {
 		return true
 	}
+	if s.seat != nil && s.enemyView(id) != nil {
+		return true
+	}
 	if n := s.visible[id]; n != nil {
 		return n.id == id && n.data != nil && n.data.Type != "EffectPoint"
 	}

@@ -31,11 +31,11 @@ func (h held) crystalYield() (id, count, required int32) {
 
 func (s *play) crystallize(b packet) error {
 	fail := func() error { return s.send(packet{37}) }
-	if len(b) != 9 || b[0] != 0x72 || le.Uint32(b[5:]) != 1 || !s.shopIdle() || s.stall != nil || s.store != nil || s.managing || s.storeMenu != 0 || s.enchantObject != 0 || s.mount != 0 || s.worldBot || s.localMapBot || s.actor.match.Load() != nil {
+	if len(b) != 9 || b[0] != 0x72 || le.Uint32(b[5:]) != 1 || !s.shopIdle() || s.stall != nil || s.store != nil || s.managing || s.storeMenu != 0 || s.enchantObject != 0 || s.mount != 0 || s.worldBot && (!s.qaPilot || !s.qaCrystal.using) || s.localMapBot || s.actor.match.Load() != nil {
 		return fail()
 	}
 	h := s.marketItem(int32(le.Uint32(b[1:])), 1, 0x72)
-	if h == nil {
+	if h == nil || s.worldBot && !s.qaSpareCrystal(h) {
 		return fail()
 	}
 	item := *h
@@ -83,6 +83,11 @@ func (s *play) crystallize(b packet) error {
 		}
 		if err = s.lockGoods(ctx, q); err != nil {
 			return err
+		}
+		if s.worldBot {
+			if err = s.qaCrystalStage(ctx, q); err != nil {
+				return err
+			}
 		}
 		clear := func(slot int32) (int64, error) {
 			return q.ClearInterludeSlot(ctx, storage.ClearInterludeSlotParams{OwnerName: s.user, CharacterID: actor, EquippedSlot: slot})

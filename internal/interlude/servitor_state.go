@@ -158,7 +158,7 @@ func (s *play) restoreServitorEffects(now time.Time) {
 			if e.Rank == 1 && e.Seconds <= 300 && c.blessing.id == 0 {
 				c.blessing = herbEffect{id: e.ID, until: now.Add(remaining)}
 			}
-		case secondBoon(e.ID).ranks > 0 || greaterHeal(e.ID):
+		case secondBoon(e.ID).ranks > 0 || petHealOverTime(e.ID):
 			h := s.game.effectCatalog()[[2]int32{e.ID, e.Rank}]
 			if h.id != e.ID || h.level != e.Rank || remaining > h.duration || c.boons[e.ID].id != 0 {
 				continue
@@ -166,8 +166,8 @@ func (s *play) restoreServitorEffects(now time.Time) {
 			if c.boons == nil {
 				c.boons = make(map[int32]herbEffect)
 			}
-			if greaterHeal(e.ID) {
-				if c.boons[1217].id != 0 || c.boons[1219].id != 0 || h.period <= 0 {
+			if petHealOverTime(e.ID) {
+				if greaterHeal(e.ID) && (c.boons[1217].id != 0 || c.boons[1219].id != 0) || h.period <= 0 {
 					continue
 				}
 				h.next = now.Add(h.period)

@@ -10,8 +10,11 @@ import (
 )
 
 func (s *play) liveCollar(id int32) bool {
+	return s.health > 0 && s.recoverableCollar(id)
+}
+func (s *play) recoverableCollar(id int32) bool {
 	v := s.pet
-	if id == 0 || v.id != id || v.dead || v.servitor() || v.template == nil || v.template.npc == nil || s.petControl <= 0 || v.template.controlID == manacles || !s.ownsCharacter() || s.duelControlItem() == nil {
+	if id == 0 || v.id != id || v.dead || v.servitor() || v.template == nil || v.template.npc == nil || s.petControl <= 0 || v.template.controlID == manacles || !s.ownsSessionCharacter() || s.duelControlItem() == nil {
 		return false
 	}
 	if s.career != nil {
@@ -47,7 +50,7 @@ func (s *play) receivePetHeal(v summonHealing, now time.Time) (bool, error) {
 	if s.pet.servitor() {
 		return s.healSummon(v, now), nil
 	}
-	if !s.liveCollar(v.id) {
+	if !s.recoverableCollar(v.id) {
 		return false, nil
 	}
 	if s.blocksServitorRecovery(now) {
@@ -65,8 +68,12 @@ func (s *play) receivePetHeal(v summonHealing, now time.Time) (bool, error) {
 		c.hp, c.mp = beforeHP, beforeMP
 		return false, err
 	}
-	if greaterHeal(v.effect.id) && now.Before(v.effect.until) {
-		c.recovery = v.effect
+	slot := &c.recovery
+	if v.effect.id == 1229 {
+		slot = &c.chantRecovery
+	}
+	if acceptPetHeal(*slot, v.effect, now) {
+		*slot = v.effect
 	}
 	return true, nil
 }
@@ -77,7 +84,9 @@ func (s *play) healCareerPet(v summonHealing, now time.Time) error {
 	if next == nil {
 		next = map[string]herbEffect{}
 	}
-	if h := v.effect; greaterHeal(h.id) && now.Before(h.until) {
+	h := v.effect
+	apply := acceptPetHeal(next[h.group], h, now)
+	if apply {
 		next[h.group] = h
 	}
 	for _, group := range []string{"POISON", "BLEEDING"} {
@@ -99,7 +108,7 @@ func (s *play) healCareerPet(v summonHealing, now time.Time) error {
 				}
 			}
 		}
-		if h := v.effect; greaterHeal(h.id) && now.Before(h.until) {
+		if apply {
 			return db.New(tx).StorePetArea(ctx, db.StorePetAreaParams{ControlID: r.ControlID, SkillID: h.id, SkillRank: h.level, UntilMs: h.until.UnixMilli()})
 		}
 		return nil
@@ -123,11 +132,14 @@ func collarTicks(h *herbEffect, now time.Time) int32 {
 }
 func (s *play) tickCollarHeal(now time.Time) error {
 	c := &s.companion
-	h := c.recovery
-	if h.id == 0 || !s.liveCollar(s.pet.id) {
+	h, chant := c.recovery, c.chantRecovery
+	if h.id == 0 && chant.id == 0 || !s.recoverableCollar(s.pet.id) {
 		return nil
 	}
-	gain := collarTicks(&h, now)
+	gain := collarTicks(&h, now) + collarTicks(&chant, now)
+	if !now.Before(chant.until) {
+		chant = herbEffect{}
+	}
 	if !now.Before(h.until) {
 		h = herbEffect{}
 	}
@@ -139,7 +151,7 @@ func (s *play) tickCollarHeal(now time.Time) error {
 			return err
 		}
 	}
-	c.recovery = h
+	c.recovery, c.chantRecovery = h, chant
 	if c.hp != before {
 		return s.send(s.petInfo())
 	}

@@ -113,7 +113,7 @@ func (p *gamePack) loadPathPages(root string) error {
 			if strings.HasPrefix(from, "30328") || strings.HasPrefix(from, "30337") {
 				script = elfScoutScript
 			}
-			if !strings.Contains(pages[from+".htm"], `"bypass `+script+to+`.htm"`) {
+			if !hasBypass(pages[from+".htm"], script+to+".htm") {
 				return fmt.Errorf("missing elven choice on %s", from)
 			}
 		}
@@ -126,7 +126,7 @@ func (p *gamePack) loadPathPages(root string) error {
 				script = assassinScript
 			}
 			from := fmt.Sprintf("%d-%02d.htm", edge[0], edge[1])
-			if !strings.Contains(pages[from], fmt.Sprintf(`"bypass %s%d-%02d.htm"`, script, edge[0], edge[2])) {
+			if !hasBypass(pages[from], fmt.Sprintf("%s%d-%02d.htm", script, edge[0], edge[2])) {
 				return fmt.Errorf("missing dark fighter choice on %s", from)
 			}
 		}
@@ -240,7 +240,7 @@ func (p *gamePack) enableFighterPaths(root string) error {
 					return fmt.Errorf("missing dark quest menu %d", id)
 				}
 			case id == 30010 || id == 30253 || id == 30379 || id == 30425 || p.report.ElvenPaths && elvenNPC(id) != 0:
-				if !strings.Contains(n.data.pages[0], `"bypass Script"`) {
+				if !hasBypass(n.data.pages[0], "Script") {
 					return fmt.Errorf("missing fighter quest menu %d", id)
 				}
 			default:

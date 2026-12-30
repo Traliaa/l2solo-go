@@ -90,6 +90,16 @@ func savePet(ctx context.Context, q *db.Queries, r petRow) error {
 
 // Lock the same row as combat rewards. A late counterattack must not
 // overwrite a level gained through a different participant's killing blow.
+func (s *play) storeDismissal(erase bool) error {
+	return s.changePetTx(func(ctx context.Context, tx *sql.Tx, r *petRow) error {
+		r.Active = false
+		if erase {
+			return db.New(tx).ClearPetSkills(ctx, r.ControlID)
+		}
+		return nil
+	})
+}
+
 func (s *play) changePet(edit func(*petRow) error) error {
 	return s.changePetTx(func(_ context.Context, _ *sql.Tx, r *petRow) error { return edit(r) })
 }

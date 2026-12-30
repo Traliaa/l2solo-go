@@ -1,6 +1,8 @@
 package interlude
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"l2solo/internal/storage"
 	"os"
@@ -178,6 +180,43 @@ func TestDwarfProfessionsWorld(t *testing.T) {
 					t.Fatal("quest craft", id, s.count(r.Output.ID), s.count(1458))
 				}
 			}
+			// Force rollback after the mark, XP/SP and completed stage have
+			// all been written. The next session must still be able to turn in.
+			retry := func(npc, mark int32, action string) {
+				t.Helper()
+				xp, sp, before := s.selected.Xp, s.selected.Sp, s.journal[q]
+				reached := false
+				step := &dwarfStep{q: q, n: npc, action: action}
+				err := s.runDwarfWith(step, func(fn func(context.Context, *storage.Queries) error) error {
+					return s.exchange(func(ctx context.Context, tx *storage.Queries) error {
+						if err := fn(ctx, tx); err != nil {
+							return err
+						}
+						reached = step.stage == -1 && step.delta[mark] == 1 && step.xp > 0 && step.sp > 0
+						return errRefused
+					})
+				})
+				if !reached || !errors.Is(err, errRefused) {
+					t.Fatal("turn-in rollback", q, err)
+				}
+				login()
+				stage(before)
+				if s.count(mark) != 0 || s.selected.Xp != xp || s.selected.Sp != sp {
+					t.Fatal("partial award", q)
+				}
+			}
+			verifyMark := func(npc, mark int32, action string) {
+				t.Helper()
+				xp, sp := s.selected.Xp, s.selected.Sp
+				login()
+				stage(-1)
+				if err := s.runDwarf(&dwarfStep{q: q, n: npc, action: action}); !errors.Is(err, errRefused) {
+					t.Fatal("replayed turn-in", q, err)
+				}
+				if s.count(mark) != 1 || s.selected.Xp != xp || s.selected.Sp != sp {
+					t.Fatal("award changed", q)
+				}
+			}
 			q = 216
 			talk(30103, "04", "05", "06")
 			if s.count(7562) != 85 {
@@ -211,8 +250,10 @@ func TestDwarfProfessionsWorld(t *testing.T) {
 			login()
 			stage(6)
 			craft(315, 7)
+			retry(30103, 3119, "30103-09a.htm")
 			talk(30103, "09a")
 			stage(-1)
+			verifyMark(30103, 3119, "30103-09b.htm")
 			q = 221
 			talk(30104, "04")
 			talk(30531, "02", "03")
@@ -255,9 +296,12 @@ func TestDwarfProfessionsWorld(t *testing.T) {
 			stage(8)
 			login()
 			craft(314, 1)
+			login()
 			talk(30622, "04")
+			retry(30104, 3238, "talk")
 			talk(30104)
 			stage(-1)
+			verifyMark(30104, 3238, "talk")
 			path, script, third := bountyPath, bountyScript, int32(117)
 			if class == 54 {
 				q = 225
@@ -308,13 +352,17 @@ func TestDwarfProfessionsWorld(t *testing.T) {
 				}
 				talk(30533, "02")
 				login()
+				if !s.maestroAccepted || s.journal[231] != 1 {
+					t.Fatal("lost Balanki acceptance")
+				}
 				talk(30671, "02")
 				kill(27133, 1)
 				talk(30671)
 				talk(30533)
 				talk(30536)
 				talk(30556, "02", "04", "TELEPORT")
-				if s.selected.PosX != 140352 {
+				login()
+				if s.selected.PosX != 140352 || s.count(2916) != 1 || s.count(2871) != 0 {
 					t.Fatal("teleport")
 				}
 				talk(30556)
@@ -327,8 +375,10 @@ func TestDwarfProfessionsWorld(t *testing.T) {
 				talk(30673, "04")
 				talk(30535)
 				stage(2)
+				retry(30531, 2867, "talk")
 				talk(30531)
 				stage(-1)
+				verifyMark(30531, 2867, "talk")
 			}
 			for _, id := range path.proofs {
 				if s.count(id) != 1 {

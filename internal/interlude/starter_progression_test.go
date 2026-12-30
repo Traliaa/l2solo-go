@@ -204,7 +204,43 @@ func TestStarterProgression(t *testing.T) {
 					}
 					for _, b := range v.Books {
 						before := s.selected.Sp
+						// Exercise one book per mystic. Keep the session balance stale
+						// so the server must check the locked row before the missing book.
+						check := v.Level == 1 && (v.ID == 1011 || v.ID == 1090)
+						refusal := func(id int32) {
+							t.Helper()
+							frames := peerPackets(t, s, 0x64, 0x8a)
+							if !bytes.Equal(frames[0], packet{0x64}.ints(id, 0)) || !slices.ContainsFunc(s.available(), func(r skillLearn) bool { return r.ID == v.ID && r.Level == v.Level }) {
+								t.Fatal("wrong training refusal", v.ID, id)
+							}
+						}
+						if check {
+							exec("UPDATE interlude_characters SET sp=$2 WHERE object_id=$1", v.Cost-1)
+							s.Conn.(*packetSink).buf.Reset()
+							must(s.learn(packet{0x6c}.ints(v.ID, v.Level, 0)))
+							refusal(278)
+							exec("UPDATE interlude_characters SET sp=$2 WHERE object_id=$1", before)
+						}
 						must(s.learn(packet{0x6c}.ints(v.ID, v.Level, 0)))
+						if check {
+							refusal(276)
+							if v.ID == 1011 {
+								// Simulate a stale session with Heal I but no persisted rank.
+								saved := s.learned
+								s.learned = append(s.learned[:len(saved):len(saved)], v.Def)
+								if !slices.ContainsFunc(s.available(), func(r skillLearn) bool { return r.ID == 1011 && r.Level == 2 }) {
+									t.Fatal("missing Heal II fixture")
+								}
+								must(s.learn(packet{0x6c}.ints(1011, 2, 0)))
+								peerPackets(t, s, 0x25)
+								s.learned = saved
+							}
+							rows, e := q.InterludeCharacters(ctx, c.owner)
+							must(e)
+							if rows[0].Sp != before {
+								t.Fatal("missing book consumed SP", v.ID)
+							}
+						}
 						if s.selected.Sp != before || len(s.available()) == 0 || s.available()[0].ID != v.ID {
 							t.Fatal("missing book accepted")
 						}

@@ -101,6 +101,40 @@ func (q *Rules) apply(p Progress, e Request) (Transition, error) {
 	}
 	m := machine{q: q, e: e, budget: 10000, locals: map[string]any{"player": "player", "attacker": "player", "event": e.Action, "npc": e.NPC, "isPet": e.Pet, "race": race}}
 	m.out = Transition{Progress: Progress{p.Stage, clone(p.Bag), clone(p.Vars), clone(p.Diamonds)}, World: clone(e.World)}
+	if q.Script == "Q00229_TestOfWitchcraft" {
+		// Taking the sword before visiting Iker leaves the trial at stage 6.
+		// Vasper must not restart the letter exchange on a second visit.
+		if e.Kind == "onTalk" && e.NPC == 30417 && p.Stage == 6 && p.Bag[3029] > 0 {
+			m.out.Page = "30417-06.htm"
+			return m.out, nil
+		}
+		if e.Kind == "onKill" && e.NPC == 27101 && p.Stage == 9 && (e.Weapon != 3029 || p.Bag[3029] == 0 || p.Bag[3332] == 0 || p.Bag[3335] == 0) {
+			// A stale attack flag alone cannot bind Zeruel. Still run the
+			// cleanup branch so Evert can summon a replacement.
+			m.out.World["_swordOfBinding"] = false
+		}
+	}
+	// Gupu's exchange and the following dialog link are separate commits.
+	// Reopen that link on reconnect without minting another statue. The
+	// persisted refusal flag must never rewind a later visit to stage 9.
+	if q.Script == "Q00226_TestOfTheHealer" && e.Kind == "onTalk" && e.NPC == 30658 {
+		switch {
+		case p.Stage > 9:
+			m.out.Page = "30658-07.htm"
+			return m.out, nil
+		case p.Stage == 8 && p.Bag[2813] > 0:
+			m.out.Page = "30658-06.htm"
+			return m.out, nil
+		case p.Stage == 8 && p.Bag[2814] == 0:
+			return m.out, nil
+		}
+	}
+	if q.Script == "Q00220_TestimonyOfGlory" && p.Stage == 4 {
+		if page := m.gloryReminder(); page != "" {
+			m.out.Page = page
+			return m.out, nil
+		}
+	}
 	if e.Kind == "onDeath" {
 		m.locals["st"] = "quest"
 		m.locals["killer"] = e.NPC

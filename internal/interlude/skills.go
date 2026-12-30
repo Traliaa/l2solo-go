@@ -38,6 +38,7 @@ type skillDefinition struct {
 	EnchantCost        []rankChange `xml:"enchant2"`
 	EnchantEffects     []rankEffect `xml:"enchant1effects>effect"`
 	EffectPoints       string       `xml:"effectPoint"`
+	PvPOnly            string       `xml:"isPvPOnly"`
 	BlockedOlympiad    string       `xml:"blockedInOlympiad"`
 	ChannelID          string       `xml:"channelingSkillId"`
 	ChannelCost        string       `xml:"mpPerChanneling"`
@@ -47,7 +48,11 @@ type skillDefinition struct {
 	SelfEffects        []struct {
 		Name   string `xml:"name,attr"`
 		Charge string `xml:"charge"`
-		Sub    struct {
+		Mul    []struct {
+			Stat  string `xml:"stat,attr"`
+			Value string `xml:",chardata"`
+		} `xml:"mul"`
+		Sub struct {
 			Stat  string `xml:"stat,attr"`
 			Value string `xml:",chardata"`
 		} `xml:"sub"`
@@ -535,7 +540,16 @@ func (d skillDefinition) resolveAttack(rank int32) (*attackSkill, error) {
 		if err := d.bindOffense(w, spec, params); err != nil {
 			return nil, err
 		}
-		if w.id == 1399 {
+		if w.id == 1159 {
+			effect = "DeathLink"
+		}
+		if w.id == 1380 {
+			effect = "Betray"
+		}
+		if w.id == 1395 {
+			effect = "Unsummon"
+		}
+		if w.id == 1399 || w.id == 1398 {
 			effect = "MagicalDamageMp"
 		}
 		if w.drain > 0 {
@@ -661,6 +675,7 @@ func (d skillDefinition) resolveAttack(rank int32) (*attackSkill, error) {
 		params[&w.initial] = d.RawInitial
 		params[&w.escape] = d.RawEffectRange
 	} else if d.ID == 1177 {
+		params[&w.escape] = d.RawEffectRange
 		if d.Element == "2" {
 			w.element = 2
 			params[&w.elementPower] = d.ElementPower
@@ -688,7 +703,7 @@ func (d skillDefinition) resolveAttack(rank int32) (*attackSkill, error) {
 	if w.id == 42 && (len(d.Effects) != 2 || d.Effects[1].Name != "ConsumeBody") {
 		return nil, fmt.Errorf("invalid sweeper")
 	}
-	if !recoverySkill(w.id) && !greaterHeal(w.id) && !threatControl(w.id) && w.id != 28 && w.id != 342 && w.id != 341 && !chargeDefence(w.id) && !careerChant(w.id) && !lethalSkill(w.id) && !energySkill(w.id) && !hateAura(w.id) && !areaInstant(w.id) && w.id != 1417 && !channelMagic(w.id) && !seedSpell(w.id) && w.curse == nil && (len(d.Effects) == 0 || d.Effects[0].Name != effect || w.id != 42 && w.id != 287 && len(d.Effects) != 1) {
+	if w.id != 1151 && !recoverySkill(w.id) && !greaterHeal(w.id) && !threatControl(w.id) && w.id != 28 && w.id != 342 && w.id != 341 && !chargeDefence(w.id) && !careerChant(w.id) && !lethalSkill(w.id) && !energySkill(w.id) && !hateAura(w.id) && !areaInstant(w.id) && w.id != 1417 && !channelMagic(w.id) && !seedSpell(w.id) && w.curse == nil && (len(d.Effects) == 0 || d.Effects[0].Name != effect || w.id != 42 && w.id != 287 && len(d.Effects) != 1) {
 		return nil, fmt.Errorf("invalid effect for skill %d", d.ID)
 	}
 	for dst, key := range params {

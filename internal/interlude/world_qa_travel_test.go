@@ -93,7 +93,7 @@ func TestQAFieldDetourTimeout(t *testing.T) {
 	old := point{spawnX + 3000, spawnY, spawnZ}
 	p := huntingParty{members: []*play{s}, home: old}
 	from := position(s.selected)
-	if p.qaAvoidField(now) || !p.qaAvoidField(now.Add(time.Minute)) || p.survey.avoid != old || p.home != from || position(s.selected) != from {
+	if p.qaAvoidField(now, nil) || !p.qaAvoidField(now.Add(time.Minute), nil) || p.survey.avoid != old || p.home != from || position(s.selected) != from {
 		t.Fatal("failed to retire stalled field", s.qaTravel)
 	}
 }
@@ -164,5 +164,158 @@ func TestQARejectedWalkKeepsFailedErrand(t *testing.T) {
 	db.fail = ""
 	if busy, err := p.qaTripWalk(dest, now); busy || err != nil || p.trip != nil || s.errand != nil || !s.nextUnload.Equal(now.Add(5*time.Minute)) {
 		t.Fatal(err)
+	}
+}
+
+func TestQATownRestart(t *testing.T) {
+	r, err := parseRegion(flatMap(spawnZ))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	town := point{spawnX, spawnY, spawnZ}
+	for _, mode := range []string{"hunt", "outbound", "return", "refused", "save_error", "ordinary"} {
+		t.Run(mode, func(t *testing.T) {
+			s, n := responseFighter(t, r, point{spawnX + 300, spawnY, spawnZ})
+			s.qaPilot = mode != "ordinary"
+			s.game.server.ID = 1
+			db := &qaErrandDB{}
+			s.game.q = storage.New(db)
+			if mode == "save_error" {
+				db.fail = "SaveInterludePosition"
+			}
+			if mode != "refused" {
+				s.game.restart = restartMap{towns: map[string][]point{"talking_island_town": {town}}}
+			}
+			old := position(s.selected)
+			s.health = 0
+			s.huntWalk.retry = now.Add(time.Minute)
+			s.qaTravel.rejected = 3
+			p := huntingParty{members: []*play{s}, focus: n, home: old, fieldLevel: 1, fieldFound: true, nextField: now.Add(time.Minute), campus: &courseMap{grounds: map[int32][]*npc{1: {n}}}}
+			until := now.Add(2 * time.Minute)
+			if mode == "outbound" || mode == "return" || mode == "save_error" {
+				s.errand = &storage.BotErrand{Actor: s.selected.ObjectID, Shop: 89, HeadingBack: mode == "return"}
+				p.trip = &courseTrip{actor: s, until: until, stalled: now, step: courseStep{restock: &supplyRun{out: townLeg{gate: n}}, list: 89}}
+			}
+			a := qaActor{path: qaPaths[0], session: worldTrio{members: p.members}}
+			a.snapshot()
+			a.watch.observe(now, a.path, a.current)
+			err := p.recoverMember(now, s)
+			if mode == "save_error" {
+				if !errors.Is(err, errRefused) || !s.move.dirty || p.trip == nil || s.errand == nil {
+					t.Fatal("lost recovery state", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode == "refused" || mode == "ordinary" {
+				if p.focus != n || p.home != old || len(db.calls) != 0 || (s.health <= 0) != (mode == "refused") {
+					t.Fatal("unexpected restart", s.health, db.calls)
+				}
+				return
+			}
+			if s.health <= 0 || distance3(position(s.selected), town) > 80 || p.home != position(s.selected) || p.focus != nil || p.fieldFound || !s.huntWalk.retry.IsZero() || s.qaTravel.rejected != 0 || strings.Join(db.calls, ",") != "SaveInterludePosition" {
+				t.Fatal("stale route", p.home, db.calls)
+			}
+			if mode == "hunt" {
+				p.chooseField(now)
+				if !p.fieldFound || !p.allowed(n, now) {
+					t.Fatal("no new field")
+				}
+				a.snapshot()
+				for i := 1; i <= qaLimit; i++ {
+					reason, stop := a.watch.observe(now.Add(time.Duration(i)*qaInterval), a.path, a.current)
+					if reason != "no_progress" || stop != (i == qaLimit) {
+						t.Fatal("restart counted as progress", i, reason)
+					}
+				}
+				return
+			}
+			if p.trip == nil || p.trip.back != (mode == "return") || p.trip.step.restock.out.gate != nil || !p.trip.stalled.IsZero() || p.trip.until != until || s.errand == nil {
+				t.Fatal("lost trade direction or deadline")
+			}
+		})
+	}
+}
+
+// Retain the observed start masks and the height of the 1800-unit
+// projection. The surrounding walkable ground is a synthetic fixture.
+func TestQAVillageExit(t *testing.T) {
+	for _, tc := range []struct {
+		from, field, projection point
+		mask                    byte
+	}{
+		{point{-42568, -114872, -224}, point{-40412, -117988, -1920}, point{-41544, -116352, -1920}, 6},
+		{point{124024, -189720, -2808}, point{126498, -193723, -2536}, point{124970, -191251, -2240}, 14},
+	} {
+		from := tc.from
+		block := func(p point) int { return int((p.x&32767)/128*256 + (p.y&32767)/128) }
+		data := flatMap(int16(from.z))
+		le.PutUint16(data[3*block(tc.projection)+1:], uint16(tc.projection.z))
+		i := 3 * block(from)
+		terrain := append(data[:i:i], 1)
+		for j := range 64 {
+			mask := byte(15)
+			if j == int((from.x>>4&7)*8+(from.y>>4&7)) {
+				mask = tc.mask
+			}
+			terrain = cell(terrain, int16(from.z), mask)
+		}
+		tile, err := parseRegion(append(terrain, data[i+3:]...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		geo := &region{tiles: map[[2]int32]*region{{(from.x >> 15) + 20, (from.y >> 15) + 18}: tile}}
+		s := &play{qaPilot: true, game: &Game{gamePack: gamePack{geo: geo}}}
+		now := time.Now()
+		s.qaPlanWalk(from, tc.field, now)
+		if !s.huntWalk.routed || s.huntWalk.goal != tc.field {
+			t.Fatal("no route from village", from)
+		}
+		at := from
+		for len(s.huntWalk.remaining) > 0 {
+			next, ok := s.huntWalk.waypoint(geo, at, tc.field, now)
+			if !ok || !geo.canMoveToTarget(at, next, geoPolicy{}) || next.z != from.z {
+				t.Fatal("invalid turn", at, next)
+			}
+			at = next
+		}
+		if distance3(at, tc.field) >= distance3(from, tc.field) {
+			t.Fatal("no approach", from, at)
+		}
+	}
+}
+
+// Silvera's east approach. Synthetic wall with a one-cell opening and
+// the observed raised cell in front of it. The original 16 rays miss it.
+func TestQASilveraDoor(t *testing.T) {
+	from, to := point{115600, -182692, -1448}, point{115271, -182692, -1440}
+	data := flatMap(-1440)
+	for _, y := range []int32{-182568, -182696} {
+		i := 3 * int((115528&32767)/128*256+(y&32767)/128)
+		buf := append(data[:i:i], 1)
+		for j := range 64 {
+			x, cy := int32(115528&^127)+int32(j/8)*16+8, (y&^127)+int32(j%8)*16+8
+			z, mask := int16(-1440), byte(15)
+			if x == 115528 && cy != -182680 {
+				mask = 13
+			}
+			if x == 115512 && cy == -182696 {
+				z = -1272
+			}
+			buf = cell(buf, z, mask)
+		}
+		data = append(buf, data[i+3:]...)
+	}
+	tile, err := parseRegion(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &region{tiles: map[[2]int32]*region{{23, 12}: tile}}
+	at, ok := r.qaTalkPoint(from, to)
+	if !ok || at.z != to.z || distance3(at, to) > 220 || !r.canSeeTarget(at, to) || !r.canMoveToTarget(from, at, geoPolicy{}) || !r.huntSegmentOK(r.segment(from, at)) {
+		t.Fatal("missed ground-floor approach", at)
 	}
 }

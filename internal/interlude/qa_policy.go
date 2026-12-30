@@ -54,7 +54,13 @@ func (g qaGoal) advances(old qaGoal) bool {
 func qaObjective(quest, stage int32, count func(int32) int32) qaGoal {
 	var g qaGoal
 	switch quest {
+	case 211, 212, 217, 218, 219, 220, 223, 226, 229:
+		return qaTrialItems(quest, stage, count)
 	case 216:
+		if stage == 6 {
+			g.completed = min(7, count(3139))
+			g.collected = min(80, count(1458))
+		}
 		if stage == 5 {
 			switch {
 			case count(3127) > 0:
@@ -73,6 +79,9 @@ func qaObjective(quest, stage int32, count func(int32) int32) qaGoal {
 		case stage == 1 && count(3264) > 0:
 			g.target = 3264
 			g.collected = min(20, count(3265)) + min(10, count(3266))
+		case stage == 8:
+			g.completed = min(1, count(3030))
+			g.collected = min(10, count(1458))
 		case stage == 7:
 			g.collected = min(20, count(3273)) + min(10, count(3274)) + min(10, count(3275))
 		}

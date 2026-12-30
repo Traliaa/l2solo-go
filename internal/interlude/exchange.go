@@ -74,6 +74,10 @@ func (s *play) receivingStack(id int32) *held {
 }
 
 func (s *play) give(ctx context.Context, q *storage.Queries, id, amount int32) error {
+	return s.giveWithReceipt(ctx, q, id, amount, nil)
+}
+
+func (s *play) giveWithReceipt(ctx context.Context, q *storage.Queries, id, amount int32, receipt *storage.InterludeItem) error {
 	def, ok := s.game.defs[id]
 	if !ok || amount <= 0 || (!def.stackable && amount != 1) {
 		return errRefused
@@ -89,7 +93,10 @@ func (s *play) give(ctx context.Context, q *storage.Queries, id, amount int32) e
 		_, err := q.PickInterludeAdena(ctx, storage.PickInterludeAdenaParams{OwnerName: s.user, ObjectID: s.selected.ObjectID, Amount: amount})
 		return err
 	}
-	_, err := q.StoreInterludeLoot(ctx, storage.StoreInterludeLootParams{OwnerName: s.user, ObjectID: s.selected.ObjectID, TemplateID: id, Amount: amount})
+	row, err := q.StoreInterludeLoot(ctx, storage.StoreInterludeLootParams{OwnerName: s.user, ObjectID: s.selected.ObjectID, TemplateID: id, Amount: amount})
+	if err == nil && receipt != nil {
+		*receipt = row
+	}
 	return err
 }
 

@@ -2,6 +2,7 @@ package interlude
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -251,6 +252,11 @@ func runQuest404(t *testing.T, transfer bool) {
 			}
 			cmd := "Script"
 			dispatch = func() error { return s.process(ctx, packet{0x21}.text(cmd)) }
+			if transfer && step.id == 30391 && before.Stage == 13 {
+				// This session was rebuilt after the last elemental hand-in.
+				cmd = fmt.Sprintf("npc_%d_Script %s", n.id, wizardQuest)
+				must(s.showPage(n, `<a action="bypass `+cmd+`">`))
+			}
 			if i == 0 {
 				must(s.process(ctx, packet{0x21}.text(accept404)))
 				if load() != before {
@@ -299,6 +305,21 @@ func runQuest404(t *testing.T, transfer bool) {
 			t.Log("reconnected", after.Stage, "pebbles", s.count(1287), "proof", s.count(q404.Proof))
 			if transfer && step.stage == 13 {
 				checkLevian(false)
+			}
+			if transfer && step.stage == 0 {
+				// The old choice must be inert on a new connection. A fresh
+				// conversation must report the existing proof without paying again.
+				parina := visit(30391)
+				cmd := fmt.Sprintf("npc_%d_Script %s", parina.id, wizardQuest)
+				must(s.process(ctx, packet{0x21}.text(cmd)))
+				if load() != after || s.pageSource == parina {
+					t.Fatal("stale choice after login")
+				}
+				must(s.talk(parina, 0))
+				must(s.process(ctx, packet{0x21}.text("Script")))
+				if s.page != p.wizardPages["30391-03.htm"] || load() != after {
+					t.Fatal("duplicate hand-in after login")
+				}
 			}
 			if step.stage == 8 && s.count(1287) != 1 {
 				t.Fatal("first pebble")

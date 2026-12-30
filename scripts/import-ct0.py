@@ -127,7 +127,7 @@ allowed = re.compile(
     r"scripts/quests/Q00405_PathOfTheCleric/(?:30022-(?:0[1-9]|02a)|(?:30017|30030|30253)-0[12]|30333-0[1-4]|30408-0[1-5])\.htm|"
     r"scripts/ai/others/HealerTrainer/(?:30022|30030|30116|30144|30145|30293|30330|30375|30377)\.html|"
     r"scripts/quests/Q00404_PathOfTheHumanWizard/(?:30391-(?:0[1-68]|02a)|(?:30409|3041[0-3])-0[1-4])\.htm|"
-    r"scripts/village_master/ElfHumanWizardChange1/30037-(?:0[1-7]|15|1[89]|2[0-5])\.htm|"
+    r"scripts/village_master/ElfHumanWizardChange1/(?:30037|30070|30289|32095|32098)-(?:0[1-7]|15|1[89]|2[0-5])\.htm|"
     r"scripts/village_master/(?:ElfHumanFighterChange1/(?:30066|30288|30373|32094)-(?:0[1-9]|1[0-7]|2[1-9]|3[0-9]|40)|ElfHumanFighterChange2/30109-(?:09|1[0-2]|4[89]|5[01]))\.htm|"
     r"html/(?:default|teleporter|merchant|warehouse|trainer|villagemaster|guard)/[0-9]+(?:-[0-9]+)?\.htm|"
     r"mapregion/[\w.-]+\.xml|zones/respawn\.xml|geodata/\d{2}_\d{2}\.l2j|spawns/(?:[\w -]+/)*[\w .-]+\.xml|"

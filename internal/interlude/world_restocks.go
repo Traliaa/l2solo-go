@@ -97,8 +97,10 @@ func (l *townLeg) travel(s *play, to point, now time.Time) error {
 			d := routes[l.index]
 			level := s.base().level
 			if d.allowed(level) && (point{d.X, d.Y, d.Z}) == l.landing && d.cost(level, time.Now()) <= l.fare && s.count(57) >= l.fare {
-				if distance3(position(s.selected), n.location()) > 220 {
-					return s.walkCourseLeg(n.location(), now)
+				from := position(s.selected)
+				at, approaching := s.qaGateWaypoint(from, n)
+				if approaching || distance3(from, at) > 220 {
+					return s.walkCourseLeg(at, now)
 				}
 				l.gate = nil
 				if s.visible[n.id] == n {

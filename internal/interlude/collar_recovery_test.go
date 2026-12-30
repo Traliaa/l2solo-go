@@ -47,6 +47,14 @@ func TestCollarRecovery(t *testing.T) {
 					t.Fatal("periodic recovery", err, c.hp)
 				}
 			}
+			if ok, err := s.deliverPartyPets(impact{spell: lifeChantFixture(), at: at, servitorID: s.pet.id}, 0); err != nil || !ok || c.recovery.id != 1217 || c.chantRecovery.id != 1229 {
+				t.Fatal("separate collar effects", err)
+			}
+			for range 2 {
+				if err := s.tickCollarHeal(at.Add(666 * time.Millisecond)); err != nil || c.hp != 34 {
+					t.Fatal("collar chant", err, c.hp)
+				}
+			}
 		}
 		v := summonHealing{id: 37, amount: 200, mana: 200, magicLevel: 15}
 		s.pet.id++

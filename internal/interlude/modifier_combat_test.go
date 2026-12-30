@@ -47,15 +47,15 @@ func TestWeaknessLifetime(t *testing.T) {
 }
 
 func TestWeaknessChance(t *testing.T) {
-	w := attackSkill{magicLevel: 10, activation: 50, levelBonus: 2}
+	w := attackSkill{id: 1164, magicLevel: 10, activation: 50, levelBonus: 2}
 	n := &npcData{Level: 13}
 	n.Stats.Men = 30
 	n.Stats.Defence.Magic = 110
 	end := float64(n.Level+89) / 100
-	if got := w.weaknessChance(n, &statMods{}, 100, 1); math.Abs(got-50/end) > 1e-8 {
+	if got := w.curseChance(n, &statMods{}, 16, 1); math.Abs(got-20*1.01/end) > 1e-8 {
 		t.Fatal(got)
 	}
-	if w.weaknessChance(n, &statMods{}, 100, 4) != 90 || w.weaknessChance(n, &statMods{}, 0.01, 1) != 10 {
+	if w.curseChance(n, &statMods{}, 16, 4) != 25 || w.curseChance(n, &statMods{}, 0, 1) != 0 {
 		t.Fatal("chance bounds")
 	}
 }

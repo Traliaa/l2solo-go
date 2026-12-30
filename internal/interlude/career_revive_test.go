@@ -78,12 +78,14 @@ func checkWolfRevival(t *testing.T, s *play) {
 			t.Fatal("missing confirmation")
 		}
 		send(use)
-		send(packet{0xc5}.ints(1511, 1, 0))
+		send(accept)
+		accept = packet{0xc5}.ints(1510, 1, int32(p.reviveRequest))
+		send(packet{0xc5}.ints(1511, 1, int32(p.reviveRequest)))
 		if !p.offered || s.count(wolfScroll) != int32(2-i) {
 			t.Fatal("duplicate request")
 		}
 		if i == 0 {
-			send(packet{0xc5}.ints(1510, 0, 0))
+			send(packet{0xc5}.ints(1510, 0, int32(p.reviveRequest)))
 			send(accept)
 			if !s.petDead() || p.offered || p.until != end {
 				t.Fatal("decline")
@@ -121,7 +123,7 @@ func checkExpiredOffer(t *testing.T, s *play) {
 		t.Fatal("missing offer", err)
 	}
 	now := p.until.Add(time.Second)
-	if err := s.answerWolfRevival(packet{0xc5}.ints(1510, 1, 0), now); err != nil || !s.petDead() {
+	if err := s.answerWolfRevival(packet{0xc5}.ints(1510, 1, int32(p.reviveRequest)), now); err != nil || !s.petDead() {
 		t.Fatal("late acceptance", err)
 	}
 	if err := s.careerTick(now); err != nil || s.pet.id != 0 {

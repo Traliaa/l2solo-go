@@ -47,7 +47,11 @@ func (t *huntingParty) recoverMember(now time.Time, dead *play) error {
 			return caster.stopAttack()
 		}
 	}
-	return dead.process(dead.ctx, packet{0x6d}.ints(0))
+	err := dead.process(dead.ctx, packet{0x6d}.ints(0))
+	if err != nil || !dead.qaPilot || len(t.members) != 1 || dead.health <= 0 {
+		return err
+	}
+	return t.qaAfterRestart(dead)
 }
 
 func (t *huntingParty) aid(now time.Time) error {

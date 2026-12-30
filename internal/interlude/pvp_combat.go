@@ -9,8 +9,14 @@ import (
 )
 
 func (s *play) matchTarget(peer knownPeer) *peerView {
+	if peer.actor == nil || s.target != peer.actor.id {
+		return nil
+	}
+	return s.matchOpponent(peer)
+}
+func (s *play) matchOpponent(peer knownPeer) *peerView {
 	if s.seat == nil || s.seat.deferred != nil || s.actor == nil || s.actor.match.Load() != s.seat || peer.actor != s.seat.opponent ||
-		peer.view == nil || s.target != peer.actor.id || s.peers[s.target].actor != peer.actor {
+		peer.actor == nil || peer.view == nil || s.peers[peer.actor.id].actor != peer.actor {
 		return nil
 	}
 	v := peer.actor.view.Load()
@@ -30,10 +36,13 @@ func (s *play) startMatchAttack(now time.Time, peer knownPeer, t template, w *at
 	pos := position(s.selected)
 	reach := t.reach
 	if w != nil {
-		if (w.id == 320 || energySkill(w.id) || fighterStrike(w.id)) && !s.canUsePhysical(now, w) {
+		if (starterPhysical(w.id) || w.id == 320 || energySkill(w.id) || fighterStrike(w.id)) && !s.canUsePhysical(now, w) {
 			return fail()
 		}
-		if w.id != 320 && !w.dealsPhysicalDamage() && w.id != 342 && w.id != 95 && !controlStrike(w.id) || w.modifier != nil || w.curse != nil && !fighterStrike(w.id) || w.area > 0 && w.id != 320 && !energySkill(w.id) || w.heal > 0 || w.cure > 0 || w.id == 42 || w.id == 254 || now.Before(s.skillReuse[w.id]) || s.mp < w.initial+w.cost {
+		// Shield Stun is a pure SHOCK effect. It still requires a shield
+		// and must go through matchStrike for resistance and reflection.
+		shieldStun := w.id == 92 && w.curse != nil && w.curse.group == "STUN" && w.trait == "SHOCK"
+		if !shieldStun && w.id != 320 && !w.dealsPhysicalDamage() && w.id != 342 && w.id != 95 && !controlStrike(w.id) || w.modifier != nil || w.curse != nil && !fighterStrike(w.id) || w.area > 0 && w.id != 320 && !energySkill(w.id) || w.heal > 0 || w.cure > 0 || w.id == 42 || w.id == 254 || now.Before(s.skillReuse[w.id]) || s.mp < w.initial+w.cost {
 			return fail()
 		}
 		reach = w.reach
@@ -91,7 +100,7 @@ func (s *play) startMatchAttack(now time.Time, peer knownPeer, t template, w *at
 	delay := duration
 	if w != nil {
 		s.startReuse(w.id, w.rank, now, reuse)
-		if w.id == 320 || energySkill(w.id) || fighterStrike(w.id) {
+		if starterPhysical(w.id) || w.id == 320 || energySkill(w.id) || fighterStrike(w.id) {
 			return s.matchStrike(peer, v, t, w, duration, reuse, b.pvpFactor(kind), now)
 		}
 		s.mp -= w.initial + w.cost
@@ -99,7 +108,13 @@ func (s *play) startMatchAttack(now time.Time, peer knownPeer, t template, w *at
 		delay /= 2
 	}
 	s.ready = now.Add(time.Duration(duration) * time.Millisecond)
-	dmg, flags := s.matchDamage(now, t, v, w, kind, power, b.pvpFactor(kind), rand.Int32N)
+	var dmg int32
+	var flags byte
+	mult := b.pvpFactor(kind)
+	atHit := kind == pvpMagic && (w.id == 1159 || w.id == 1231 || now.Before(s.boosts[1231].until))
+	if !atHit {
+		dmg, flags = s.matchDamage(now, t, v, w, kind, power, mult, rand.Int32N)
+	}
 	if power > 1 && flags&0x80 == 0 {
 		if w == nil {
 			flags |= 0x10 | shotGrade[s.game.defs[s.shots.loaded[1]].grade]
@@ -114,13 +129,23 @@ func (s *play) startMatchAttack(now time.Time, peer knownPeer, t template, w *at
 		anim = packet{0x48}.ints(id, target, w.id, w.rank, duration, reuse, pos.x, pos.y, pos.z, 0, v.x, v.y, v.z)
 	}
 	seat := s.seat
-	s.pending = []impact{{at: now.Add(time.Duration(delay) * time.Millisecond), support: func(time.Time) error {
+	s.pending = []impact{{at: now.Add(time.Duration(delay) * time.Millisecond), support: func(at time.Time) error {
 		current := s.matchTarget(peer)
 		if s.health <= 0 || s.seat != seat || current == nil || current.seat != v.seat || !s.game.geo.canSeeTarget(position(s.selected), current.point) {
 			return fail()
 		}
+		if atHit {
+			caster, _, _ := s.attributes()
+			caster.spread = t.spread
+			dmg, flags = s.matchDamage(at, caster, current, w, kind, power, mult, rand.Int32N)
+		}
 		select {
 		case v.seat.hits <- matchHit{damage: dmg, animation: anim, attempt: s.physicalAttempt(t, w, flags)}:
+			if w != nil && w.id == 1231 {
+				if err := s.applyFlare(w, at); err != nil {
+					return err
+				}
+			}
 			if w != nil {
 				return s.send(packet{0x76}.ints(id, w.id, w.rank, 1, target))
 			}
@@ -146,7 +171,10 @@ func (s *play) matchDamage(now time.Time, t template, v *peerView, w *attackSkil
 		mult *= attr
 	}
 	if kind == pvpMagic {
-		d := 91 * math.Sqrt(t.magic*shot) * float64(w.power) / float64(max(1, v.mDef))
+		if now.Before(s.boosts[1231].until) {
+			mult *= 0.5
+		}
+		d := 91 * math.Sqrt(t.magic*shot) * w.magicPower(s.health, t.hp) / float64(max(1, v.mDef))
 		fail := int32(math.Round(math.Pow(1.3, float64(v.level-w.magicLevel))))
 		if roll(100) >= 100-fail {
 			if roll(100) >= 100-fail {
@@ -233,12 +261,13 @@ func (s *play) matchDamage(now time.Time, t template, v *peerView, w *attackSkil
 	if t.pass.weapon == "BOW" || w != nil && (bowStrike(w.id) || w.id == 56) {
 		d *= bowDefenceFactor(v.bowDeflect, v.bowGuard)
 	}
-	if w == nil {
+	if w != nil && (w.id == 3 || w.id == 29 || w.id == 56) {
+		d *= physicalSkillSpread(t.spread, roll)
+	} else {
 		d *= rollFactor(t.spread, roll)
-	}
-	d *= rollFactor(t.spread, roll)
-	if w != nil && fighterStrike(w.id) {
-		d *= rollFactor(t.spread, roll)
+		if w == nil || fighterStrike(w.id) {
+			d *= rollFactor(t.spread, roll)
+		}
 	}
 	if d > 0 {
 		d = max(1, d)

@@ -314,3 +314,162 @@ func TestFighterTrees(t *testing.T) {
 		}
 	}
 }
+
+func TestKnightMastersAndOwner(t *testing.T) {
+	const root = "Script ElfHumanFighterChange1"
+	link := func(arg string) string { return `<a action="bypass ` + root + arg + `"></a>` }
+	m := fighterMenu{fighterStep: fighterSteps[0], root: link(""), pages: map[string]string{
+		"30066-01.htm": link(" 30066-05.htm"), "30066-05.htm": link(" 4"),
+		"30066-11.htm": link(" 30066-12.htm"), "30066-12.htm": link(" 19"),
+	}}
+	g := &Game{}
+	g.knightPages = map[string]string{}
+	g.fighters = map[int32]fighterMenu{30066: m}
+	g.report.ElvenPaths = true
+	if g.checkKnightTransfers() == nil {
+		t.Fatal("menu without spawn")
+	}
+	n := &npc{id: 71, data: &npcData{ID: 30066, Type: "Trainer"}}
+	g.npcs = cells{point{}: {n}}
+	if g.checkKnightTransfers() == nil {
+		t.Fatal("wrong master type")
+	}
+	n.data.Type = "VillageMasterFighter"
+	if err := g.checkKnightTransfers(); err != nil {
+		t.Fatal(err)
+	}
+	for name, html := range m.pages {
+		delete(m.pages, name)
+		if g.checkKnightTransfers() == nil {
+			t.Fatal("missing link", name)
+		}
+		m.pages[name] = html
+	}
+	s := &play{inside: true, user: "fighter", game: g, stream: &stream{Conn: &packetSink{}}, target: n.id, visible: map[int32]*npc{n.id: n}, selected: &storage.InterludeCharacter{OwnerName: "fighter", ObjectID: 1}}
+	s.actor = &participant{id: 2, owner: s.user}
+	s.health = 100
+	s.master, s.pageSource, s.page = n.id, n, m.root
+	if err := s.fighterAction(root); err != nil || s.page != m.root {
+		t.Fatal("wrong character", err)
+	}
+	s.actor.id = 1
+	if err := s.fighterAction(root); err != nil || s.page != m.pages["30066-01.htm"] {
+		t.Fatal("owner", err)
+	}
+}
+
+func TestFirstFighterQuestProofs(t *testing.T) {
+	for _, tc := range []struct {
+		q, parent, proof int32
+		start, last      pathEvent
+		ready            fighterState
+	}{
+		{401, 0, 1145, pathEvent{30010, warriorScript + "30010-06.htm", 0}, pathEvent{30010, "Script", 0}, fighterState{stage: 6, items: pathItems{4: 1, 6: 20}}},
+		{403, 0, 1190, pathEvent{30379, rogueScript + "30379-06.htm", 0}, pathEvent{30379, "Script", 0}, fighterState{stage: 6, items: pathItems{0: 1, 1: 1, 2: 1, 5: 1, 6: 1, 7: 1, 8: 1, 9: 1}}},
+		{407, 18, 1217, pathEvent{30328, elfScoutScript + "30328-05.htm", 0}, pathEvent{30328, "Script", 0}, fighterState{stage: 8, items: pathItems{8: 1}}},
+		{411, 31, 1252, pathEvent{30416, assassinScript + "30416-05.htm", 0}, pathEvent{30416, "Script", 0}, fighterState{stage: 7, items: pathItems{5: 1}}},
+		{415, 44, 1615, pathEvent{30587, monkScript + "30587-06.htm", 0}, pathEvent{30501, "Script", 0}, fighterState{stage: 13, items: pathItems{10: 1, 20: 1, 21: 1}}},
+		{415, 44, 1615, pathEvent{30587, monkScript + "30587-06.htm", 0}, pathEvent{31979, monkScript + "31979-03.htm", 0}, fighterState{stage: 20, items: pathItems{10: 1}}},
+		{417, 53, 1642, pathEvent{30524, scavengerScript + "30524-05.htm", 0}, pathEvent{30316, "Script", 0}, fighterState{stage: 11, items: pathItems{2: 1}}},
+		{417, 53, 1642, pathEvent{30524, scavengerScript + "30524-05.htm", 0}, pathEvent{31958, scavengerScript + "31958-02.htm", 0}, fighterState{stage: 12, items: pathItems{15: 1}}},
+		{406, 18, 1204, pathEvent{30327, elfKnightScript + "30327-06.htm", 0}, pathEvent{30327, "Script", 0}, fighterState{stage: 6, items: pathItems{1: 1, 4: 1}}},
+		{410, 31, 1244, pathEvent{30329, palusScript + "30329-06.htm", 0}, pathEvent{30329, "Script", 0}, fighterState{stage: 6, items: pathItems{6: 1}}},
+		{414, 44, 1592, pathEvent{30570, raiderScript + "30570-05.htm", 0}, pathEvent{30501, "Script", 0}, fighterState{stage: 4, items: pathItems{3: 1, 4: 1, 5: 2}}},
+		{418, 53, 1635, pathEvent{30527, artisanScript + "30527-06.htm", 0}, pathEvent{30317, artisanScript + "30317-10.htm", 0}, fighterState{stage: 7, items: pathItems{1: 1, 2: 1, 8: 1}}},
+	} {
+		t.Run(fmt.Sprint(tc.q), func(t *testing.T) {
+			var empty fighterState
+			if next, _ := empty.advance(tc.q, tc.start, tc.parent, 18); next != empty {
+				t.Fatal("early start")
+			}
+			if next, _ := empty.advance(tc.q, tc.start, tc.parent, 19); next.stage != 1 {
+				t.Fatal("start rejected")
+			}
+			done, _ := tc.ready.advance(tc.q, tc.last, tc.parent, 19)
+			first, count := pathRange(tc.q)
+			var want fighterState
+			want.items[count-1] = 1
+			if done != want || questItemIndex(tc.q, first, tc.proof) != int32(count-1) {
+				t.Fatal("wrong proof", done)
+			}
+			for _, event := range []pathEvent{tc.last, tc.start} {
+				if repeat, _ := done.advance(tc.q, event, tc.parent, 19); repeat != done {
+					t.Fatal("proof replay", repeat)
+				}
+			}
+		})
+	}
+}
+
+func TestFirstMasterProofPages(t *testing.T) {
+	for _, tc := range []struct {
+		master, parent, proof        int32
+		script, action, low, missing string
+	}{
+		{30066, 0, 1145, "Script ElfHumanFighterChange1", "1", "30066-21.htm", "30066-24.htm"},
+		{30066, 0, 1190, "Script ElfHumanFighterChange1", "7", "30066-29.htm", "30066-32.htm"},
+		{30066, 18, 1217, "Script ElfHumanFighterChange1", "22", "30066-37.htm", "30066-40.htm"},
+		{30290, 31, 1252, darkScript, "1", "30290-20.html", "30290-21.html"},
+		{30500, 44, 1615, orcScript, "47", "30500-15.htm", "30500-17.htm"},
+		{30498, 53, 1642, warehouseScript, "54", "30498-08.htm", "30498-11.htm"},
+		{30066, 0, 1161, "Script ElfHumanFighterChange1", "4", "30066-25.htm", "30066-28.htm"},
+		{30066, 18, 1204, "Script ElfHumanFighterChange1", "19", "30066-33.htm", "30066-36.htm"},
+		{30290, 31, 1244, darkScript, "0", "30290-16.html", "30290-17.html"},
+		{30500, 44, 1592, orcScript, "45", "30500-11.htm", "30500-13.htm"},
+		{30499, 53, 1635, blacksmithScript, "56", "30499-08.htm", "30499-11.htm"},
+	} {
+		t.Run(fmt.Sprint(tc.proof), func(t *testing.T) {
+			curve := &experienceData{Max: 21, ToLevel: make([]int64, 21)}
+			base := template{class: tc.parent, curve: curve, mods: &statMods{}, gains: map[int]levelGain{}}
+			for i := 2; i <= 20; i++ {
+				curve.ToLevel[i] = int64(i)
+				base.gains[i] = levelGain{}
+			}
+			g := &Game{}
+			g.classes = roster{tc.parent: base}
+			g.report.FighterPaths, g.report.ShamanScavenger = true, true
+			g.report.ElvenPaths, g.report.DarkFighters, g.report.OrcPaths, g.report.Artisan = true, true, true, true
+			pages := map[string]string{tc.low: "low", tc.missing: "missing"}
+			g.fighters = map[int32]fighterMenu{30066: {fighterStep: fighterSteps[0], pages: pages}}
+			g.darkMasters = map[int32]map[string]string{30290: pages}
+			g.orcMasters = map[int32]map[string]string{30500: pages}
+			g.warehouseMasters = map[int32]map[string]string{30498: pages, 30499: pages}
+			n := &npc{id: 71, data: &npcData{ID: tc.master, Type: "VillageMasterFighter", pages: map[int]string{0: `<a action="bypass ` + tc.script + `">`}}}
+			s := &play{inside: true, user: "fighter", game: g, stream: &stream{Conn: &packetSink{}}, target: n.id, visible: map[int32]*npc{n.id: n}, selected: &character{OwnerName: "fighter", ObjectID: 1, ClassID: tc.parent, Xp: 19}, actor: &participant{id: 1, owner: "fighter"}}
+			s.health = 100
+			s.master, s.pageSource = n.id, n
+			cmd := tc.script + " " + tc.action
+			click := func(want string) {
+				t.Helper()
+				s.page = `<a action="bypass -h ` + cmd + `">`
+				if err := s.bypass(packet{}.text(cmd)); err != nil || s.page != want || s.selected.ClassID != tc.parent || s.count(8869) != 0 {
+					t.Fatal(err, s.page, s.selected.ClassID)
+				}
+			}
+			s.bags = map[int32]bag{1: {{InterludeItem: storage.InterludeItem{ItemID: tc.proof, Quantity: 1, EquippedSlot: -1}}}}
+			click("low")
+			if s.count(tc.proof) != 1 {
+				t.Fatal("proof consumed at level 19")
+			}
+			if tc.parent == 44 || tc.parent == 53 {
+				s.bags[1][0].Quantity = 2
+				click("low")
+				if s.count(tc.proof) != 2 {
+					t.Fatal("proof consumed early")
+				}
+			}
+			s.selected.Xp = 20
+			s.bags[1] = nil
+			click("missing")
+
+			// Replay a stale master link after loading the promoted class.
+			next := map[int32]int32{1145: 1, 1161: 4, 1190: 7, 1204: 19, 1217: 22, 1244: 32, 1252: 35, 1592: 45, 1615: 47, 1635: 56, 1642: 54}[tc.proof]
+			s.selected.ClassID = next
+			s.bags[1] = bag{{InterludeItem: storage.InterludeItem{ItemID: tc.proof, Quantity: 1, EquippedSlot: -1}}}
+			s.page = `<a action="bypass -h ` + cmd + `">`
+			if err := s.bypass(packet{}.text(cmd)); err != nil || next == 0 || s.selected.ClassID != next || s.count(tc.proof) != 1 || s.count(8869) != 0 {
+				t.Fatal("replayed promotion", err, s.selected.ClassID)
+			}
+		})
+	}
+}

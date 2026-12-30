@@ -127,7 +127,12 @@ func (s *play) matchStrike(peer knownPeer, v *peerView, t template, w *attackSki
 	s.ready = now.Add(time.Duration(duration) * time.Millisecond)
 	fail := func() error { return s.send(packet{37}) }
 	valid := func() *peerView {
-		current := s.matchTarget(peer)
+		// CT0 MagicUseTask retains the original target even if a later
+		// selection leaves view. Explicit cancellation removes the pending task.
+		if !starterPhysical(w.id) && s.target != peer.actor.id {
+			return nil
+		}
+		current := s.matchOpponent(peer)
 		if s.health <= float64(w.hpCost) || s.seat != seat || current == nil || current.seat != v.seat || s.mp < w.initial+w.cost {
 			return nil
 		}
@@ -212,13 +217,13 @@ func (s *play) matchStrike(peer knownPeer, v *peerView, t template, w *attackSki
 		}
 		return s.send(s.vitals(), s.penaltyStatus())
 	}
-	s.pending = []impact{{at: s.ready.Add(-400 * time.Millisecond), support: func(launchAt time.Time) error {
+	s.pending = []impact{{spell: w, at: s.ready.Add(-400 * time.Millisecond), support: func(launchAt time.Time) error {
 		current := valid()
 		from := position(s.selected)
 		if current == nil || distance3(from, current.point) >= float64(w.escape)+math.Trunc(t.radius[s.selected.Sex]) || duration > 550 && !s.game.geo.canSeeTarget(from, current.point) {
 			return fail()
 		}
-		s.pending = append(s.pending, impact{at: s.ready, support: land})
+		s.pending = append(s.pending, impact{spell: w, at: s.ready, support: land})
 		if w.id == 320 {
 			kept := secondary[:0]
 			for _, n := range secondary {

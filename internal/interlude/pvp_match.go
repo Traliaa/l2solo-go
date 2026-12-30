@@ -21,6 +21,7 @@ type matchSeat struct {
 	hits     chan matchHit
 }
 type matchHit struct {
+	enemy      *enemyHit
 	cpPercent  int32
 	touchDeath *attackSkill
 	control    controlHit
@@ -154,11 +155,19 @@ func (s *play) matchTickAt(now time.Time) error {
 			if s.actor.match.Load() != seat {
 				return s.syncMatch()
 			}
-			if err := s.send(h.animation); err != nil {
-				return err
+			if len(h.animation) > 0 {
+				if err := s.send(h.animation); err != nil {
+					return err
+				}
 			}
 			if s.actor.match.Load() != seat {
 				return s.syncMatch()
+			}
+			if h.enemy != nil {
+				if err := s.receiveEnemy(*h.enemy, now, rand.Float64()); err != nil {
+					return err
+				}
+				continue
 			}
 			if s.invincible(now) {
 				continue

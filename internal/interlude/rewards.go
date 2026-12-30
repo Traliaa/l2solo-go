@@ -27,6 +27,7 @@ type presence struct {
 	level int32
 }
 type participant struct {
+	world           *peerIndex // Fixed before publication for the lifetime of this session.
 	meat            atomic.Pointer[meatInbox]
 	formal          [3]atomic.Pointer[sealRun]
 	herbs           atomic.Pointer[sealRun]
@@ -469,6 +470,9 @@ func (s *play) collectPile(id int32, now time.Time) error {
 		return s.applyHerb(v, def.herb, now)
 	}
 	if i < 0 {
+		if s.qaPilot {
+			s.qaReceiveDrop(v, row)
+		}
 		b = append(b, held{row, def})
 		s.bags[c.ObjectID] = b
 	} else {

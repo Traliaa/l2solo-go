@@ -15,7 +15,8 @@ import (
 )
 
 // Adapted from the supplied CT0 0.1.27 Q00402_PathOfTheHumanKnight. See NOTICE.
-const knightScript = "Script Q00402_PathOfTheHumanKnight "
+const knightName = "Q00402_PathOfTheHumanKnight"
+const knightScript = "Script " + knightName + " "
 
 var errKnightRejected = errors.New("quest 402 transition rejected")
 
@@ -41,6 +42,17 @@ func knightHunt(id int32) bool {
 	return false
 }
 
+func (r *route402) promoted(class int32) {
+	r.pending = nil
+	r.source = nil
+	r.saved.Class = class
+	// Mirror the consumed Sword of Ritual only after the transfer commits.
+	// A Warrior or Rogue may still have an unfinished knight commission.
+	if class == 4 {
+		r.saved.State = q402.State{}
+	}
+}
+
 func (r *route402) opened(n *npc, page int) {
 	r.source = nil
 	if page == 0 {
@@ -48,7 +60,15 @@ func (r *route402) opened(n *npc, page int) {
 	}
 }
 func (r *route402) owns(s *play) bool {
-	return s.inside && s.knight == r && s.actor != nil && s.health > 0 && s.user == r.j.Owner && s.actor.owner == s.user && s.selected != nil && s.actor.id == r.j.Character && s.selected.ObjectID == r.j.Character
+	return s.health > 0 && r.sameSession(s)
+}
+
+// Attackable.doDie schedules the credit at death. Q00402.onKill checks
+// the active quest and mark, even if the killer has since died.
+func (r *route402) sameSession(s *play) bool {
+	return s.inside && s.knight == r && s.user == r.j.Owner &&
+		s.actor != nil && s.actor.owner == s.user && s.actor.id == r.j.Character &&
+		s.selected != nil && s.selected.OwnerName == s.user && s.selected.ObjectID == r.j.Character
 }
 func (r *route402) apply(s *play, e q402.Event) error {
 	ctx, cancel := context.WithTimeout(s.questContext(s.ctx), 5*time.Second)
@@ -99,7 +119,7 @@ func (s *play) knightTick(now time.Time) error {
 	for len(r.pending) > 0 && !now.Before(r.pending[0].due) {
 		event := r.pending[0]
 		r.pending = r.pending[1:]
-		if r.owns(s) {
+		if r.sameSession(s) {
 			if err := r.kill(s, event.mob); err != nil {
 				return err
 			}
@@ -139,7 +159,8 @@ func (r *route402) kill(s *play, id int32) error {
 }
 func (r *route402) dialog(s *play, cmd string) (bool, error) {
 	n := s.serviceNPC()
-	if n == nil || cmd != "Script" && !strings.HasPrefix(cmd, knightScript) {
+	selected := scriptSelection(cmd, s.target) == knightName
+	if n == nil || !selected && cmd != "Script" && !strings.HasPrefix(cmd, knightScript) {
 		return false, nil
 	}
 	id := n.data.ID
@@ -149,12 +170,12 @@ func (r *route402) dialog(s *play, cmd string) (bool, error) {
 		return false, nil
 	}
 	refuse := func() (bool, error) { return true, s.send(packet{37}) }
-	if !r.owns(s) || n != r.source || !strings.Contains(s.page, `"bypass `+cmd+`"`) {
+	if !r.owns(s) || !s.ownsCharacter() || n.id != s.target || n != s.pageSource || n != r.source || !hasBypass(s.page, cmd) {
 		return refuse()
 	}
 	var page int
 	var e q402.Event
-	if id == 30332 && cmd == knightScript+"talk" {
+	if selected || id == 30332 && cmd == knightScript+"talk" {
 		cmd = "Script"
 	}
 	if cmd == "Script" {
@@ -297,7 +318,7 @@ func (p *gamePack) checkKnightWorld(root string) error {
 			seen[d.ID] = true
 			switch d.ID {
 			case 30653, 30417, 30039, 30031, 30289, 30332, 30037, 30379:
-				if !strings.Contains(d.pages[0], `"bypass Script"`) {
+				if !hasBypass(d.pages[0], "Script") {
 					return fmt.Errorf("quest 402: missing menu %d", d.ID)
 				}
 			}

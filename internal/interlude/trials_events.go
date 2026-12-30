@@ -11,7 +11,8 @@ import (
 )
 
 const trustScript = "Script Q00217_TestimonyOfTrust "
-const healerScript = "Script Q00226_TestOfTheHealer "
+const healerChoice = "Script Q00226_TestOfTheHealer"
+const healerScript = healerChoice + " "
 
 func (s *play) trialDialog(cmd string) (bool, error) {
 	n := s.serviceNPC()
@@ -25,18 +26,19 @@ func (s *play) trialDialog(cmd string) (bool, error) {
 	} else if trustNPC[id] == 0 {
 		return false, nil
 	}
-	if cmd != "Script" && !strings.HasPrefix(cmd, prefix) {
+	selected := cmd == healerChoice && id == 30327 && s.journal[226] > 0
+	if cmd != "Script" && !selected && !strings.HasPrefix(cmd, prefix) {
 		return false, nil
 	}
 	if cmd == "Script" && id != 30191 && id != 30473 && s.journal[quest] <= 0 {
 		return false, nil
 	}
 	reject := func() (bool, error) { return true, s.send(packet{37}) }
-	if s.duty.source != n || !strings.Contains(s.page, `"bypass `+cmd+`"`) {
+	if s.duty.source != n || selected && (s.pageSource != n || !s.ownsCharacter()) || !hasBypass(s.page, cmd) {
 		return reject()
 	}
 	e := trialEvent{quest: quest, npc: id, roll: rand.IntN(5), where: position(s.selected)}
-	if cmd != "Script" {
+	if cmd != "Script" && !selected {
 		key := strings.TrimPrefix(cmd, prefix)
 		head := fmt.Sprintf("%d-", id)
 		if !strings.HasPrefix(key, head) || s.game.trials[key] == "" || s.game.trials[s.duty.page] != s.page {

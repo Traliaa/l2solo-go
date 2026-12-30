@@ -89,8 +89,16 @@ func checkPartyWorld(t *testing.T, p gamePack) {
 		t.Fatal("overweight sweep consumed claim")
 	}
 	corpse.spoil.loot[2515] = 3
-	must(a.sweep(corpse, now))
-	must(a.sweep(corpse, now))
+	beforeMP := a.mp
+	if beforeMP < 3 {
+		t.Fatal("missing sweep MP")
+	}
+	sweep := impact{spell: &attackSkill{id: 42, rank: 1, cost: 3}, sweepClaim: corpse.spoil}
+	must(a.finishSweep(corpse, now, &sweep))
+	must(a.finishSweep(corpse, now, &sweep))
+	if a.mp != beforeMP-3 || corpse.spoil != nil {
+		t.Fatal("sweep settlement", beforeMP, a.mp)
+	}
 	must(b.syncPartyLoot())
 	if a.count(2515) != 3 || b.count(2515) != 2 {
 		t.Fatal("sweep", a.count(2515), b.count(2515))

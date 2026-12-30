@@ -167,13 +167,14 @@ func checkPeerWolfRevival(t *testing.T, a *play, relogin func() *play) {
 	if b.count(wolfScroll) != 3 {
 		t.Fatal("duplicate proposal")
 	}
-	must(a.process(a.ctx, packet{0xc5}.ints(1510, 0, 0)))
+	must(a.process(a.ctx, packet{0xc5}.ints(1510, 0, int32(p.reviveRequest))))
 	if !a.petDead() || p.xp.current != after || p.body.offer.Load() != nil {
 		t.Fatal("decline")
 	}
 	use(b)
 	must(b.careerTick(b.career.revival.due))
 	must(a.careerTick(time.Now()))
+	accept = packet{0xc5}.ints(1510, 1, int32(p.reviveRequest))
 	must(a.process(a.ctx, accept))
 	must(a.process(a.ctx, accept))
 	checkPetXPStatus(t, a, a.pet.template.npc.Level, before)

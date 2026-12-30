@@ -38,7 +38,9 @@ func (s *play) validShot(w *siegeShot, wall int32) bool {
 
 // All commands and incoming hits run on the owner's game connection.
 type siegeCompanion struct {
+	betrayal         betrayalState
 	recovery         herbEffect
+	chantRecovery    herbEffect
 	blessing         herbEffect
 	boons            map[int32]herbEffect
 	gear             petBag
@@ -136,7 +138,7 @@ func (s *play) companionTick(now time.Time) error {
 	if s.pet.id == 0 {
 		return nil
 	}
-	if s.companion.recovery.id != 0 {
+	if s.companion.recovery.id != 0 || s.companion.chantRecovery.id != 0 {
 		if err := s.tickCollarHeal(now); err != nil {
 			return err
 		}
@@ -153,6 +155,9 @@ func (s *play) companionTick(now time.Time) error {
 		return s.decayPet(now)
 	}
 	c := &s.companion
+	if s.betrayed(now) {
+		return s.betrayTick(now)
+	}
 	if c.cast != nil {
 		return s.finishCompanion(now, rand.IntN)
 	}
@@ -225,8 +230,16 @@ func (s *play) companionTick(now time.Time) error {
 				n.guardHitLocked(now, c.damage, guardFocus{owner: s.actor, pet: s.pet.id})
 				dealt := max(0, min(c.damage, before-n.hp))
 				n.mu.Unlock()
+				percent := s.servitorBonus(1268, now, 0)
 				if s.servitorEffect(now) == 1348 {
-					c.hp = min(s.servitorMaxHP(now), c.hp+dealt/20)
+					if percent == 0 {
+						c.hp = min(s.servitorMaxHP(now), c.hp+dealt/20)
+					} else {
+						percent += 5
+					}
+				}
+				if percent > 0 && dealt > 0 {
+					c.hp = min(s.servitorMaxHP(now), c.hp+int32(float64(c.damage)*percent/100))
 				}
 			}
 		} else {

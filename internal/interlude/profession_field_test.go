@@ -129,7 +129,7 @@ func TestOffenseMirage(t *testing.T) {
 		}
 		return 2
 	})
-	if n.running || n.travel != 0 || !n.step.IsZero() || len(n.hate) != 1 || n.hate[s.actor] != 80 || n.victim != s.actor || n.enemy() != s.actor {
+	if n.attackTarget != 30 || n.running || n.travel != 0 || !n.step.IsZero() || len(n.hate) != 1 || n.hate[s.actor] != 80 || n.victim != s.actor || n.enemy() != s.actor {
 		t.Fatal("mirage redirected a hit or changed hate")
 	}
 }
@@ -187,4 +187,62 @@ func checkSymbol(t *testing.T, s *play, d skillDefinition) {
 		t.Fatal("symbol point", d.ID, s.mp, len(list))
 	}
 	delete(s.boosts, 5104)
+}
+
+func TestMadnessAttackIntention(t *testing.T) {
+	s := spellFixture(t, skillDefinition{}, 2)
+	n := s.visible[29]
+	n.data.Level = 20
+	n.data.Stats.Int = 30
+	n.provoke(s.actor)
+	n.hate[s.actor] = 204
+	n.victim = s.actor
+	n.amount = 37
+	now := time.Now()
+	n.hit = now.Add(time.Second)
+	n.ready = now.Add(2 * time.Second)
+	if n.thinkAttackTarget() != s.actor {
+		t.Fatal("initial target")
+	}
+	w := &attackSkill{id: 1105, rank: 1, magicLevel: 20, activation: 20}
+	cast := func(chance, index int) {
+		s.instantArea(n, w, now, func(limit int) int {
+			if limit == 100 {
+				return chance
+			}
+			if limit != 3 || chance >= 20 {
+				t.Fatal("unexpected target roll", limit)
+			}
+			return index
+		})
+	}
+	cast(20, 1)
+	if n.attackTarget != s.actor.id {
+		t.Fatal("failed roll redirected intention")
+	}
+	cast(19, 1)
+	if n.attackTarget != 2 || n.victim != s.actor || n.amount != 37 || !n.hit.Equal(now.Add(time.Second)) {
+		t.Fatal("player target or scheduled hit")
+	}
+	cast(19, 2)
+	if n.attackTarget != 30 || len(n.hate) != 1 || n.hate[s.actor] != 204 || len(n.damage) != 0 {
+		t.Fatal("NPC intention changed hate")
+	}
+	if err := s.respondWithRoll(n, now, func(int32) int32 { t.Fatal("early attack"); return 0 }); err != nil {
+		t.Fatal(err)
+	}
+	if n.attackTarget != s.actor.id || n.victim != s.actor || n.amount != 37 {
+		t.Fatal("think did not reselect highest threat")
+	}
+	n.magic = &monsterMagic{target: s.actor}
+	cast(19, 1)
+	if n.attackTarget != s.actor.id || n.magic.target != s.actor {
+		t.Fatal("changed active cast")
+	}
+	n.magic = nil
+	cast(19, 1)
+	s.actor.here.Store(nil)
+	if n.thinkAttackTarget() != nil || n.attackTarget != 0 {
+		t.Fatal("retained target without hate")
+	}
 }

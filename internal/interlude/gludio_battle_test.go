@@ -994,7 +994,15 @@ func TestDestinyMultiCastle(t *testing.T) {
 			t.Fatal("wolf scroll", due, b.count(6387), b.target, b.pet.id)
 		}
 		must(b.tickWolfRevival(due))
-		must(b.process(ctx, packet{0xc5}.ints(revivePrompt, 1, 0)))
+		for _, wrong := range []int32{0, int32(nextRevivalRequest())} {
+			for _, stale := range []int32{0, 1} {
+				must(b.process(ctx, packet{0xc5}.ints(revivePrompt, stale, wrong)))
+				if !b.career.pet.offered || !b.petDead() {
+					t.Fatal("player response consumed pet offer")
+				}
+			}
+		}
+		must(b.process(ctx, packet{0xc5}.ints(revivePrompt, 1, int32(b.career.pet.reviveRequest))))
 	} else {
 		if len(b.pending) != 1 || b.count(6387) != 1 {
 			t.Fatal("scroll", len(b.pending), b.target, b.pet.id, b.count(6387))

@@ -247,12 +247,27 @@ func TestPvPMatchWorld(t *testing.T) {
 		}
 		stop = enter(true)
 		now = now.Add(10 * time.Second)
+		src.regen = now.Add(time.Minute) // Isolate skill payment from a regeneration tick.
 		oldMP := src.mp
 		must(src.action(packet{0x2f}.ints(cast.skill, 0).bytes(0), now))
-		if len(src.pending) != 1 || src.pending[0].support == nil || src.mp >= oldMP {
+		if len(src.pending) != 1 || src.pending[0].support == nil {
 			t.Fatal("skill launch", cast.skill, len(src.pending), len(src.learned))
 		}
+		if cast.skill == 3 {
+			if src.mp != oldMP {
+				t.Fatal("early physical cost")
+			}
+			must(src.tick(src.pending[0].at))
+			if len(src.pending) != 1 || src.pending[0].support == nil || src.mp != oldMP || len(dst.seat.hits) != 0 {
+				t.Fatal("physical launch")
+			}
+		} else if src.mp >= oldMP {
+			t.Fatal("missing magic cost")
+		}
 		must(src.tick(src.pending[0].at))
+		if cast.skill == 3 && src.mp != oldMP-src.learned[0].Attack.cost {
+			t.Fatal("physical cost", src.mp)
+		}
 		if len(dst.seat.hits) != 1 {
 			t.Fatal("skill hit", cast.skill)
 		}

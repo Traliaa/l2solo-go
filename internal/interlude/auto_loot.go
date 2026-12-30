@@ -20,6 +20,9 @@ func (s *play) dispatchLoot(drops []*pile) {
 	if len(drops) == 0 {
 		return
 	}
+	if s.qaPilot {
+		s.qaMarkDrop(drops)
+	}
 	ground := &s.game.ground
 	if !s.game.autoLoot || s.writes != nil {
 		ground.publish(drops)

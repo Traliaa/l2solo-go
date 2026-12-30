@@ -10,6 +10,8 @@ import (
 // Read-only spawn lists shared by all parties in a world. NPC positions,
 // health and hostility are checked again at the time of each decision.
 type courseMap struct {
+	qaEquipment                                  bool
+	outfits                                      []qaOutfit
 	errands                                      bool
 	buyers                                       []*npc
 	ingredients                                  map[int32]bool
@@ -75,7 +77,7 @@ func (m *courseMap) index(g *Game) {
 			if subclassTeacher(n) != 0 {
 				m.masters = append(m.masters, n)
 			}
-			if n.data.Type == "Merchant" {
+			if n.data.Type == "Merchant" && (!m.qaEquipment || qaMerchantFloor(g.geo, n.location())) {
 				m.indexVendor(g, n)
 				if hasBypass(n.data.pages[0], "npc_%objectId%_Sell") {
 					m.buyers = append(m.buyers, n)
@@ -107,6 +109,13 @@ func (m *courseMap) find(s *play, step courseStep, now time.Time) *npc {
 				continue
 			}
 			d := distance3(from, n.location())
+			if s.qaPilot && step.lesson.ID != 0 {
+				var ok bool
+				d, ok = m.qaLessonDistance(s, n, step.lesson, now)
+				if !ok {
+					continue
+				}
+			}
 			if d > distance || d == distance && best != nil && n.id >= best.id {
 				continue
 			}
@@ -191,6 +200,9 @@ func (m *courseMap) gate(s *play, to point, now time.Time) (*npc, int) {
 	}
 	level := s.base().level
 	for _, n := range m.gates {
+		if s.qaPilot && now.Before(s.qaTravel.gateRetry[n]) {
+			continue
+		}
 		approach := distance3(from, n.location())
 		if approach >= best {
 			continue
@@ -214,12 +226,25 @@ func (m *courseMap) gate(s *play, to point, now time.Time) (*npc, int) {
 }
 
 func (m *courseMap) walk(s *play, to point, now time.Time) error {
-	from := position(s.selected)
-	if gate, index := m.gate(s, to, now); gate != nil {
-		to = gate.location()
-		if distance3(from, to) <= 220 && s.visible[gate.id] == gate {
-			return s.visitGate(gate, index, now)
+	gate, index := m.gate(s, to, now)
+	return s.walkViaGate(to, gate, index, now)
+}
+
+func (s *play) walkViaGate(to point, gate *npc, index int, now time.Time) error {
+	if gate != nil {
+		from := position(s.selected)
+		at, approaching := s.qaGateWaypoint(from, gate)
+		if !approaching && distance3(from, at) <= 220 && s.visible[gate.id] == gate {
+			err := s.visitGate(gate, index, now)
+			// ActionFailed also returns nil. Travel commits the new position
+			// synchronously, so a stationary visitor can try a different leg.
+			if s.qaPilot && err == nil && s.selected != nil && position(s.selected) == from {
+				s.qaTravel.rejectGate(gate, from, to, now)
+				s.huntWalk = huntWalk{}
+			}
+			return err
 		}
+		to = at
 	}
 	return s.walkCourseLeg(to, now)
 }
@@ -234,9 +259,21 @@ func (s *play) visitGate(gate *npc, index int, now time.Time) error {
 
 func (s *play) walkCourseLeg(to point, now time.Time) error {
 	from := position(s.selected)
+	if s.qaPilot {
+		// A short successful turn must not inherit the previous click's
+		// rejection count and activate a detour on an open segment.
+		if s.qaTravel.hasClick && from == s.qaTravel.lastClick && to != s.qaTravel.lastGoal {
+			s.huntWalk = huntWalk{}
+		}
+		s.qaPlanWalk(from, to, now)
+	}
+	goal := to
 	to, ok := s.huntWalk.waypoint(s.game.geo, from, to, now)
 	if !ok {
 		return nil
+	}
+	if s.qaPilot {
+		s.qaTravel.lastGoal, s.qaTravel.lastClick, s.qaTravel.hasClick = goal, to, true
 	}
 	return s.process(s.ctx, packet{1}.ints(to.x, to.y, to.z, from.x, from.y, from.z, 1))
 }
@@ -349,6 +386,11 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 			return true, err
 		}
 	}
+	if run := trip.step.restock; s.inside && s.qaPilot && run != nil && run.qaReturnBlocked {
+		// Preserve the saved errand for readmission. The QA watchdog
+		// still observes the unchanged objective and stops at 3/3.
+		return true, nil
+	}
 	if !s.inside || !now.Before(trip.until) {
 		if s.inside && t.qaOptionalTrip() {
 			return t.qaLeaveTown(now, "deadline")
@@ -386,6 +428,14 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 	if trip.back {
 		if t.qaOptionalTrip() {
 			return t.qaResumeHunt(now)
+		}
+		// A solo quest has no camp to rejoin. Re-evaluate the authoritative
+		// next objective from this position instead of walking to an old spawn.
+		if s.qaPilot && len(t.members) == 1 {
+			t.trip = nil
+			t.qaAnchor(s)
+			t.nextCourse = now.Add(10 * time.Second)
+			return false, nil
 		}
 		dest := t.home
 		if run := trip.step.restock; run != nil {
@@ -471,6 +521,9 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 			return true, nil
 		}
 		if s.visible[n.id] == n && distance3(from, n.location()) < 900 {
+			if s.qaPilot && trip.step.crystal != 0 && s.qaCrystal.receipt.ObjectID == 0 {
+				s.qaCrystal = s.qaCrystalTarget(t.campus, n, trip.step.crystal)
+			}
 			err := s.engageMob(n, now)
 			if s.auto == n || s.closingOn == n || len(s.pending) > 0 || now.Before(s.bowReady) {
 				trip.stalled = time.Time{}

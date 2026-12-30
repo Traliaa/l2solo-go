@@ -360,6 +360,47 @@ func storyTalk(id, npc, stage, level, race int32, event string) storyStep {
 	return storyPage("noquest")
 }
 
+// A shared Script button must not silently collect a gift or hand over
+// a delivery when the player is choosing between two quests.
+func (s *play) collectionChoice(cmd string) (bool, error) {
+	n := s.serviceNPC()
+	if n == nil || !s.ownsCharacter() {
+		return false, nil
+	}
+	var collection, path string
+	switch {
+	case n.data.ID == 30585 && s.journal[4] > 0 && s.game.report.ShamanScavenger && s.selected.ClassID == 49 && (s.journal[416] > 0 || s.base().level >= 19):
+		collection, path = paagrio, shamanName
+	case n.data.ID == 30587 && s.journal[4] > 0 && s.game.report.OrcPaths && s.selected.ClassID == 44 && (s.journal[415] > 0 || s.base().level >= 19):
+		collection, path = paagrio, monkName
+	case n.data.ID == 30517 && s.journal[5] > 0 && s.game.report.ShamanScavenger && s.selected.ClassID == 53 && s.journal[417] > 0 && (s.count(1648) > 0 || s.count(1651) > 0):
+		collection, path = minersFavor, scavengerName
+	default:
+		return false, nil
+	}
+	if cmd != "Script" && scriptSelection(cmd, s.target) != collection {
+		return false, nil
+	}
+	if n.id != s.target || n != s.pageSource || !hasBypass(s.page, cmd) {
+		return true, s.send(packet{37})
+	}
+	if cmd == "Script" {
+		menu := fmt.Sprintf(`<html><body><a action="bypass npc_%d_Script %s">%s</a><br><a action="bypass npc_%d_Script %s">%s</a></body></html>`, n.id, collection, collection, n.id, path, path)
+		return true, s.showPage(n, menu)
+	}
+	t := s.base()
+	if collection == minersFavor {
+		if s.game.stories["30554-01"] == "" {
+			return true, s.send(packet{37})
+		}
+		return true, s.applyStoryStep(n, 5, s.minersTalk(n.data.ID, t.level, ""))
+	}
+	if s.game.stories["30578-00"] == "" {
+		return true, s.send(packet{37})
+	}
+	return true, s.applyStoryStep(n, 4, s.paagrioTalk(n.data.ID, t.level, t.race, ""))
+}
+
 func (s *play) activeCollection() bool {
 	n := s.serviceNPC()
 	if n == nil || n != s.pageSource || !s.ownsCharacter() {
@@ -385,7 +426,7 @@ func (s *play) storyAction(cmd string) error {
 	case 31361, 30129, 30131, 30404:
 		// ScriptLink excludes scripts with negative IDs (including Q00999).
 		// After normal quest routing, show the standard empty quest window.
-		if cmd == "Script" && n == s.pageSource && s.ownsCharacter() && hasBypass(s.page, cmd) {
+		if cmd == "Script" && n.id == s.target && n == s.pageSource && s.ownsCharacter() && hasBypass(s.page, cmd) {
 			return s.showPage(n, s.game.stories["noquest"])
 		}
 		return s.send(packet{37})

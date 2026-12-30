@@ -7,12 +7,15 @@ import (
 )
 
 func careerChant(id int32) bool {
-	return id == 1429 || id == 1335 || id == 1425 || id == 1427 || restorationForce(id) > 0 || song(id) || id >= 1362 && id <= 1365 || id >= 1413 && id <= 1416
+	return id == 1251 || id == 1229 || id == 1429 || id == 1335 || id == 1425 || id == 1427 || restorationForce(id) > 0 || song(id) || id >= 1362 && id <= 1365 || id >= 1413 && id <= 1416
 }
 func clanChant(id int32) bool {
 	return id == 1427 || id == 1364 || id == 1365 || id >= 1414 && id <= 1416
 }
 func (d skillDefinition) bindChant(w *attackSkill, p map[*int32]string) error {
+	if d.ID == 1229 || d.ID == 1251 {
+		return d.bindShamanChant(w, p)
+	}
 	if d.ID == 1429 {
 		return d.bindGate(w, p)
 	}
@@ -119,6 +122,9 @@ func (s *play) chantPeer(p knownPeer, w *attackSkill) *peerView {
 }
 func (s *play) chantImpact(h impact, now time.Time) error {
 	w := h.spell
+	if h.launch && w.id == 1229 {
+		return s.launchPartyHeal(h)
+	}
 	if h.launch {
 		launch := packet{0x76}.ints(s.actor.id, w.id, w.rank, 1, s.actor.id)
 		if w.id != 1429 {
@@ -161,6 +167,11 @@ func (s *play) chantImpact(h impact, now time.Time) error {
 		s.publishPeer()
 		return s.send(s.vitals(), s.effects(now), s.info())
 	}
+	if w.id == 1229 {
+		if _, err := s.deliverPartyPets(h, 0); err != nil {
+			return err
+		}
+	}
 	b := w.buff(now)
 	for _, p := range h.allies {
 		q := &p.actor.shields
@@ -187,6 +198,9 @@ func wardChant(b map[int32]herbEffect) bool {
 }
 func victoryChant(b map[int32]herbEffect) bool { return b[1363].id == 1363 || b[1414].id == 1414 }
 func (t *template) chantCaps(b map[int32]herbEffect) {
+	if h, ok := b[1045]; ok {
+		t.hp *= h.amount
+	}
 	if h, ok := b[5189]; ok {
 		t.hp *= h.amount
 	}
@@ -209,7 +223,7 @@ func (s *play) limitAfterChant(id int32) {
 		return
 	}
 	switch id {
-	case 1363, 1414, 1356, 5189:
+	case 1045, 1363, 1414, 1356, 5189:
 		s.health = min(s.health, s.base().hp)
 	case 1413, 5190:
 		if capMP := s.base().mp; float64(s.mp)+s.mpPart > capMP {
@@ -221,4 +235,43 @@ func (s *play) limitAfterChant(id int32) {
 			s.matchCP = min(s.matchCP, int32(t.cp))
 		}
 	}
+}
+
+func (d skillDefinition) bindShamanChant(w *attackSkill, p map[*int32]string) error {
+	bad := fmt.Errorf("invalid shaman chant %d/%d", d.ID, w.rank)
+	if d.Mode != "A2" || d.MagicKind != "1" || d.TargetKind != "PARTY" || d.AreaRange != "1000" || d.Reagent != "" || d.Debuff == "true" || len(d.Effects) != 1 || w.rank < 1 {
+		return bad
+	}
+	d.DisplayLevel = w.rank
+	priority, err := d.scalar(d.Priority)
+	if err != nil || priority != float64(w.rank) {
+		return bad
+	}
+	e := d.Effects[0]
+	var ref string
+	var life time.Duration
+	switch d.ID {
+	case 1229:
+		if d.Ranks != "18" || w.rank > 18 || d.Group != "LIFE_FORCE_ORC" || d.Lifetime != "15" || e.Name != "HealOverTime" || e.Ticks != 1 || e.Power != "#hot" {
+			return bad
+		}
+		ref, life = e.Power, 15*time.Second
+	case 1251:
+		if d.Ranks != "2" || w.rank > 2 || d.Group != "ATTACK_TIME_DOWN" || d.Lifetime != "1200" || e.Name != "Buff" || len(e.Mul) != 1 || e.Mul[0].Stat != "pAtkSpd" || e.Mul[0].Raw != "#pAtkSpd" {
+			return bad
+		}
+		ref, life = e.Mul[0].Raw, 20*time.Minute
+	default:
+		return bad
+	}
+	amount, err := d.scalar(ref)
+	if err != nil {
+		return err
+	}
+	delete(p, &w.reach)
+	delete(p, &w.power)
+	p[&w.area], p[&w.initial] = d.AreaRange, d.RawInitial
+	w.aura = true
+	w.modifier = &attackModifier{duration: life, group: d.Group, priority: w.rank, factor: amount}
+	return nil
 }

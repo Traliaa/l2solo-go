@@ -10,14 +10,16 @@ import (
 const regenPeriod = 3 * time.Second
 
 type life struct {
-	gmPending   *gmProposal
-	reviveOffer bool
-	partyOffer  *partyRaise
-	visualLevel int32
-	paceWalk    bool
-	huntWatch   huntWatch
-	hero        bool
-	arenaStatus string
+	sweepWarn       time.Time
+	gmPending       *gmProposal
+	reviveOffer     bool
+	blessingRequest uint32
+	partyOffer      *partyRaise
+	visualLevel     int32
+	paceWalk        bool
+	huntWatch       huntWatch
+	hero            bool
+	arenaStatus     string
 	retailState
 	seeds                 seedWindows
 	sparePeers            map[int32]knownPeer
@@ -197,7 +199,7 @@ func (s *play) info() packet {
 }
 func (s *play) enter() {
 	t := s.base()
-	s.life = life{visualLevel: t.level, actor: &participant{questDwarf: t.race == 4, questRadius: int(t.radius[s.selected.Sex]), mapBot: s.worldBot || s.localMapBot, id: s.selected.ObjectID, owner: s.user, name: s.selected.Name, profession: s.selected.ClassID}, entered: time.Now(), health: t.hp}
+	s.life = life{visualLevel: t.level, actor: &participant{world: &s.game.visibility, questDwarf: t.race == 4, questRadius: int(t.radius[s.selected.Sex]), mapBot: s.worldBot || s.localMapBot, id: s.selected.ObjectID, owner: s.user, name: s.selected.Name, profession: s.selected.ClassID}, entered: time.Now(), health: t.hp}
 	if !s.worldBot && !s.localMapBot {
 		s.actor.gmRequests = make(chan gmRequest)
 		s.actor.goods = make(chan goodsRequest)
@@ -207,6 +209,10 @@ func (s *play) enter() {
 	s.mp = int32(t.mp)
 }
 func (s *play) leave() {
+	if s.qaPilot {
+		s.qaCrystal = qaCrystalRun{}
+		s.qaPair = qaPairState{}
+	}
 	s.digUntil = time.Time{}
 	s.endHiding()
 	s.endGuide()
@@ -271,6 +277,16 @@ func (s *play) updateLife(now time.Time) error {
 		}
 	}
 	if s.health <= 0 {
+		if s.actor != nil {
+			_, deliveries := s.actor.shields.take()
+			for _, d := range deliveries {
+				if d.petHeal != nil {
+					if err := s.applyPartyPetHeal(*d.petHeal, now); err != nil {
+						return err
+					}
+				}
+			}
+		}
 		return nil
 	}
 	if err := s.zoneTick(now); err != nil || s.health <= 0 {
@@ -309,12 +325,8 @@ func (s *play) updateLife(now time.Time) error {
 		}
 		for _, incoming := range deliveries {
 			if incoming.petHeal != nil {
-				if ok, err := s.receivePetHeal(*incoming.petHeal, now); err != nil {
+				if err := s.applyPartyPetHeal(*incoming.petHeal, now); err != nil {
 					return err
-				} else if ok {
-					if err := s.send(s.recoveryInfo()); err != nil {
-						return err
-					}
 				}
 				continue
 			}

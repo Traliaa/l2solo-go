@@ -6,17 +6,6 @@ import (
 	"time"
 )
 
-// Ordinary starter monsters have no elemental or trait modifier, immunity,
-// vulnerability or bonus abnormal resistance for this MEN-based curse.
-func (w *attackSkill) weaknessChance(d *npcData, mods *statMods, magic, shot float64) float64 {
-	def := math.Trunc(d.Stats.Defence.Magic) * factor(&mods.men, d.Stats.Men) * float64(d.Level+89) / 100
-	if def <= 0 {
-		return 0
-	}
-	rate := (float64(w.magicLevel-d.Level+3)*float64(w.levelBonus) + float64(w.activation) + 30 - float64(d.Stats.Men)) * math.Sqrt(magic*shot) * 11 / def
-	return max(10, min(90, rate))
-}
-
 func (n *npc) weaken(now time.Time, m attackModifier) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -188,7 +177,7 @@ func (s *play) modifierImpact(now time.Time, h impact, roll int) error {
 	}
 	m := w.modifier
 	if n != nil {
-		if float64(roll) < w.weaknessChance(n.data, s.game.mods, t.magic, h.shot) {
+		if float64(roll) < w.curseChance(n.data, t.mods, t.magic, h.shot) {
 			n.weaken(now, *m)
 		}
 	} else if w.id == 1409 && h.recipient.actor == nil {
@@ -207,6 +196,8 @@ func (w *attackSkill) buff(now time.Time) herbEffect {
 	m := w.modifier
 	var period time.Duration
 	switch w.id {
+	case 1229:
+		period = 666 * time.Millisecond
 	case 441:
 		period = 3 * 666 * time.Millisecond
 	case 341:
@@ -238,7 +229,7 @@ func (s *play) applyModifier(now time.Time, b herbEffect) bool {
 		t, _, _ := s.attributes()
 		s.health = s.recoverHP(t.hp, t.hp/2)
 	}
-	if b.id == 441 || b.id == 341 {
+	if b.id == 1229 || b.id == 441 || b.id == 341 {
 		b.next = now.Add(b.period)
 	}
 	if resurrectionBlessing(b.id) && b.reviver == "" {
@@ -254,4 +245,26 @@ func (s *play) applyModifier(now time.Time, b herbEffect) bool {
 		s.limitAfterChant(replaced)
 	}
 	return true
+}
+
+// Creature.onHitTimer sums ABSORB_DAMAGE_PERCENT before truncating once.
+func meleeAbsorption(b map[int32]herbEffect, now time.Time, damage, applied int32) float64 {
+	var percent float64
+	if now.Before(b[1357].until) {
+		percent = 5
+	}
+	// Preserve existing herb accounting when Vampiric Rage isn't active.
+	if !now.Before(b[1268].until) {
+		amount := math.Trunc(float64(damage) * percent / 100)
+		if h := b[5187]; now.Before(h.until) {
+			amount += math.Trunc(float64(applied) * h.amount / 100)
+		}
+		return amount
+	}
+	for _, id := range []int32{1268, 5187} {
+		if h := b[id]; now.Before(h.until) {
+			percent += h.amount
+		}
+	}
+	return math.Trunc(float64(damage) * percent / 100)
 }

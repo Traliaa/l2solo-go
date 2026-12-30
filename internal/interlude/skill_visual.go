@@ -66,8 +66,13 @@ func (s *play) sendWithArea(area *impact, msgs ...packet) error {
 			s.queueVisual(msg, launch, nil, nil)
 		} else if n := s.visible[target]; n != nil {
 			s.queueVisual(msg, launch, n, nil)
+		} else if s.seat != nil && launch != nil && enemyMagic(int32(le.Uint32(launch[5:]))) {
+			// The target may be the opponent's summon, which has no peer entry.
+			if v := s.enemyView(target); v != nil {
+				at := position(s.selected)
+				s.queueVisualAt(at, at, &animation{recipient: s.seat.opponent, matchTarget: v.seat, targetLife: v.generation, msg: msg, launch: launch})
+			}
 		} else if peer := s.peers[target].actor; peer != nil && s.seat == nil {
-			// Match opponents receive the animation through their combat seat.
 			s.queueVisual(msg, launch, nil, peer)
 		}
 	}

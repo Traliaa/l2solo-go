@@ -309,7 +309,12 @@ func TestOrcFighterWorld(t *testing.T) {
 			if s.selected.ClassID != 44 || s.count(8869) != 0 {
 				t.Fatal("missing proof")
 			}
-			exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,$2,1)", c.id, proof)
+			// Java takes the whole proof stack and awards one set of coupons.
+			quantity := 1
+			if q == 414 && route.alt {
+				quantity = 2
+			}
+			exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,$2,$3)", c.id, proof, quantity)
 			reconnect()
 			promote(32097, low+3)
 			click(fmt.Sprintf("%s %d", orcScript, class))

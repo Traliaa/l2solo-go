@@ -47,6 +47,9 @@ func (m *courseMap) indexVendor(g *Game, n *npc) {
 				stock = true
 				continue
 			}
+			if m.qaEquipment && qaGearGrade(g.defs[v.id]) {
+				m.outfits = append(m.outfits, qaOutfit{townStore{n, list}, v})
+			}
 			if g.defs[v.id].grade == "C" || g.defs[v.id].grade == "B" || g.defs[v.id].grade == "A" || g.defs[v.id].grade == "S" {
 				m.vendors = append(m.vendors, vendorItem{n.data.ID, list, v})
 			}
@@ -208,9 +211,20 @@ func (s *play) supplyStep(m *courseMap, now time.Time) courseStep {
 			if step := s.gather(m, id); len(step.mobs) > 0 {
 				return step
 			}
+			if id == 1458 && s.qaPilot {
+				if step := s.qaCrystalHunt(m); len(step.mobs) > 0 {
+					return step
+				}
+			}
 		} else {
 			return courseStep{}
 		}
+	}
+	if s.qaPilot {
+		if s.qaHunting(now) || s.qaShop.blocked(now, s.selected.Xp) {
+			return courseStep{}
+		}
+		return s.qaSupplies(m, now)
 	}
 	if secondParent(s.selected.ClassID) == 0 || supplyGrade(s.base().level) == "" || s.gearUpgrade() != 0 {
 		return s.townSupplies(m)

@@ -3,6 +3,7 @@ package interlude
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -101,7 +102,20 @@ func (p *huntingParty) resumeErrand(now time.Time) {
 		if e.Shop == 0 {
 			trip.step.sale = &lootSale{}
 		}
+		// Pele is also a local shop. Only restore the long QA route
+		// when its saved departure was in the Orc Village area.
+		if s.qaPilot && len(p.members) == 1 && s.worldBot && s.game.server.ID == 1 && e.Vendor == 31952 && e.Shop == 3195201 && distance3(f, qaOrcLanding) <= 16000 {
+			r.qaRemote = true
+			trip.step.npc = e.Vendor
+			return
+		}
 		if e.HeadingBack {
+			return
+		}
+		// An interrupted purchase can predate the first profession.
+		// Finish the saved trip through the normal return path before
+		// starting Sorius, without repeating the outbound shop command.
+		if s.qaPilot && e.Shop != 0 && s.selected.ClassID == 18 && s.journal[406] == 0 && s.careerStep(p.campus).npc == 30327 && len(p.campus.byID[30327]) > 0 {
 			return
 		}
 		for _, n := range p.campus.byID[e.Vendor] {
@@ -110,6 +124,11 @@ func (p *huntingParty) resumeErrand(now time.Time) {
 			}
 			var step courseStep
 			if e.Shop == 0 {
+				// byID also holds quest NPCs excluded from optional trade.
+				// Reapply the same seller index on QA readmission.
+				if s.qaPilot && !slices.Contains(p.campus.buyers, n) {
+					continue
+				}
 				lines := s.lootPlan(p.campus).Sell
 				if len(lines) == 0 {
 					return
@@ -117,12 +136,18 @@ func (p *huntingParty) resumeErrand(now time.Time) {
 				step = dialog(e.Vendor, fmt.Sprintf("npc_%d_Sell", n.id))
 				step.sale = &lootSale{campus: p.campus, vendor: n, lines: lines}
 			} else {
-				plan := s.townSupplies(p.campus)
+				var plan courseStep
+				if s.qaPilot {
+					plan = s.qaSupplies(p.campus, now)
+				} else {
+					plan = s.townSupplies(p.campus)
+				}
 				if plan.restock == nil || plan.restock.vendor != n || plan.list != e.Shop {
 					continue
 				}
 				step = dialog(e.Vendor, fmt.Sprintf("npc_%d_Buy %d", n.id, e.Shop))
 				step.list = e.Shop
+				step.buy = plan.buy
 				r.budget, r.cart = plan.restock.budget, plan.restock.cart
 			}
 			r.vendor = n

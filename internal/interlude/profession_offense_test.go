@@ -102,7 +102,7 @@ func checkOffense(t *testing.T, s *play, d skillDefinition) {
 	if len(a.pending) != 1 || before-a.count(w.consumeID) != w.consumeCount {
 		t.Fatal("cast", d.ID, len(a.pending), before, a.count(w.consumeID))
 	}
-	if w.consumeID != 0 {
+	if w.consumeID != 0 || d.ID == 1181 {
 		cast()
 		if len(a.pending) != 1 || before-a.count(w.consumeID) != w.consumeCount {
 			t.Fatal("duplicate cost", d.ID)
@@ -152,7 +152,7 @@ func checkOffense(t *testing.T, s *play, d skillDefinition) {
 				if (mob.magic.target == nil) != affected {
 					t.Fatal("spell turning")
 				}
-			case 1213:
+			case 1105, 1213:
 				if mob.running == affected || len(mob.hate) != 1 || mob.hp != 10000 {
 					t.Fatal("mirage")
 				}
@@ -172,7 +172,10 @@ func checkOffense(t *testing.T, s *play, d skillDefinition) {
 		}
 		return
 	}
-	if (w.id == 1031 || w.id == 1172 || w.id == 1069 || w.id == 1201) && (w.hate <= 0 || n.hate[a.actor] < int64(w.hate)) {
+	if w.id == 1181 && (n.hate[a.actor] < int64(w.hate) || near.hate[a.actor] < int64(w.hate) || far.hate[a.actor] != 0) {
+		t.Fatal("Flame Strike area threat")
+	}
+	if (w.id == 1159 || w.id == 1231 || w.id == 1031 || w.id == 1172 || wizardBolt(w.id) || w.id == 1069 || w.id == 1201) && (w.hate <= 0 || n.hate[a.actor] < int64(w.hate)) {
 		t.Fatal("missing spell threat", w.id, n.hate)
 	}
 	if w.power > 0 && n.hp >= 10000 || w.power == 0 && n.hp != 10000 || far.hp != 10000 || len(far.curses) != 0 {

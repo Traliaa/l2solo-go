@@ -4,6 +4,23 @@ package interlude
 
 import "math"
 
+func (w *attackSkill) directMysticAttack() bool {
+	return w != nil && (w.id == 1177 || w.id == 1147 || w.id == 1090)
+}
+
+func (h impact) capturedPlayerHeal() bool {
+	return h.servitorID == 0 && h.spell != nil && (h.spell.id == 1011 || h.spell.id == 1015) && h.spell.heal > 0
+}
+
+// MagicUseTask owns its target independently of the player's selection.
+func (s *play) keepsCastTarget() bool {
+	if len(s.pending) != 1 {
+		return false
+	}
+	h := s.pending[0]
+	return s.castingStarterStrike() || h.capturedPlayerHeal() || h.target != nil && h.spell != nil && (h.spell.directMysticAttack() || wizardBolt(h.spell.id))
+}
+
 func starterAttack(id int32) bool {
 	switch id {
 	case 1012, 42, 254, 3, 16, 29, 56, 70, 1090, 1147, 1177:
@@ -104,7 +121,7 @@ func (s *play) finishRestoration(h impact) error {
 				return cancel()
 			}
 		}
-		if s.shieldView(h.recipient, w) == nil {
+		if s.shieldImpactView(h) == nil {
 			a.shields.mu.Unlock()
 			return cancel()
 		}

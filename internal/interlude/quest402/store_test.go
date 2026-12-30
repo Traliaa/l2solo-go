@@ -30,3 +30,42 @@ func TestRestoreKnightInventory(t *testing.T) {
 		t.Fatal("premature exchange after reload")
 	}
 }
+
+func TestBathisOneNecklaceAtLevel20(t *testing.T) {
+	one := storage.InterludeItem{Quantity: 1, EquippedSlot: -1}
+	s, err := restore(1, stacks{Esquire: one, 1168: one, 1169: one})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for count := 1; count < 10; count++ {
+		id, _, mobs := s.Objective()
+		if id != 0 || len(mobs) != 1 || mobs[0] != 20775 || s.Count(1169) != count {
+			t.Fatal("hunt", count, id, mobs, s)
+		}
+		if next, _ := s.Talk(30332); next != s {
+			t.Fatal("early exchange")
+		}
+		s = s.Kill(20775, 9)
+	}
+	if id, _, mobs := s.Objective(); id != 30332 || len(mobs) != 0 || s.Count(1169) != 10 || s.Kill(20775, 0) != s {
+		t.Fatal("quota", s)
+	}
+	paid, _ := s.Talk(30332)
+	if paid.Count(1162) != 1 || paid.Count(1168) != 0 || paid.Count(1169) != 0 || paid.Kill(20775, 0) != paid {
+		t.Fatal("exchange", paid)
+	}
+	if next, _ := paid.Talk(30332); next != paid {
+		t.Fatal("duplicate coin")
+	}
+	s, err = restore(1, stacks{Esquire: one, 1162: one, 1163: one, 1164: one})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done, reward := s.Choose(Vasper, 14, 0, 20)
+	if done.Count(Proof) != 1 || reward != (Reward{XP: 3200, SP: 1500}) {
+		t.Fatal(done, reward)
+	}
+	if repeat, r := done.Choose(Vasper, 14, 0, 20); repeat != done || r != (Reward{}) {
+		t.Fatal("repeat payout")
+	}
+}

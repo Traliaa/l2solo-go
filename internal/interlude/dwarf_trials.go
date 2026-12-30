@@ -30,10 +30,13 @@ func (x *dwarfStep) guild() {
 	case "30688-02.htm":
 		x.swap(-3126, 3127)
 	case "30210-10.htm":
-		if h(3125) && !h(3129) {
+		if x.stage == 5 && h(3125) && !h(3126) && !h(3127) && !h(3129) {
 			x.swap(3129)
 		}
 	case "30298-04.htm":
+		if x.stage != 5 || x.level < 36 || !h(3124) {
+			return
+		}
 		x.swap(-3124, 3135)
 		if x.class == 56 {
 			x.page = "05"
@@ -53,6 +56,7 @@ func (x *dwarfStep) guild() {
 		case 20200, 20201, 20083, 20202, 20168:
 			id := map[int32]int32{20200: 3130, 20201: 3130, 20083: 3131, 20202: 3132, 20168: 3133}[n]
 			if h(3129) && c(id) < 70 {
+				// Norman checks the count before granting the entire batch.
 				x.delta[id] = [...]int32{5, 7, 7, 10}[id-3130]
 			}
 		case 20079, 20080:

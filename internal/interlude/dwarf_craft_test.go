@@ -24,6 +24,7 @@ func TestDwarfCraftWorld(t *testing.T) {
 	if len(p.recipes) != 736 || p.scrolls[5008] != 138 {
 		t.Fatal("dwarf catalog")
 	}
+	checkRecipeExpansion(t, p)
 	if !p.report.Warsmith {
 		t.Fatal("rebuild private JSON pack with Warsmith dialogs")
 	}
@@ -308,5 +309,53 @@ func TestDwarfCraftWorld(t *testing.T) {
 			}
 			t.Log("verified dwarf recipes", len(p.recipes), "failed attempts", failedRolls)
 		})
+	}
+}
+
+func checkRecipeExpansion(t *testing.T, p gamePack) {
+	t.Helper()
+	s := play{game: &Game{gamePack: p}}
+	for _, class := range []int32{53, 54, 55, 56, 57} {
+		cls, ok := p.classes[class]
+		if !ok {
+			continue
+		}
+		s.selected = &character{ClassID: class}
+		seen := map[int32]bool{}
+		for _, v := range s.lessons(cls, nil) {
+			if v.ID != 1368 {
+				continue
+			}
+			if !recipeExpansion(v) || seen[v.Level] {
+				t.Fatal("expansion", class, v.Level)
+			}
+			seen[v.Level] = true
+			cls.training = []skillLearn{v}
+			offered := func(level, known int32) bool {
+				cls.level = level
+				return len(s.lessons(cls, map[int32]int32{1368: known})) == 1
+			}
+			if !offered(v.Required, v.Level-1) || offered(v.Required-1, v.Level-1) || offered(v.Required, v.Level) || v.Level > 1 && offered(v.Required, v.Level-2) {
+				t.Fatal("rank", class, v.Level)
+			}
+			s.learned = []skillDefinition{{ID: 172, DisplayLevel: 1}, v.Def}
+			if got := s.craftLimit(); got != 50+6*int(v.Level) {
+				t.Fatal("limit", got)
+			}
+			cls.training[0].Books = slices.Clone(v.Books)
+			cls.training[0].Books[0].Count--
+			if offered(v.Required, v.Level-1) {
+				t.Fatal("wrong proof price")
+			}
+			cls.training[0] = v
+			cls.class = 11
+			if offered(v.Required, v.Level-1) {
+				t.Fatal("non-dwarf")
+			}
+			cls.class = class
+		}
+		if len(seen) != 8 {
+			t.Fatal("missing expansion ranks", class, seen)
+		}
 	}
 }

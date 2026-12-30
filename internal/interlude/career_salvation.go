@@ -46,7 +46,8 @@ func (s *play) revivalBlessing(now time.Time) (packet, bool) {
 			return nil, true
 		}
 		s.reviveOffer = true
-		return packet{0xed}.ints(revivePrompt, 1, 0).text(h.reviver).ints(0, 0), true
+		s.blessingRequest = nextRevivalRequest()
+		return packet{0xed}.ints(revivePrompt, 1, 0).text(h.reviver).ints(0, int32(s.blessingRequest)), true
 	}
 	return nil, false
 }
@@ -55,7 +56,7 @@ func (s *play) answerBlessing(b []byte) error {
 	if len(b) != 13 {
 		return errPacket
 	}
-	if !s.reviveOffer || s.health > 0 || le.Uint32(b[1:]) != revivePrompt {
+	if !s.reviveOffer || s.health > 0 || le.Uint32(b[1:]) != revivePrompt || s.blessingRequest == 0 || le.Uint32(b[9:]) != s.blessingRequest {
 		return nil
 	}
 	s.reviveOffer = false

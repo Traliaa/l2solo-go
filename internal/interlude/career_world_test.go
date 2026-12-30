@@ -281,6 +281,49 @@ func TestCareerWorld(t *testing.T) {
 					t.Fatal("completion", s.progress(id))
 				}
 			}
+			switch key {
+			case 5, 20, 33, 46:
+				proofs := r.Proofs()
+				setLevel := func(level int) {
+					t.Helper()
+					s.leave()
+					s = nil
+					_, err := db.ExecContext(ctx, "UPDATE interlude_characters SET xp=$2 WHERE object_id=$1", c.id, p.experience.ToLevel[level])
+					must(err)
+					login()
+					if int(s.base().level) != level {
+						t.Fatal("wrong transfer level", s.base().level)
+					}
+				}
+				setLevel(39)
+				submitTransfer(t, s, r)
+				if int(s.selected.ClassID) != class || s.page != p.careers.pages[r.Script()][r.Response(39, s.progress(0).Bag)] {
+					t.Fatal("early transfer or wrong low-level page")
+				}
+				setLevel(40)
+				// Last mark disappears in storage after the inventory snapshot.
+				res, err := db.ExecContext(ctx, "DELETE FROM interlude_items WHERE character_id=$1 AND item_id=$2", c.id, proofs[2])
+				must(err)
+				rows, err := res.RowsAffected()
+				must(err)
+				if rows != 1 {
+					t.Fatal("missing last mark")
+				}
+				submitTransfer(t, s, r)
+				if int(s.selected.ClassID) != class || s.page == p.careers.pages[r.Script()][r.Response(40, s.progress(0).Bag)] {
+					t.Fatal("reported success after failed debit")
+				}
+				login()
+				if int(s.selected.ClassID) != class || s.count(8870) != 0 || s.count(int32(proofs[0])) != 1 || s.count(int32(proofs[1])) != 1 || s.count(int32(proofs[2])) != 0 {
+					t.Fatal("partial transfer after reconnect")
+				}
+				submitTransfer(t, s, r)
+				if s.page != p.careers.pages[r.Script()][r.Response(40, s.progress(0).Bag)] {
+					t.Fatal("wrong missing-mark page after reconnect")
+				}
+				give(proofs[2], 1)
+				login()
+			}
 			careerTransfer(t, s, r)
 			login()
 			if int(s.selected.ClassID) != key || s.count(8870) != 15 {
@@ -290,6 +333,20 @@ func TestCareerWorld(t *testing.T) {
 	}
 }
 func careerTransfer(t *testing.T, s *play, r pr.Second) {
+	t.Helper()
+	cmd := submitTransfer(t, s, r)
+	if err := s.process(s.ctx, packet{0x21}.text(cmd)); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range r.Proofs() {
+		if s.count(int32(item)) != 0 {
+			t.Fatal("mark retained", item)
+		}
+	}
+}
+
+func submitTransfer(t *testing.T, s *play, r pr.Second) string {
+	t.Helper()
 	master := map[string]int32{"ElfHumanFighterChange2": 30109, "ElfHumanWizardChange2": 30115, "ElfHumanClericChange2": 30120, "DarkElfChange2": 30195, "OrcChange2": 30513}[r.Script()]
 	careerVisit(t, s, master)
 	prefix := "Script " + r.Script()
@@ -324,15 +381,7 @@ func careerTransfer(t *testing.T, s *play, r pr.Second) {
 					click(c)
 				}
 				click(cmd)
-				if err := s.process(s.ctx, packet{0x21}.text(cmd)); err != nil {
-					t.Fatal(err)
-				}
-				for _, item := range r.Proofs() {
-					if s.count(int32(item)) != 0 {
-						t.Fatal("mark retained", item)
-					}
-				}
-				return
+				return cmd
 			}
 		}
 		for k := range pages {
@@ -343,6 +392,7 @@ func careerTransfer(t *testing.T, s *play, r pr.Second) {
 		}
 	}
 	t.Fatal("no master action")
+	return ""
 }
 func careerStrike(t *testing.T, s *play, id int32, lethal bool) {
 	t.Helper()

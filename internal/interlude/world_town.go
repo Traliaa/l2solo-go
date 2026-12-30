@@ -42,11 +42,13 @@ type townStore struct {
 	list   int32
 }
 type supplyRun struct {
-	vendor    *npc
-	field     point
-	cart      [2]offer
-	out, back townLeg
-	budget    int32
+	vendor          *npc
+	field           point
+	cart            [2]offer
+	out, back       townLeg
+	qaRemote        bool
+	qaReturnBlocked bool
+	budget          int32
 }
 
 // Only buy charges that the equipped weapon and the hunting rotation can use.
@@ -148,7 +150,7 @@ func (s *play) budgetCart(items []offer, k int, shots bool, budget int32) [2]off
 			cart[1].count = packs * cost
 		}
 	}
-	if cart != [2]offer{} && (s.bartzStock() || s.bartzShotsEnabled()) && !s.fitsStock(cart) {
+	if cart != [2]offer{} && (s.bartzStock() || s.bartzShotsEnabled() || s.qaPilot) && !s.fitsStock(cart) {
 		return [2]offer{}
 	}
 	return cart
@@ -220,6 +222,9 @@ func (s *play) buyStock(n *npc, step courseStep) error {
 	run := step.restock
 	if n != run.vendor || s.merchant != n.id || s.selling || s.shop != step.list {
 		return nil
+	}
+	if s.qaPilot && step.buy.id != 0 {
+		return s.buyQAOutfit(n, step)
 	}
 	k := s.huntShotKind()
 	available := s.count(57) - run.back.fare

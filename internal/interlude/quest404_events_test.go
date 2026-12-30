@@ -1,6 +1,7 @@
 package interlude
 
 import (
+	"strconv"
 	"testing"
 	"time"
 )
@@ -97,6 +98,37 @@ func TestQuest404ForeignAndReplay(t *testing.T) {
 	for _, want := range []int{1, 1} {
 		if err := s.land(mob, time.Now(), 1); err != nil || draws != want || s.journal[404] != 8 {
 			t.Fatal("kill rolls", err, draws)
+		}
+	}
+}
+
+func TestWizardScriptLinkAfterLogin(t *testing.T) {
+	for _, tc := range []struct {
+		id, stage int32
+		page      string
+	}{{30391, 0, "30391-02.htm"}, {30391, 8, "30391-05.htm"}, {30411, 2, "30411-02.htm"}, {30412, 5, "30412-02.htm"}, {30410, 5, "30410-01.htm"}, {30413, 8, "30413-02.htm"}, {30409, 11, "30409-02.htm"}} {
+		s := wizardSession(t)
+		s.game.wizardPages = map[string]string{tc.page: "shown"}
+		s.journal[404] = tc.stage
+		n := testNPC404(s, tc.id, "Script")
+		selected := "npc_" + strconv.Itoa(int(n.id)) + "_Script " + wizardQuest
+		click := func(cmd, want string) {
+			t.Helper()
+			if err := s.process(s.ctx, packet{0x21}.text(cmd)); err != nil || s.page != want || s.journal[404] != tc.stage {
+				t.Fatal(tc, cmd, s.page, err)
+			}
+		}
+		click(selected, "")
+		for _, cmd := range []string{"Script " + wizardQuest, selected} {
+			menu := `<a action="bypass -h ` + cmd + `">`
+			s.pageSource, s.page = n, menu
+			s.selected.PosX = 251
+			click(cmd, menu)
+			s.selected.PosX = 0
+			click("npc_1_Script "+wizardQuest, menu)
+			click("Script", menu)
+			click(cmd, "shown")
+			click(cmd, "shown")
 		}
 	}
 }

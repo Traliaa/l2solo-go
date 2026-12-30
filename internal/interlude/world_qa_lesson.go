@@ -85,3 +85,34 @@ func (s *play) qaSelfSkill(now time.Time, t template) int32 {
 	}
 	return aura
 }
+
+type qaLessonRetry struct {
+	npc, skill, rank int32
+	until            time.Time
+}
+
+// SkillLearn.xml also lists warehouse keepers. Require the handler that
+// accepts SkillList and compare both walking legs of the actual gate route.
+func (m *courseMap) qaLessonDistance(s *play, n *npc, lesson skillLearn, now time.Time) (float64, bool) {
+	switch n.data.Type {
+	case "Trainer", "VillageMaster", "Folk":
+	default:
+		return 0, false
+	}
+	from, to := position(s.selected), n.location()
+	d := distance3(from, to)
+	q := s.qaTravel.lessonRetry
+	if now.Before(q.until) && lesson.ID == q.skill && lesson.Level == q.rank && (n.data.ID == q.npc || d > 220) {
+		return 0, false
+	}
+	if !qaMerchantFloor(s.game.geo, to) {
+		return 0, false
+	}
+	speed := float64(s.speed())
+	if gate, i := m.gate(s, to, now); gate != nil {
+		v := s.game.gates[gate.data.ID][i]
+		d = distance3(from, gate.location()) + distance3(point{v.X, v.Y, v.Z}, to) + 3*speed
+	}
+	// The course ends after two minutes even if every click succeeds.
+	return d, d <= 120*speed
+}

@@ -3,6 +3,7 @@ package interlude
 import (
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"strconv"
 	"strings"
 	"time"
@@ -170,6 +171,11 @@ func attributeFactor(diff float64) float64 {
 	return min(1.25, 1.025+math.Sqrt(diff*diff*diff/2)*.0001)
 }
 
+func (s *play) areaMonster(n *npc) bool {
+	return n != nil && n.data != nil && n.monster() && !n.castleTower && (!n.castleGuard || s.guardHostile(n)) &&
+		(n.dwarfOwner == 0 || s.actor != nil && n.dwarfOwner == s.actor.id)
+}
+
 func (s *play) spellTargets(n *npc, w *attackSkill, now time.Time, roll func(int) int) []*npc {
 	return s.areaTargets(n, w, now, roll, knownPeer{})
 }
@@ -210,7 +216,7 @@ func (s *play) areaTargets(n *npc, w *attackSkill, now time.Time, roll func(int)
 		}
 	}
 	for _, other := range s.visible {
-		if other == nil || other == n || !other.monster() || other.castleTower || other.castleGuard && !s.guardHostile(other) || other.dwarfOwner != 0 && other.dwarfOwner != s.actor.id {
+		if other == n || !s.areaMonster(other) {
 			continue
 		}
 		to := other.location()
@@ -258,7 +264,9 @@ func (s *play) elementImpact(h impact, now time.Time, roll func(int) int) error 
 		var peerID int32
 		kept := h.targets[:0]
 		for _, n := range h.targets {
-			if s.visible[n.id] != n || n.health(now, 0) <= 0 {
+			// Like Wind Strike, a visible corpse stays in the captured list.
+			// Impact charges MP and skips damage against a dead target.
+			if s.visible[n.id] != n || !wizardBolt(w.id) && n.health(now, 0) <= 0 {
 				continue
 			}
 			from, to := position(s.selected), n.location()
@@ -398,8 +406,15 @@ func (s *play) elementImpact(h impact, now time.Time, roll func(int) int) error 
 		}
 		attr := s.spellAttribute(n, w, now)
 		landed := w.curse != nil && float64(roll(100)) < w.elementChance(n.data, t.mods, t.magic, h.shot, attr*n.magicDebuffScale(now)/n.spellDefence(now))
-		if w.id == 1210 || w.id == 1399 {
+		if w.id == 1210 || w.id == 1399 || w.id == 1398 {
 			capMP := n.data.maxMonsterMP(t.mods)
+			if w.id == 1398 {
+				def := n.spellDefence(now) * math.Trunc(n.data.Stats.Defence.Magic) * factor(&t.mods.men, n.data.Stats.Men) * float64(n.data.Level+89) / 100
+				s.hateImpact(n, w, now, roll)
+				if !magicAffected(t.magic, def, rand.NormFloat64()) {
+					continue
+				}
+			}
 			damage := manaDamage(t, n, w, h.shot, capMP, weapon != 20, now, roll)
 			if err := s.burnMana(n, w, now, capMP, damage, landed); err != nil {
 				return err
@@ -409,7 +424,7 @@ func (s *play) elementImpact(h impact, now time.Time, roll func(int) int) error 
 		if w.power == 0 {
 			n.mu.Lock()
 			if n.hp > 0 && !n.resolving {
-				if (w.id == 1069 || w.id == 1201) && s.actor != nil {
+				if (w.id == 1105 || w.id == 1069 || w.id == 1201) && s.actor != nil {
 					s.addSkillHate(n, w)
 				} else if w.id != 1049 && w.id != 1273 {
 					n.provoke(s.actor)
@@ -441,12 +456,21 @@ func (s *play) elementImpact(h impact, now time.Time, roll func(int) int) error 
 			n.mu.Unlock()
 			continue
 		}
-		damage := elementDamage(t, n, w, h.shot, attr, weapon != 20, now, roll)
+		damage := elementDamagePower(t, n, w, h.shot, attr, weapon != 20, now, roll, w.magicPower(s.health, t.hp))
+		if w.id == 1159 && damage <= 0 {
+			s.hateImpact(n, w, now, roll)
+			continue
+		}
 		var applied int32
 		if err := s.landMeasured(n, now, damage, w.overHit, &applied); err != nil {
 			return err
 		}
-		if (w.id == 1031 || w.id == 1172) && s.actor != nil {
+		if w.id == 1231 {
+			if err := s.applyFlare(w, now); err != nil {
+				return err
+			}
+		}
+		if (w.id == 1031 || w.id == 1172 || w.id == 1181 || wizardBolt(w.id) || w.id == 1159 || w.id == 1231) && s.actor != nil {
 			n.mu.Lock()
 			if n.hp > 0 && !n.resolving {
 				s.addSkillHate(n, w)
@@ -506,6 +530,9 @@ func (s *play) elementImpact(h impact, now time.Time, roll func(int) int) error 
 }
 
 func elementDamage(t template, n *npc, w *attackSkill, shot, attr float64, armed bool, now time.Time, roll func(int) int) int32 {
+	return elementDamagePower(t, n, w, shot, attr, armed, now, roll, float64(w.power))
+}
+func elementDamagePower(t template, n *npc, w *attackSkill, shot, attr float64, armed bool, now time.Time, roll func(int) int, power float64) int32 {
 	def := n.spellDefence(now) * math.Trunc(n.data.Stats.Defence.Magic) * factor(&t.mods.men, n.data.Stats.Men) * float64(n.data.Level+89) / 100
 	if def <= 0 {
 		return 0
@@ -515,7 +542,7 @@ func elementDamage(t template, n *npc, w *attackSkill, shot, attr float64, armed
 		rate *= factor(&t.mods.wit, t.wit)
 	}
 	crit := rate > float64(roll(1000))
-	damage := 91 * math.Sqrt(t.magic*shot) / def * float64(w.power)
+	damage := 91 * math.Sqrt(t.magic*shot) / def * power
 	chance := 100 - int(math.Round(float64(float32(math.Pow(1.3, float64(n.data.Level-w.magicLevel))))))
 	if roll(100) >= chance {
 		if roll(100) < chance && n.data.Level-t.level <= 9 {

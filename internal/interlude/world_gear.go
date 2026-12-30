@@ -50,6 +50,9 @@ func (s *play) gearUpgrade() int32 {
 	var gain int64
 	for i := range b {
 		v := &b[i]
+		if s.qaPilot && s.qaPair.blocked[v.ObjectID] {
+			continue
+		}
 		delta := evaluate(v)
 		if delta > gain || delta == gain && gain > 0 && v.ObjectID < best {
 			best, gain = v.ObjectID, delta
@@ -66,11 +69,23 @@ func (t *huntingParty) upgradeGear(now time.Time) error {
 		if !s.partyReady(now) || len(s.move.path) != 0 || s.auto != nil || s.closingOn != nil {
 			continue
 		}
+		if s.qaPilot && s.qaPair.restore.ObjectID != 0 {
+			if err := s.retryQAPair(func(b packet) error { return s.process(s.ctx, b) }); err != nil {
+				return err
+			}
+			s.publishPeer()
+			continue
+		}
+		if s.qaPilot && s.qaCrystal.receipt.ObjectID != 0 {
+			if err := s.qaCrystallize(now); err != nil {
+				return err
+			}
+		}
 		if err := s.smithCraft(); err != nil {
 			return err
 		}
 		if id := s.gearUpgrade(); id != 0 {
-			if err := s.process(s.ctx, packet{0x14}.ints(id, 0)); err != nil {
+			if err := s.wearUpgrade(id, func(b packet) error { return s.process(s.ctx, b) }); err != nil {
 				return err
 			}
 			s.publishPeer()
@@ -84,6 +99,7 @@ func (s *play) gearEvaluator() func(*held) int64 {
 	base := s.base()
 	mage := starterFor(s.selected.ClassID) == 10
 	bartz := s.bartzGear()
+	qaSecond := s.qaPilot && secondParent(s.selected.ClassID) != 0
 	var class int32
 	if bartz {
 		class = classFamily(s.selected.ClassID)
@@ -117,6 +133,11 @@ func (s *play) gearEvaluator() func(*held) int64 {
 		if v.EquippedSlot >= 0 || slot < 0 || slot >= 13 || d.category == 3 || d.stackable || d.lure || d.nonCombatRod || d.petRestricted || d.petSpecies != "" || d.potion != nil || !wearableGrade(d.grade, base.level) {
 			return 0
 		}
+		// A drop or crafted item must meet the same class restrictions
+		// as a QA purchase. Quest weapons are handled before evaluation.
+		if qaSecond && !bartzSuitable(s.selected.ClassID, d) {
+			return 0
+		}
 		if slot == 7 && (d.stats["pAtkSpd"] <= 0 || d.stats["pAtkRange"] <= 0 || d.bow && b.arrowFor(d.grade) == nil) {
 			return 0
 		}
@@ -126,7 +147,7 @@ func (s *play) gearEvaluator() func(*held) int64 {
 		if slot == 11 && worn[10] != nil && worn[10].def.mask == 0x8000 {
 			return 0
 		}
-		if (d.mask == 6 || d.mask == 48) && worn[slot] != nil && slot < 12 && worn[slot+1] == nil {
+		if (d.mask == 6 || d.mask == 48) && worn[slot] != nil && slot < 12 && (worn[slot+1] == nil || s.qaPilot && qaReplaceSecond(d, worn[slot], worn[slot+1])) {
 			slot++
 		}
 		delta := score(d)

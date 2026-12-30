@@ -49,4 +49,16 @@ func TestKreedNoQuest(t *testing.T) {
 			t.Fatal(s.page)
 		}
 	}
+
+	for _, cmd := range []string{"Script", "npc_42_Script " + knightName} {
+		sink.frames = nil
+		if err := s.process(context.Background(), packet{0x21}.text(cmd)); err != nil || len(sink.frames) != 1 || s.page != "empty" {
+			t.Fatal(cmd, err, sink.frames)
+		}
+	}
+	s.page = `<a action="bypass -h Script">`
+	s.selected.PosX = 251
+	if err := s.process(context.Background(), packet{0x21}.text("Script")); err != nil || s.page == "empty" {
+		t.Fatal(err, s.page)
+	}
 }

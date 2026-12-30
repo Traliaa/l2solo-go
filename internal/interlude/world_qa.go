@@ -93,18 +93,34 @@ func (g *Game) qaRoster(ctx context.Context, c *sql.Conn) (actors []*qaActor, er
 	return actors, nil
 }
 
+// A killing blow can commit after updateLife in the same tick. Observe
+// the published award without applying it to the session a second time.
+func (s *play) qaLevelXP() (int32, int64) {
+	xp := s.selected.Xp
+	if s.actor != nil && s.actor.id == s.selected.ObjectID && s.actor.owner == s.user {
+		if award := s.actor.progress.Load(); award != nil {
+			xp = max(xp, award.Xp)
+		}
+	}
+	return s.game.classes[s.selected.ClassID].atXP(xp).level, xp
+}
+
 func (a *qaActor) snapshot() {
 	s := a.session.members[0]
 	if s.selected == nil {
 		return
 	}
 	a.pos = position(s.selected)
-	p := qaProgress{class: s.selected.ClassID, level: s.base().level, xp: s.selected.Xp}
+	level, xp := s.qaLevelXP()
+	p := qaProgress{class: s.selected.ClassID, level: level, xp: xp}
 	if p.class == a.path.starter && p.level >= 19 {
 		p.quest = a.path.quest
 	}
 	if p.class == 56 && p.level >= 35 {
 		for i, id := range [...]int32{216, 221, 231} {
+			if p.level < int32(35+2*i) {
+				break
+			}
 			if s.count(warsmithPath.proofs[i]) == 0 {
 				p.quest = id
 				break
@@ -116,6 +132,9 @@ func (a *qaActor) snapshot() {
 				continue
 			}
 			for i, id := range route.Quests {
+				if p.level < int32(35+2*i) {
+					break
+				}
 				if s.count(int32(route.Proofs()[i])) == 0 {
 					p.quest = int32(id)
 					break
@@ -126,9 +145,6 @@ func (a *qaActor) snapshot() {
 	target := a.party.focus
 	if trip := a.party.trip; trip != nil {
 		target = trip.target
-		if trip.step.trial > 0 && p.quest == 0 && p.class == a.path.first {
-			p.quest = int32(trip.step.trial)
-		}
 	}
 	if target != nil && target.data != nil {
 		a.npc = target.data.ID
@@ -137,8 +153,20 @@ func (a *qaActor) snapshot() {
 		p.stage = s.journal[p.quest]
 		if p.quest == 402 && s.knight != nil {
 			p.goal = qaObjective(p.quest, p.stage, func(id int32) int32 { return int32(s.knight.saved.Count(id)) })
+		} else if p.quest == 229 && p.stage == 6 {
+			// The Witchcraft sword can already be in the right hand.
+			p.goal = qaObjective(p.quest, p.stage, func(id int32) int32 {
+				if id == 3029 && s.dutyHand() == id {
+					return 1
+				}
+				return s.count(id)
+			})
 		} else if p.quest != 402 {
 			p.goal = qaObjective(p.quest, p.stage, s.count)
+			if p.quest == a.path.quest && p.class == a.path.starter {
+				items := elvenItems[p.quest]
+				p.goal.proof = len(items) > 0 && s.count(items[len(items)-1]) > 0
+			}
 		}
 	}
 	a.current = p
@@ -207,7 +235,7 @@ func (g *Game) qaLoop(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	campus := courseMap{racial: true, knight: true, populationSecond: true}
+	campus := courseMap{qaEquipment: true, racial: true, knight: true, populationSecond: true}
 	probe, done := context.WithTimeout(ctx, 2*time.Second)
 	err = c.QueryRowContext(probe, "SELECT to_regclass('public.bot_errands') IS NOT NULL").Scan(&campus.errands)
 	done()
@@ -242,6 +270,7 @@ func (g *Game) qaLoop(ctx context.Context) error {
 		}
 		a.party.members = a.session.members
 		a.party.campus = &campus
+		a.party.qaAnchor(a.session.members[0])
 		a.snapshot()
 		reason, stop := a.watch.observe(time.Now(), a.path, a.current)
 		a.record(reason, stop, nil)

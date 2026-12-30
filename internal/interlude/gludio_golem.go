@@ -147,12 +147,15 @@ func (s *play) summonBody(n *npc, now time.Time, reach int32, consume bool) bool
 	return s.consumeBodyAt(n, position(s.selected), now, reach, consume)
 }
 func (s *play) consumeBodyAt(n *npc, src point, now time.Time, reach int32, consume bool) bool {
-	if n == nil || s.visible[n.id] != n || n.data.Type != "Monster" || n.raid != nil || s.game.geo == nil {
+	return s.consumeSameBody(n, src, now, reach, consume, time.Time{})
+}
+func (s *play) consumeSameBody(n *npc, src point, now time.Time, reach int32, consume bool, revive time.Time) bool {
+	if n == nil || s.visible[n.id] != n || n.data == nil || n.data.Type != "Monster" || n.raid != nil || s.game.geo == nil {
 		return false
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if n.hp != 0 || n.spoil != nil && n.spoil.busy || n.consumedBody || n.resolving || !now.Before(n.revive) || distance3(src, n.location()) > float64(reach) || !s.game.geo.canSeeTarget(src, n.location()) {
+	if !revive.IsZero() && !n.revive.Equal(revive) || n.hp != 0 || n.spoil != nil && n.spoil.busy || n.consumedBody || n.resolving || !now.Before(n.revive) || distance3(src, n.location()) > float64(reach) || !s.game.geo.canSeeTarget(src, n.location()) {
 		return false
 	}
 	if consume {

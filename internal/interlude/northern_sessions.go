@@ -146,7 +146,7 @@ func (s *play) dwarfTransfer(cmd, script string, q int32, step fighterStep) erro
 	if cmd != fmt.Sprintf("%s %d", script, step.class) {
 		return s.showPage(n, pages[strings.TrimPrefix(cmd, script+" ")])
 	}
-	proof := s.count(step.proofs[0]) == 1
+	proof := s.count(step.proofs[0]) > 0
 	switch {
 	case s.selected.ClassID == step.class:
 		return show(6)

@@ -44,10 +44,12 @@ type battle struct {
 	weakness                attackModifier
 	weakUntil               time.Time
 	resolving               bool
+	killUncertain           bool // Unknown commit: keep combat closed, but allow timed despawn.
 	damage, hate            map[*participant]int64
 	dragonHits              map[*participant]map[int32]dragonHit
 	regen, ready, hit, step time.Time
 	fraction, travel        float64
+	attackTarget            int32 // AI intention, separate from a scheduled swing; protected by npc.mu.
 	victim                  *participant
 	amount                  int32
 }
@@ -334,13 +336,24 @@ func (s *play) landResolved(n *npc, now time.Time, damage int32, overHit bool, a
 		drops = append(drops, planPile(n, s.selected.ObjectID, now, 6353, 1, &s.game.gamePack))
 	}
 	firstKill := (n.data.ID == 18342 || n.data.ID == 20001) && s.quest.Stage == 1
+	credit := s.knightPathHit(n.data.ID)
 	settle := func(err error) error {
 		// Fail closed until world recovery if the database cannot resolve a commit.
 		if errors.Is(err, errKillUnknown) {
+			if n.data.ID == 27101 {
+				n.mu.Lock()
+				n.killUncertain = true
+				n.mu.Unlock()
+			}
 			return err
 		}
 		n.mu.Lock()
-		n.resolving = false
+		// Keep the pre-deadline hit eligible through both career callbacks.
+		if err == nil && n.data.ID == 27101 && s.career != nil {
+			defer func() { n.mu.Lock(); n.resolving = false; n.mu.Unlock() }()
+		} else {
+			n.resolving = false
+		}
 		if err != nil {
 			if dragon.control != 0 {
 				if previous.control == 0 {
@@ -494,21 +507,17 @@ func (s *play) landResolved(n *npc, now time.Time, damage int32, overHit bool, a
 				return err
 			}
 		}
-		if s.game.report.DarkFighters && s.selected.ClassID == 31 {
-			var q int32
-			switch n.data.ID {
-			case 20049, 20038, 20043:
-				q = 410
-			case 20369, 27036:
-				q = 411
-			}
-			if q != 0 && s.journal[q] > 0 {
-				if err := s.fighterEvent(q, pathEvent{npc: n.data.ID, cmd: pathKill}, nil); err != nil {
-					return err
-				}
+		if e, ok := credit.take(s); ok {
+			if err := s.applyPathEvent(credit.quest, e, nil); err != nil {
+				return err
 			}
 		}
-		if s.game.pathPages != nil && (s.journal[401] > 0 || s.journal[403] > 0 || s.journal[406] > 0 || s.journal[407] > 0) && (pathMob(n.data.ID) || elvenMob(n.data.ID)) {
+		if s.game.report.DarkFighters && s.selected.ClassID == 31 && s.journal[411] > 0 && (n.data.ID == 20369 || n.data.ID == 27036) {
+			if err := s.fighterEvent(411, pathEvent{npc: n.data.ID, cmd: pathKill}, nil); err != nil {
+				return err
+			}
+		}
+		if s.game.pathPages != nil && (s.journal[401] > 0 || s.journal[403] > 0 || s.journal[407] > 0) && (pathMob(n.data.ID) || elvenMob(n.data.ID)) {
 			if err := s.fighterKill(n.data.ID); err != nil {
 				return err
 			}
@@ -549,6 +558,19 @@ func (n *npc) enemy() *participant {
 	}
 	return enemy
 }
+
+// AttackableAI.thinkAttack replaces the current intention with the
+// highest live threat before range checks. Never retarget a pending hit.
+func (n *npc) thinkAttackTarget() *participant {
+	enemy := n.enemy()
+	if enemy == nil {
+		n.attackTarget = 0
+	} else if n.attackTarget != enemy.id {
+		n.attackTarget = enemy.id
+	}
+	return enemy
+}
+
 func (s *play) respond(n *npc, now time.Time) error {
 	return s.respondWithRoll(n, now, rand.Int32N)
 }
@@ -601,6 +623,9 @@ func (s *play) respondWithRoll(n *npc, now time.Time, roll func(int32) int32) er
 			return nil
 		}
 	}
+	if !n.castleGuard && len(n.hate) == 0 {
+		n.attackTarget = 0
+	}
 	if n.resolving || n.hp == 0 || (!n.castleGuard && !guard && len(n.hate) == 0 && n.homePath == nil && (n.magic == nil || len(n.magic.targets) == 0)) {
 		n.mu.Unlock()
 		return nil
@@ -628,7 +653,7 @@ func (s *play) respondWithRoll(n *npc, now time.Time, roll func(int32) int32) er
 	}
 	enemy := n.focus.owner
 	if !n.castleGuard {
-		enemy = n.enemy()
+		enemy = n.thinkAttackTarget()
 	}
 	if n.raid != nil && enemy != nil {
 		enemy = n.reconsiderRaid(enemy, now, roll)

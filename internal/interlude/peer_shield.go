@@ -36,7 +36,16 @@ func (a *participant) publishView(v *peerView) {
 	if v == nil || v.dead {
 
 		a.shields.launch = nil
+		// The player's death does not invalidate a living summon.
+		pending := a.shields.pending
 		a.shields.pending = nil
+		if v != nil && !v.petDead && v.pet.id != 0 {
+			for _, d := range pending {
+				if d.petHeal != nil && d.petHeal.id == v.pet.id {
+					a.shields.pending = append(a.shields.pending, d)
+				}
+			}
+		}
 		a.shields.healing = 0
 		a.shields.cure = 0
 		a.shields.bleed = 0
@@ -107,7 +116,23 @@ func (w *attackSkill) peerShield() bool {
 }
 
 func (s *play) shieldView(peer knownPeer, w *attackSkill) *peerView {
-	if peer.actor == nil || peer.view == nil || peer.actor == s.actor || s.target != peer.actor.id || s.peers[s.target].actor != peer.actor ||
+	if peer.actor == nil || s.target != peer.actor.id {
+		return nil
+	}
+	return s.knownShieldView(peer, w)
+}
+
+// The player must still be selected during approach and cast initiation.
+// Once Heal starts, only the captured participant can receive it.
+func (s *play) shieldImpactView(h impact) *peerView {
+	if h.capturedPlayerHeal() {
+		return s.knownShieldView(h.recipient, h.spell)
+	}
+	return s.shieldView(h.recipient, h.spell)
+}
+
+func (s *play) knownShieldView(peer knownPeer, w *attackSkill) *peerView {
+	if peer.actor == nil || peer.view == nil || peer.actor == s.actor || s.peers[peer.actor.id].actor != peer.actor ||
 		!w.peerShield() || s.game.geo == nil {
 		return nil
 	}
@@ -184,7 +209,7 @@ const shieldFlight = 400 * time.Millisecond
 // Creature.onMagicLaunchedTimer checks escape and sight before onMagicHitTimer.
 // The caster owns one pending spell, so no additional timer goroutine is needed.
 func (s *play) launchShield(h impact) error {
-	v := s.shieldView(h.recipient, h.spell)
+	v := s.shieldImpactView(h)
 	c := s.selected
 	from := position(c)
 	radius := s.game.classes[c.ClassID].radius[c.Sex]
