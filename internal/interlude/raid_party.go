@@ -23,6 +23,7 @@ type raidSpawn struct {
 
 // Membership is immutable. When both locks are required the boss is always first.
 type raidParty struct {
+	loot          atomic.Pointer[bartzRaidLoot]
 	nightStart    atomic.Int64
 	dawnCheck     atomic.Int64
 	down          atomic.Bool

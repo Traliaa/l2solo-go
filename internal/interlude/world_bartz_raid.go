@@ -6,6 +6,8 @@ import (
 )
 
 type bartzRaid struct {
+	loot                       *bartzRaidLoot
+	kitCheck                   time.Time
 	travel                     *bartzTransit
 	travelCheck                time.Time
 	mass                       *bartzMass
@@ -17,6 +19,18 @@ type bartzRaid struct {
 }
 
 func (t *huntingParty) bartzRaidReady(now time.Time) (bartzRaid, bool) {
+	r, ok := t.raidRosterReady(now)
+	if ok && os.Getenv("L2SOLO_BARTZ_RAID_KIT") == "1" {
+		for _, s := range t.members {
+			if !s.raidEquipped() {
+				return bartzRaid{}, false
+			}
+		}
+	}
+	return r, ok
+}
+
+func (t *huntingParty) raidRosterReady(now time.Time) (bartzRaid, bool) {
 	var r bartzRaid
 	if len(t.members) != 3 || t.trip != nil || t.coverTank != nil || now.Before(t.raid.retry) ||
 		t.focus != nil && t.allowed(t.focus, now) {
@@ -217,6 +231,7 @@ func (t *huntingParty) startBartzRaid(now time.Time) bool {
 	r.boss, r.target = boss, target
 	r.deadline, r.pullUntil = now.Add(5*time.Minute), now.Add(20*time.Second)
 	t.raid, t.focus = r, boss
+	openRaidLoot(boss, []*huntingParty{t})
 	return true
 }
 
@@ -246,6 +261,9 @@ func (t *huntingParty) leaveBartzRaid(now time.Time) error {
 	b := t.raid.boss
 	if b == nil {
 		return nil
+	}
+	if t.raid.loot != nil {
+		b.raid.loot.CompareAndSwap(t.raid.loot, nil)
 	}
 	owned := func(n *npc) bool { return n != nil && n.raid == b.raid }
 	for _, s := range t.members {

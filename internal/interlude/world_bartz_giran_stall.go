@@ -7,10 +7,12 @@ import (
 )
 
 type bartzStallMarket struct {
-	travel giranTravel
-	active map[*play]time.Time
-	next   time.Time
-	turn   int
+	quotes    map[*play]*giranStallQuote
+	nextQuote time.Time
+	travel    giranTravel
+	active    map[*play]time.Time
+	next      time.Time
+	turn      int
 }
 
 func bartzStallsEnabled(g *Game) bool {
@@ -164,6 +166,7 @@ func (t *worldTrio) bartzStalls(now time.Time) error {
 	}
 	for s, until := range m.active {
 		if s.actor == nil || !s.inside || s.store == nil || s.store.requests == nil {
+			delete(m.quotes, s)
 			delete(m.active, s)
 			continue
 		}
@@ -172,6 +175,7 @@ func (t *worldTrio) bartzStalls(now time.Time) error {
 		}
 		if !enabled || !now.Before(until) || !s.sitting || !s.shopIdle() || s.actor.match.Load() != nil || s.health <= .55*s.base().hp ||
 			s.actor.roster() != nil || s.inSiege(s.battlefield) || !giranCenter(position(s.selected)) {
+			delete(m.quotes, s)
 			delete(m.active, s)
 			s.bazaar.reopen = now.Add(time.Minute)
 			if err := s.closePrivate(); err != nil {
@@ -187,7 +191,15 @@ func (t *worldTrio) bartzStalls(now time.Time) error {
 			}
 		}
 	}
-	if !enabled || t.peerTrade.pending != nil || now.Before(m.next) || len(m.active) >= 120 {
+	if !enabled || t.peerTrade.pending != nil {
+		return nil
+	}
+	if len(m.quotes) > 0 && !now.Before(m.nextQuote) && t.giranCompetition() {
+		if err := t.refreshGiranQuote(now); err != nil {
+			return err
+		}
+	}
+	if now.Before(m.next) || len(m.active) >= 120 {
 		return nil
 	}
 	m.next = now.Add(3 * time.Second)
@@ -228,6 +240,11 @@ func (t *worldTrio) admitGiranStall(s *play, mode byte, lines []goodsLine, now t
 	if len(lines) == 0 || len(m.active) >= 120 {
 		return nil
 	}
+	base := lines
+	compete := t.giranCompetition() && t.giranQuoter(s)
+	if compete {
+		lines = t.competingLines(s, mode, lines, base, now)
+	}
 	if err := s.openBartzStall(mode, lines); err != nil {
 		return err
 	}
@@ -236,6 +253,12 @@ func (t *worldTrio) admitGiranStall(s *play, mode byte, lines []goodsLine, now t
 			m.active = map[*play]time.Time{}
 		}
 		m.active[s] = now.Add(5 * time.Minute)
+		if compete {
+			if m.quotes == nil {
+				m.quotes = make(map[*play]*giranStallQuote)
+			}
+			m.quotes[s] = &giranStallQuote{base: base, store: s.store, due: now.Add(giranQuoteDelay)}
+		}
 	}
 	return nil
 }

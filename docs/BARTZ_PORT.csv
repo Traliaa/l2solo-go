@@ -22,12 +22,12 @@
 "CircleInvite.java","a9c293cfbf13c4c8f2e63898b6fb09c95f0c679266d5f6dcf4869ade48f8aafa","pending",
 "CircleLife.java","59a422829a387e74f7dca41c49826ffdcc3df32cb903c3c936ceb08f7138b636","pending",
 "CircleReview.java","e2e458e2adbb012a8f7e8c2a3fad79ba77117d4116c65ad6a8a8c83accf0c138","pending",
-"ClanBudget.java","de8cb50b8c4db63dd5e810fe80cfcca49251bd4d265229ab7d53c25aa56f2709","partial","world_bartz_clan_growth.go"
+"ClanBudget.java","de8cb50b8c4db63dd5e810fe80cfcca49251bd4d265229ab7d53c25aa56f2709","partial","world_bartz_clan_growth.go + world_bartz_clan_fund.go"
 "ClanChat.java","f9cb06357c6b18bf3b3fa6e1a98d3931ef7ed27f46673becb876c09cb7e85e15","partial","world_bartz_clan_chat.go"
 "ClanEscort.java","214d255b2c5cd28dfb9cd5c23de7b3918111856607490480fe83535f5e33aa9c","pending",
 "ClanFare.java","6800d66b044920034708ebf2a441aeeeddebd8a2c06edc6c761b2a3b51f386a4","pending",
-"ClanFund.java","4a7d6828a3eda6c619c663a956a5f263f65f18ce94e0096871e694bd871d0cc1","partial","world_bartz_clan_growth.go"
-"ClanLife.java","ae5f53e52ab286cb602a09487008eb69599131da98be489fb3f5a17046b7b248","partial","world_bartz_clan.go + world_bartz_clan_create.go + world_bartz_clan_growth.go"
+"ClanFund.java","4a7d6828a3eda6c619c663a956a5f263f65f18ce94e0096871e694bd871d0cc1","partial","world_bartz_clan_growth.go + world_bartz_clan_fund.go"
+"ClanLife.java","ae5f53e52ab286cb602a09487008eb69599131da98be489fb3f5a17046b7b248","partial","world_bartz_clan.go + world_bartz_clan_create.go + world_bartz_clan_growth.go + world_bartz_clan_recruit.go"
 "ClanMeeting.java","5fce8a0b1caa1a106090852ddeaf6513af7c0c2f9c7557503717bc94b46e178f","partial","world_bartz_clan_chat.go"
 "ClanQuest.java","c0a1c73ec975d91fcb9b13fd9d235cc19f873c70dac2f8dfc1536299d312195e","pending",
 "ClanRoute.java","33df8c1b378a212f12e5393fbe0dd015feaf9cf93b59fd83586f7c6313a4d772","pending",
@@ -64,7 +64,7 @@
 "GiranHold.java","0080e54abac9eae25239fac17b6aef1971e13d407eb5ea496e994fe36dd25f73","pending",
 "GiranMarket.java","310d77385570797f438c65cabf77b69837cd13a658969dca4fa168057c3c40b9","partial","world_bartz_giran.go + world_bartz_giran_stall.go + world_bartz_giran_travel.go"
 "GiranNext.java","7566c5bdd9b76af4638926d4528dfdb481ba74e4225776509bb6cc4784c818b4","pending",
-"GiranQuotes.java","eea56b226f2bc7a5f42ba796f056245f266cdeeedab98627f832facacac758fa","partial","world_bartz_giran_quotes.go"
+"GiranQuotes.java","eea56b226f2bc7a5f42ba796f056245f266cdeeedab98627f832facacac758fa","partial","world_bartz_giran_quotes.go + world_bartz_giran_competition.go"
 "GiranShift.java","4fb8ae35186f8402e423284492768eb28994e886d5cdf0544c62b28ea20df551","pending",
 "GiranSquare.java","636e4ee5bf2e02243d81f0634f6518971924b2ef772eccbf48c1057068819be2","partial","world_bartz_giran.go + world_bartz_giran_travel_route.go"
 "GiranTalk.java","2b522e3b6e7f3bff291e15a0b6b3042a0c7db9b926e3f6627340e5aa9f721cd4","pending",
@@ -129,18 +129,18 @@
 "Place.java","95694294a0ef84ce6104b57c83058ae0dade194b79e59fa955cde06a7f0aa871","pending",
 "PlayerClan.java","5fd399834218447f6d43efac492275101d4647487d45516d8b9d02b31df65417","pending",
 "Population.java","0b7dbcdc71cc647a47798d167b9caa3da1c4fe98134fe732b9291d5609ccab85","partial","population.go, interlude.go, world_bartz_chants.go"
-"PriceBook.java","e1f659aea3417746f428addde2d8d081d2fb63263d523fe5e8b1a9c2cb14c156","partial","world_bartz_peer_match.go + world_bartz_giran_quotes.go"
+"PriceBook.java","e1f659aea3417746f428addde2d8d081d2fb63263d523fe5e8b1a9c2cb14c156","partial","world_bartz_peer_match.go + world_bartz_giran_quotes.go + world_bartz_giran_competition.go"
 "ProofParty.java","543cf5141b5eedadfaf807280a44f9dc3f8227c3dddbf9bbbf22d90908d3866a","pending",
 "ProofRuns.java","933f3e01b915efd3edba6d731acf2123cfda6b012256d1885ac244010acd2e9b","pending",
 "PublicDeal.java","206bba31b0171728fa8a632545d23520243d241586de5b15e611a98e2f98a937","pending",
 "PublicParty.java","49c7de1d8f9cec0d7f3869380aaac2154ecb5359da768951d921257dbd673e96","pending",
 "PublicSquare.java","55190e5b2f7db313b4b5b96419ffb168622aa1ca856bcd54276c082136b5082c","pending",
-"RaidBattle.java","840022b4c609804e0a3796faa35938f8c1e267ef1727c9a77c21f0ba8bd2887c","partial","world_bartz_raid.go"
+"RaidBattle.java","840022b4c609804e0a3796faa35938f8c1e267ef1727c9a77c21f0ba8bd2887c","partial","world_bartz_raid.go + world_bartz_raid_loot.go"
 "RaidBoard.java","cc5927aff6d2f15d24d458382f9643923b315236ffa64a74d3f57d472715b8b9","partial","world_bartz_mass.go"
 "RaidCare.java","ca592a4c431e6db9a1d2f8632e05ab004dc0a45fc9308f5102a62c1b0f421f86","partial","world_bartz_raid.go"
 "RaidCoach.java","0c358696f0d808afe1722820629ac64ba8e1a2f0f926f5f414416dd106458d38","pending",
-"RaidKit.java","260292d319bd158f3ee96086f553048df2d34b7149b57e75b8e6a512eb4e0aca","pending",
-"RaidLoadout.java","4f2533217adbb19db0510f0b27460aa09167f78daf28490e7802ef843536a9e1","pending",
+"RaidKit.java","260292d319bd158f3ee96086f553048df2d34b7149b57e75b8e6a512eb4e0aca","partial","world_bartz_raid_kit.go"
+"RaidLoadout.java","4f2533217adbb19db0510f0b27460aa09167f78daf28490e7802ef843536a9e1","partial","world_bartz_raid_kit.go"
 "RaidPlan.java","eceb256e1c49c38a33dc01a87f446ee1a0ab7073917ad6c5a1f0f32e687cb814","partial","world_bartz_raid.go"
 "RaidReadiness.java","ccfc1b4c00ef1fd40234b6e6c25ee05f25fca2127e3c1f82374fe34c784b4d7a","partial","world_bartz_raid.go"
 "RaidRetry.java","39c80ef1bf9a252cc532a9bd150a1d18fa289f80ed32a925380b85a25d1c1ea0","partial","world_bartz_raid.go"

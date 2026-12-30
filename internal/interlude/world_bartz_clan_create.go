@@ -36,6 +36,10 @@ func (c *bartzClanCreate) advance(now time.Time, created bool) {
 // three-member CT0 party and require every member to be an idle world bot.
 // Only the leader is enrolled. Party members retain their own clan state.
 func (w *worldTrio) bartzClanFounder(p *huntingParty, now time.Time) *play {
+	return w.bartzClanParty(p, now, true)
+}
+
+func (w *worldTrio) bartzClanParty(p *huntingParty, now time.Time, founding bool) *play {
 	if p == nil || len(p.members) != 3 || p.trip != nil || p.focus != nil || p.raid.boss != nil || p.raid.mass != nil ||
 		p.raid.travel != nil || p.resting || p.waitingParty || w.peerTrade.busy(p) || w.giranTravelBusy(p) {
 		return nil
@@ -51,7 +55,7 @@ func (w *worldTrio) bartzClanFounder(p *huntingParty, now time.Time) *play {
 	var lead *play
 	for i, s := range p.members {
 		if s == nil || s.game != w.g || s.actor == nil || !s.worldBot || s.actor.roster() != r || !slices.Contains(r.members, s.actor) ||
-			s.actor.clan.id != 0 || s.actor.clan.leader || s.actor.inRoom.Load() || s.actor.looters.Load() != nil || !s.bartzClanFree(now) {
+			founding && (s.actor.clan.id != 0 || s.actor.clan.leader) || s.actor.inRoom.Load() || s.actor.looters.Load() != nil || !s.bartzClanFree(now) {
 			return nil
 		}
 		for _, prev := range p.members[:i] {
@@ -63,7 +67,8 @@ func (w *worldTrio) bartzClanFounder(p *huntingParty, now time.Time) *play {
 			lead = s
 		}
 	}
-	if lead == nil || !lead.bartzClanIdle(now) || p.scattered() || p.underAttack() {
+	if lead == nil || founding && !lead.bartzClanIdle(now) || !founding && (!lead.actor.clan.leader || lead.actor.bartzClanID() != lead.actor.id) ||
+		p.scattered() || p.underAttack() {
 		return nil
 	}
 	w.g.mu.Lock()

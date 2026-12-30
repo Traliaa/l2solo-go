@@ -360,7 +360,19 @@ AND character_id IS NOT DISTINCT FROM NULLIF($2::integer,0) AND clan_id IS NOT D
 }
 
 func (s *play) warehouseTransfer(clan, withdraw bool, moves []warehouseMove, offered bag) error {
-	if !s.warehouseReady() || len(moves) == 0 || len(moves) > warehouseMaxMoves || len(moves) > len(offered) {
+	return s.applyWarehouseTransfer(clan, withdraw, moves, offered, nil)
+}
+
+// The client path always uses warehouseReady. A world-loop contribution
+// authorizes exactly one quoted adena deposit, never a withdrawal.
+func (s *play) applyWarehouseTransfer(clan, withdraw bool, moves []warehouseMove, offered bag, fund *bartzClanPledge) error {
+	ready := func() bool {
+		if fund == nil {
+			return s.warehouseReady()
+		}
+		return clan && !withdraw && s.game != nil && s.game.db != nil && s.game.q != nil && s.game.kits != nil && fund.permits(s, moves, offered)
+	}
+	if !ready() || len(moves) == 0 || len(moves) > warehouseMaxMoves || len(moves) > len(offered) {
 		return errRefused
 	}
 	return s.exchangeTx(func(ctx context.Context, q *storage.Queries, tx *sql.Tx) error {
@@ -374,6 +386,11 @@ func (s *play) warehouseTransfer(clan, withdraw bool, moves []warehouseMove, off
 		stored, err := s.warehouseStored(ctx, tx, clan, owner)
 		if err != nil {
 			return err
+		}
+		if fund != nil {
+			if err := fund.checkLocked(ctx, q, owner, stored, moves[0].amount); err != nil {
+				return err
+			}
 		}
 		source, dest := s.bag(), stored
 		src := warehouseSide{owner: s.selected.ObjectID}
@@ -402,7 +419,7 @@ func (s *play) warehouseTransfer(clan, withdraw bool, moves []warehouseMove, off
 				}
 			}
 		}
-		if !s.warehouseReady() {
+		if !ready() {
 			return errRefused
 		}
 		if err := src.write(ctx, tx, q, source, from); err != nil {

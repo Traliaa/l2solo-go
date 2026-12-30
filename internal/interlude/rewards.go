@@ -265,6 +265,7 @@ func (a *participant) publishAward(result storage.AwardInterludeRow) {
 }
 
 type pile struct {
+	raidLoot      *bartzRaidLoot
 	token         string
 	saved, saving bool
 	picker        *participant // Set under lootStore lock only after a committed pickup.
@@ -326,6 +327,9 @@ func planPile(n *npc, owner int32, now time.Time, id, count int32, pack *gamePac
 	}
 	defs := pack.defs
 	v := &pile{raidDrop: n.raid != nil && n.raid.boss == n, point: p, owner: owner, source: n.id, item: id, count: count, at: now, duration: 5 * time.Minute}
+	if n.raid != nil {
+		v.raidLoot = n.bartzLootSnapshot(owner)
+	}
 	if defs[v.item].stackable {
 		v.stack = 1
 	}

@@ -197,7 +197,8 @@ func (s *play) distributeLoot(r *partyRoster, loot map[int32]int32, center point
 	}
 	var notices []partyNotice
 	var receipt storage.InterludeItem
-	cursor := r.cursor.index
+	mode, index := s.raidAllocation(r, drop, spoil)
+	cursor := *index
 	ids := make([]int32, 0, len(loot))
 	for id := range loot {
 		ids = append(ids, id)
@@ -209,7 +210,7 @@ func (s *play) distributeLoot(r *partyRoster, loot map[int32]int32, center point
 			return errRefused
 		}
 		pool := group
-		if id == 57 || r.mode <= 2 {
+		if id == 57 || mode <= 2 {
 			pool = slices.DeleteFunc(slices.Clone(group), func(m *lootRecipient) bool { return m == nil })
 		}
 		// A non-stackable spoil can contain multiple separate items.
@@ -217,7 +218,7 @@ func (s *play) distributeLoot(r *partyRoster, loot map[int32]int32, center point
 		if !d.stackable {
 			amount = 1
 		}
-		allocation := partyAllocation(pool, picker, r.mode, &cursor, id, loot[id], d, spoil, s.pathRoll)
+		allocation := partyAllocation(pool, picker, mode, &cursor, id, loot[id], d, spoil, s.pathRoll)
 		for _, m := range ordered {
 			n := allocation[m]
 			if n == 0 {
@@ -263,7 +264,7 @@ func (s *play) distributeLoot(r *partyRoster, loot map[int32]int32, center point
 	if receipt.ObjectID > 0 {
 		s.qaReceiveDrop(drop, receipt)
 	}
-	r.cursor.index = cursor
+	*index = cursor
 	s.game.mu.Lock()
 	for _, v := range notices {
 		v.a.lootDirty.Store(true)
