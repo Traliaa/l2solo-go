@@ -164,6 +164,10 @@ func TestBartzMeetupsChoice(t *testing.T) {
 // TestWorldOneTrio has already checked the temporary cluster. Let a
 // two-bot party earn real CT0 XP before forming two new three-bot rosters.
 func testBartzMeetupsStorage(t *testing.T, g *Game) {
+	runMeetupDuoStorage(t, g, checkMeetupTeams)
+}
+
+func runMeetupDuoStorage(t *testing.T, g *Game, check func(*testing.T, *worldTrio)) {
 	t.Helper()
 	meetupSettings(t)
 	ctx := t.Context()
@@ -233,6 +237,12 @@ func testBartzMeetupsStorage(t *testing.T, g *Game) {
 	if !g.partyRequest(mate.actor, packet{0x2b}, now) {
 		t.Fatal("cannot disband")
 	}
+	check(t, &w)
+}
+
+func checkMeetupTeams(t *testing.T, w *worldTrio) {
+	t.Helper()
+	at := position(w.members[0].selected)
 	w.formTeams(at, w.members, nil)
 	if len(w.parties) != 2 {
 		t.Fatal("expected two trios")
