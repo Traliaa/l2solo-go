@@ -65,9 +65,16 @@ func (t *huntingParty) pulse(now time.Time) error {
 	if err := t.aid(now); err != nil {
 		return err
 	}
-	for _, s := range t.members {
-		if busy, err := s.harvest(now); busy || err != nil {
+	spoil := lead.bartzSpoilEnabled()
+	if spoil {
+		if busy, err := t.bartzHarvest(now); busy || err != nil {
 			return err
+		}
+	} else {
+		for _, s := range t.members {
+			if busy, err := s.harvest(now); busy || err != nil {
+				return err
+			}
 		}
 	}
 	ordered := t.bartzOrderedAssist(now)
@@ -185,6 +192,10 @@ func (t *huntingParty) pulse(now time.Time) error {
 		}
 		best := 901.
 		bestRank := 0
+		var spoilers bartzSpoilers
+		if spoil {
+			spoilers = t.bartzSpoilers(now)
+		}
 		for _, n := range lead.visible {
 			rank := t.priority(n, now)
 			if rank == 1 && t.claims[n] != nil && t.claims[n] != t {
@@ -204,6 +215,9 @@ func (t *huntingParty) pulse(now time.Time) error {
 					if mate.visible[n.id] == n {
 						d = max(d, min(900., distance3(position(mate.selected), at)))
 					}
+				}
+				if spoilers.pick(n) != nil {
+					d -= 200
 				}
 			}
 			rank = assistRank(rank, n, assist)
@@ -263,6 +277,10 @@ func (t *huntingParty) pulse(now time.Time) error {
 	}
 	hold := t.march(now)
 	spacing := t.bartzSpacing(now, hold)
+	var spoiler *play
+	if spoil && t.focus != nil && t.priority(t.focus, now) == 1 {
+		spoiler = t.bartzSpoilers(now).pick(t.focus)
+	}
 	for i, s := range t.members {
 		if s.auto != nil || s.closingOn != nil || len(s.pending) > 0 || now.Before(s.ready) {
 			continue
@@ -295,6 +313,14 @@ func (t *huntingParty) pulse(now time.Time) error {
 		if n := t.focus; n != nil && s.visible[n.id] == n {
 			if t.yieldDamage(s, n, now) {
 				continue
+			}
+			if s == spoiler {
+				if busy, err := s.markSpoil(now, n); err != nil {
+					return err
+				} else if busy {
+					t.response.since = time.Time{}
+					continue
+				}
 			}
 			if err := s.engageMob(n, now); err != nil {
 				return err

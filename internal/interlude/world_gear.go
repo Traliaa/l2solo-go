@@ -46,11 +46,12 @@ func (s *play) gearUpgrade() int32 {
 		}
 	}
 	evaluate := s.gearEvaluator()
+	paired := s.qaPilot || s.bartzKit()
 	var best int32
 	var gain int64
 	for i := range b {
 		v := &b[i]
-		if s.qaPilot && s.qaPair.blocked[v.ObjectID] {
+		if paired && s.qaPair.blocked[v.ObjectID] {
 			continue
 		}
 		delta := evaluate(v)
@@ -69,7 +70,7 @@ func (t *huntingParty) upgradeGear(now time.Time) error {
 		if !s.partyReady(now) || len(s.move.path) != 0 || s.auto != nil || s.closingOn != nil {
 			continue
 		}
-		if s.qaPilot && s.qaPair.restore.ObjectID != 0 {
+		if (s.qaPilot || s.bartzKit()) && s.qaPair.restore.ObjectID != 0 {
 			if err := s.retryQAPair(func(b packet) error { return s.process(s.ctx, b) }); err != nil {
 				return err
 			}
@@ -98,7 +99,8 @@ func (s *play) gearEvaluator() func(*held) int64 {
 	b := s.bag()
 	base := s.base()
 	mage := starterFor(s.selected.ClassID) == 10
-	bartz := s.bartzGear()
+	kit := s.bartzKit()
+	bartz := kit || s.bartzGear()
 	qaSecond := s.qaPilot && secondParent(s.selected.ClassID) != 0
 	var class int32
 	if bartz {
@@ -147,7 +149,7 @@ func (s *play) gearEvaluator() func(*held) int64 {
 		if slot == 11 && worn[10] != nil && worn[10].def.mask == 0x8000 {
 			return 0
 		}
-		if (d.mask == 6 || d.mask == 48) && worn[slot] != nil && slot < 12 && (worn[slot+1] == nil || s.qaPilot && qaReplaceSecond(d, worn[slot], worn[slot+1])) {
+		if (d.mask == 6 || d.mask == 48) && worn[slot] != nil && slot < 12 && (worn[slot+1] == nil || (s.qaPilot || kit) && qaReplaceSecond(d, worn[slot], worn[slot+1])) {
 			slot++
 		}
 		delta := score(d)
@@ -180,6 +182,9 @@ func (s *play) gearEvaluator() func(*held) int64 {
 				return 0
 			}
 			if delta > 0 {
+				if kit {
+					return kitPriority(class, v, slot, &worn, base.level, delta)
+				}
 				return bartzGearPriority(class, v, worn[slot], base.level)
 			}
 		}

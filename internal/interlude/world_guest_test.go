@@ -394,6 +394,9 @@ func testJointHunt(t *testing.T, g *Game) {
 	if os.Getenv("L2SOLO_BARTZ_CHANTS") == "1" {
 		testBartzChantStorage(t, g)
 	}
+	if os.Getenv("L2SOLO_BARTZ_SPOIL") == "1" {
+		testBartzSweepStorage(t, g)
+	}
 }
 
 // Separate characters in the disposable joint-hunt database. Exercise the

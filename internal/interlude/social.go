@@ -20,6 +20,7 @@ type social struct {
 	nextGesture     time.Time
 	trioReplyAfter  time.Time
 	bartzReplyAfter time.Time
+	bartzRecent     [4]bartzRecentTopic
 	orderReplyAfter time.Time
 	partyWindow
 	inbox       chan packet
@@ -165,6 +166,9 @@ func (s *play) socialTick() error {
 					if bartzAssistCommand(line) != "" {
 						continue // Already handled by the sender. Never prompt a model.
 					}
+				}
+				if s.game.bartzTalkEnabled() && s.hearBartzTalk(msg, time.Now()) {
+					continue
 				}
 				s.hearQuestion(msg)
 				continue

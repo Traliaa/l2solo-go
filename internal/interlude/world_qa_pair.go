@@ -20,7 +20,7 @@ func (q *qaPairState) block(id int32) {
 func (s *play) retryQAPair(send func(packet) error) error {
 	q := &s.qaPair
 	old, first := q.restore, q.first
-	if !s.qaPilot || old.ObjectID == 0 {
+	if (!s.qaPilot && !s.bartzKit()) || old.ObjectID == 0 {
 		return nil
 	}
 	q.restore, q.first = storage.InterludeItem{}, 0
@@ -74,11 +74,11 @@ func qaReplaceSecond(d itemDef, first, second *held) bool {
 	return first.def.stats["mDef"] > weak && d.stats["mDef"] > weak
 }
 
-// UseItem prefers the first slot when both are occupied. Only a QA
+// UseItem prefers the first slot when both are occupied. A paired
 // upgrade targeting the second slot needs an explicit Unequip first.
 func (s *play) wearUpgrade(id int32, send func(packet) error) error {
 	use := packet{0x14}.ints(id, 0)
-	if !s.qaPilot {
+	if !s.qaPilot && !s.bartzKit() {
 		return send(use)
 	}
 	b := s.bag()

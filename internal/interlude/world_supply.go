@@ -28,6 +28,9 @@ func (s *play) canBuySupply(v offer) bool {
 	if v.id == 1060 {
 		return v.price > 0 && v.price <= s.count(57)/10 && s.count(1060) == 0 && s.game.defs[v.id].potion != nil && s.potion.next.IsZero()
 	}
+	if s.bartzKit() {
+		return s.kitQuote()(v) > 0
+	}
 	return v.price <= s.count(57)/2 && s.candidateScore()(v.id) > 0
 }
 
@@ -37,6 +40,7 @@ type vendorItem struct {
 }
 
 func (m *courseMap) indexVendor(g *Game, n *npc) {
+	kit := bartzKitEnabled(g)
 	for list, shop := range g.shops {
 		if !slices.Contains(shop.NPCs, n.data.ID) || !hasBypass(n.data.pages[0], fmt.Sprintf("npc_%%objectId%%_Buy %d", list)) {
 			continue
@@ -50,7 +54,7 @@ func (m *courseMap) indexVendor(g *Game, n *npc) {
 			if m.qaEquipment && qaGearGrade(g.defs[v.id]) {
 				m.outfits = append(m.outfits, qaOutfit{townStore{n, list}, v})
 			}
-			if g.defs[v.id].grade == "C" || g.defs[v.id].grade == "B" || g.defs[v.id].grade == "A" || g.defs[v.id].grade == "S" {
+			if g.defs[v.id].grade == "C" || g.defs[v.id].grade == "B" || g.defs[v.id].grade == "A" || g.defs[v.id].grade == "S" || kit && qaGearGrade(g.defs[v.id]) {
 				m.vendors = append(m.vendors, vendorItem{n.data.ID, list, v})
 			}
 		}
@@ -225,6 +229,12 @@ func (s *play) supplyStep(m *courseMap, now time.Time) courseStep {
 			return courseStep{}
 		}
 		return s.qaSupplies(m, now)
+	}
+	if s.bartzKit() {
+		if step := s.bartzKitSupply(m); step.buy.id != 0 {
+			return step
+		}
+		return s.townSupplies(m)
 	}
 	if secondParent(s.selected.ClassID) == 0 || supplyGrade(s.base().level) == "" || s.gearUpgrade() != 0 {
 		return s.townSupplies(m)

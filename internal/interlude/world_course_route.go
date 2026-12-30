@@ -524,6 +524,12 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 			if s.qaPilot && trip.step.crystal != 0 && s.qaCrystal.receipt.ObjectID == 0 {
 				s.qaCrystal = s.qaCrystalTarget(t.campus, n, trip.step.crystal)
 			}
+			if s.bartzSpoilEnabled() && t.bartzSpoilers(now).pick(n) == s {
+				if busy, err := s.markSpoil(now, n); busy || err != nil {
+					trip.stalled = time.Time{}
+					return true, err
+				}
+			}
 			err := s.engageMob(n, now)
 			if s.auto == n || s.closingOn == n || len(s.pending) > 0 || now.Before(s.bowReady) {
 				trip.stalled = time.Time{}

@@ -27,6 +27,13 @@ func testBartzField(t *testing.T, w *worldTrio) {
 	g.defs[1060] = itemDef{slot: -1, price: 10, stackable: true, potion: &potionEffect{Power: 16, Ticks: 3, Seconds: 14, Reuse: 9000}}
 	weapon := bartzTestWeapon("BLUNT", 90)
 	cash, shots := int32(10000), int32(0)
+	kit := os.Getenv("L2SOLO_BARTZ_KIT") == "1"
+	if kit {
+		cash = 50000
+		knight := g.classes[4]
+		knight.maxLoad = 10000
+		g.classes[4] = knight
+	}
 	items := []product{{ID: 1060}}
 	if os.Getenv("L2SOLO_BARTZ_SHOTS") == "1" {
 		weapon.ss = 2
@@ -82,4 +89,41 @@ func testBartzField(t *testing.T, w *worldTrio) {
 		t.Fatal("lost inventory on re-entry", s.count(57), s.count(1060), s.dutyHand())
 	}
 	t.Log("taxed order after re-entry", s.count(1835), "shots,", s.count(57), "adena")
+	if !kit {
+		return
+	}
+	// A second visit offers an affordable cuirass and a stronger piece above
+	// the knight's grade. Exercise the real buy bypass and UseItem packet.
+	armor := itemDef{slot: 10, mask: 1024, kind: 1, heavy: true, grade: "NONE", price: 2000, stats: map[string]int32{"pDef": 80}}
+	g.defs[6103] = armor
+	armor.grade, armor.stats = "S", map[string]int32{"pDef": 300}
+	g.defs[6104] = armor
+	n.data.pages = map[int]string{0: `<a action="bypass -h npc_%objectId%_Buy 89">Buy</a>`}
+	g.shops[89] = storeList{NPCs: []int32{30101}, Items: []product{{ID: 6104}, {ID: 6103}}}
+	var market courseMap
+	market.index(g)
+	must(s.syncNPCs())
+	now := time.Now()
+	order := s.supplyStep(&market, now)
+	if order.buy.id != 6103 || order.buy.price != 2200 || order.list != 89 || order.npc != n.data.ID {
+		t.Fatal("expected taxed armor order", order.buy, order.list, order.npc, market.vendors, s.kitBudget(), s.base().maxLoad, s.gearUpgrade(), s.candidateScore()(6103))
+	}
+	order.commands = []string{"npc_960001_Buy 89"}
+	must(s.visitCourse(n, order, now))
+	pick = s.gearUpgrade()
+	if chest := s.findItem(6103); chest == nil || pick == 0 || chest.ObjectID != pick {
+		t.Fatal("missing armor upgrade", pick, s.count(6103), s.count(57))
+	}
+	must(s.process(ctx, packet{0x14}.ints(pick, 0)))
+	must(s.visitCourse(n, order, now.Add(time.Second)))
+	must(w.close())
+	must(w.refresh(ctx))
+	s = w.members[0]
+	var pieces, worn int
+	must(g.db.QueryRowContext(ctx, `SELECT count(*), count(*) FILTER (WHERE item_id=6103 AND equipped_slot=10)
+ FROM interlude_items WHERE character_id=$1 AND item_id IN (6103,6104)`, id).Scan(&pieces, &worn))
+	if pieces != 1 || worn != 1 || s.count(57) != left-2200 {
+		t.Fatal("armor settlement", pieces, worn, s.count(57))
+	}
+	t.Log("one equipped cuirass after repeated visit and re-entry,", s.count(57), "adena")
 }

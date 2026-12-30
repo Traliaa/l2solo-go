@@ -1,5 +1,5 @@
 "source","sha256","status","go"
-"Activities.java","9b5d4caa04c245d8d0f64f9d56fc5ca6d8545a37fd21941be3ada863c12b1137","pending",
+"Activities.java","9b5d4caa04c245d8d0f64f9d56fc5ca6d8545a37fd21941be3ada863c12b1137","partial","world_bartz_spoil.go, world_trio_hunt.go"
 "AssistCall.java","7b89e148294625273c2c691e7cbd6ee87885c7a15401ff30e38df58187a4a2cb","partial","world_bartz_aid.go, world_guest.go, world_bartz_orders.go, world_bartz_orders_assist.go"
 "Banter.java","850de6cb32624c87f84185bd20785ef42e976d5a6cf6e81d61f997baf7b3086b","pending",
 "BartzBoard.java","82921e01049d0efc8c2cf36dc3745d23c5c26aaff231a8873527270824a4b161","pending",
@@ -16,7 +16,7 @@
 "BotParty.java","a19129abfcdd16f7553cc505e2b42941cf4e0eb24c43ddf937f6153f75ba69d1","partial","world_bartz_party.go, world_bartz_lead.go, world_bartz_buffs.go, world_bartz_chants.go"
 "Campaign.java","3b3749cd31d798e34c7600198e93a64a6eb6b2505af01d4668952bfe97b43daa","pending",
 "Captain.java","87b3cffa8a5c02f7fad56d52584e25ffabd9472ecea47db3915f919ed43db146","pending",
-"ChatFlow.java","8ce45de5996d03c3793c80614624940933e367f8b2e6222c53a4de2eb212acc3","pending",
+"ChatFlow.java","8ce45de5996d03c3793c80614624940933e367f8b2e6222c53a4de2eb212acc3","partial","world_bartz_talk.go, social.go"
 "CircleAid.java","d685b3e3e5174135650ea43aa8244a03c6c7be753928b4f2dff7e8624de66d32","pending",
 "CircleClan.java","89f8b8283dc9f59eee69e20927d753850d6f18324863cf910bfa7bc50d1d020d","pending",
 "CircleInvite.java","a9c293cfbf13c4c8f2e63898b6fb09c95f0c679266d5f6dcf4869ade48f8aafa","pending",
@@ -37,7 +37,7 @@
 "Court.java","9a47a9d85b80bd422620d4203b6bbf2587a9607691c8b8d6f74c757df9123106","pending",
 "Crew.java","56027a6160a255e4e55bd85348d1b1ea453d67c012cbb7f2cd630ce9e6136c5e","pending",
 "DayPlan.java","e0632c21e49b6365dc001f07e7c902cf99a989a53187ab8e0c088a825a330a37","logic","dayplan.go"
-"Dialogue.java","a5374253a40f464b7cc100eb092215008dcf496b62f7cff76935c777c4fb2e9a","partial","world_bartz_chat.go, hunt_chat.go"
+"Dialogue.java","a5374253a40f464b7cc100eb092215008dcf496b62f7cff76935c777c4fb2e9a","partial","world_bartz_chat.go, hunt_chat.go, world_bartz_talk_party.go"
 "Diplomacy.java","6c94af9585788ed64329e3f05c36c47e4aaf9097839ace168e1a8bea0ddd1a2a","pending",
 "EscapeRoute.java","8fc63caee256a028cf27b9bec49f24205fac5fb8c5a372a9f2d330d18c955440","pending",
 "Expeditions.java","10081a7a96567c4ffd40798bbb72c7e34cae9e9a7935240c0e482b1ab0f341c0","excluded",
@@ -77,7 +77,7 @@
 "GuildRecruit.java","d4d82a56eae6a6963a7e69589fc6726f6157b5190654fa89d3b7f089e96015a8","pending",
 "GuildSiege.java","7b221fd68a32687cf134244cc2d4ebc93cd4ef5a4d98831b0b7f6765e26a9af5","pending",
 "HealthStock.java","7d101cd293e31416b8e8a578e7de17a8c05b86d333019f7d64d6a3e7562d442b","partial","world_bartz_stock.go, world_supply.go, world_town.go"
-"Hunt.java","5c1a45316794291a6104fd28c6debd481224d7fcb5e129c7fe030d763972765f","pending",
+"Hunt.java","5c1a45316794291a6104fd28c6debd481224d7fcb5e129c7fe030d763972765f","partial","world_bartz_spoil.go, world_trio_hunt.go"
 "HuntBand.java","60c53338ae91db02d5f60cd538eace722e431059af5670f0da9e1306e79f70b3","partial","world_bartz_party.go, world_bartz_hunt.go"
 "HuntCluster.java","dc436f51a97cf089cc9bcbec8fbab079b8ff8adb9f27e9ea5b42dae88d34bb92","pending",
 "HuntLesson.java","f1fc659563bf6d109e632c71429841b9e2e7d8320ef4ae34fb60abe00adc1a82","pending",
@@ -85,11 +85,11 @@
 "HuntModel.java","d0006ab8ba9e06551f92ead400441c3c5bc6cbf56e58a0ea2687ddabe6b06af1","pending",
 "HuntPact.java","ae2faaef17bbd8e6001bf81d9a7d7983dee3f5d463f4f07c081518bf24f32de2","pending",
 "HuntRange.java","f02de0bbf30ab22bd5129397cfb5080165309653cd987098e18844961d4dcc76","partial","world_bartz_hunt.go"
-"HuntTalk.java","6df4fe4d5abf48de55de68c8295d872dc8618b14f88aa2c26ea9f3603f8e5464","pending",
+"HuntTalk.java","6df4fe4d5abf48de55de68c8295d872dc8618b14f88aa2c26ea9f3603f8e5464","partial","world_bartz_talk.go, world_bartz_resources.go"
 "HuntTempo.java","7f0f5b5bd2332c690a0123421bf39377ca10dd89d29a0b5b3baf94bc52c676e1","pending",
 "HuntTerms.java","7a7f7467fe00db5629a87b4c1b51098697cba77befb28842935a633602c8f5ad","pending",
-"KitChoice.java","f37d7c5852dab4882d827011eee5ea43b86b49e178f28aab17f5f637f2b60ff7","pending",
-"KitGuard.java","5da8d147ff676a6dbe84165225a77514f8cbd07db294eca09721b7a633e6bcd2","pending",
+"KitChoice.java","f37d7c5852dab4882d827011eee5ea43b86b49e178f28aab17f5f637f2b60ff7","partial","world_bartz_kit.go, world_supply.go"
+"KitGuard.java","5da8d147ff676a6dbe84165225a77514f8cbd07db294eca09721b7a633e6bcd2","partial","world_bartz_kit.go, world_gear.go"
 "LastOffer.java","8041825a160489f5530cdd066bdbb0f1965116295af5a7bea3aaa6d85ffc4646","pending",
 "LeaderMemory.java","fe22982c4751ae27cc5cdad58d30905ff280ddba35cab218c1bec4463ea27b3a","partial","world_bartz_memory.go, world_bartz_notebook.go"
 "MageSpells.java","a98bb130e43168d595c933dae6a63d7c617e6343f02a187056db9dbff2c17c7a","partial","world_bartz_combat.go"
@@ -113,12 +113,12 @@
 "OutingEnd.java","6b86be6986d5bb24d5e843a5a82ddc98f9c39f8cc42ec38ef7fd246219146c34","pending",
 "OwnHouse.java","d52748c0375ac976229483bd7fa20ef0c2233292c15e7490ab6030b642a3c360","pending",
 "OwnQuest.java","3d9e12446a5a7ab7e4897fac8da6b521b3b98d7ebae05fcbf685b964b4955e4d","pending",
-"PackCare.java","bc818aa6eef494e262936e4c2a6b9efbb861bf81e5130acd8f79788ef612610d","pending",
-"PairFit.java","f803bf169d5b8bf26dd979abd52232cd045a3d11ba2df68caa0d343244101755","pending",
-"PartyCall.java","e3b49310f39354bc2d79b945dee48325d769d545577678fb2241fbc91d764864","pending",
+"PackCare.java","bc818aa6eef494e262936e4c2a6b9efbb861bf81e5130acd8f79788ef612610d","partial","world_bartz_kit_pack.go, world_unload.go"
+"PairFit.java","f803bf169d5b8bf26dd979abd52232cd045a3d11ba2df68caa0d343244101755","partial","world_qa_pair.go, world_gear.go"
+"PartyCall.java","e3b49310f39354bc2d79b945dee48325d769d545577678fb2241fbc91d764864","partial","world_bartz_talk.go, world_bartz_talk_party.go"
 "PartyCamp.java","3454af6a2f7d03701c345ce947206b38c3d66ec1f56a1e8add3225a53df76232","partial","world_bartz_orders.go, world_trio_hunt.go, world_bartz_orders_stay.go"
 "PartyCoach.java","8c2c0fdfa69ab7d535d17a59ab2ab13bad473e856fa51ff739f76d6d329bb833","partial","world_bartz_observe.go"
-"PartyInvite.java","a19076c9c247610957cbb90eb92c387b9190efaa24e7fdb0edaf4475789af439","pending",
+"PartyInvite.java","a19076c9c247610957cbb90eb92c387b9190efaa24e7fdb0edaf4475789af439","partial","world_bartz_talk_party.go"
 "PartyMemory.java","9e7847d04858d7cc4eb3378d190aa493539461cacd8278713a5e1da5f690fcf8","partial","world_bartz_memory.go"
 "PartySpacing.java","07705fc72c795eb84ae0c3312649ca0076df7ebc19ee038f84c0e181a5f8e197","partial","world_bartz_spacing.go, world_trio_hunt.go"
 "PartyTalk.java","4f479cdb9dee32a71fedf830e58cbd71b8cea473decb234f470e51a5157965b5","partial","world_bartz_orders_assist.go, social.go"
@@ -162,16 +162,16 @@
 "RumorNet.java","0bed04d70c4806ca37fc519a10e67ca1da31b976411cf65a8f888b6afab52f82","pending",
 "Rumors.java","87795aaf282b5e1a06e523f7ccd9cceeb4d4db3ef68242502039a2423a74b5f5","pending",
 "Seat.java","27e0e0206cd84c80e62a78dfba10904ed9ad7d945b250342d7585305abab120b","pending",
-"ShopKits.java","4ab0b1b9444af78e3d43c091f38e2315e8e51d24241ccc953ff5e0fae48a243d","pending",
+"ShopKits.java","4ab0b1b9444af78e3d43c091f38e2315e8e51d24241ccc953ff5e0fae48a243d","partial","world_bartz_kit.go"
 "ShotPouch.java","28962c3f2a1060deea026cab94dacf686a3729b40bd0e574bc0b12e7ca712215","partial","world_bartz_shots.go, world_town.go"
 "ShotTrade.java","45c471c62cfb2ce7e7772cdf97f73a73c5b1fd16a00bd7a0ef59ff49adf83d7c","pending",
 "Skirmish.java","ada8f1d3b0d5c76056e60c4c929ebcb8f8f80fe45b03b38c10e8706586f537dc","pending",
 "Social.java","8c6ad4ca2854c87c154110eaadadfb9b8685bc51ed50200da7b73964324aabff","pending",
-"SoloBots.java","91a87a43841c7487eb47a7ec0626981c2c27371fbfc1a0ce19b8e17cfb60fc75","partial","pace.go, world_bartz_chat.go"
-"Speech.java","601a1adc00924e40b540d5245375fb28346fcff75676be7b5c8a2006b3dcd3bb","pending",
+"SoloBots.java","91a87a43841c7487eb47a7ec0626981c2c27371fbfc1a0ce19b8e17cfb60fc75","partial","pace.go, world_bartz_chat.go, world_bartz_talk.go"
+"Speech.java","601a1adc00924e40b540d5245375fb28346fcff75676be7b5c8a2006b3dcd3bb","partial","world_bartz_talk.go"
 "SpellFlow.java","700771d6769fa371db8595ed685fc2ea417625d513b275a81435a0a5270c893f","pending",
-"SpoilFestival.java","c930e5f25da2e32be50a4cacfeec7ccbbde9741cbb0b0df7c0b4c7e8cb393f09","pending",
-"SpoilPickup.java","7724be4a528ebe5723320608db6588a08a81435a30655512d95c337642ece96e","pending",
+"SpoilFestival.java","c930e5f25da2e32be50a4cacfeec7ccbbde9741cbb0b0df7c0b4c7e8cb393f09","partial","world_bartz_spoil.go"
+"SpoilPickup.java","7724be4a528ebe5723320608db6588a08a81435a30655512d95c337642ece96e","partial","world_bartz_spoil.go"
 "SquareReply.java","e725cf71e0f0598fa90167d10818add94f9e4d9c6a9367c78031a5e73467fe87","pending",
 "Stall.java","303b886a0242b6715cdcd17a9de5f73dc19979995dece482a61f94b4b3d35e59","pending",
 "Standing.java","cad2b568bb65e9ad91558435a94e9dbf34fddca2d6af17bfd33023b56f0d144f","pending",

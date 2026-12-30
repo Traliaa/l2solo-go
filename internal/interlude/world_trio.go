@@ -304,6 +304,7 @@ func (t *worldTrio) refresh(ctx context.Context) error {
 }
 
 type huntingParty struct {
+	spoil        bartzSweepState
 	observation  *bartzPullRecord
 	coverTank    *play
 	coverMob     *npc

@@ -62,6 +62,15 @@ func (m *courseMap) disposable(h held, worn map[int32]held) bool {
 
 func (s *play) lootPlan(m *courseMap) pop.EconomyPlan {
 	b := s.bag()
+	kit := s.bartzKit()
+	var spare map[int32]int32
+	if kit {
+		slots, weight := s.kitRoom()
+		if slots >= 5 && (weight > 0 || s.base().maxLoad <= 0) {
+			return pop.EconomyPlan{}
+		}
+		spare = s.kitSpares()
+	}
 	var worn = map[int32]held{}
 	for _, h := range b {
 		if h.EquippedSlot >= 0 {
@@ -73,7 +82,7 @@ func (s *play) lootPlan(m *courseMap) pop.EconomyPlan {
 	supplies := pop.Supplies{Bag: pop.Inventory{}, Wallet: int64(s.count(57))}
 	score := s.gearEvaluator()
 	for i, h := range b {
-		if !m.disposable(h, worn) || h.ObjectID == s.petControl || h.CharacterID != s.selected.ObjectID || score(&b[i]) >= 0 {
+		if !m.disposable(h, worn) || h.ObjectID == s.petControl || h.CharacterID != s.selected.ObjectID || score(&b[i]) >= 0 || kit && !kitSurplus(h, spare) {
 			continue
 		}
 		id := int(h.ItemID)
@@ -87,7 +96,11 @@ func (s *play) lootPlan(m *courseMap) pop.EconomyPlan {
 	if len(view.Loot) == 0 {
 		return pop.EconomyPlan{}
 	}
-	return (pop.Hunter{ID: int64(s.selected.ObjectID), Level: int(s.base().level), ClassID: int(s.selected.ClassID)}).PlanEconomy(supplies, pop.Market{}, view)
+	plan := (pop.Hunter{ID: int64(s.selected.ObjectID), Level: int(s.base().level), ClassID: int(s.selected.ClassID)}).PlanEconomy(supplies, pop.Market{}, view)
+	if kit {
+		s.limitKitSale(&plan)
+	}
+	return plan
 }
 
 func (s *play) canUnload(now time.Time) bool {
@@ -160,5 +173,10 @@ func (v *lootSale) execute(s *play, n *npc) error {
 	if len(rows) == 0 {
 		return nil
 	}
-	return s.process(s.ctx, append(packet{0x1e}.ints(0, int32(len(rows)/12)), rows...))
+	before := s.count(57)
+	err := s.process(s.ctx, append(packet{0x1e}.ints(0, int32(len(rows)/12)), rows...))
+	if err == nil && s.bartzKit() && s.count(57) > before {
+		s.nextSupply = time.Time{}
+	}
+	return err
 }

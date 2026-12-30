@@ -232,6 +232,22 @@ func testTrioClient(t *testing.T, base *Game) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+	if os.Getenv("L2SOLO_BARTZ_TALK") == "1" {
+		must(client.send(packet{0x38}.text("AldenVale, кто пл?").ints(0)))
+		for {
+			msg := wait(0x4a)
+			if ids[int32(le.Uint32(msg[1:]))] != "AldenVale" {
+				continue
+			}
+			name, tail := readText(msg[9:], 32)
+			line, _ := readText(tail, 105)
+			if name != "AldenVale" || le.Uint32(msg[5:]) != 0 || line != "[Бот] Я веду группу." {
+				t.Fatal("leader reply", name, line)
+			}
+			t.Log("leader reply", name, line)
+			break
+		}
+	}
 	if os.Getenv("TEST_TRIO_RESET") == "1" {
 		// Reset the TCP connection without LeaveParty or Logout.
 		must(client.Conn.(*net.TCPConn).SetLinger(0))
