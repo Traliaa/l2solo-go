@@ -106,7 +106,7 @@ func LoadPopulation(r io.Reader, seed int64, limit int, fixed bool) ([]Profile, 
 		return nil, err
 	}
 	if len(all) != RosterSize || len(artisans) < 50 {
-		return nil, fmt.Errorf("Bartz requires %d profiles including at least 50 dwarves", RosterSize)
+		return nil, fmt.Errorf("expected %d Bartz profiles including at least 50 dwarves", RosterSize)
 	}
 	for n, team := range fixedTeams {
 		duty := fmt.Sprintf("CP%d", n+1)
