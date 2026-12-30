@@ -68,12 +68,16 @@ func (w *worldTrio) syncBartzMemory(ctx context.Context, now time.Time) {
 	}
 }
 
-func (w *worldTrio) readBartzMemory(ctx context.Context) error {
+func (w *worldTrio) readBartzMemory(ctx context.Context) (err error) {
 	rows, err := w.conn.QueryContext(ctx, "SELECT leader,member,samples,average,revision FROM public.bartz_party_memory ORDER BY revision DESC LIMIT $1", bartzMemoryLimit)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() {
+		if closeErr := rows.Close(); err == nil {
+			err = closeErr
+		}
+	}()
 	b := w.notebook
 	for rows.Next() {
 		var key bartzPair
