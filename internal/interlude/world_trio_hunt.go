@@ -217,6 +217,7 @@ func (t *huntingParty) pulse(now time.Time) error {
 		}
 		best := 901.
 		bestRank := 0
+		material := t.qaSmithMaterial()
 		var spoilers bartzSpoilers
 		if spoil {
 			spoilers = t.bartzSpoilers(now)
@@ -245,6 +246,9 @@ func (t *huntingParty) pulse(now time.Time) error {
 					}
 				}
 				d = growth.cost(n, d)
+				if material != 0 && lead.qaSmithSource(t.campus, n, material, now) {
+					d -= 150
+				}
 				if spoilers.pick(n) != nil {
 					d -= 200
 				}
