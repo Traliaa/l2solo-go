@@ -7,6 +7,7 @@ import (
 )
 
 type peerOffer struct {
+	recipe              int32
 	buyer, seller       *play
 	object, item, price int32
 	gain                int64
@@ -37,6 +38,18 @@ func peerNear(s, b *play) bool {
 	return distance3(a, z) <= 150 && s.game.geo.canSeeTarget(a, z) && s.game.geo.canSeeTarget(z, a)
 }
 
+// Only ordinary, unequipped NG/D gear may be offered. This check is
+// shared by duplicate listings and a single newly manufactured item.
+func (t *worldTrio) peerGearAllowed(s *play, v held, now time.Time) bool {
+	d, id := v.def, v.ItemID
+	return v.ObjectID > 0 && v.CharacterID == s.actor.id && v.EquippedSlot < 0 && v.Quantity == 1 && v.EnchantLevel == 0 &&
+		id > 0 && id != 57 && (id < 3026 || id > 3029) && id != 4665 && (id < 6656 || id > 6662) && id != 8191 &&
+		qaGearGrade(d) && wearableGrade(d.grade, 20) && d.price >= 2 && d.price <= 50000 && !d.temporary &&
+		!d.noDrop && !d.noSale && !d.noDestroy && !d.noTrade && d.handler == "" && d.etcType == "" && d.potion == nil &&
+		!d.arrow && !d.sigil && d.petLevel == 0 && d.weight >= 0 && !t.campus.ingredients[id] &&
+		!now.Before(t.peerTrade.bought[[2]int32{s.actor.id, id}]) && s.marketItem(v.ObjectID, 1, 0) != nil
+}
+
 // GearItem.loose/spare. Only ordinary duplicated NG/D gear is offered.
 // Retain a spare in the bag, or both halves of a paired accessory.
 func (t *worldTrio) peerLots(s *play, now time.Time) []held {
@@ -44,12 +57,7 @@ func (t *worldTrio) peerLots(s *play, now time.Time) []held {
 	var lots []held
 	for _, v := range s.bag() {
 		d, id := v.def, v.ItemID
-		if v.ObjectID <= 0 || v.CharacterID != s.actor.id || v.EquippedSlot >= 0 || v.Quantity != 1 || v.EnchantLevel != 0 ||
-			id <= 0 || id == 57 || id >= 3026 && id <= 3029 || id == 4665 || id >= 6656 && id <= 6662 || id == 8191 ||
-			!qaGearGrade(d) || !wearableGrade(d.grade, 20) || d.price < 2 || d.price > 50000 || d.temporary ||
-			d.noDrop || d.noSale || d.noDestroy || d.noTrade || d.handler != "" || d.etcType != "" || d.potion != nil ||
-			d.arrow || d.sigil || d.petLevel != 0 || d.weight < 0 || t.campus.ingredients[id] ||
-			now.Before(t.peerTrade.bought[[2]int32{s.actor.id, id}]) || s.marketItem(v.ObjectID, 1, 0) == nil {
+		if !t.peerGearAllowed(s, v, now) {
 			continue
 		}
 		copies[id]++

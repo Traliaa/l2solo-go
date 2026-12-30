@@ -26,6 +26,7 @@ type bartzPeerMarket struct {
 }
 
 type peerTransfer struct {
+	recipe        int32
 	resale        *giranJourney
 	buyer, seller *play
 	retail        *stallOrder
@@ -93,6 +94,9 @@ func (t *worldTrio) pollPeer(now time.Time) error {
 		}
 		b.publishPeer()
 		s.publishPeer()
+		if r.paid && job.recipe != 0 {
+			return t.finishGiranProduction(b, job.recipe, r.product, now)
+		}
 	default:
 	}
 	return nil
@@ -135,7 +139,7 @@ func (t *worldTrio) dispatchPeer(offer peerOffer, resale *giranJourney) {
 	bLimit, sLimit := b.base().maxLoad, s.base().maxLoad
 	ctx, cancel := context.WithTimeout(b.ctx, 2*time.Second)
 	done := make(chan peerReceipt, 1)
-	m.pending = &peerTransfer{buyer: b, seller: s, cancel: cancel, done: done, resale: resale}
+	m.pending = &peerTransfer{buyer: b, seller: s, cancel: cancel, done: done, resale: resale, recipe: offer.recipe}
 	go func() {
 		done <- settlePeer(ctx, buyer, seller, money, gear, bLimit, sLimit, rate)
 	}()
