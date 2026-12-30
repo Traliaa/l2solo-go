@@ -10,6 +10,9 @@ import (
 )
 
 type stallOrder struct {
+	world  *worldTrio
+	quote  *privateStore
+	goods  []goodsLine
 	result chan error
 	left   []goodsLine
 }
@@ -41,8 +44,15 @@ func (t *worldTrio) acceptStallOrder(s *play, r goodsRequest) {
 	bot, player := s.goodsSnapshot(), r.snapshot
 	ctx, cancel := context.WithTimeout(s.ctx, 2*time.Second)
 	done := make(chan peerReceipt, 1)
-	t.peerTrade.pending = &peerTransfer{seller: s, cancel: cancel, done: done, retail: &stallOrder{r.result, left}}
 	limit, buying := s.base().maxLoad, s.store.mode == 3
+	order := &stallOrder{result: r.result, left: left}
+	if t.giranAfterEnabled() {
+		order.world, order.quote, order.goods = t, s.store, own
+		if buying {
+			order.goods = theirs
+		}
+	}
+	t.peerTrade.pending = &peerTransfer{seller: s, cancel: cancel, done: done, retail: order}
 	go func() {
 		done <- settleStall(ctx, bot, player, own, theirs, limit, r.limit, buying)
 	}()
@@ -95,6 +105,9 @@ func settleStall(ctx context.Context, bot, player *play, own, theirs []goodsLine
 
 func (o *stallOrder) finish(s *play, r peerReceipt, now time.Time) error {
 	defer func() { o.result <- r.err }()
+	if r.err != nil {
+		o.world = nil
+	}
 	if r.err != nil && r.seller == nil {
 		return r.err
 	}
@@ -105,6 +118,9 @@ func (o *stallOrder) finish(s *play, r peerReceipt, now time.Time) error {
 	s.bags[s.actor.id] = r.seller
 	if r.err != nil || len(o.left) == 0 {
 		s.bazaar.reopen = now.Add(time.Minute)
+	}
+	o.observeGiran(s, r, now)
+	if r.err != nil || len(o.left) == 0 {
 		return s.closePrivate()
 	}
 	return s.privateRemainder(o.left)
