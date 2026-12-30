@@ -42,6 +42,7 @@ type worldTrio struct {
 	giranStalls bartzStallMarket
 	peerTrade   bartzPeerMarket
 	memory      bartzMemory
+	meetups     bartzMeetups
 	notebook    *bartzNotebook
 	huntTurn    int
 	qa          bool

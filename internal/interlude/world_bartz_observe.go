@@ -5,13 +5,14 @@ import "time"
 // One standard CT0 target per observation. Only world-owned bots are sampled.
 // A player joining the party never adds their identity to the notebook.
 type bartzPullRecord struct {
-	target  *npc
-	started time.Time
-	count   int
-	ids     [3]int32
-	xp      [3]int64
-	hp, mp  [3]float64
-	outcome bartzOutcome
+	meetupRoster *partyRoster
+	target       *npc
+	started      time.Time
+	count        int
+	ids          [3]int32
+	xp           [3]int64
+	hp, mp       [3]float64
+	outcome      bartzOutcome
 }
 
 func (w *worldTrio) observeBartzPull(p *huntingParty, now time.Time) {
@@ -41,6 +42,9 @@ func (w *worldTrio) observeBartzPull(p *huntingParty, now time.Time) {
 	if group == nil {
 		return
 	}
+	if r.ids[0] == 0 && w.meetupsEnabled() {
+		r.meetupRoster = group
+	}
 	n := r.target
 	n.mu.Lock()
 	dead, enemy := n.hp <= 0, n.enemy()
@@ -49,6 +53,7 @@ func (w *worldTrio) observeBartzPull(p *huntingParty, now time.Time) {
 		return
 	}
 	shared, eligible := 0, 0
+	var gained [3]bool
 	for i, s := range p.members {
 		if !s.worldBot || !s.inside || s.actor.roster() != group || s.actor.match.Load() != nil || s.selected == nil {
 			return
@@ -73,6 +78,7 @@ func (w *worldTrio) observeBartzPull(p *huntingParty, now time.Time) {
 			r.ids[i], r.xp[i], r.hp[i], r.mp[i] = id, xp, hp, mp
 		}
 		if xp > r.xp[i] {
+			gained[i] = true
 			shared++
 			eligible++
 		} else if base.level < 80 {
@@ -112,5 +118,8 @@ func (w *worldTrio) observeBartzPull(p *huntingParty, now time.Time) {
 				w.rememberPartner(bartzPair{leader, member}, r.outcome)
 			}
 		}
+	}
+	if r.meetupRoster != nil && r.meetupRoster == group && w.meetupsEnabled() {
+		w.rememberMeetup(p, r, gained)
 	}
 }
