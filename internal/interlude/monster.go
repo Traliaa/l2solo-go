@@ -16,6 +16,7 @@ type homeLeg struct {
 }
 
 type battle struct {
+	trialCredits            uint32 // One bit per trial for this spawn life, guarded by npc.mu.
 	farmAggressor           *knownPeer
 	scriptedHate            int64
 	fleeOnce                *point
@@ -340,7 +341,7 @@ func (s *play) landResolved(n *npc, now time.Time, damage int32, overHit bool, a
 	settle := func(err error) error {
 		// Fail closed until world recovery if the database cannot resolve a commit.
 		if errors.Is(err, errKillUnknown) {
-			if n.data.ID == 27101 {
+			if n.trialSummon || n.data.ID == 27101 {
 				n.mu.Lock()
 				n.killUncertain = true
 				n.mu.Unlock()
@@ -349,7 +350,7 @@ func (s *play) landResolved(n *npc, now time.Time, damage int32, overHit bool, a
 		}
 		n.mu.Lock()
 		// Keep the pre-deadline hit eligible through both career callbacks.
-		if err == nil && n.data.ID == 27101 && s.career != nil {
+		if err == nil && (n.trialSummon || n.data.ID == 27101) && s.career != nil {
 			defer func() { n.mu.Lock(); n.resolving = false; n.mu.Unlock() }()
 		} else {
 			n.resolving = false
@@ -488,7 +489,7 @@ func (s *play) landResolved(n *npc, now time.Time, damage int32, overHit bool, a
 			}
 		}
 		if !summonExpired && s.game.dwarves != nil {
-			if err := s.dwarfKill(n, spoiledByKiller); err != nil {
+			if err := s.dwarfKillAt(n, spoiledByKiller, now); err != nil {
 				return err
 			}
 		}

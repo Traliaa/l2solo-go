@@ -117,6 +117,7 @@ type npc struct {
 	flagClan    int32
 	soulBit     int32
 	dwarfOwner  int32
+	trialSummon bool
 	raid        *raidParty
 	moved       atomic.Pointer[point]
 	orimHit     bool // guarded by dutySpirits.mu

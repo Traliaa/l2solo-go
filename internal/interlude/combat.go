@@ -221,6 +221,9 @@ func (s *play) tickWithNPCs(now time.Time, observe func(*play, time.Time) error)
 			return err
 		}
 	}
+	if err := s.trialKillTick(now); err != nil {
+		return err
+	}
 	var out []packet
 	for len(s.pending) > 0 && !now.Before(s.pending[0].at) {
 		h := s.pending[0]

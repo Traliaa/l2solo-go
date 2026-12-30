@@ -11,6 +11,7 @@ func (s *play) spawnCareer(id, template int, pos point, end time.Time) *npc {
 	w := &s.game.spirits
 	w.mu.Lock()
 	n := s.game.spawnTemporaryLocked(s.game.careers.summons[template], pos, end)
+	n.trialSummon = delayedTrial(id)
 	w.mu.Unlock()
 	s.career.objects[n] = id
 	return n
@@ -49,6 +50,7 @@ func (s *play) removeCareerNPC(n *npc) {
 	delete(s.career.flags, n)
 }
 func (s *play) clearCareer(id int) {
+	s.cancelTrialKills(id)
 	for n, quest := range s.career.objects {
 		if id == 0 || quest == id {
 			s.removeCareerNPC(n)
@@ -77,6 +79,13 @@ func (s *play) clearCareer(id int) {
 // killing blow is credited after HP reaches zero.
 func (s *play) pruneZeruel(now time.Time) bool {
 	c := s.career
+	// The body is already gone, but the attack flag and encounter belong
+	// to this kill until the callback has consumed them.
+	for _, pending := range s.trialKills {
+		if pending.quest == 229 && pending.mob == 27101 && pending.valid(s) {
+			return true
+		}
+	}
 	live, dead := false, false
 	for n, id := range c.objects {
 		if id != 229 || n.data.ID != 27101 {

@@ -463,7 +463,7 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 		t.nextCourse = now.Add(time.Minute)
 		return false, nil
 	}
-	if len(s.pathKills) > 0 || s.knight != nil && len(s.knight.pending) > 0 {
+	if len(s.trialKills) > 0 || len(s.pathKills) > 0 || s.knight != nil && len(s.knight.pending) > 0 {
 		return true, nil
 	}
 	if len(s.pending) > 0 || len(s.move.path) > 0 || len(s.move.remaining) > 0 || now.Before(s.ready) {

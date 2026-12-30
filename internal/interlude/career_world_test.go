@@ -490,6 +490,18 @@ func careerStrike(t *testing.T, s *play, id int32, lethal bool) {
 		if err := s.land(n, now, damage); err != nil {
 			t.Fatal("land", id, err)
 		}
+		if lethal && len(s.trialKills) != 0 {
+			// The world normally applies the committed kill XP before the
+			// delayed trial checks the character level against storage.
+			if award := s.actor.progress.Load(); award != nil && award.Xp > s.selected.Xp {
+				if err := s.updateLife(now); err != nil {
+					t.Fatal("kill XP", id, err)
+				}
+			}
+			if err := s.trialKillTick(now.Add(2500 * time.Millisecond)); err != nil {
+				t.Fatal("trial kill credit", id, err)
+			}
+		}
 		return true
 	}
 	for n := range s.career.objects {

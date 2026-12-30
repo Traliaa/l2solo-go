@@ -19,6 +19,7 @@ type life struct {
 	paceWalk        bool
 	huntWatch       huntWatch
 	pathKills       []*knightPathCredit
+	trialKills      []*trialKill
 	hero            bool
 	arenaStatus     string
 	retailState
@@ -210,6 +211,7 @@ func (s *play) enter() {
 	s.mp = int32(t.mp)
 }
 func (s *play) leave() {
+	s.trialKills = nil
 	if s.qaPilot {
 		s.qaCrystal = qaCrystalRun{}
 		s.qaPair = qaPairState{}
