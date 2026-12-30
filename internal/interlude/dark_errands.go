@@ -37,6 +37,11 @@ func (x *dwarfStep) darkErrand() {
 		x.darkHunt()
 		return
 	}
+	// A repeated acceptance is not a second start or a hand-in.
+	if x.q == 165 && x.n == 30348 && x.action == "30348-03.htm" {
+		x.page = "30348-04.htm"
+		return
+	}
 	if x.q == 167 {
 		x.kinship()
 		return

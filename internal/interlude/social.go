@@ -567,6 +567,9 @@ func (s *play) bypass(b []byte) error {
 	if len(rest) == 0 && (cmd == "Script" || cmd == sealAccept || cmd == sealDetails || strings.HasPrefix(cmd, "Script "+minersFavor+" ") || strings.HasPrefix(cmd, "Script "+letters+" ") || strings.HasPrefix(cmd, "Script "+women+" ") || strings.HasPrefix(cmd, "Script "+paagrio+" ")) {
 		return s.storyAction(cmd)
 	}
+	if len(rest) == 0 && strings.HasPrefix(cmd, "npc_") && strings.HasSuffix(cmd, "_TerritoryStatus") {
+		return s.territoryStatus(cmd, s.game.territoryLord)
+	}
 	if len(rest) == 0 && strings.HasPrefix(cmd, "npc_") && !strings.Contains(cmd, "_Chat ") {
 		return s.service(cmd)
 	}

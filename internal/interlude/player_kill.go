@@ -12,7 +12,8 @@ import (
 type pkContext struct {
 	cursedWeapon, olympiad, bothDueling, bothSieging, eitherPvPZone bool
 	mutualWar, eitherAcademy, victimFlagged                         bool
-	victimKarma                                                     int32
+	attackerKarma, victimKarma                                      int32
+	targetPvPZone                                                   bool
 	factionsEnabled, bothGood, bothEvil                             bool
 }
 
@@ -43,6 +44,9 @@ func (s *play) settlePlayerHit(attacker, victim *participant, generation uint64,
 		return nil
 	}
 	now := s.commandTime()
+	if source := attacker.view.Load(); source != nil && facts.guideBlocks(source.level, view.level, source.guideProtectionEnd > now.UnixNano(), now.Before(s.boosts[guideBlessingID].until)) {
+		return nil
+	}
 	if s.invincible(now) {
 		return nil
 	}

@@ -235,6 +235,7 @@ func (g *Game) effectCatalog() map[[2]int32]herbEffect {
 				index[key] = h
 			}
 		}
+		index[[2]int32{guideBlessingID, 1}] = guideBlessingEffect()
 		g.effectIndex = index
 	})
 	return g.effectIndex

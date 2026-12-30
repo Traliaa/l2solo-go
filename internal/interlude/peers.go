@@ -20,6 +20,7 @@ type peerLook struct {
 	walking                                          bool
 }
 type peerView struct {
+	guideProtectionEnd            int64
 	siegeBlocksRaise              bool
 	knowsRecharge                 bool
 	farmProtected                 bool
@@ -148,6 +149,9 @@ func (s *play) publishPeer() {
 			v.monsterTarget = n
 			v.target = n.id
 		}
+	}
+	if h, ok := s.boosts[guideBlessingID]; ok {
+		v.guideProtectionEnd = h.until.UnixNano()
 	}
 	v.farmProtected = s.invincible(s.commandTime())
 	for _, effect := range s.boosts {

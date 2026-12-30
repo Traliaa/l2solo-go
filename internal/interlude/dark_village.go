@@ -170,6 +170,14 @@ func (s *play) darkOptions(n *npc) []dwarfQuest {
 		if s.game.darkPages[id] == nil || d.start != n.data.ID && s.journal[id] <= 0 {
 			continue
 		}
+		// Roselyn is a contact, never a starter. Other stages have no
+		// onTalk branch at this guard in either script.
+		if n.data.ID == 30355 {
+			stage := s.journal[id]
+			if id == 8 && stage != 1 && stage != 2 || id == 168 && stage != 3 && stage != 4 {
+				continue
+			}
+		}
 		if strings.Contains(" "+d.graph, " "+strconv.Itoa(int(n.data.ID))+"-") {
 			choices = append(choices, dwarfQuest{id, d.start, d.name})
 		}
@@ -214,6 +222,10 @@ func darkQuestAction(cmd, name string, target int32) (string, bool) {
 	}
 	return strings.CutPrefix(cmd, "Script "+name+" ")
 }
+
+const darkGuardNoQuest = "<html><body>Сейчас у меня нет для вас заданий.</body></html>"
+
+const roselynNoQuest = "<html><body>Сейчас у меня нет для вас заданий. Обратитесь к Жасмин или Дженне.</body></html>"
 
 func (s *play) darkDialog(cmd string) (bool, error) {
 	n := s.serviceNPC()
