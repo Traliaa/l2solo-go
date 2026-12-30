@@ -434,6 +434,7 @@ type play struct {
 	bazaar          botBazaar
 	botQuarry       *npc
 	sweepUntil      time.Time
+	errand          *storage.BotErrand
 	nextUnload      time.Time
 	nextSupply      time.Time
 	shotUse         [3]huntConsumption

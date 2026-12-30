@@ -253,6 +253,13 @@ func testSecondHunt(t *testing.T, g *Game, start int64) {
 	if remaining != 0 {
 		t.Fatal("dose still in storage")
 	}
+	// Finish the previous visit before replacing this field and its vendors.
+	for i := 0; s.errand != nil && i < 120; i++ {
+		must(party.pulse(now.Add(time.Duration(i+17) * time.Second)))
+	}
+	if s.errand != nil {
+		t.Fatal("prior trip still active", s.errand)
+	}
 	t.Log("level 52, purchase with 10% tax, B gear persisted, emergency potion consumed")
 	must(w.close())
 	w.campus = courseMap{}

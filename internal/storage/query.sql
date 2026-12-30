@@ -984,3 +984,16 @@ SELECT object_id,sqlc.arg(skill)::integer,sqlc.arg(rank)::integer FROM interlude
 WHERE owner_name=$1 AND object_id=$2 AND class_id=$3
 ON CONFLICT(character_id,skill_id) DO UPDATE SET skill_level=excluded.skill_level
 WHERE interlude_training.skill_level<excluded.skill_level;
+
+-- name: StartErrand :exec
+INSERT INTO public.bot_errands(actor,field_x,field_y,field_z,vendor,shop,heading_back)
+VALUES($1,$2,$3,$4,$5,$6,false);
+
+-- name: ReturningErrand :execrows
+UPDATE public.bot_errands SET heading_back=true WHERE actor=$1 AND NOT heading_back;
+
+-- name: FinishErrand :exec
+DELETE FROM public.bot_errands WHERE actor=$1;
+
+-- name: ActiveErrands :many
+SELECT * FROM public.bot_errands WHERE actor=ANY(string_to_array(sqlc.arg(actors)::text,',')::integer[]);

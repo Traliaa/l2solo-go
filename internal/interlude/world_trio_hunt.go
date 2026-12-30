@@ -62,6 +62,7 @@ func (t *huntingParty) pulse(now time.Time) error {
 			return err
 		}
 	}
+	t.resumeErrand(now)
 	if t.trip != nil {
 		if busy, err := t.coursePulse(now); busy || err != nil {
 			if err != nil {

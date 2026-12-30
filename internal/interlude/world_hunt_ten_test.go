@@ -37,6 +37,10 @@ func testTenHunts(t *testing.T, g *Game, home point, spawn func(int32, point) *n
 		c.points = []point{home}
 		g.classes[id] = c
 	}
+	if os.Getenv("TEST_HUNT_ECONOMY") == "1" {
+		testGroupEconomy(t, g, home, spawn)
+		return
+	}
 	ridge := os.Getenv("TEST_HUNT_RIDGE") == "1"
 	if ridge {
 		g.geo = huntRidge(t, home)

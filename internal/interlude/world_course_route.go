@@ -10,6 +10,7 @@ import (
 // Read-only spawn lists shared by all parties in a world. NPC positions,
 // health and hostility are checked again at the time of each decision.
 type courseMap struct {
+	errands                                      bool
 	buyers                                       []*npc
 	ingredients                                  map[int32]bool
 	stores                                       []townStore
@@ -275,12 +276,19 @@ func (t *huntingParty) chooseCourse(now time.Time) *courseTrip {
 			}
 			var n *npc
 			if step.restock != nil {
-				if t.playerPull() != nil || t.underAttack() {
+				if !t.safeDeparture() {
 					continue
 				}
 				n = step.restock.vendor
 			} else {
 				n = t.campus.find(s, step, now)
+				// A missing quest target must not starve ordinary restocking.
+				if n == nil && quest && !now.Before(s.nextSupply) && t.safeDeparture() {
+					step = s.supplyStep(t.campus, now)
+					if step.restock != nil {
+						n = step.restock.vendor
+					}
+				}
 			}
 			if n == nil {
 				continue
@@ -327,7 +335,17 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 	}
 	trip := t.trip
 	s := trip.actor
+	if t.campus.errands && trip.step.restock != nil && s.errand == nil && s.inside {
+		if err := s.startErrand(trip.step); err != nil {
+			return true, err
+		}
+	}
 	if !s.inside || !now.Before(trip.until) {
+		if s.inside {
+			if err := s.finishErrand(); err != nil {
+				return true, err
+			}
+		}
 		t.trip = nil
 		t.nextCourse = now.Add(time.Minute)
 		return false, nil
@@ -343,6 +361,9 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 		trip.last = from
 		trip.stalled = now.Add(20 * time.Second)
 	} else if !now.Before(trip.stalled) {
+		if err := s.finishErrand(); err != nil {
+			return true, err
+		}
 		t.trip = nil
 		t.nextCourse = now.Add(time.Minute)
 		return false, nil
@@ -357,6 +378,19 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 		}
 		if distance3(from, dest) < 240 {
 			if trip.step.restock != nil {
+				if s.errand != nil {
+					if err := s.savePosition(s.ctx); err != nil {
+						return true, err
+					}
+				}
+				if err := s.finishErrand(); err != nil {
+					return true, err
+				}
+				if t.allowed(t.campMob, now) {
+					t.focus = t.campMob
+					t.response = t.campResponse
+				}
+				t.campMob = nil
 				if trip.step.sale != nil {
 					s.nextUnload = now.Add(2 * time.Minute)
 				} else {
@@ -430,6 +464,11 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 	} else if s.visible[n.id] == n && distance3(from, n.location()) <= 220 && s.game.geo.canSeeTarget(from, n.location()) {
 		actorID := s.selected.ObjectID
 		prev := s.selected.ClassID
+		if trip.step.restock != nil {
+			if err := s.markReturning(); err != nil {
+				return true, err
+			}
+		}
 		if err := s.visitCourse(n, trip.step, now); err != nil {
 			return true, err
 		}

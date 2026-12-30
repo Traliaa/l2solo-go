@@ -16,6 +16,10 @@ func (p *huntingParty) huntingTarget() *npc {
 // Preserve ongoing approaches even when their party runs later in this tick.
 // Rebuilding drops stale references after removal or regrouping.
 func (w *worldTrio) beginHunts() {
+	// Stagger the first claim on respawns without moving stable party slots.
+	if len(w.parties) > 0 {
+		w.huntTurn = (w.huntTurn + 1) % len(w.parties)
+	}
 	if w.claims == nil {
 		w.claims = make(huntClaims, len(w.parties))
 	}
@@ -26,6 +30,8 @@ func (w *worldTrio) beginHunts() {
 		}
 	}
 }
+
+func (w *worldTrio) huntIndex(offset int) int { return (w.huntTurn + offset) % len(w.parties) }
 
 func (w *worldTrio) hunt(p *huntingParty, now time.Time) error {
 	old := p.huntingTarget()

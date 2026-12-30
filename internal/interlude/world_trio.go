@@ -36,6 +36,7 @@ type trioSink struct{ net.Conn }
 func (trioSink) Write(b []byte) (int, error) { return len(b), nil }
 
 type worldTrio struct {
+	huntTurn   int
 	claims     huntClaims
 	huntStats  huntWindow
 	league     botLeague
@@ -127,7 +128,8 @@ func (t *worldTrio) run(ctx context.Context) error {
 				return err
 			}
 			t.beginHunts()
-			for _, party := range t.parties {
+			for offset := range t.parties {
+				party := t.parties[t.huntIndex(offset)]
 				if err = t.hunt(party, now); err != nil {
 					return err
 				}
@@ -165,6 +167,7 @@ func (t *worldTrio) refresh(ctx context.Context) error {
 	}
 	if err := t.conn.QueryRowContext(q, `SELECT revision,coalesce(settings->>'BotPopulation.enabled'='true',false),
  coalesce(settings->>'BotPopulation.maxPlayingPopulation','0'),to_regclass($3) IS NOT NULL,
+ coalesce(has_table_privilege(to_regclass('public.bot_errands'),'SELECT'),false),
  EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('public.world_one_trio_ready') AND attname='profession' AND NOT attisdropped),
  EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('public.world_one_population_ready') AND attname='first_class' AND NOT attisdropped),
  EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('public.world_one_trio_ready') AND attname='career_version' AND NOT attisdropped),
@@ -180,7 +183,7 @@ func (t *worldTrio) refresh(ctx context.Context) error {
  'ambientSceneCooldownMs',settings->>'BotPopulation.ambientSceneCooldownMs',
  'ambientPairCooldownMs',settings->>'BotPopulation.ambientPairCooldownMs',
  'ambientSceneTtlMs',settings->>'BotPopulation.ambientSceneTtlMs'))
- FROM public.bot_profile WHERE server_id=$1 AND current_schema()=$2 AND NOT pg_is_in_recovery()`, t.g.server.ID, schema, view).Scan(&t.rev, &enabled, &raw, &expanded, &t.campus.knight, &t.campus.racial, &t.campus.trioSecond, &t.campus.populationSecond, &t.campus.extended, &t.campus.trioThird, &t.campus.populationThird, &t.campus.noble, &t.campus.arena, &scenes); err != nil {
+ FROM public.bot_profile WHERE server_id=$1 AND current_schema()=$2 AND NOT pg_is_in_recovery()`, t.g.server.ID, schema, view).Scan(&t.rev, &enabled, &raw, &expanded, &t.campus.errands, &t.campus.knight, &t.campus.racial, &t.campus.trioSecond, &t.campus.populationSecond, &t.campus.extended, &t.campus.trioThird, &t.campus.populationThird, &t.campus.noble, &t.campus.arena, &scenes); err != nil {
 		return err
 	}
 	t.scenes = readScenePolicy(scenes)
@@ -437,7 +440,7 @@ func (t *worldTrio) open(ctx context.Context, ids []trioID) error {
 		}
 		s.publishPeer()
 	}
-	return nil
+	return t.loadErrands(ctx, t.members[start:])
 }
 
 func (t *worldTrio) close() error { return t.trim(0) }

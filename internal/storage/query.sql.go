@@ -70,6 +70,41 @@ func (q *Queries) ActivateClass(ctx context.Context, arg ActivateClassParams) (i
 	return result.RowsAffected()
 }
 
+const activeErrands = `-- name: ActiveErrands :many
+SELECT actor, field_x, field_y, field_z, vendor, shop, heading_back FROM public.bot_errands WHERE actor=ANY(string_to_array($1::text,',')::integer[])
+`
+
+func (q *Queries) ActiveErrands(ctx context.Context, actors string) ([]BotErrand, error) {
+	rows, err := q.db.QueryContext(ctx, activeErrands, actors)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BotErrand{}
+	for rows.Next() {
+		var i BotErrand
+		if err := rows.Scan(
+			&i.Actor,
+			&i.FieldX,
+			&i.FieldY,
+			&i.FieldZ,
+			&i.Vendor,
+			&i.Shop,
+			&i.HeadingBack,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const activePet = `-- name: ActivePet :one
 SELECT control_id, owner_name, character_id, item_id, xp, before_xp, hp, mp, fed, active, until_ms, x, y, z FROM interlude_profession_pets WHERE character_id=$1 AND owner_name=$2 AND active
 `
@@ -1443,6 +1478,15 @@ func (q *Queries) FeedSinEaterExperience(ctx context.Context, arg FeedSinEaterEx
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const finishErrand = `-- name: FinishErrand :exec
+DELETE FROM public.bot_errands WHERE actor=$1
+`
+
+func (q *Queries) FinishErrand(ctx context.Context, actor int32) error {
+	_, err := q.db.ExecContext(ctx, finishErrand, actor)
+	return err
 }
 
 const finishGludio = `-- name: FinishGludio :exec
@@ -3719,6 +3763,18 @@ func (q *Queries) RestoreClassTraining(ctx context.Context, arg RestoreClassTrai
 	return err
 }
 
+const returningErrand = `-- name: ReturningErrand :execrows
+UPDATE public.bot_errands SET heading_back=true WHERE actor=$1 AND NOT heading_back
+`
+
+func (q *Queries) ReturningErrand(ctx context.Context, actor int32) (int64, error) {
+	result, err := q.db.ExecContext(ctx, returningErrand, actor)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const save = `-- name: Save :one
 WITH updated AS (
  UPDATE settings SET agents=$1, paused=$2, revision=revision+1
@@ -4172,6 +4228,32 @@ func (q *Queries) StageSoloPickup(ctx context.Context, arg StageSoloPickupParams
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const startErrand = `-- name: StartErrand :exec
+INSERT INTO public.bot_errands(actor,field_x,field_y,field_z,vendor,shop,heading_back)
+VALUES($1,$2,$3,$4,$5,$6,false)
+`
+
+type StartErrandParams struct {
+	Actor  int32 `json:"actor"`
+	FieldX int32 `json:"field_x"`
+	FieldY int32 `json:"field_y"`
+	FieldZ int32 `json:"field_z"`
+	Vendor int32 `json:"vendor"`
+	Shop   int32 `json:"shop"`
+}
+
+func (q *Queries) StartErrand(ctx context.Context, arg StartErrandParams) error {
+	_, err := q.db.ExecContext(ctx, startErrand,
+		arg.Actor,
+		arg.FieldX,
+		arg.FieldY,
+		arg.FieldZ,
+		arg.Vendor,
+		arg.Shop,
+	)
+	return err
 }
 
 const startTutorial = `-- name: StartTutorial :execrows

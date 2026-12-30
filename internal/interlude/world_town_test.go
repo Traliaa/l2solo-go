@@ -1,6 +1,7 @@
 package interlude
 
 import (
+	"os"
 	"testing"
 	"time"
 )
@@ -81,6 +82,8 @@ func testSupplyReturn(t *testing.T, w *worldTrio, field point, spawn func(int32,
 	start := s.selected.Xp
 	now := time.Now()
 	visited, returned := false, false
+	restart := os.Getenv("TEST_TRIO_RESTART") == "1"
+	resets := 0
 	for tick := range 400 {
 		now = now.Add(500 * time.Millisecond)
 		before := position(s.selected)
@@ -95,6 +98,27 @@ func testSupplyReturn(t *testing.T, w *worldTrio, field point, spawn func(int32,
 			visited = true
 			t.Log("town purchase", tick, s.count(57), s.count(6702))
 		}
+		if restart && (resets == 0 && !visited && distance3(field, position(s.selected)) > 1100 || resets == 1 && visited || resets == 2 && distance3(town, position(s.selected)) > 1100) {
+			cash, shots := s.count(57), s.count(6702)
+			must(w.close())
+			must(w.refresh(ctx))
+			s = w.members[3]
+			if s.errand == nil || s.errand.HeadingBack != visited || s.count(57) != cash || s.count(6702) != shots {
+				t.Fatal("restart", resets, s.errand, cash, shots)
+			}
+			p = nil
+			for _, party := range w.parties {
+				if party.members[0] == s {
+					p = party
+				}
+			}
+			if p == nil {
+				t.Fatal("missing party")
+			}
+			resets++
+			t.Log("recovered", resets, position(s.selected), cash, shots)
+			continue
+		}
 		if visited && p.trip == nil && distance3(position(s.selected), field) < 240 {
 			returned = true
 		}
@@ -104,6 +128,13 @@ func testSupplyReturn(t *testing.T, w *worldTrio, field point, spawn func(int32,
 			}
 			t.Log("resumed hunt", tick, s.selected.Xp-start, s.count(6702))
 			break
+		}
+	}
+	if restart {
+		var pending int
+		must(g.db.QueryRowContext(ctx, "SELECT count(*) FROM bot_errands").Scan(&pending))
+		if resets != 3 || pending != 0 {
+			t.Fatal("incomplete recovery", resets, pending)
 		}
 	}
 	if !returned || s.selected.Xp <= start {

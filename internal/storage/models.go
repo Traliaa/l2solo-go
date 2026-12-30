@@ -23,6 +23,16 @@ type Avatar struct {
 	Shards    int64  `json:"shards"`
 }
 
+type BotErrand struct {
+	Actor       int32 `json:"actor"`
+	FieldX      int32 `json:"field_x"`
+	FieldY      int32 `json:"field_y"`
+	FieldZ      int32 `json:"field_z"`
+	Vendor      int32 `json:"vendor"`
+	Shop        int32 `json:"shop"`
+	HeadingBack bool  `json:"heading_back"`
+}
+
 type BotMarketPrice struct {
 	EventID    int64     `json:"event_id"`
 	Actor      int32     `json:"actor"`

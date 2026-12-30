@@ -99,13 +99,15 @@ func (t *huntingParty) dispatchUnload(now time.Time) bool {
 	if m == nil || len(m.buyers) == 0 || t.trip != nil {
 		return false
 	}
-	for _, s := range t.members {
+	for i := range t.members {
+		index := (t.turn + i) % len(t.members)
+		s := t.members[index]
 		if now.Before(s.nextUnload) || !s.canUnload(now) {
 			continue
 		}
 		s.nextUnload = now.Add(5 * time.Second)
 		plan := s.lootPlan(m)
-		if len(plan.Sell) == 0 || t.playerPull() != nil || t.underAttack() {
+		if len(plan.Sell) == 0 || !t.safeDeparture() {
 			continue
 		}
 		distance := 12000.0
@@ -129,6 +131,7 @@ func (t *huntingParty) dispatchUnload(now time.Time) bool {
 		sale := &lootSale{campus: m, vendor: run.vendor, lines: plan.Sell}
 		step := dialog(run.vendor.data.ID, fmt.Sprintf("npc_%d_Sell", run.vendor.id))
 		step.restock, step.sale = run, sale
+		t.turn = (index + 1) % len(t.members)
 		t.trip = &courseTrip{actor: s, step: step, target: run.vendor, until: now.Add(8 * time.Minute)}
 		return true
 	}
