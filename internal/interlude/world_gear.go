@@ -1,6 +1,9 @@
 package interlude
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 func wearableGrade(grade string, level int32) bool {
 	switch grade {
@@ -131,16 +134,28 @@ func (s *play) gearEvaluator() func(*held) int64 {
 	kit := s.bartzKit()
 	bartz := kit || s.bartzGear()
 	qaSecond := s.qaPilot && secondParent(s.selected.ClassID) != 0
-	var class int32
+	class := s.selected.ClassID
 	if bartz {
 		class = classFamily(s.selected.ClassID)
 		mage = bartzMage(class)
+	}
+	qaKnight := s.qaPilot && (class == 4 || class == 19 || class == 32)
+	if qaKnight {
+		class = qaGearProfile(class)
 	}
 	var worn [13]*held
 	for i := range b {
 		if slot := b[i].EquippedSlot; slot >= 0 && slot < 13 {
 			worn[slot] = &b[i]
 		}
+	}
+	// Keep a working Sting setup after the second transfer. With no
+	// usable setup a blunt weapon is still a valid fallback for class 33.
+	keepSword := s.qaPilot && s.selected.ClassID == 32
+	if main := worn[7]; s.qaPilot && s.selected.ClassID == 33 && main != nil {
+		keepSword = slices.ContainsFunc(base.skills, func(d skillDefinition) bool {
+			return d.ID == 223 && qaStrikeDefinition(d) && slices.Contains(d.Attack.weapons, main.def.weaponType)
+		})
 	}
 	score := func(d itemDef) int64 {
 		st := d.stats
@@ -166,7 +181,10 @@ func (s *play) gearEvaluator() func(*held) int64 {
 		}
 		// A drop or crafted item must meet the same class restrictions
 		// as a QA purchase. Quest weapons are handled before evaluation.
-		if qaSecond && !bartzSuitable(s.selected.ClassID, d) {
+		if (qaSecond || qaKnight && (slot == 7 || slot == 8)) && !bartzSuitable(class, d) {
+			return 0
+		}
+		if keepSword && slot == 7 && d.weaponType != "SWORD" {
 			return 0
 		}
 		if slot == 7 && (d.stats["pAtkSpd"] <= 0 || d.stats["pAtkRange"] <= 0 || d.bow && b.arrowFor(d.grade) == nil) {

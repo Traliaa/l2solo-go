@@ -11,6 +11,18 @@ func qaGearGrade(d itemDef) bool {
 	return d.slot > 0 && d.slot < 13 && !d.stackable && !d.petRestricted && d.petSpecies == "" && !d.nonCombatRod && !d.lure && d.category != 3 && wearableGrade(d.grade, 49)
 }
 
+// First-transfer QA knights already train Shield Mastery. Use the
+// matching one-hand and shield profile without changing ordinary bots.
+func qaGearProfile(class int32) int32 {
+	switch class {
+	case 19:
+		return 20
+	case 32:
+		return 33
+	}
+	return class
+}
+
 func (s *play) qaSavingForTrial() bool {
 	for q := 211; q <= 233; q++ {
 		if s.journal[q] > 0 {
@@ -62,7 +74,7 @@ func (s *play) qaSupplies(m *courseMap, now time.Time) courseStep {
 			continue
 		}
 		d := s.game.defs[v.id]
-		if !qaGearGrade(d) || !bartzSuitable(s.selected.ClassID, d) {
+		if !qaGearGrade(d) || !bartzSuitable(qaGearProfile(s.selected.ClassID), d) {
 			continue
 		}
 		at := distance3(from, v.vendor.location())
@@ -101,7 +113,7 @@ func (v qaOutfit) before(b qaOutfit) bool {
 func (s *play) buyQAOutfit(n *npc, step courseStep) error {
 	v := step.buy
 	d := s.game.defs[v.id]
-	if v.count != 1 || v.price <= 0 || v.price > s.qaGearBudget(s.commandTime()) || v.price > step.restock.budget || s.count(v.id) != 0 || !s.canBuySupply(v) || !qaGearGrade(d) || !bartzSuitable(s.selected.ClassID, d) || !s.fitsStock([2]offer{v}) {
+	if v.count != 1 || v.price <= 0 || v.price > s.qaGearBudget(s.commandTime()) || v.price > step.restock.budget || s.count(v.id) != 0 || !s.canBuySupply(v) || !qaGearGrade(d) || !bartzSuitable(qaGearProfile(s.selected.ClassID), d) || !s.fitsStock([2]offer{v}) {
 		return nil
 	}
 	for _, live := range s.offers(n) {
