@@ -132,6 +132,11 @@ func (s *play) shareDrop(r *partyRoster, loot map[int32]int32, center point, spo
 	return s.distributeLoot(r, loot, center, spoil, drop, "")
 }
 func (s *play) distributeLoot(r *partyRoster, loot map[int32]int32, center point, spoil bool, drop *pile, token string) error {
+	// A ground token authorizes exactly the amount stored in its pile.
+	// The allocation map must never add another item or change that amount.
+	if drop != nil && (len(loot) != 1 || drop.count <= 0 || loot[drop.item] != drop.count) {
+		return errRefused
+	}
 	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
 	defer cancel()
 	membership := r
