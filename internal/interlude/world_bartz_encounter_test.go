@@ -332,19 +332,33 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 		g.restart.towns = map[string][]point{"talking_island_town": {home}}
 	}
 	veto := coalition && os.Getenv("TEST_TRIO_VETO") == "1"
+	var victim *npc
+	pullTick := -1
 	var coached, taunt, covered bool
 	for i := 0; i < 6500 && !r.down.Load(); i++ {
 		now = now.Add(100 * time.Millisecond)
 		must(w.partyTick(now))
 		if coach {
 			guard := r.guards[1]
-			if i == 0 {
-				if p.raid.target != r.guards[0] {
-					t.Fatal("expected ordinary first pull")
+			if !coalition && i == 0 && p.raid.target != r.guards[0] {
+				t.Fatal("expected ordinary first pull")
+			}
+			if victim != nil {
+				guard = victim
+			}
+			if pullTick < 0 && p.raid.target != nil && distance3(position(p.raid.mainTank().selected), r.guards[1].location()) <= 395 && distance3(position(p.raid.mainTank().selected), r.guards[0].location()) <= 395 {
+				pullTick = i
+				if p.raid.target == guard {
+					guard = r.guards[0]
 				}
+				if p.raid.target == r.boss {
+					t.Fatal("skipped guards")
+				}
+				victim = guard
+				t.Log("distance before Aggression", distance3(position(p.raid.mainTank().selected), guard.location()))
 				guard.provoke(p.raid.medic.actor)
-			} else if i == 1 && p.raid.target != guard {
-				t.Fatal("ignored guard threatening medic")
+			} else if pullTick >= 0 && i == pullTick+1 && p.raid.target != guard {
+				t.Fatal("ignored guard threatening medic", i, p.raid.healerThreat(guard), distance3(position(p.raid.mainTank().selected), guard.location()), p.raid.target == nil)
 			}
 			if tank := p.raid.tank; tank != nil && p.raid.target == guard {
 				coached = true
@@ -470,7 +484,7 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 		t.Log("CT0 Aggression redirected second guard from healer before boss kill")
 	}
 	if kit {
-		verifyRaidKitStorage(t, &w, now)
+		verifyRaidKitStorage(t, &w, now, len(r.guards))
 	}
 	deadline, err := g.q.RaidDeadline(ctx, boss.ID)
 	must(err)
