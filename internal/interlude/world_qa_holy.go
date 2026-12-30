@@ -56,8 +56,10 @@ func (t *huntingParty) qaHolyTrip(now time.Time) *courseTrip {
 	if n == nil || !s.qaCanApproachIvory(n.location(), now) {
 		return nil
 	}
-	if to := n.location(); qaIvoryFloor(to) && !qaIvoryFloor(position(s.selected)) && !m.qaOrenLessons(s, to) {
-		return nil
+	if to := n.location(); qaIvoryFloor(to) && !qaIvoryFloor(position(s.selected)) {
+		if _, _, ok := m.qaIvoryLeg(s, to, now); !ok || !m.qaOrenLessons(s, to) {
+			return nil
+		}
 	}
 	return &courseTrip{actor: s, step: step, target: n, until: now.Add(4 * time.Minute)}
 }
