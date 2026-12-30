@@ -15,10 +15,11 @@ import (
 // Only the world loop accesses this state. A worker owns independent bag
 // snapshots from dispatch until it sends the result.
 type bartzPeerMarket struct {
-	pending *peerTransfer
-	next    time.Time
-	turn    int
-	bought  map[[2]int32]time.Time
+	pending      *peerTransfer
+	next         time.Time
+	turn         int
+	bought       map[[2]int32]time.Time
+	outsideFirst bool
 }
 
 type peerTransfer struct {
@@ -86,29 +87,35 @@ func (t *worldTrio) bartzPeerPulse(now time.Time) error {
 	if m.pending != nil {
 		return m.poll(now)
 	}
-	if t.qa || now.Before(m.next) || !bartzPeerEnabled(t.g) {
+	if t.qa || now.Before(m.next) || !bartzPeerEnabled(t.g) && !bartzGiranEnabled(t.g) {
 		return nil
 	}
 	m.next = now.Add(5 * time.Second)
 	maps.DeleteFunc(m.bought, func(_ [2]int32, until time.Time) bool { return !now.Before(until) })
-	offer := t.peerBest(now)
+	offer := t.tradeOffer(now)
 	if offer.buyer == nil || !t.peerValid(offer, now) {
 		return nil
 	}
 	b, s := offer.buyer, offer.seller
 	wallet := b.findItem(57)
-	if wallet == nil || wallet.CharacterID != b.actor.id || b.marketItem(wallet.ObjectID, offer.price, 0) == nil {
+	total := offer.price * offer.qty
+	if wallet == nil || wallet.CharacterID != b.actor.id || b.marketItem(wallet.ObjectID, total, 0) == nil {
 		return nil
 	}
-	money := goodsLine{object: wallet.ObjectID, item: 57, qty: offer.price}
-	gear := goodsLine{object: offer.object, item: offer.item, qty: 1}
+	money := goodsLine{object: wallet.ObjectID, item: 57, qty: total}
+	gear := goodsLine{object: offer.object, item: offer.item, qty: offer.qty, price: offer.price}
+	rate := int32(80)
+	if offer.giran {
+		ref := t.g.defs[offer.item].price
+		rate = (100*offer.price + ref/2) / ref
+	}
 	buyer, seller := b.goodsSnapshot(), s.goodsSnapshot()
 	bLimit, sLimit := b.base().maxLoad, s.base().maxLoad
 	ctx, cancel := context.WithTimeout(b.ctx, 2*time.Second)
 	done := make(chan peerReceipt, 1)
 	m.pending = &peerTransfer{buyer: b, seller: s, cancel: cancel, done: done}
 	go func() {
-		done <- settlePeer(ctx, buyer, seller, money, gear, bLimit, sLimit)
+		done <- settlePeer(ctx, buyer, seller, money, gear, bLimit, sLimit, rate)
 	}()
 	return nil
 }
@@ -119,6 +126,12 @@ func bartzPeerEnabled(g *Game) bool {
 
 func (t *worldTrio) peerValid(o peerOffer, now time.Time) bool {
 	if !t.peerFree(o.buyer, now) || !t.peerFree(o.seller, now) || !peerNear(o.seller, o.buyer) {
+		return false
+	}
+	if o.giran {
+		return t.giranValid(o, now)
+	}
+	if o.qty != 1 {
 		return false
 	}
 	for _, v := range t.peerLots(o.seller, now) {
@@ -132,14 +145,14 @@ func (t *worldTrio) peerValid(o peerOffer, now time.Time) bool {
 // Only private snapshots cross the goroutine boundary. exchangeGoods locks
 // both owners and compares the entire inventory before taking either item.
 // The price observation commits in exactly the same transaction.
-func settlePeer(ctx context.Context, b, s *play, money, gear goodsLine, bLimit, sLimit int32) peerReceipt {
+func settlePeer(ctx context.Context, b, s *play, money, gear goodsLine, bLimit, sLimit, rate int32) peerReceipt {
 	txCtx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
 	err := b.commitExchange(txCtx, func(ctx context.Context, q *storage.Queries, _ *sql.Tx) error {
 		if err := exchangeGoods(ctx, q, b, s, []goodsLine{money}, []goodsLine{gear}, bLimit, sLimit); err != nil {
 			return err
 		}
-		return q.RecordBotPrice(ctx, storage.RecordBotPriceParams{Actor: s.selected.ObjectID, Kind: "ask", Product: gear.item, UnitPrice: money.qty, Quantity: 1, Rate: 80})
+		return q.RecordBotPrice(ctx, storage.RecordBotPriceParams{Actor: s.selected.ObjectID, Kind: "ask", Product: gear.item, UnitPrice: gear.price, Quantity: gear.qty, Rate: rate})
 	})
 	if err != nil {
 		// Stale bag, rollback or uncertain commit. Never retry a payment.

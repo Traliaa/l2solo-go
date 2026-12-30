@@ -11,6 +11,8 @@ type peerOffer struct {
 	object, item, price int32
 	gain                int64
 	distance            float64
+	qty                 int32
+	giran               bool
 }
 
 // PeerMarket.free / FaceTrade.capable. CT0 world bots use the same
@@ -119,7 +121,10 @@ func (t *worldTrio) peerPool(now time.Time) []*play {
 // One transfer per pulse. Rotate the first party and bound the work
 // even in a town containing thousands of idle characters.
 func (t *worldTrio) peerBest(now time.Time) peerOffer {
-	pool := t.peerPool(now)
+	return t.matchPeers(now, t.peerPool(now))
+}
+
+func (t *worldTrio) matchPeers(now time.Time, pool []*play) peerOffer {
 	var best peerOffer
 	checked, comparisons := 0, 0
 	for _, s := range pool {
@@ -151,7 +156,7 @@ func (t *worldTrio) peerBest(now time.Time) peerOffer {
 				if gain == best.gain && (price > best.price || price == best.price && dist >= best.distance) {
 					continue
 				}
-				best = peerOffer{b, s, v.ObjectID, v.ItemID, price, gain, dist}
+				best = peerOffer{buyer: b, seller: s, object: v.ObjectID, item: v.ItemID, price: price, gain: gain, distance: dist, qty: 1}
 			}
 		}
 	}

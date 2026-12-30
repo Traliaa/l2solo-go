@@ -58,6 +58,7 @@ func (t *worldTrio) formTeams(home point, sessions []*play, previous []*huntingP
 		t.parties = append(t.parties, p)
 	}
 	fit := t.bartzPartyFit(sessions)
+	clans := t.bartzClanTeam(sessions)
 	remember := len(t.memory) > 0 && bartzMemoryEnabled()
 	var pools [3][]*play
 	for _, s := range sessions {
@@ -103,6 +104,9 @@ func (t *worldTrio) formTeams(home point, sessions []*play, previous []*huntingP
 			}
 			if remember && len(p.members) > 0 && len(pools[pick]) > 1 {
 				t.memory.prefer(p.members[0], pools[pick], at, fit)
+			}
+			if clans != nil && len(p.members) > 0 && len(pools[pick]) > 1 {
+				clans.prefer(p.members, pools[pick], at, fit)
 			}
 			p.resetMarch()
 			p.members = append(p.members, pools[pick][at])

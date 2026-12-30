@@ -8,7 +8,12 @@ import (
 // Run the ordinary session tick, including visibility, signed-off rewards,
 // party distribution and persisted drops. No synthetic combat or inventory.
 func (t *huntingParty) pulse(now time.Time) error {
-	paused := t.waitingParty || t.resting
+	if t.raid.boss != nil && !t.raidIntact(now) {
+		if err := t.leaveBartzRaid(now); err != nil {
+			return err
+		}
+	}
+	paused := t.waitingParty || t.resting || t.raid.boss != nil
 	t.waitingParty, t.resting = false, false
 	for _, s := range t.members {
 		s.advance(now)
@@ -60,11 +65,17 @@ func (t *huntingParty) pulse(now time.Time) error {
 	}
 	for _, s := range t.members {
 		if s.health <= 0 {
+			if err := t.leaveBartzRaid(now); err != nil {
+				return err
+			}
 			return t.recoverMember(now, s)
 		}
 	}
 	t.rescueID = 0
 	if err := t.aid(now); err != nil {
+		return err
+	}
+	if busy, err := t.bartzRaidPulse(now); busy || err != nil {
 		return err
 	}
 	spoil := lead.bartzSpoilEnabled()

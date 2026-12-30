@@ -17,6 +17,8 @@ type clanRecord struct {
 	name     string
 }
 
+var clanRaiseCosts = [...]struct{ sp, item, count int32 }{{20000, 57, 650000}, {100000, 57, 2500000}, {350000, 1419, 1}, {1000000, 3874, 1}}
+
 var clanName = regexp.MustCompile("^[A-Za-z0-9]{2,16}$")
 
 func (s *play) resumeClan() error {
@@ -30,6 +32,9 @@ func (s *play) resumeClan() error {
 		return err
 	}
 	s.game.mu.Lock()
+	if s.actor.clan.id != c.Leader {
+		s.clanQuestions = bartzClanQuestions{}
+	}
 	s.actor.clan = clanRecord{c.Leader, c.Rank, c.Leader == s.actor.id, c.Name}
 	s.game.mu.Unlock()
 	return nil
@@ -69,7 +74,7 @@ func (s *play) clanMaster(cmd string) error {
 			_, e := q.Enlist(ctx, storage.EnlistParams{Member: id, Clan: id, Capacity: 10})
 			return e
 		}
-		cost := [...]struct{ sp, item, count int32 }{{20000, 57, 650000}, {100000, 57, 2500000}, {350000, 1419, 1}, {1000000, 3874, 1}}[c.rank]
+		cost := clanRaiseCosts[c.rank]
 		if _, e := q.RaiseClan(ctx, storage.RaiseClanParams{Leader: id, Rank: c.rank}); e != nil {
 			return e
 		}

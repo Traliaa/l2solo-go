@@ -81,6 +81,9 @@ func (s *play) clanMessage(text string) error {
 				g.notifyLocked(b, msg)
 			}
 		}
+		if g.bartzClanEnabled() {
+			s.bartzClanChatLocked(text, s.commandTime())
+		}
 	}
 	g.mu.Unlock()
 	if !ok {

@@ -314,6 +314,7 @@ func (t *worldTrio) refresh(ctx context.Context) error {
 }
 
 type huntingParty struct {
+	raid         bartzRaid
 	growth       bartzGrowth
 	failedFields map[bartzFieldSector]time.Time
 	spoil        bartzSweepState

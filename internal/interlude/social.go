@@ -21,6 +21,7 @@ type social struct {
 	trioReplyAfter  time.Time
 	bartzReplyAfter time.Time
 	bartzRecent     [4]bartzRecentTopic
+	clanQuestions   bartzClanQuestions
 	orderReplyAfter time.Time
 	partyWindow
 	inbox       chan packet

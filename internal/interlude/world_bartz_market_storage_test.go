@@ -2,6 +2,7 @@ package interlude
 
 import (
 	"encoding/json"
+	"os"
 	"testing"
 	"time"
 )
@@ -22,6 +23,16 @@ func testBartzPeerStorage(t *testing.T, g *Game) {
 		must(err)
 	}
 	t.Setenv("L2SOLO_BARTZ_PEER", "1")
+	at := point{-71354, 258267, -3104}
+	price, rate := int32(1600), int32(80)
+	if os.Getenv("L2SOLO_BARTZ_GIRAN") == "1" {
+		t.Setenv("L2SOLO_BARTZ_PEER", "")
+		at = point{82000, 148600, -3464}
+		price, rate = 1800, 90
+		tile, err := parseRegion(flatMap(-3464))
+		must(err)
+		g.geo = &region{tiles: map[[2]int32]*region{{22, 22}: tile}}
+	}
 	helmet := kitArmor(6, 80)
 	helmet.mask, helmet.grade, helmet.price = 64, "NONE", 2000
 	g.defs = itemDefs{57: {slot: -1, stackable: true}, 6105: helmet}
@@ -30,12 +41,12 @@ func testBartzPeerStorage(t *testing.T, g *Game) {
 	c.maxLoad = 10000
 	g.classes[0] = c
 	w := worldTrio{g: g}
-	w.campus.gates = []*npc{{point: point{-71054, 258267, -3104}, data: &npcData{Type: "Gatekeeper"}}}
+	w.campus.gates = []*npc{{point: point{at.x + 300, at.y, at.z}, data: &npcData{Type: "Gatekeeper"}}}
 	for i, user := range []string{"w1_starter_4", "w1_starter_5"} {
 		exec("INSERT INTO player_accounts(username,password_hash) VALUES ($1,'ordinary')", user)
 		var id int32
 		must(g.db.QueryRowContext(ctx, `INSERT INTO interlude_characters(owner_name,slot,name,class_id,sex,hair,color,face,pos_x,pos_y,pos_z)
- VALUES ($1,0,$3,0,0,0,0,0,$2,258267,-3104) RETURNING object_id`, user, -71354+80*i, []string{"Seller", "Buyer"}[i]).Scan(&id))
+ VALUES ($1,0,$3,0,0,0,0,0,$2,$4,$5) RETURNING object_id`, user, at.x+80*int32(i), []string{"Seller", "Buyer"}[i], at.y, at.z).Scan(&id))
 		exec("INSERT INTO interlude_bags(character_id) VALUES ($1)", id)
 		if i == 0 {
 			exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,6105,1),($1,6105,1)", id)
@@ -110,20 +121,37 @@ func testBartzPeerStorage(t *testing.T, g *Game) {
 		t.Fatal("transaction did not reach price write")
 	}
 	trade(now.Add(12 * time.Second))
-	verify(seller, 1600, 1)
-	verify(buyer, 48399, 1)
+	verify(seller, price, 1)
+	verify(buyer, 49999-price, 1)
 	must(w.market(now.Add(time.Minute)))
 	if w.peerTrade.pending != nil || buyer.gearUpgrade() == 0 {
 		t.Fatal("duplicate deal or unusable equipment")
 	}
 	must(seller.loadBags(ctx))
 	must(buyer.loadBags(ctx))
-	verify(seller, 1600, 1)
-	verify(buyer, 48399, 1)
+	verify(seller, price, 1)
+	verify(buyer, 49999-price, 1)
 	var sales int
-	must(g.db.QueryRowContext(ctx, "SELECT count(*) FROM bot_market_prices WHERE actor=$1 AND product=6105 AND unit_price=1600 AND kind='ask'", seller.actor.id).Scan(&sales))
+	must(g.db.QueryRowContext(ctx, "SELECT count(*) FROM bot_market_prices WHERE actor=$1 AND product=6105 AND unit_price=$2 AND rate=$3 AND quantity=1 AND kind='ask'", seller.actor.id, price, rate).Scan(&sales))
 	if sales != 1 {
 		t.Fatal("recorded sales", sales)
 	}
-	t.Log("stale offer rejected, failed price write rolled back, one helmet sold, two helmets and 49999 adena conserved")
+	t.Log("stale offer rejected, failed price write rolled back, two helmets and 49999 adena conserved, sale price", price)
+	if os.Getenv("L2SOLO_BARTZ_GIRAN") != "1" {
+		return
+	}
+	// A second product must be quoted by the unit and settled by the stack.
+	g.defs[1060] = itemDef{slot: -1, stackable: true, weight: 1, price: 10, potion: &potionEffect{Power: 16, Ticks: 3, Seconds: 14, Reuse: 9000}}
+	exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,1060,80)", seller.actor.id)
+	must(seller.loadBags(ctx))
+	trade(now.Add(70 * time.Second))
+	must(seller.loadBags(ctx))
+	must(buyer.loadBags(ctx))
+	verify(seller, price+90, 1)
+	verify(buyer, 49999-price-90, 1)
+	must(g.db.QueryRowContext(ctx, "SELECT count(*) FROM bot_market_prices WHERE actor=$1 AND product=1060 AND unit_price=9 AND quantity=10 AND rate=90 AND kind='ask'", seller.actor.id).Scan(&sales))
+	if sales != 1 || seller.count(1060) != 70 || buyer.count(1060) != 10 {
+		t.Fatal("Giran potion sale", sales, seller.count(1060), buyer.count(1060))
+	}
+	t.Log("Giran sold 10 potions at 9 each, 70 retained")
 }
