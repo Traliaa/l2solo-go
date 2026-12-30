@@ -54,7 +54,7 @@ func testGroupEconomy(t *testing.T, g *Game, home point, spawn func(int32, point
 	}
 	conn, err := g.db.Conn(ctx)
 	must(err)
-	defer conn.Close()
+	defer func() { must(conn.Close()) }()
 	w := worldTrio{g: g, conn: conn}
 	defer func() { must(w.close()) }()
 	for tries := 0; tries < 8 && len(w.members) < 30; tries++ {

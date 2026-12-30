@@ -274,6 +274,10 @@ func testJointHunt(t *testing.T, g *Game) {
 		g.mobiles = append(g.mobiles, n)
 		g.npcs[cellID(at)] = append(g.npcs[cellID(at)], n)
 		adds = append(adds, n)
+		must(h.syncNPCs())
+		if fieldRole(h) != 2 || h.visible[n.id] != n || !p.underAttack() || p.safeDeparture() {
+			t.Fatal("supply departure while healer under attack", i)
+		}
 		guests[i].health = 20
 		guests[i].publishPeer()
 	}
