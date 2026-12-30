@@ -79,17 +79,6 @@ func (p botParty) supportMember(now time.Time, cast pop.PartyCast, hp float64, r
 	return s.castPartySupport(now, to, cast.Skill, hp, p.live, func() bool { return p.members[cast.Caster] == s && recipients[cast.Target] == to })
 }
 
-func (s *play) emergencyPotion(now time.Time, maxHP float64) error {
-	if s.health > 0 && s.health < .25*maxHP && len(s.pending) == 0 && s.potion.next.IsZero() && !now.Before(s.potion.ready) {
-		for _, item := range s.bag() {
-			if item.ItemID == 1060 && item.def.potion != nil && item.Quantity > 0 {
-				return s.process(s.ctx, packet{0x14}.ints(item.ObjectID, 0))
-			}
-		}
-	}
-	return nil
-}
-
 func (p *botParty) ready(v pop.FightView, at point) bool {
 	vitals := p.vitals
 	together := true

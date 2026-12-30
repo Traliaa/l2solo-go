@@ -38,6 +38,13 @@ func (t *huntingParty) pulse(now time.Time) error {
 		return nil
 	}
 
+	for _, s := range t.members {
+		if s.worldBot && s.health > 0 && !s.controlled(now, false) {
+			if err := s.emergencyPotion(now, s.base().hp); err != nil {
+				return err
+			}
+		}
+	}
 	if err := t.coverParty(now); err != nil {
 		return err
 	}

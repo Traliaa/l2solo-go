@@ -228,7 +228,7 @@ func (s *play) visitCourse(n *npc, step courseStep, now time.Time) error {
 	}
 	if step.buy.id != 0 && s.merchant == n.id && !s.selling && s.shop == step.list && s.count(step.buy.id) == 0 {
 		for _, v := range s.offers(n) {
-			if v.id == step.buy.id && v.price == step.buy.price && v.price <= s.count(57)/2 && s.candidateScore()(v.id) > 0 {
+			if v.id == step.buy.id && v.price == step.buy.price && s.canBuySupply(v) {
 				return s.process(s.ctx, packet{0x1f}.ints(step.list, 1, v.id, 1))
 			}
 		}

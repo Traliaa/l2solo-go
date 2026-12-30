@@ -180,14 +180,15 @@ func testSecondHunt(t *testing.T, g *Game, start int64) {
 	t.Log("level 40, class 12, three proofs consumed, D to C gear persisted")
 	must(w.close())
 	w.campus = courseMap{}
-	sql("DELETE FROM interlude_items WHERE item_id=57 AND character_id=(SELECT actor FROM world_one_starters WHERE slot=4); INSERT INTO interlude_items(character_id,item_id,quantity) SELECT actor,57,1000 FROM world_one_starters WHERE slot=4")
+	sql("DELETE FROM interlude_items WHERE item_id=57 AND character_id=(SELECT actor FROM world_one_starters WHERE slot=4); INSERT INTO interlude_items(character_id,item_id,quantity) SELECT actor,57,1011 FROM world_one_starters WHERE slot=4")
 	g.defs[57] = itemDef{slot: -1, stackable: true}
+	g.defs[1060] = itemDef{slot: -1, price: 10, stackable: true, potion: &potionEffect{Power: 16, Ticks: 3, Seconds: 14, Reuse: 9000}}
 	g.defs[6104] = itemDef{slot: 6, grade: "C", price: 200, stats: map[string]int32{"pDef": 45}}
 	g.defs[6105] = itemDef{slot: 6, grade: "C", price: 900, stats: map[string]int32{"pDef": 60}}
 	vendor := spawn(30101, 0, home)
 	vendor.data.Type = "Merchant"
 	vendor.data.pages[0] = "<html><a action=\"bypass -h npc_%objectId%_Buy 89\">Buy</a></html>"
-	g.shops = map[int32]storeList{89: {NPCs: []int32{30101}, Items: []product{{ID: 6104}, {ID: 6105}}}}
+	g.shops = map[int32]storeList{89: {NPCs: []int32{30101}, Items: []product{{ID: 6104}, {ID: 6105}, {ID: 1060}}}}
 	g.tax = map[int32]int32{vendor.id: 10}
 	for i := int32(0); i < 3; i++ {
 		at := home
@@ -202,18 +203,18 @@ func testSecondHunt(t *testing.T, g *Game, start int64) {
 			party = p
 		}
 	}
-	if !w.campus.extended || len(w.campus.vendors) != 2 || party.members[0] != s {
+	if !w.campus.extended || len(w.campus.vendors) != 3 || party.members[0] != s {
 		t.Fatal("supply admission", len(w.campus.vendors))
 	}
 	for i := 0; i < 500 && s.base().level < 52; i++ {
 		now = now.Add(time.Second)
 		must(party.pulse(now))
 	}
-	for i := 0; i < 15; i++ {
+	for i := 0; i < 90 && s.count(1060) == 0; i++ {
 		now = now.Add(time.Second)
 		must(party.pulse(now))
 	}
-	if s.base().level != 52 || s.count(57) != 780 || equipped(s) != 6103 || s.count(6104) != 1 || s.count(6105) != 0 {
+	if s.base().level != 52 || s.count(1060) != 1 || s.count(57) != 780 || equipped(s) != 6103 || s.count(6104) != 1 || s.count(6105) != 0 {
 		t.Fatal("supply", s.base().level, s.count(57), equipped(s), s.count(6104), s.page, position(s.selected), party.home, s.base().maxLoad)
 	}
 	must(w.close())
@@ -222,7 +223,37 @@ func testSecondHunt(t *testing.T, g *Game, start int64) {
 	if s.base().level != 52 || equipped(s) != 6103 || s.count(57) != 780 || s.count(6104) != 1 {
 		t.Fatal("level 52 re-entry")
 	}
-	t.Log("level 52, purchase with 10% tax, B gear persisted")
+	if s.count(1060) != 1 || s.canBuySupply(offer{id: 1060, price: 11}) {
+		t.Fatal("missing or duplicate reserve after re-entry")
+	}
+	for _, p := range w.parties {
+		if p.members[0] == s {
+			party = p
+		}
+	}
+	now = time.Now()
+	s.health = 20
+	must(party.pulse(now))
+	if s.count(1060) != 0 || s.potion.next.IsZero() {
+		t.Fatal("dose not used", s.count(1060), s.health)
+	}
+	must(party.pulse(now.Add(2200 * time.Millisecond)))
+	if s.health < 36 || s.count(57) != 780 {
+		t.Fatal("dose effect", s.health, s.count(57))
+	}
+	if s.canBuySupply(offer{id: 1060, price: 11}) {
+		t.Fatal("restock during active effect")
+	}
+	must(party.pulse(now.Add(16 * time.Second)))
+	if s.canBuySupply(offer{id: 1060, price: 79}) || !s.canBuySupply(offer{id: 1060, price: 78}) {
+		t.Fatal("potion budget")
+	}
+	var remaining int
+	must(g.db.QueryRowContext(ctx, "SELECT COALESCE(sum(quantity),0) FROM interlude_items WHERE character_id=$1 AND item_id=1060", s.selected.ObjectID).Scan(&remaining))
+	if remaining != 0 {
+		t.Fatal("dose still in storage")
+	}
+	t.Log("level 52, purchase with 10% tax, B gear persisted, emergency potion consumed")
 	must(w.close())
 	w.campus = courseMap{}
 	// Fixture with a trained smith, a component recipe and an equipment scroll.
