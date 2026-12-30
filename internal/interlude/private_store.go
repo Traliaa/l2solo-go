@@ -9,14 +9,16 @@ import (
 // Immutable once advertised in a peer view. Replacing a quote after each
 // fill makes a stale order or retransmission fail without a second debit.
 type privateStore struct {
-	mode  byte // 1 sell, 3 buy, 8 packaged sale
-	title string
-	lines []goodsLine
+	mode     byte // 1 sell, 3 buy, 8 packaged sale
+	title    string
+	lines    []goodsLine
+	requests chan goodsRequest // set only on world-managed Giran stalls
 }
 type retailState struct {
 	store, viewedStore *privateStore
 	storeMenu          byte
 	storeTitle         string
+	launch             chan goodsRequest
 }
 
 func (v *privateStore) sign(id int32) packet {
@@ -44,10 +46,10 @@ func (s *play) storeManage(mode byte) error {
 			return err
 		}
 	}
-	if !s.marketReadyPlayer() || !s.shopSite() {
+	if !s.privateOwnerReady() || !s.shopSite() {
 		return s.send(packet{37})
 	}
-	s.retailState = retailState{storeMenu: mode}
+	s.retailState = retailState{storeMenu: mode, launch: s.launch}
 	var list packet
 	var n int32
 	seen := map[int32]bool{}
@@ -108,10 +110,10 @@ func (s *play) storeCommand(b packet) error {
 	case 0x79, 0x96:
 		return s.storeOrder(b)
 	}
-	if !s.marketReadyPlayer() || !s.shopSite() {
+	if !s.privateOwnerReady() || !s.shopSite() {
 		return fail()
 	}
-	v := &privateStore{mode: s.storeMenu, title: s.storeTitle}
+	v := &privateStore{mode: s.storeMenu, title: s.storeTitle, requests: s.launch}
 	width := 12
 	if b[0] == 0x74 {
 		if v.mode != 1 || len(b) < 9 || le.Uint32(b[1:]) > 1 {
@@ -171,7 +173,7 @@ func (s *play) storeCommand(b packet) error {
 }
 
 func (s *play) viewPrivate(id int32, v *privateStore) error {
-	if !s.marketReadyPlayer() || !s.nearTrader(s.peers[id].actor) {
+	if !s.marketReadyPlayer() || !s.nearPrivate(s.peers[id].actor, v) {
 		return s.send(packet{37})
 	}
 	s.viewedStore = v
@@ -207,7 +209,7 @@ func (s *play) storeOrder(b packet) error {
 	fail := func() error { return s.send(packet{37}) }
 	v := s.viewedStore
 	peer := s.peers[s.target].actor
-	if !s.marketReadyPlayer() || v == nil || len(b) < 9 || int32(le.Uint32(b[1:])) != s.target || !s.nearTrader(peer) || (v.mode == 3) != (b[0] == 0x96) {
+	if !s.marketReadyPlayer() || v == nil || len(b) < 9 || int32(le.Uint32(b[1:])) != s.target || !s.nearPrivate(peer, v) || (v.mode == 3) != (b[0] == 0x96) {
 		return fail()
 	}
 	width := 12
@@ -282,15 +284,14 @@ func (v *privateStore) priceOrder(order []goodsLine) ([]goodsLine, []goodsLine, 
 	return goods, remaining, int32(price)
 }
 
-func (s *play) fillStore(r goodsRequest) error {
-	fail := func() error { r.result <- errRefused; return nil }
+func (s *play) privateOrder(r goodsRequest) (own, theirs, remaining []goodsLine, ok bool) {
 	v := s.store
 	if v == nil || v != r.quote || !s.sitting || !s.shopIdle() {
-		return fail()
+		return
 	}
 	goods, left, price := v.priceOrder(r.order)
 	if price <= 0 {
-		return fail()
+		return
 	}
 	payer := r.snapshot
 	if v.mode == 3 {
@@ -298,11 +299,20 @@ func (s *play) fillStore(r goodsRequest) error {
 	}
 	gold := payer.findItem(57)
 	if gold == nil || gold.Quantity < price {
-		return fail()
+		return
 	}
 	pay := []goodsLine{{object: gold.ObjectID, item: 57, qty: price}}
 	if v.mode == 3 {
 		goods, pay = pay, goods
+	}
+	return goods, pay, left, true
+}
+
+func (s *play) fillStore(r goodsRequest) error {
+	goods, pay, left, ok := s.privateOrder(r)
+	if !ok {
+		r.result <- errRefused
+		return nil
 	}
 	err := s.settleGoods(r.snapshot, goods, pay, r.limit)
 	r.result <- err
@@ -312,15 +322,19 @@ func (s *play) fillStore(r goodsRequest) error {
 	if err != nil {
 		return err
 	}
-	if len(left) == 0 {
-		if err = s.closePrivate(); err != nil {
-			return err
-		}
-	} else {
-		next := *v
-		next.lines = left
-		s.store = &next
-		s.publishPeer()
+	if err = s.privateRemainder(left); err != nil {
+		return err
 	}
 	return s.reloadGoods()
+}
+
+func (s *play) privateRemainder(left []goodsLine) error {
+	if len(left) == 0 {
+		return s.closePrivate()
+	}
+	next := *s.store
+	next.lines = left
+	s.store = &next
+	s.publishPeer()
+	return nil
 }

@@ -34,6 +34,8 @@ func (s *play) resumeClan() error {
 	s.game.mu.Lock()
 	if s.actor.clan.id != c.Leader {
 		s.clanQuestions = bartzClanQuestions{}
+		s.clanGrowth = bartzClanGrowth{}
+		s.actor.clanUpdate.Store(nil)
 	}
 	s.actor.clan = clanRecord{c.Leader, c.Rank, c.Leader == s.actor.id, c.Name}
 	s.game.mu.Unlock()
@@ -75,6 +77,15 @@ func (s *play) clanMaster(cmd string) error {
 			return e
 		}
 		cost := clanRaiseCosts[c.rank]
+		if s.worldBot && s.game.bartzClanGrowthEnabled() {
+			live, err := q.LiveClan(ctx, id)
+			if err != nil {
+				return err
+			}
+			if live.Leader != id || live.Name != c.name || live.Rank != c.rank || !s.bartzClanFunded(c.rank) {
+				return errRefused
+			}
+		}
 		if _, e := q.RaiseClan(ctx, storage.RaiseClanParams{Leader: id, Rank: c.rank}); e != nil {
 			return e
 		}

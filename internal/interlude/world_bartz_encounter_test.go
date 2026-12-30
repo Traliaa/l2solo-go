@@ -26,7 +26,18 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 		_, err := g.db.ExecContext(ctx, query, args...)
 		must(err)
 	}
-	t.Setenv("L2SOLO_BARTZ_RAID", "1")
+	mass := os.Getenv("TEST_TRIO_MASS") == "1"
+	growth := os.Getenv("TEST_TRIO_CLAN_GROWTH") == "1"
+	if mass {
+		t.Setenv("L2SOLO_BARTZ_MASS", "1")
+		t.Setenv("L2SOLO_BARTZ_RAID", "")
+	} else {
+		t.Setenv("L2SOLO_BARTZ_RAID", "1")
+	}
+	if growth {
+		t.Setenv("L2SOLO_BARTZ_CLAN", "1")
+		t.Setenv("L2SOLO_BARTZ_CLAN_GROWTH", "1")
+	}
 	clans := os.Getenv("L2SOLO_BARTZ_CLAN") == "1"
 	home := point{-71354, 258267, -3104}
 	c := g.classes[0]
@@ -51,7 +62,14 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 	p := &huntingParty{home: home, origin: home}
 	var guest *play
 	var leader int32
-	for i, class := range []int32{4, 11, 15, 0} {
+	w := worldTrio{g: g, parties: []*huntingParty{p}}
+	classes := []int32{4, 11, 15, 0}
+	if mass {
+		g.defs[8871] = itemDef{slot: -1, stackable: true}
+		classes = append(classes, 4, 11, 15)
+		w.parties = append(w.parties, &huntingParty{home: home, origin: home})
+	}
+	for i, class := range classes {
 		user := fmt.Sprintf("w1_starter_%d", i+4)
 		if i == 3 {
 			user = "observer"
@@ -59,15 +77,24 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 		exec("INSERT INTO player_accounts(username,password_hash) VALUES ($1,'ordinary')", user)
 		var id int32
 		must(g.db.QueryRowContext(ctx, `INSERT INTO interlude_characters(owner_name,slot,name,class_id,sex,hair,color,face,pos_x,pos_y,pos_z,xp)
- VALUES ($1,0,$2,$3,0,0,0,0,$4,$5,$6,200000) RETURNING object_id`, user, []string{"Tank", "Caster", "Healer", "Observer"}[i], class, home.x, home.y, home.z).Scan(&id))
+ VALUES ($1,0,$2,$3,0,0,0,0,$4,$5,$6,200000) RETURNING object_id`, user, []string{"Tank", "Caster", "Healer", "Observer", "Shield", "Wizard", "Medic"}[i], class, home.x, home.y, home.z).Scan(&id))
 		exec("INSERT INTO interlude_bags(character_id) VALUES ($1)", id)
-		if i == 1 || i == 2 {
-			exec("INSERT INTO interlude_training(character_id,skill_id,skill_level) VALUES ($1,$2,1)", id, []int32{0, 1177, 1011}[i])
+		if class == 11 || class == 15 {
+			exec("INSERT INTO interlude_training(character_id,skill_id,skill_level) VALUES ($1,$2,1)", id, []int32{0, 1177, 1011}[i%4])
+		}
+		if mass && i == 0 {
+			exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,8871,1)", id)
 		}
 		if clans && (i == 0 || i == 3) {
 			if i == 0 {
 				leader = id
-				exec("INSERT INTO interlude_clans(leader,name,rank) VALUES ($1,'Hunters',3)", leader)
+				rank := 3
+				if growth {
+					rank = 0
+					exec("UPDATE interlude_characters SET sp=25000 WHERE object_id=$1", leader)
+					exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,57,700000)", leader)
+				}
+				exec("INSERT INTO interlude_clans(leader,name,rank) VALUES ($1,'Hunters',$2)", leader, rank)
 			}
 			exec("INSERT INTO interlude_members(member,clan) VALUES ($1,$2)", id, leader)
 		}
@@ -80,14 +107,18 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 		if i == 3 {
 			guest = s
 		} else {
-			p.members = append(p.members, s)
+			group := w.parties[i/4]
+			group.members = append(group.members, s)
+			w.members = append(w.members, s)
 		}
 	}
 	now := time.Now()
-	if !p.assemble(now) {
-		t.Fatal("party assembly")
+	for _, group := range w.parties {
+		if !group.assemble(now) {
+			t.Fatal("party assembly")
+		}
 	}
-	for _, s := range p.members {
+	for _, s := range w.members {
 		must(s.syncPeers())
 	}
 	if clans {
@@ -107,6 +138,10 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 			}
 		}
 		t.Log("clan loaded on entry, one reply to requesting member")
+		if growth {
+			testBartzRaiseStorage(t, p.members[0], guest, now)
+			return
+		}
 	}
 	boss := &npcData{ID: 25038, Type: "RaidBoss", Level: 20}
 	guard := &npcData{ID: 25039, Type: "Monster", Level: 20}
@@ -124,9 +159,24 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 	if len(r.guards) != 1 {
 		t.Fatal("guard registration")
 	}
+	for _, s := range w.members {
+		must(s.syncNPCs())
+	}
 	for i := 0; i < 600 && !r.down.Load(); i++ {
 		now = now.Add(100 * time.Millisecond)
-		must(p.pulse(now))
+		w.beginHunts()
+		must(w.bartzMass(now))
+		if mass && i == 0 {
+			cc := p.members[0].actor.cc
+			for _, s := range w.members {
+				if cc == nil || s.actor.cc != cc {
+					t.Fatal("missing shared command channel", s.user)
+				}
+			}
+		}
+		for offset := range w.parties {
+			must(w.hunt(w.parties[w.huntIndex(offset)], now))
+		}
 		if r.boss.hp < r.boss.maxHP && r.guards[0].hp > 0 {
 			t.Fatal("boss attacked before guard")
 		}
@@ -139,12 +189,42 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 	if deadline != r.boss.revive.UnixMilli() || deadline <= now.UnixMilli() {
 		t.Fatal("raid deadline", deadline)
 	}
-	for _, s := range p.members {
+	for _, s := range w.members {
 		var xp int64
 		must(g.db.QueryRowContext(ctx, "SELECT xp FROM interlude_characters WHERE object_id=$1", s.actor.id).Scan(&xp))
 		if xp <= 200000 {
 			t.Fatal("no group reward", s.user, xp)
 		}
 	}
-	t.Log("guard and boss defeated, respawn persisted, three hunters rewarded")
+	if mass && p.members[0].count(8871) != 1 {
+		t.Fatal("guide lost")
+	}
+	t.Log("guard and boss defeated, respawn persisted, hunters rewarded", len(w.members))
+}
+
+func testBartzRaiseStorage(t *testing.T, lead, guest *play, now time.Time) {
+	t.Helper()
+	g := lead.game
+	g.dwarves = &dwarfPack{destiny: true}
+	n := &npc{id: 99999, point: position(lead.selected), data: &npcData{ID: 30109, Type: "VillageMasterFighter", pages: map[int]string{0: "<html><body></body></html>"}}}
+	n.x += 100
+	lead.visible = map[int32]*npc{n.id: n}
+	acted, err := lead.tryBartzClanGrowth(now)
+	if err != nil || !acted || lead.actor.clan.rank != 1 {
+		t.Fatal("raise clan", acted, err, lead.actor.clan, lead.selected.Sp, lead.count(57))
+	}
+	if err = guest.socialTick(); err != nil || guest.actor.clan.rank != 1 {
+		t.Fatal("member rank", guest.actor.clan, err)
+	}
+	if again, e := lead.tryBartzClanGrowth(now.Add(time.Second)); again || e != nil {
+		t.Fatal("repeat clan raise", again, e)
+	}
+	var rank, sp, cash int32
+	err = g.db.QueryRowContext(t.Context(), `SELECT c.rank,p.sp,i.quantity FROM interlude_clans c
+ JOIN interlude_characters p ON p.object_id=c.leader JOIN interlude_items i ON i.character_id=c.leader
+ WHERE c.leader=$1 AND i.item_id=57`, lead.actor.id).Scan(&rank, &sp, &cash)
+	if err != nil || rank != 1 || sp != 5000 || cash != 50000 || lead.selected.Sp != sp || lead.count(57) != cash {
+		t.Fatal("clan costs", rank, sp, cash, err)
+	}
+	t.Log("clan rank 1 persisted, member updated, leader retained 5000 SP and 50000 adena")
 }

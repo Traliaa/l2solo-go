@@ -123,11 +123,11 @@ func TestWorldOneTrio(t *testing.T) {
 		t.Fatal("first world refused")
 	}
 	if os.Getenv("TEST_TRIO_PACK") == "" {
-		if os.Getenv("TEST_TRIO_RAID") == "1" {
+		if os.Getenv("TEST_TRIO_RAID") == "1" || os.Getenv("TEST_TRIO_MASS") == "1" || os.Getenv("TEST_TRIO_CLAN_GROWTH") == "1" {
 			testBartzRaidStorage(t, g)
 			return
 		}
-		if os.Getenv("TEST_TRIO_PEER") == "1" {
+		if os.Getenv("TEST_TRIO_PEER") == "1" || os.Getenv("TEST_TRIO_STALLS") == "1" {
 			testBartzPeerStorage(t, g)
 			return
 		}

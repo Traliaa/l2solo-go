@@ -36,25 +36,26 @@ type trioSink struct{ net.Conn }
 func (trioSink) Write(b []byte) (int, error) { return len(b), nil }
 
 type worldTrio struct {
-	peerTrade  bartzPeerMarket
-	memory     bartzMemory
-	notebook   *bartzNotebook
-	huntTurn   int
-	qa         bool
-	claims     huntClaims
-	huntStats  huntWindow
-	league     botLeague
-	listeners  map[int32]time.Time
-	scenes     scenePolicy
-	nextMarket time.Time
-	marketTurn int
-	campus     courseMap
-	g          *Game
-	conn       *sql.Conn
-	ids        []trioID
-	parties    []*huntingParty
-	members    []*play
-	rev        int64
+	giranStalls bartzStallMarket
+	peerTrade   bartzPeerMarket
+	memory      bartzMemory
+	notebook    *bartzNotebook
+	huntTurn    int
+	qa          bool
+	claims      huntClaims
+	huntStats   huntWindow
+	league      botLeague
+	listeners   map[int32]time.Time
+	scenes      scenePolicy
+	nextMarket  time.Time
+	marketTurn  int
+	campus      courseMap
+	g           *Game
+	conn        *sql.Conn
+	ids         []trioID
+	parties     []*huntingParty
+	members     []*play
+	rev         int64
 }
 
 func (g *Game) runTrio(ctx context.Context) {
@@ -139,10 +140,25 @@ func (t *worldTrio) run(ctx context.Context) error {
 				return err
 			}
 			t.beginHunts()
+			if err = t.bartzMass(now); err != nil {
+				return err
+			}
+		parties:
 			for offset := range t.parties {
 				party := t.parties[t.huntIndex(offset)]
-				if t.peerTrade.busy(party) {
+				if t.peerTrade.busy(party) || bartzStallBusy(party) {
 					continue
+				}
+				if party.raid.boss == nil && party.trip == nil && party.focus == nil {
+					for _, s := range party.members {
+						acted, e := s.tryBartzClanGrowth(now)
+						if e != nil {
+							return e
+						}
+						if acted {
+							continue parties
+						}
+					}
 				}
 				if err = t.hunt(party, now); err != nil {
 					return err

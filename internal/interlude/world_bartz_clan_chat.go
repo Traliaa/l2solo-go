@@ -35,6 +35,8 @@ func bartzClanTopic(text string) string {
 		return "aid"
 	case "сколько на ап", "что на ап", "как поднять клан", "как апнуть клан":
 		return "raise"
+	case "уровень клана", "какой уровень клана", "развитие клана", "ап клана":
+		return "rank"
 	case "клан помощь", "команды клана":
 		return "help"
 	}
@@ -76,7 +78,7 @@ func (s *play) bartzClanChatLocked(text string, now time.Time) {
 		name = strings.TrimSpace(name)
 	}
 	topic := bartzClanTopic(text)
-	if topic == "" {
+	if topic == "" || !g.bartzClanEnabled() && topic != "raise" && topic != "rank" {
 		return
 	}
 	q := &s.clanQuestions
@@ -202,6 +204,11 @@ func (s *play) bartzClanLine(topic string, c bartzClanGroup, now time.Time) stri
 		return "Лидер клана — " + c.leader.name + "."
 	case "roles":
 		return fmt.Sprintf("В сети по классам: передняя линия — %d, урон — %d, поддержка — %d.", c.front, c.damage, c.support)
+	case "rank":
+		if c.leader != nil {
+			return fmt.Sprintf("Уровень клана %d. ", c.leader.clan.rank) + bartzClanRaise(c.leader.clan.rank)
+		}
+		return "Лидера клана сейчас нет в игре."
 	case "raise":
 		if c.leader != nil {
 			return bartzClanRaise(c.leader.clan.rank)

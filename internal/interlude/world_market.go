@@ -13,6 +13,9 @@ import (
 // uses the workshop transaction directly: waiting on the other session's
 // order channel here would block the seller's tick.
 func (t *worldTrio) market(now time.Time) error {
+	if err := t.bartzStalls(now); err != nil {
+		return err
+	}
 	if err := t.bartzPeerPulse(now); err != nil {
 		return err
 	}
