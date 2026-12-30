@@ -7,6 +7,7 @@ import "time"
 type qaHunt struct {
 	window                     huntWindow
 	stall                      qaStall
+	pursuit                    qaPursuit
 	lesson, rank, teacher      int32
 	lessons, returns, timeouts int
 	lastPos                    point
@@ -52,11 +53,19 @@ func (a *qaActor) observeHunt(now time.Time, cursor int, previous *courseTrip) {
 			rejected = n.id
 		}
 	}
-	idle := s.qaPilot && s.ownsCharacter() && s.partyReady(now) && !p.resting && !p.waitingParty &&
-		p.trip == nil && previous == nil && s.auto == nil && s.closingOn == nil && !s.controlled(now, true) &&
-		!now.Before(s.bowReady) && !now.Before(s.autoNext) && len(s.move.path) == 0 && len(s.move.remaining) == 0 &&
-		s.stall == nil && s.store == nil && s.bazaar.visit == nil && s.actor.match.Load() == nil && h.lastPos == a.pos
+	available := s.qaPilot && s.ownsCharacter() && s.partyReady(now) && !p.resting && !p.waitingParty &&
+		p.trip == nil && previous == nil && s.auto == nil && !s.controlled(now, true) &&
+		!now.Before(s.bowReady) && !now.Before(s.autoNext) &&
+		s.stall == nil && s.store == nil && s.bazaar.visit == nil && s.actor.match.Load() == nil
+	idle := available && s.closingOn == nil && len(s.move.path) == 0 && len(s.move.remaining) == 0 && h.lastPos == a.pos
 	h.stall.sample(now, idle, focus, rejected)
+	if n := p.focus; available && len(p.members) == 1 && a.current.quest == 0 && n != nil &&
+		s.closingOn == n && s.target == n.id && s.closingSpell == nil && !s.bowPursuit &&
+		s.huntWatch.target == n && !s.huntWatch.started {
+		h.pursuit.sample(now, n.id, distance3(position(s.selected), n.location()))
+	} else {
+		h.pursuit = qaPursuit{}
+	}
 	h.lastPos = a.pos
 }
 
@@ -127,6 +136,9 @@ func (a *qaActor) huntDetails(now time.Time) []any {
 	}
 	if q := s.qaTravel; q.hasFailedField {
 		args = append(args, "failed_field_x", q.failedField.x, "failed_field_y", q.failedField.y, "failed_field_z", q.failedField.z)
+		if prev := q.recentFields[1]; !prev.when.IsZero() && now.Sub(prev.when) < qaInterval {
+			args = append(args, "previous_failed_field_x", prev.at.x, "previous_failed_field_y", prev.at.y, "previous_failed_field_z", prev.at.z)
+		}
 	}
 	if q := s.qaTravel; q.failures > 0 || !q.deadline.IsZero() {
 		args = append(args, "route_failures", q.failures, "last_route_failure", q.reason, "failed_npc", q.npc, "walk_rejected", q.rejected, "walk_goal", q.goal)
@@ -148,6 +160,12 @@ func (a *qaActor) huntDetails(now time.Time) []any {
 	}
 	if !h.stall.since.IsZero() {
 		args = append(args, "idle_seconds", int(now.Sub(h.stall.since).Seconds()))
+	}
+	if state == "closing" && s.huntWatch.target == target {
+		args = append(args, "first_attack_started", s.huntWatch.started)
+	}
+	if w := h.pursuit; w.target != 0 {
+		args = append(args, "closing_object", w.target, "closing_best_distance", int(w.best), "closing_stalled_seconds", int(now.Sub(w.since).Seconds()))
 	}
 	if target == nil && s.target != 0 {
 		if selected := s.visible[s.target]; selected != nil && selected.data != nil {
@@ -178,8 +196,8 @@ func (a *qaActor) huntDetails(now time.Time) []any {
 	return args
 }
 
-// Re-anchor an idle solo hunt only within walking distance. The next normal
-// pulse still applies target priority, visibility, combat and movement rules.
+// Re-anchor an idle hunt or replace an unproductive melee pursuit. The next
+// normal pulse still applies target priority, visibility and combat rules.
 func (a *qaActor) reselectHunt(now time.Time) (string, error) {
 	p := &a.party
 	waitingForLevel := a.current.level == 19 && a.current.class == a.path.starter &&
@@ -193,8 +211,16 @@ func (a *qaActor) reselectHunt(now time.Time) (string, error) {
 		focus = p.focus.id
 	}
 	w := a.hunt.stall
-	if !s.qaPilot || !w.confirmed(now, focus, a.watch.attempts) {
+	closing := a.current.quest == 0 && a.hunt.pursuit.confirmed(now, focus, a.watch.attempts)
+	if !s.qaPilot || !closing && !w.confirmed(now, focus, a.watch.attempts) {
 		return "unconfirmed", nil
+	}
+	if closing {
+		if s.closingOn != p.focus || s.target != focus || s.auto != nil || s.closingSpell != nil || s.bowPursuit ||
+			s.huntWatch.target != p.focus || s.huntWatch.started || p.priority(p.focus, now) != 1 {
+			return "busy", nil
+		}
+		w.rejected = focus
 	}
 	if !s.ownsCharacter() || !s.partyReady(now) || s.actor.roster() != nil || p.underAttack() || s.health < .4*s.base().hp ||
 		s.target != 0 && s.target != w.rejected {
@@ -205,8 +231,12 @@ func (a *qaActor) reselectHunt(now time.Time) (string, error) {
 	var best *npc
 	var destination point
 	bestDistance := 901.
+	if closing {
+		// Avoid swapping between two similarly distant moving targets.
+		bestDistance = min(a.hunt.pursuit.best, distance3(from, p.focus.location())) - 80
+	}
 	for _, n := range s.visible {
-		if n == nil || n.data == nil || n.id == w.rejected || !huntSpawn(n) || p.response.avoid(n, now) {
+		if n == nil || n.data == nil || n.id == w.rejected || !huntSpawn(n) || p.response.avoid(n, now) || p.claims[n] != nil && p.claims[n] != p {
 			continue
 		}
 		to := n.location()
@@ -226,7 +256,14 @@ func (a *qaActor) reselectHunt(now time.Time) (string, error) {
 		return "no_local_alternative", nil
 	}
 	if old := s.visible[w.rejected]; old != nil {
-		if err := clearMissedMob(p.members, old); err != nil {
+		if closing {
+			if err := s.processAt(s.ctx, packet{0x37}.short(0), now); err != nil {
+				return "cancel_failed", err
+			}
+			if s.closingOn != nil || s.target != 0 {
+				return "busy", nil
+			}
+		} else if err := clearMissedMob(p.members, old); err != nil {
 			return "cancel_failed", err
 		}
 		r := &p.response
@@ -234,9 +271,15 @@ func (a *qaActor) reselectHunt(now time.Time) (string, error) {
 		r.cursor = (r.cursor + 1) % len(r.missed)
 	}
 	p.focus = nil
-	p.response.begin(nil, p.members, now)
+	if closing {
+		p.focus = best
+	}
+	p.response.begin(p.focus, p.members, now)
 	p.home = destination
 	p.fieldLevel, p.fieldFound = a.current.level, true
 	p.nextField = now.Add(30 * time.Second)
+	if closing {
+		return "closing_rescan", nil
+	}
 	return "local_rescan", nil
 }

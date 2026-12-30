@@ -19,8 +19,29 @@ type qaTravel struct {
 	lastGoal, lastClick, failedField point
 	hasClick, hasFailedField         bool
 	gateRetry                        map[*npc]time.Time
-	failedUntil                      time.Time
+	recentFields                     [3]qaFailedField
 	watchingField                    bool
+}
+
+type qaFailedField struct {
+	at   point
+	when time.Time
+}
+
+// A second approach can consume the whole one-minute exclusion of the
+// first field. Keep older failures as fallbacks until one QA window passes.
+func (q *qaTravel) fieldFailure(at point, now time.Time) (skip, fallback bool) {
+	for _, field := range q.recentFields {
+		if field.when.IsZero() {
+			break
+		}
+		age := now.Sub(field.when)
+		if age < 0 || age >= qaInterval || absDelta(at.z, field.at.z) > 64 || distance3(at, field.at) >= 900 {
+			continue
+		}
+		return age < time.Minute, true
+	}
+	return false, false
 }
 
 func (q *qaTravel) rejectGate(gate *npc, from, dest point, now time.Time) {
@@ -291,7 +312,8 @@ func (t *huntingParty) qaAvoidField(now time.Time, gate *npc) bool {
 	q.failures++
 	q.reason, q.npc = "field_no_approach", 0
 	q.failedField, q.hasFailedField = t.home, true
-	q.failedUntil = now.Add(time.Minute)
+	copy(q.recentFields[1:], q.recentFields[:])
+	q.recentFields[0] = qaFailedField{at: t.home, when: now}
 	q.resetLeg()
 	s.huntWalk = huntWalk{}
 	t.survey.avoid, t.survey.until = t.home, now.Add(time.Minute)
