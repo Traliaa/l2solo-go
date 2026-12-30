@@ -155,7 +155,7 @@ func checkEnergyBolt(t *testing.T, d skillDefinition, i int32) {
 	if err := a.action(packet{0x37, 0, 0}, now.Add(time.Millisecond)); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.tickWithNPCs(end, func(*play, time.Time) {}); err != nil {
+	if err := a.tickWithNPCs(end, func(*play, time.Time) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if len(a.pending) != 0 || a.mp != w.cost || a.visible[29].hp != 10000 || a.shots.loaded[2] != 2509 {

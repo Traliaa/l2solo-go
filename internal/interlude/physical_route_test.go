@@ -220,7 +220,7 @@ func TestPhysicalVisibleCorpseAtHit(t *testing.T) {
 	n.hp = 0
 	n.revive = now.Add(time.Minute)
 	for range 2 {
-		if err := a.tickWithNPCs(now, func(*play, time.Time) {}); err != nil {
+		if err := a.tickWithNPCs(now, func(*play, time.Time) error { return nil }); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -366,7 +366,7 @@ func TestPhysicalNPCStrikeLosesPeerSelection(t *testing.T) {
 			a.regen = now.Add(time.Minute)
 			tick := func(at time.Time) {
 				t.Helper()
-				if err := a.tickWithNPCs(at, func(*play, time.Time) {}); err != nil {
+				if err := a.tickWithNPCs(at, func(*play, time.Time) error { return nil }); err != nil {
 					t.Fatal(err)
 				}
 			}
