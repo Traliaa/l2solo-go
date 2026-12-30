@@ -1,0 +1,227 @@
+package interlude
+
+import (
+	"math"
+	"os"
+	"time"
+)
+
+type bartzStallMarket struct {
+	active map[*play]time.Time
+	next   time.Time
+	turn   int
+}
+
+func bartzStallsEnabled(g *Game) bool {
+	return g.server.ID == 1 && os.Getenv("L2SOLO_BARTZ_STALLS") == "1"
+}
+
+func bartzStallBusy(p *huntingParty) bool {
+	for _, s := range p.members {
+		if s.store != nil && s.store.requests != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// Only the world loop sets launch, for the duration of a CT0 menu sequence.
+// Ordinary players and direct player-to-player trading retain their guards.
+func (s *play) privateOwnerReady() bool {
+	if s.launch == nil {
+		return s.marketReadyPlayer()
+	}
+	return s.worldBot && !s.qaPilot && !s.localMapBot && bartzStallsEnabled(s.game) && s.shopIdle() &&
+		s.actor.mapBot && s.store == nil && s.stall == nil && !s.sitting && s.mount == 0 && !s.managing && s.actor.match.Load() == nil
+}
+
+func (s *play) nearPrivate(a *participant, v *privateStore) bool {
+	if v == nil || v.requests == nil {
+		return s.nearTrader(a)
+	}
+	if !bartzStallsEnabled(s.game) || a == nil || a == s.actor || !a.mapBot || s.game.geo == nil {
+		return false
+	}
+	look := a.view.Load()
+	from := position(s.selected)
+	return look.selectable(from) && look.store == v && giranCenter(look.point) && distance3(from, look.point) <= 150 &&
+		s.game.geo.canSeeTarget(from, look.point) && s.game.geo.canSeeTarget(look.point, from)
+}
+
+// GiranMarket.sell and buy. CT0 buy stores require the owner to have a
+// sample in their inventory. Never create one or spend future proceeds.
+func (t *worldTrio) stallList(s *play, now time.Time) (byte, []goodsLine) {
+	var lines []goodsLine
+	seen := map[int32]bool{}
+	room := int64(math.MaxInt32 - s.count(57))
+	for _, l := range t.giranLots(s, now) {
+		id, ref := l.v.ItemID, l.v.def.price
+		if seen[id] {
+			continue
+		}
+		price := min((ref*90+50)/100, t.giranCeiling(id, ref))
+		value := int64(price) * int64(l.qty)
+		if price < giranFloor(ref) || value > room {
+			continue
+		}
+		lines = append(lines, goodsLine{object: l.v.ObjectID, item: id, qty: l.qty, price: price})
+		seen[id] = true
+		room -= value
+		if len(lines) == 5 {
+			break
+		}
+	}
+	if len(lines) > 0 {
+		return 1, lines
+	}
+	budget := min(s.kitBudget(), (s.count(57)-5000)/3)
+	if budget <= 0 {
+		return 0, nil
+	}
+	pouch := s.shotPouch()
+	for _, id := range []int32{1060, pouch.preferred} {
+		h := s.findItem(id)
+		if h == nil || id <= 0 || h.Quantity <= 0 || h.EnchantLevel != 0 || h.CharacterID != s.actor.id || s.marketItem(h.ObjectID, 1, 0) == nil {
+			continue
+		}
+		d := h.def
+		if !d.stackable || d.temporary || d.price <= 0 || d.price > 50000 || d.weight < 0 || d.noSale || d.noDestroy || d.noDrop || d.petRestricted || d.petSpecies != "" {
+			continue
+		}
+		price := min((d.price*80+50)/100, t.giranCeiling(id, d.price))
+		if price < giranFloor(d.price) {
+			continue
+		}
+		qty := min(int32(10), budget/price)
+		if id == 1060 {
+			if d.potion == nil || h.Quantity >= 5 || h.Quantity+qty < 5 || !s.potion.next.IsZero() {
+				continue
+			}
+		} else {
+			if pouch.cost <= 0 || pouch.stock > 300 || s.usableCharge(id, pouch.kind) != pouch.cost {
+				continue
+			}
+			qty = min(100, budget/price)
+			qty -= qty % pouch.cost
+		}
+		_, weight := s.kitRoom()
+		if qty > 0 && int64(qty)*int64(d.weight) < weight && s.fitsStock([2]offer{{id: id, count: qty}}) {
+			return 3, []goodsLine{{item: id, qty: qty, price: price}}
+		}
+	}
+	return 0, nil
+}
+
+func (s *play) openBartzStall(mode byte, lines []goodsLine) error {
+	title := "Продам снаряжение"
+	if lines[0].item == 1060 {
+		title = "Продам зелья здоровья"
+	} else if s.game.defs[lines[0].item].shot() != 0 {
+		title = "Продам заряды"
+	}
+	start, sign := byte(0x73), byte(0x77)
+	list := packet{0x74}.ints(0, int32(len(lines)))
+	if mode == 3 {
+		start, sign = 0x90, 0x94
+		title = "Куплю заряды"
+		if lines[0].item == 1060 {
+			title = "Куплю зелья здоровья"
+		}
+		list = packet{0x91}.ints(int32(len(lines)))
+	}
+	for _, line := range lines {
+		if mode == 3 {
+			list = list.ints(line.item, 0)
+		} else {
+			list = list.ints(line.object)
+		}
+		list = list.ints(line.qty, line.price)
+	}
+	s.launch = make(chan goodsRequest)
+	defer func() {
+		s.launch = nil
+		if s.store == nil {
+			s.retailState = retailState{}
+		}
+	}()
+	for _, cmd := range []packet{{start}, packet{sign}.text(title), list} {
+		if err := s.process(s.ctx, cmd); err != nil {
+			return err
+		}
+		if s.store == nil && s.storeMenu != mode {
+			break
+		}
+	}
+	return nil
+}
+
+func (t *worldTrio) bartzStalls(now time.Time) error {
+	m := &t.giranStalls
+	enabled := !t.qa && bartzStallsEnabled(t.g)
+	if !enabled && len(m.active) == 0 {
+		return nil
+	}
+	for s, until := range m.active {
+		if s.actor == nil || !s.inside || s.store == nil || s.store.requests == nil {
+			delete(m.active, s)
+			continue
+		}
+		if job := t.peerTrade.pending; job != nil && job.seller == s {
+			continue
+		}
+		if !enabled || !now.Before(until) || !s.sitting || !s.shopIdle() || s.actor.match.Load() != nil || s.health <= .55*s.base().hp ||
+			s.actor.roster() != nil || s.inSiege(s.battlefield) || !giranCenter(position(s.selected)) {
+			delete(m.active, s)
+			s.bazaar.reopen = now.Add(time.Minute)
+			if err := s.closePrivate(); err != nil {
+				return err
+			}
+			continue
+		}
+		if t.peerTrade.pending == nil {
+			select {
+			case r := <-s.store.requests:
+				t.acceptStallOrder(s, r)
+			default:
+			}
+		}
+	}
+	if !enabled || t.peerTrade.pending != nil || now.Before(m.next) || len(m.active) >= 120 {
+		return nil
+	}
+	m.next = now.Add(3 * time.Second)
+	for range min(len(t.parties), 80) {
+		p := t.parties[m.turn%len(t.parties)]
+		m.turn = (m.turn + 1) % len(t.parties)
+		if p.trip != nil || p.focus != nil || len(p.members) != 1 {
+			continue
+		}
+		s := p.members[0]
+		if !t.peerFree(s, now) || s.actor.roster() != nil || now.Before(s.bazaar.reopen) {
+			continue
+		}
+		at := position(s.selected)
+		if !giranCenter(at) {
+			continue
+		}
+		surface, ok := s.game.geo.nearest(at)
+		if !ok || absDelta(surface.z, at.z) > maxStep || surface.mask != 15 || !s.shopSite() {
+			continue
+		}
+		mode, lines := t.stallList(s, now)
+		if len(lines) == 0 {
+			continue
+		}
+		if err := s.openBartzStall(mode, lines); err != nil {
+			return err
+		}
+		if s.store != nil {
+			if m.active == nil {
+				m.active = map[*play]time.Time{}
+			}
+			m.active[s] = now.Add(5 * time.Minute)
+			return nil
+		}
+	}
+	return nil
+}

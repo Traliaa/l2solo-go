@@ -1,0 +1,111 @@
+package interlude
+
+import (
+	"context"
+	"database/sql"
+	"slices"
+	"time"
+
+	"l2solo/internal/storage"
+)
+
+type stallOrder struct {
+	result chan error
+	left   []goodsLine
+}
+
+// The customer's protocol session waits after the unbuffered handoff.
+// The world loop never waits for SQL; the same single worker slot is
+// shared with peer trades, including cancellation during shutdown.
+func (t *worldTrio) acceptStallOrder(s *play, r goodsRequest) {
+	if r.from == nil || r.from.mapBot || r.snapshot == nil || r.snapshot.game != t.g ||
+		r.from.id != r.snapshot.selected.ObjectID || r.from.owner != r.snapshot.user || r.snapshot.user == s.user ||
+		!s.nearTrader(r.from) || !r.snapshot.nearPrivate(s.actor, r.quote) || s.ctx.Err() != nil {
+		r.result <- errRefused
+		return
+	}
+	own, theirs, left, ok := s.privateOrder(r)
+	if !ok {
+		r.result <- errRefused
+		return
+	}
+	// In a buy store the customer supplies object IDs. Reject missing or
+	// substituted objects before dispatch, just as debitGoods will in SQL.
+	for _, line := range theirs {
+		h := r.snapshot.marketItem(line.object, line.qty, 0)
+		if h == nil || h.ItemID != line.item || h.EnchantLevel != line.enchant {
+			r.result <- errRefused
+			return
+		}
+	}
+	bot, player := s.goodsSnapshot(), r.snapshot
+	ctx, cancel := context.WithTimeout(s.ctx, 2*time.Second)
+	done := make(chan peerReceipt, 1)
+	t.peerTrade.pending = &peerTransfer{seller: s, cancel: cancel, done: done, retail: &stallOrder{r.result, left}}
+	limit, buying := s.base().maxLoad, s.store.mode == 3
+	go func() {
+		done <- settleStall(ctx, bot, player, own, theirs, limit, r.limit, buying)
+	}()
+}
+
+func settleStall(ctx context.Context, bot, player *play, own, theirs []goodsLine, limit, otherLimit int32, buying bool) peerReceipt {
+	txCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	rolledBack, err := bot.tryExchange(txCtx, func(ctx context.Context, q *storage.Queries, _ *sql.Tx) error {
+		if err := exchangeGoods(ctx, q, bot, player, own, theirs, limit, otherLimit); err != nil {
+			return err
+		}
+		lines, kind := own, "ask"
+		if buying {
+			lines, kind = theirs, "bid"
+		}
+		for _, line := range lines {
+			ref := bot.game.defs[line.item].price
+			if ref <= 0 || ref > 50000 || line.price <= 0 || line.price > ref {
+				return errRefused
+			}
+			rate := (100*line.price + ref/2) / ref
+			if err := q.RecordBotPrice(ctx, storage.RecordBotPriceParams{Actor: bot.selected.ObjectID, Kind: kind, Product: line.item, UnitPrice: line.price, Quantity: line.qty, Rate: rate}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		// Reject the quote even if a stale inventory was reloaded. Do not
+		// retry an uncertain payment or publish a partially debited copy.
+		if bot.game.kits == nil {
+			return peerReceipt{err: err}
+		}
+		if e := bot.loadBags(ctx); e != nil {
+			return peerReceipt{err: e}
+		}
+		if e := bot.loadControlLevels(ctx); e != nil {
+			return peerReceipt{err: e}
+		}
+		if rolledBack {
+			err = errRefused
+		}
+		// A successful reload can legitimately return an empty bag. A nil
+		// receipt below is reserved for an unavailable authoritative state.
+		return peerReceipt{seller: append(bag{}, bot.bag()...), err: err}
+	}
+	return peerReceipt{seller: bot.bag(), paid: true}
+}
+
+func (o *stallOrder) finish(s *play, r peerReceipt, now time.Time) error {
+	defer func() { o.result <- r.err }()
+	if r.err != nil && r.seller == nil {
+		return r.err
+	}
+	if goodsRejected(r.err) && slices.EqualFunc(s.bag(), r.seller, func(a, b held) bool { return a.InterludeItem == b.InterludeItem }) {
+		// A rejected customer order must not evict an unchanged merchant.
+		return nil
+	}
+	s.bags[s.actor.id] = r.seller
+	if r.err != nil || len(o.left) == 0 {
+		s.bazaar.reopen = now.Add(time.Minute)
+		return s.closePrivate()
+	}
+	return s.privateRemainder(o.left)
+}

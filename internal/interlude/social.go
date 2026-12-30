@@ -22,6 +22,7 @@ type social struct {
 	bartzReplyAfter time.Time
 	bartzRecent     [4]bartzRecentTopic
 	clanQuestions   bartzClanQuestions
+	clanGrowth      bartzClanGrowth
 	orderReplyAfter time.Time
 	partyWindow
 	inbox       chan packet
@@ -149,6 +150,11 @@ func (g *Game) broadcastWithin(sender *participant, from point, msg packet, radi
 }
 
 func (s *play) socialTick() error {
+	if s.actor != nil && s.actor.clanUpdate.Load() != nil {
+		if err := s.syncBartzClanRank(); err != nil {
+			return err
+		}
+	}
 	for range 16 {
 		select {
 		case msg := <-s.inbox:

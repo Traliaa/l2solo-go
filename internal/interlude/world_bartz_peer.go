@@ -24,6 +24,7 @@ type bartzPeerMarket struct {
 
 type peerTransfer struct {
 	buyer, seller *play
+	retail        *stallOrder
 	cancel        context.CancelFunc
 	done          chan peerReceipt
 }
@@ -52,7 +53,10 @@ func (m *bartzPeerMarket) busy(p *huntingParty) bool {
 func (t *worldTrio) stopPeerTrade() {
 	if job := t.peerTrade.pending; job != nil {
 		job.cancel()
-		<-job.done
+		r := <-job.done
+		if job.retail != nil {
+			job.retail.result <- r.err
+		}
 		t.peerTrade.pending = nil
 	}
 }
@@ -64,6 +68,9 @@ func (m *bartzPeerMarket) poll(now time.Time) error {
 		job.cancel()
 		m.pending = nil
 		m.next = now.Add(5 * time.Second)
+		if job.retail != nil {
+			return job.retail.finish(job.seller, r, now)
+		}
 		if r.err != nil {
 			return r.err
 		}

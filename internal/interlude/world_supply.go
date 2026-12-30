@@ -41,7 +41,7 @@ type vendorItem struct {
 
 func (m *courseMap) indexVendor(g *Game, n *npc) {
 	// Peer quotes compare low-grade gear against actual NPC offers too.
-	giran := bartzGiranEnabled(g)
+	giran := bartzGiranEnabled(g) || bartzStallsEnabled(g)
 	lowGrades := bartzKitEnabled(g) || bartzPeerEnabled(g) || giran
 	for list, shop := range g.shops {
 		if !slices.Contains(shop.NPCs, n.data.ID) || !hasBypass(n.data.pages[0], fmt.Sprintf("npc_%%objectId%%_Buy %d", list)) {

@@ -23,6 +23,14 @@ func testBartzPeerStorage(t *testing.T, g *Game) {
 		must(err)
 	}
 	t.Setenv("L2SOLO_BARTZ_PEER", "1")
+	stalls := os.Getenv("TEST_TRIO_STALLS") == "1"
+	bid := stalls && os.Getenv("TEST_TRIO_BID") == "1"
+	if stalls {
+		t.Setenv("L2SOLO_BARTZ_STALLS", "1")
+		t.Setenv("L2SOLO_BARTZ_GIRAN", "1")
+	} else {
+		t.Setenv("L2SOLO_BARTZ_STALLS", "")
+	}
 	at := point{-71354, 258267, -3104}
 	price, rate := int32(1600), int32(80)
 	if os.Getenv("L2SOLO_BARTZ_GIRAN") == "1" {
@@ -43,17 +51,30 @@ func testBartzPeerStorage(t *testing.T, g *Game) {
 	w := worldTrio{g: g}
 	w.campus.gates = []*npc{{point: point{at.x + 300, at.y, at.z}, data: &npcData{Type: "Gatekeeper"}}}
 	for i, user := range []string{"w1_starter_4", "w1_starter_5"} {
+		if stalls && i == 1 {
+			user = "customer"
+		}
 		exec("INSERT INTO player_accounts(username,password_hash) VALUES ($1,'ordinary')", user)
 		var id int32
 		must(g.db.QueryRowContext(ctx, `INSERT INTO interlude_characters(owner_name,slot,name,class_id,sex,hair,color,face,pos_x,pos_y,pos_z)
  VALUES ($1,0,$3,0,0,0,0,0,$2,$4,$5) RETURNING object_id`, user, at.x+80*int32(i), []string{"Seller", "Buyer"}[i], at.y, at.z).Scan(&id))
 		exec("INSERT INTO interlude_bags(character_id) VALUES ($1)", id)
-		if i == 0 {
+		if stalls && i == 0 {
+			t.Setenv("L2SOLO_BARTZ_GIRAN", "")
+			g.defs[1060] = itemDef{slot: -1, stackable: true, weight: 1, price: 10, potion: &potionEffect{Power: 16, Ticks: 3, Seconds: 14, Reuse: 9000}}
+			if bid {
+				exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,1060,3),($1,57,50000)", id)
+			} else {
+				exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,1060,80)", id)
+			}
+		} else if bid {
+			exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,1060,12)", id)
+		} else if i == 0 {
 			exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,6105,1),($1,6105,1)", id)
 		} else {
 			exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,57,50000)", id)
 		}
-		s := &play{ctx: ctx, game: g, user: user, worldBot: true, stream: &stream{Conn: &packetSink{}}}
+		s := &play{ctx: ctx, game: g, user: user, worldBot: !stalls || i == 0, stream: &stream{Conn: &packetSink{}}}
 		must(s.list(ctx))
 		must(s.process(ctx, packet{13}.ints(0)))
 		must(s.process(ctx, packet{3}))
@@ -66,6 +87,11 @@ func testBartzPeerStorage(t *testing.T, g *Game) {
 	seller, buyer := w.members[0], w.members[1]
 	must(seller.syncPeers())
 	must(buyer.syncPeers())
+	if stalls {
+		w.members, w.parties = w.members[:1], w.parties[:1]
+		testBartzStallStorage(t, &w, seller, buyer, bid)
+		return
+	}
 	verify := func(s *play, cash, pieces int32) {
 		t.Helper()
 		var coins, items, held int32
@@ -154,4 +180,98 @@ func testBartzPeerStorage(t *testing.T, g *Game) {
 		t.Fatal("Giran potion sale", sales, seller.count(1060), buyer.count(1060))
 	}
 	t.Log("Giran sold 10 potions at 9 each, 70 retained")
+}
+
+func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid bool) {
+	t.Helper()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now()
+	must(w.market(now))
+	mode := byte(1)
+	if bid {
+		mode = 3
+	}
+	if seller.store == nil || seller.store.mode != mode || !bartzStallBusy(w.parties[0]) {
+		t.Fatal("bot failed to open store", seller.store)
+	}
+	id, obj := seller.actor.id, seller.itemObject(1060)
+	view := func() {
+		t.Helper()
+		must(buyer.syncPeers())
+		buyer.target = id
+		must(buyer.selectPeer(buyer.peers[id]))
+		if buyer.viewedStore != seller.store || buyer.viewedStore == nil {
+			t.Fatal("buyer cannot see store")
+		}
+	}
+	order := func(qty, price int32) {
+		t.Helper()
+		done := make(chan error, 1)
+		cmd := packet{0x79}.ints(id, 1, obj, qty, price)
+		if bid {
+			cmd = packet{0x96}.ints(id, 1, buyer.itemObject(1060), 1060, 0, qty, price)
+		}
+		go func() { done <- buyer.process(t.Context(), cmd) }()
+		timeout := time.After(5 * time.Second)
+		for {
+			select {
+			case err := <-done:
+				must(err)
+				return
+			case <-timeout:
+				t.Fatal("stall timeout")
+			case <-time.After(time.Millisecond):
+				now = now.Add(10 * time.Millisecond)
+				must(w.market(now))
+			}
+		}
+	}
+	audit := func(kind string, price, rows int32) {
+		t.Helper()
+		var count, qty int32
+		must(w.g.db.QueryRowContext(t.Context(), "SELECT count(*),coalesce(sum(quantity),0) FROM bot_market_prices WHERE actor=$1 AND product=1060 AND kind=$2 AND unit_price=$3", id, kind, price).Scan(&count, &qty))
+		if count != rows || qty != 10 {
+			t.Fatal("price history", kind, price, count, qty)
+		}
+	}
+	view()
+	if bid {
+		order(10, 8)
+		must(seller.loadBags(t.Context()))
+		must(buyer.loadBags(t.Context()))
+		if seller.store != nil || seller.sitting || seller.count(1060) != 13 || buyer.count(1060) != 2 || seller.count(57) != 49920 || buyer.count(57) != 80 {
+			t.Fatal("bot purchase", seller.store, seller.count(1060), buyer.count(1060), seller.count(57), buyer.count(57))
+		}
+		audit("bid", 8, 1)
+		t.Log("player sold 10 potions at 8, purchase logged and stall closed")
+		return
+	}
+	order(4, 1)
+	if buyer.count(57) != 50000 || seller.count(1060) != 80 {
+		t.Fatal("tampered price accepted")
+	}
+	view()
+	order(4, 9)
+	if seller.store == nil || seller.store.lines[0].qty != 6 || buyer.count(1060) != 4 {
+		t.Fatal("partial fill", seller.store, buyer.count(1060))
+	}
+	order(4, 9)
+	if buyer.count(1060) != 4 {
+		t.Fatal("replayed order")
+	}
+	view()
+	order(6, 9)
+	must(w.market(now.Add(time.Second)))
+	must(seller.loadBags(t.Context()))
+	must(buyer.loadBags(t.Context()))
+	if seller.store != nil || seller.sitting || seller.count(1060) != 70 || buyer.count(1060) != 10 || seller.count(57) != 90 || buyer.count(57) != 49910 {
+		t.Fatal("sellout", seller.store, seller.sitting, seller.count(1060), buyer.count(1060), seller.count(57), buyer.count(57))
+	}
+	audit("ask", 9, 2)
+	t.Log("player bought 4 + 6 potions, rejected price substitution and replay, stall closed, 50000 adena conserved")
 }

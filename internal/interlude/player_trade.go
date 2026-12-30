@@ -186,8 +186,12 @@ func (s *play) submitGoods(to *participant, r goodsRequest) error {
 	r.snapshot = s.goodsSnapshot()
 	r.limit = s.base().maxLoad
 	r.result = make(chan error, 1)
+	inbox := to.goods
+	if r.quote != nil && r.quote.requests != nil {
+		inbox = r.quote.requests
+	}
 	select {
-	case to.goods <- r:
+	case inbox <- r:
 		return <-r.result
 	case <-s.ctx.Done():
 		return s.ctx.Err()

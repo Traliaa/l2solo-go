@@ -53,6 +53,7 @@ type participant struct {
 	pkChanged  atomic.Bool
 	clanInvite clanInvitation
 	clan       clanRecord
+	clanUpdate atomic.Pointer[clanRecord]
 	field      atomic.Pointer[NobleField]
 	request    practiceRequest // protected by Game.mu
 	match      atomic.Pointer[matchSeat]

@@ -6,6 +6,7 @@ import (
 )
 
 type bartzRaid struct {
+	mass                       *bartzMass
 	boss, target               *npc
 	tank, medic, damage        *play
 	roster                     *partyRoster
@@ -62,12 +63,37 @@ func (t *huntingParty) bartzRaidReady(now time.Time) (bartzRaid, bool) {
 
 func (r *bartzRaid) member(s *play) bool {
 	return s.worldBot && !s.qaPilot && s.game.server.ID == 1 && s.ownsCharacter() && s.actor.mapBot &&
-		s.actor.roster() == r.roster && r.roster.contains(s.actor.id) && s.actor.match.Load() == nil && s.actor.looters.Load() == nil &&
+		s.actor.roster() == r.roster && r.roster.contains(s.actor.id) && s.actor.match.Load() == nil && r.channelMember(s.actor) &&
 		s.game.geo != nil && s.raidPenalty == 0 && s.errand == nil && s.stall == nil && s.store == nil &&
 		s.bazaar.visit == nil && s.arrival == nil && s.mount == 0 && s.seat == nil
 }
 
+func (r *bartzRaid) channelMember(a *participant) bool {
+	v := a.looters.Load()
+	if r.mass == nil {
+		return v == nil
+	}
+	return v == r.mass.view && v.ids[a.id]
+}
+
+func (r *bartzRaid) ally(a *participant) bool {
+	if r.mass != nil {
+		return a != nil && a.mapBot && r.channelMember(a)
+	}
+	return a.roster() == r.roster
+}
+
+func (r *bartzRaid) mainTank() *play {
+	if r.mass != nil {
+		return r.mass.tank
+	}
+	return r.tank
+}
+
 func (t *huntingParty) bartzRaidEnabled() bool {
+	if t.raid.mass != nil {
+		return len(t.members) == 3 && t.members[0].game.server.ID == 1 && os.Getenv("L2SOLO_BARTZ_MASS") == "1"
+	}
 	return len(t.members) == 3 && t.members[0].game.server.ID == 1 && os.Getenv("L2SOLO_BARTZ_RAID") == "1"
 }
 
@@ -79,18 +105,21 @@ func (r *bartzRaid) status(n *npc) (alive, free, tanked bool) {
 	if n.hp <= 0 {
 		return false, true, false
 	}
-	if n.resolving || n.rights.channel != nil || n.homePath != nil || n.victim != nil && n.victim.roster() != r.roster {
+	if n.resolving || n.rights.channel != nil && (r.mass == nil || r.mass.view.channel != n.rights.channel) || n.homePath != nil || n.victim != nil && !r.ally(n.victim) {
 		return true, false, false
 	}
 	for a, v := range n.hate {
-		if v > 0 && a.roster() != r.roster {
+		if v > 0 && !r.ally(a) {
 			return true, false, false
 		}
 	}
 	for a, v := range n.damage {
-		if v > 0 && a.roster() != r.roster {
+		if v > 0 && !r.ally(a) {
 			return true, false, false
 		}
+	}
+	if r.mass != nil {
+		return true, true, n.damage[r.mass.tank.actor] > 0
 	}
 	return true, true, n.hate[r.tank.actor] > 0
 }
@@ -116,7 +145,7 @@ func (r *bartzRaid) reachable(n *npc) bool {
 // No spawn creation, scripted bosses, private instance or channel admission.
 func (r *bartzRaid) pick(claims huntClaims, owner *huntingParty) *npc {
 	b := r.boss
-	if b.raid.down.Load() || claims[b] != nil && claims[b] != owner || !r.reachable(b) {
+	if b.raid.down.Load() || claims[b] != nil && claims[b] != owner && (r.mass == nil || claims[b].raid.mass != r.mass) || !r.reachable(b) {
 		return nil
 	}
 	if alive, free, _ := r.status(b); !alive || !free {
@@ -128,7 +157,11 @@ func (r *bartzRaid) pick(claims huntClaims, owner *huntingParty) *npc {
 		}
 	}
 	var guard *npc
-	from := position(r.tank.selected)
+	from := position(r.mainTank().selected)
+	current := r.target
+	if r.mass != nil {
+		current = r.mass.target
+	}
 	best := 900.
 	for _, g := range b.raid.guards {
 		alive, free, _ := r.status(g)
@@ -142,7 +175,7 @@ func (r *bartzRaid) pick(claims huntClaims, owner *huntingParty) *npc {
 		if d > 900 {
 			return nil
 		}
-		if g == r.target {
+		if g == current {
 			d = -1
 		}
 		if guard == nil || d < best || d == best && g.id < guard.id {
@@ -205,6 +238,9 @@ func (t *huntingParty) raidIntact(now time.Time) bool {
 }
 
 func (t *huntingParty) leaveBartzRaid(now time.Time) error {
+	if t.raid.mass != nil {
+		return t.raid.mass.close(now)
+	}
 	b := t.raid.boss
 	if b == nil {
 		return nil
@@ -259,20 +295,31 @@ func (t *huntingParty) bartzRaidPulse(now time.Time) (bool, error) {
 	}
 	if target != r.target {
 		for _, s := range []*play{r.tank, r.damage} {
-			if s.auto == r.target || s.closingOn == r.target {
+			if s.auto == r.target || s.closingOn == r.target || len(s.pending) > 0 && s.pending[0].target == r.target {
 				if err := s.action(packet{0x37}.short(0), now); err != nil {
 					return true, err
 				}
 			}
 		}
 		r.target, r.pullUntil = target, now.Add(20*time.Second)
+		if r.mass != nil {
+			r.mass.target = target
+		}
 	}
 	alive, free, tanked := r.status(target)
 	if !alive || !free || !tanked && !now.Before(r.pullUntil) {
 		return false, t.leaveBartzRaid(now)
 	}
+	if r.mass != nil {
+		if wait, err := r.mass.gather(t, now); wait || err != nil {
+			return wait, err
+		}
+	}
 	if err := r.follow(now); err != nil {
 		return true, err
+	}
+	if r.mainTank() != r.tank && !tanked {
+		return true, nil
 	}
 	if err := r.tank.engageMob(target, now); err != nil {
 		return true, err
