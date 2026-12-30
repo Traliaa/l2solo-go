@@ -228,7 +228,7 @@ func (t *huntingParty) emergency(now time.Time) error {
 			}
 			for _, d := range s.base().skills {
 				w := d.Attack
-				if w == nil || !w.peerShield() || !finitePositive(w.heal) || d.disabled || s.mp < w.cost+w.initial || now.Before(s.skillReuse[w.id]) || distance3(position(s.selected), v.point) >= float64(w.reach) || !s.game.geo.canSeeTarget(position(s.selected), v.point) {
+				if w == nil || !w.peerShield() || w.id == 1013 || !finitePositive(w.heal) || d.disabled || s.mp < w.cost+w.initial || now.Before(s.skillReuse[w.id]) || distance3(position(s.selected), v.point) >= float64(w.reach) || !s.game.geo.canSeeTarget(position(s.selected), v.point) {
 					continue
 				}
 				if len(s.pending) == 1 {

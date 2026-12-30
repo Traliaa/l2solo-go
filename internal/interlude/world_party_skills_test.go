@@ -3,6 +3,7 @@ package interlude
 import (
 	"encoding/json"
 	"encoding/xml"
+	"os"
 	"testing"
 	"time"
 )
@@ -22,6 +23,7 @@ func mixedTemplates(g *Game, f template) {
 			add(skillDefinition{ID: 1177, DisplayLevel: 1, Attack: &attackSkill{id: 1177, rank: 1, magicLevel: 1, power: 4, hit: 900, reach: 600, cost: 8, initial: 2, reuse: 1800}})
 		} else {
 			add(shieldSkill(1040))
+			add(skillDefinition{ID: 1219, DisplayID: 1219, DisplayLevel: 1, Attack: &attackSkill{id: 1219, rank: 1, area: 1000, hit: 7000, reuse: 25000, initial: 23, cost: 92, heal: 249, hot: 7}})
 			add(skillDefinition{ID: 1011, DisplayLevel: 1, Attack: &attackSkill{id: 1011, rank: 1, heal: 40, cost: 8, initial: 2, hit: 900, reach: 600, escape: 900, reuse: 1800}})
 			add(skillDefinition{ID: 1016, DisplayLevel: 1, Cost: 59, Hit: 1200, Delay: 120000, RawRange: "400"})
 		}
@@ -105,11 +107,45 @@ func testMixedParty(t *testing.T, base *Game) {
 	}
 	t.Log("revived", lead.health, h.mp)
 	must(w.close())
+	groupHeal := os.Getenv("L2SOLO_BARTZ_GROUP_HEAL") == "1"
+	if groupHeal {
+		exec(`INSERT INTO interlude_training(character_id,skill_id,skill_level)
+ SELECT actor,1219,1 FROM world_one_trio_ready WHERE slot=3`)
+	}
 	must(w.refresh(ctx))
 	if len(w.members) != 3 || !w.members[2].skillReuse[1016].After(time.Now()) || w.members[0].boosts[1040].id != 1040 {
 		t.Fatal("lost reuse or buff on reconnect")
 	}
 	t.Log("Shield and resurrection reuse restored")
+	if groupHeal {
+		// Finish the simulated cast before wall-clock logout so the
+		// remaining HoT cannot exceed its original duration on reload.
+		now = time.Now().Add(-10 * time.Second)
+		h = w.members[2]
+		h.mp = 250
+		for _, s := range w.members {
+			s.health = s.base().hp / 2
+			s.regen = now.Add(time.Minute)
+			s.publishPeer()
+		}
+		pulse()
+		if len(h.pending) != 1 || h.mp != 250-23 {
+			t.Fatal("group heal launch", len(h.pending), h.mp)
+		}
+		// Resolve this cast before the AI can start another spell.
+		now = h.ready
+		must(h.tick(now))
+		for _, s := range w.members {
+			must(s.updateLife(now))
+			if s.boosts[1219].id != 1219 || s.health <= s.base().hp/2 {
+				t.Fatal("missing party heal", s.actor.name, s.health, h.mp)
+			}
+		}
+		if !h.skillReuse[1219].After(now) || h.mp != 250-115 {
+			t.Fatal("group heal reuse or cost", h.skillReuse[1219], h.mp)
+		}
+		t.Log("Greater Group Heal restored three members for 115 MP")
+	}
 }
 
 // The guest is not a member of the bot loop. Only the guest tick applies HP.

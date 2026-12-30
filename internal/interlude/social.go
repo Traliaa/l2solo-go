@@ -16,9 +16,10 @@ import (
 )
 
 type social struct {
-	rotating       bool
-	nextGesture    time.Time
-	trioReplyAfter time.Time
+	rotating        bool
+	nextGesture     time.Time
+	trioReplyAfter  time.Time
+	bartzReplyAfter time.Time
 	partyWindow
 	inbox       chan packet
 	flood       *rate.Limiter
@@ -38,6 +39,7 @@ func (s *play) joinChat() {
 	if g.chat == nil {
 		g.chat = make(map[*participant]chan packet)
 	}
+	s.actor.worldHunter = s.worldBot && !s.qaPilot
 	g.chat[s.actor] = s.inbox
 }
 

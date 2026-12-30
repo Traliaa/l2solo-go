@@ -103,7 +103,7 @@ func (s *play) aidSpells(now time.Time, base template) []*attackSkill {
 	var out []*attackSkill
 	for _, d := range base.skills {
 		w := d.Attack
-		if d.disabled || !w.peerShield() || !finitePositive(w.heal) || w.id != d.ID || w.rank != d.DisplayLevel {
+		if d.disabled || !w.peerShield() || w.id == 1013 || !finitePositive(w.heal) || w.id != d.ID || w.rank != d.DisplayLevel {
 			continue
 		}
 		if w.reach > 0 && w.escape > 0 && w.cost > 0 && w.initial >= 0 && w.hit > 0 && w.reuse > 0 && s.canCastModifier(now, base, w) {
@@ -115,7 +115,7 @@ func (s *play) aidSpells(now time.Time, base template) []*attackSkill {
 
 // Evaluate every eligible healer before selecting one CT0 cast for the
 // group. Use the actual, resolved ranks and ordinary peer spell pipeline.
-func (t *huntingParty) bartzHeal(now time.Time) (bool, error) {
+func (t *huntingParty) bartzPatient(now time.Time) aidChoice {
 	var best aidChoice
 	for _, s := range t.members {
 		if !s.partyReady(now) || s.actor == nil || s.actor.match.Load() != nil || s.controlled(now, false) || len(s.move.path) != 0 || s.closingOn != nil {
@@ -161,6 +161,11 @@ func (t *huntingParty) bartzHeal(now time.Time) (bool, error) {
 			}
 		}
 	}
+	return best
+}
+
+func (t *huntingParty) bartzHeal(now time.Time) (bool, error) {
+	best := t.bartzPatient(now)
 	if best.patient == nil {
 		return false, nil
 	}

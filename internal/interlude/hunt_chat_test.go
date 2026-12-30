@@ -27,7 +27,7 @@ func (r *testReplies) Chat(_ context.Context, _ botconfig.Values, _ string, _ bo
 
 func testHunterDialogue(t *testing.T, g *Game, player *play, exec func(string)) {
 	t.Helper()
-	if err := player.process(t.Context(), packet{0x38}.text("AldenVale, привет!").ints(0)); err != nil {
+	if err := player.process(t.Context(), packet{0x38}.text("AldenVale, что за деревня рядом?").ints(0)); err != nil {
 		t.Fatal(err)
 	}
 	var q botQuestion
@@ -36,7 +36,7 @@ func testHunterDialogue(t *testing.T, g *Game, player *play, exec func(string)) 
 	case <-time.After(4 * time.Second):
 		t.Fatal("bot did not hear local chat")
 	}
-	if q.bot.name != "AldenVale" || q.player != player.actor || q.text != "привет!" {
+	if q.bot.name != "AldenVale" || q.player != player.actor || q.text != "что за деревня рядом?" {
 		t.Fatal("wrong addressee")
 	}
 	gateway := new(testReplies)

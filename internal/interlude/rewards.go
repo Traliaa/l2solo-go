@@ -45,6 +45,7 @@ type participant struct {
 	deal            *tradeEnd // Game.mu
 	tradeClosed     bool      // Game.mu
 	mapBot          bool      // Immutable after entry, independent of character and account names.
+	worldHunter     bool      // Game.mu, chat routing excludes local solo companions.
 	localSocial
 	indexed    bool // Written and read only by the owning session.
 	cellSlot   int  // guarded by peerIndex.mu

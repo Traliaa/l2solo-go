@@ -60,9 +60,14 @@ func (t *huntingParty) aid(now time.Time) error {
 			return nil
 		}
 		for _, h := range s.pending {
-			if h.spell != nil && h.spell.peerShield() {
+			if h.spell != nil && (h.spell.peerShield() || partyHeal(h.spell.id)) {
 				return nil
 			}
+		}
+	}
+	if bartzGroupHealEnabled() {
+		if used, err := t.bartzGroupHeal(now); used || err != nil {
+			return err
 		}
 	}
 	for _, heal := range []bool{true, false} {
@@ -102,7 +107,7 @@ func (t *huntingParty) aid(now time.Time) error {
 					continue
 				}
 				if heal {
-					if !finitePositive(w.heal) {
+					if w.id == 1013 || !finitePositive(w.heal) {
 						continue
 					}
 				} else if (w.id != 1040 && w.id != 1010 && w.id != 1068) || w.modifier == nil {

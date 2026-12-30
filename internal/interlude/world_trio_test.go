@@ -213,10 +213,10 @@ func TestWorldOneTrio(t *testing.T) {
 		t.Fatal("player did not join")
 	}
 	t.Log("guest joined")
-	must(player.process(ctx, packet{0x38}.text("Куда идём?").ints(3)))
+	must(player.process(ctx, packet{0x38}.text("Куда идём после охоты?").ints(3)))
 	select {
 	case q := <-g.dialogue:
-		if q.group == nil || q.player != player.actor || q.bot.name != "AldenVale" || q.text != "Куда идём?" {
+		if q.group == nil || q.player != player.actor || q.bot.name != "AldenVale" || q.text != "Куда идём после охоты?" {
 			t.Fatal("unexpected party dialogue")
 		}
 	case <-time.After(4 * time.Second):

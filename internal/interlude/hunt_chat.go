@@ -22,14 +22,15 @@ type botQuestion struct {
 // also accepts questions without an address. Never enqueue bot replies.
 func (s *play) hearQuestion(msg packet) {
 	g := s.game
-	if g.dialogue == nil || !s.worldBot || s.health <= 0 || len(msg) < 9 || msg[0] != 0x4a {
+	if !s.worldBot || s.health <= 0 || len(msg) < 9 || msg[0] != 0x4a {
 		return
 	}
 	channel := le.Uint32(msg[5:])
-	if channel != 0 && channel != 3 {
+	local := !s.qaPilot && g.bartzChatEnabled()
+	if g.dialogue == nil && !local || channel != 0 && channel != 3 && !(local && channel == 2) {
 		return
 	}
-	_, rest := readText(msg[9:], 32)
+	sender, rest := readText(msg[9:], 32)
 	text, tail := readText(rest, 105)
 	if tail == nil || len(tail) != 0 || strings.HasPrefix(text, "[Бот] ") {
 		return
@@ -47,7 +48,7 @@ func (s *play) hearQuestion(msg packet) {
 			return
 		}
 		text = body
-	} else if q.group == nil || q.group.members[0] != s.actor || !strings.HasSuffix(strings.TrimSpace(text), "?") {
+	} else if channel != 2 && (q.group == nil || q.group.members[0] != s.actor || !strings.HasSuffix(strings.TrimSpace(text), "?")) {
 		return
 	}
 	q.text = strings.TrimSpace(text)
@@ -55,6 +56,12 @@ func (s *play) hearQuestion(msg packet) {
 		return
 	}
 	id := int32(le.Uint32(msg[1:]))
+	if local && s.bartzReply(q, id, sender, channel == 2) {
+		return
+	}
+	if channel == 2 || g.dialogue == nil {
+		return
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for actor := range g.chat {

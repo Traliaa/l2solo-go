@@ -13,7 +13,7 @@
 "BotEffects.java","6ebe12643029c167542dad10bcfeabfc1db12bdc47f315ea5aa11326e9cce6d6","pending",
 "BotInbox.java","010a38bff2aed78a9f028983d7963968413e9161483186e858e56de016bca3b7","pending",
 "BotPace.java","08fac428c24aaad558080784422ecddee7904abc170196259e82eb6c3d7e10ac","logic","pace.go"
-"BotParty.java","a19129abfcdd16f7553cc505e2b42941cf4e0eb24c43ddf937f6153f75ba69d1","partial","world_bartz_party.go"
+"BotParty.java","a19129abfcdd16f7553cc505e2b42941cf4e0eb24c43ddf937f6153f75ba69d1","partial","world_bartz_party.go, world_bartz_lead.go"
 "Campaign.java","3b3749cd31d798e34c7600198e93a64a6eb6b2505af01d4668952bfe97b43daa","pending",
 "Captain.java","87b3cffa8a5c02f7fad56d52584e25ffabd9472ecea47db3915f919ed43db146","pending",
 "ChatFlow.java","8ce45de5996d03c3793c80614624940933e367f8b2e6222c53a4de2eb212acc3","pending",
@@ -37,7 +37,7 @@
 "Court.java","9a47a9d85b80bd422620d4203b6bbf2587a9607691c8b8d6f74c757df9123106","pending",
 "Crew.java","56027a6160a255e4e55bd85348d1b1ea453d67c012cbb7f2cd630ce9e6136c5e","pending",
 "DayPlan.java","e0632c21e49b6365dc001f07e7c902cf99a989a53187ab8e0c088a825a330a37","logic","dayplan.go"
-"Dialogue.java","a5374253a40f464b7cc100eb092215008dcf496b62f7cff76935c777c4fb2e9a","pending",
+"Dialogue.java","a5374253a40f464b7cc100eb092215008dcf496b62f7cff76935c777c4fb2e9a","partial","world_bartz_chat.go, hunt_chat.go"
 "Diplomacy.java","6c94af9585788ed64329e3f05c36c47e4aaf9097839ace168e1a8bea0ddd1a2a","pending",
 "EscapeRoute.java","8fc63caee256a028cf27b9bec49f24205fac5fb8c5a372a9f2d330d18c955440","pending",
 "Expeditions.java","10081a7a96567c4ffd40798bbb72c7e34cae9e9a7935240c0e482b1ab0f341c0","excluded",
@@ -48,7 +48,7 @@
 "FarmKit.java","50789ed77de168aa14365768315f1119d5e92b7a241a71f8129dd1d2c7a74c7b","pending",
 "FieldDefense.java","dded0d57835fd79572e7f92e44d2b1e98b40211079f98e2478640cfeb414f1b0","pending",
 "FieldGrowth.java","a059237c1a9d48c9c3294a7242731ba9943fa15fe70f53e397c989829423b1b6","pending",
-"FieldRally.java","53a2c755995b9e860165bb22847189c197683bc82d1636a3d18c54892ca7f67c","pending",
+"FieldRally.java","53a2c755995b9e860165bb22847189c197683bc82d1636a3d18c54892ca7f67c","partial","world_bartz_lead.go, world_trio_hunt.go"
 "Footpath.java","e9f69660b8320598aed23b04aec5f05b7970db8dd1e895b78e60b4f3be0bacd2","pending",
 "Front.java","9208397943b2d05caf266c2400e09c2566e3cb375150fcf2058e4a0b924930df","pending",
 "FrostPass.java","22dce090d173bdcd346cc28cdcd8c0ea691d2d19385faa7300535b7381ad405f","excluded",
@@ -167,7 +167,7 @@
 "ShotTrade.java","45c471c62cfb2ce7e7772cdf97f73a73c5b1fd16a00bd7a0ef59ff49adf83d7c","pending",
 "Skirmish.java","ada8f1d3b0d5c76056e60c4c929ebcb8f8f80fe45b03b38c10e8706586f537dc","pending",
 "Social.java","8c6ad4ca2854c87c154110eaadadfb9b8685bc51ed50200da7b73964324aabff","pending",
-"SoloBots.java","91a87a43841c7487eb47a7ec0626981c2c27371fbfc1a0ce19b8e17cfb60fc75","partial","pace.go"
+"SoloBots.java","91a87a43841c7487eb47a7ec0626981c2c27371fbfc1a0ce19b8e17cfb60fc75","partial","pace.go, world_bartz_chat.go"
 "Speech.java","601a1adc00924e40b540d5245375fb28346fcff75676be7b5c8a2006b3dcd3bb","pending",
 "SpellFlow.java","700771d6769fa371db8595ed685fc2ea417625d513b275a81435a0a5270c893f","pending",
 "SpoilFestival.java","c930e5f25da2e32be50a4cacfeec7ccbbde9741cbb0b0df7c0b4c7e8cb393f09","pending",
@@ -179,7 +179,7 @@
 "Street.java","3fb99c1bc4437c08c50f5abc77f38b38122b41b5b200719b11e60d084e18180a","pending",
 "Supplies.java","519c3cc2cc607d3cb9349117a748affcdc5add59acc32b0148fdde5046508ff0","partial","world_bartz_gear.go"
 "SupplySchedule.java","9367f8a77a73c58310b5ef0897c798c6cf9f01b1516ccd622cdede96585bdb68","pending",
-"Support.java","7ce085e734b108efda0904226ce79b9ba9739608fcd8a182e9d29902ec0d95a8","partial","world_bartz_aid.go, world_party_skills.go"
+"Support.java","7ce085e734b108efda0904226ce79b9ba9739608fcd8a182e9d29902ec0d95a8","partial","world_bartz_aid.go, world_party_skills.go, world_bartz_group_heal.go"
 "Tactics.java","589c3eacaa089744249e54639a9c3ce5500b05310e109465af740ca8a9339159","partial","world_bartz_tactics.go"
 "Talk.java","bb4f3fdb9ff4478153b21f38b69dd1a2dadd6d3c5e085f800ddefc25b4eeedf5","pending",
 "TankAI.java","0904b5ac11a1e216184c266c1318e6fb5f09eb916c08fa6a8ea1aa0098c659f7","partial","world_bartz_tactics.go, world_party_guard.go"

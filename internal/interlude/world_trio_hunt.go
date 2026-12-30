@@ -117,7 +117,8 @@ func (t *huntingParty) pulse(now time.Time) error {
 		if err := t.upgradeGear(now); err != nil {
 			return err
 		}
-		apart := t.scattered()
+		gather, rest := t.bartzLeadCheck()
+		apart := gather || t.scattered()
 		if apart {
 			if t.regroupUntil.IsZero() {
 				t.regroupUntil = now.Add(30 * time.Second)
@@ -132,7 +133,7 @@ func (t *huntingParty) pulse(now time.Time) error {
 			}
 		}
 		t.chooseField(now)
-		recovering := false
+		recovering := rest
 		for _, s := range t.members {
 			if s.arenaRecovery() {
 				t.resting = true
@@ -195,6 +196,14 @@ func (t *huntingParty) pulse(now time.Time) error {
 			t.waitingParty = apart && now.Before(t.regroupUntil) && t.focus == nil
 		}
 		t.response.begin(t.focus, t.members, now)
+		// Check real threats before resting. Let distant members finish
+		// regrouping even while somebody is recovering HP or MP.
+		if rest && t.focus == nil {
+			t.resting = true
+			if !apart {
+				return nil
+			}
+		}
 		if t.campus != nil && !recovering {
 			busy := t.waitingParty || t.focus != nil || len(lead.move.path) > 0 || len(lead.move.remaining) > 0 || apart && now.Before(t.regroupUntil)
 			from := position(lead.selected)

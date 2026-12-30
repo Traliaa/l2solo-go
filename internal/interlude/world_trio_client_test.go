@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -168,6 +169,22 @@ func testTrioClient(t *testing.T, base *Game) {
 		t.Fatal("observer counts", snapshot.Online, snapshot.Bots)
 	}
 	t.Log("observer", snapshot.Online, snapshot.Bots)
+	if os.Getenv("L2SOLO_BARTZ_CHAT") == "1" {
+		must(client.send(packet{0x38}.text("AldenVale, команды").ints(0)))
+		for {
+			msg := wait(0x4a)
+			if ids[int32(le.Uint32(msg[1:]))] != "AldenVale" {
+				continue
+			}
+			name, tail := readText(msg[9:], 32)
+			reply, _ := readText(tail, 105)
+			if name != "AldenVale" || le.Uint32(msg[5:]) != 0 || !strings.HasPrefix(reply, "[Бот] ") || !strings.Contains(reply, "пати") {
+				t.Fatal("unexpected hunter reply", name, reply)
+			}
+			t.Log("local chat", reply)
+			break
+		}
+	}
 	must(client.send(packet{0x38}.text("AldenVale, пати").ints(0)))
 	invite := wait(0x39)
 	if name, _ := readText(invite[1:], 32); name != "AldenVale" {
