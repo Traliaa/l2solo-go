@@ -96,7 +96,7 @@ func (s *play) physicalAttempt(t template, w *attackSkill, flags byte) *physical
 	if w == nil || !w.physical() || !w.dealsPhysicalDamage() {
 		return nil
 	}
-	return &physicalAttempt{skill: w, seat: s.seat, defence: t.defence, weapon: t.pass.weapon, power: t.traits.power, critical: flags&0x20 != 0 || w.id == 16 || w.id == 344}
+	return &physicalAttempt{skill: w, seat: s.seat, defence: t.defence, weapon: t.pass.weapon, power: t.traits.power, critical: flags&0x20 != 0 || w.id == 16 || lethalDagger(w.id)}
 }
 
 func (s *play) reactToMatch(h *matchHit, roll func(int32) int32) error {
@@ -108,7 +108,7 @@ func (s *play) reactToMatch(h *matchHit, roll func(int32) int32) error {
 	r := t.traits.reactions
 	w := p.skill
 	// Punch of Doom carries isDebuff even though it has no continuous effect.
-	dodge := r.evades(stunStrike(w.id) || w.id == 81 || w.id == 354, roll)
+	dodge := r.evades(secondPhysical(w.id) || stunStrike(w.id) || w.id == 81 || w.id == 354, roll)
 	var counter counterStrike
 	if dodge {
 		h.damage = 0

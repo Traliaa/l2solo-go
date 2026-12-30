@@ -107,6 +107,25 @@ func radar(pos point) []packet {
 	return []packet{packet{0xeb}.ints(2, 2, pos.x, pos.y, pos.z), packet{0xeb}.ints(0, 1, pos.x, pos.y, pos.z)}
 }
 
+// Q00999 is a Script, not a journal quest. EnterWorld loses the client's
+// radar and the session timer, but must never replay the master's grant.
+func (s *play) restoreGuide(now time.Time) []packet {
+	if s.game.tutorial == nil || s.quest.Stage != 4 || s.quest.GuideReward {
+		return nil
+	}
+	t := s.base()
+	if t.level >= 18 {
+		return nil
+	}
+	for _, v := range lessons {
+		if v.race == t.race {
+			s.masterReminder = now.Add(time.Minute)
+			return radar(v.village)
+		}
+	}
+	return nil
+}
+
 func (s *play) firstLesson(id int32) (string, error) {
 	t := s.base()
 	shots := s.noviceShots()
@@ -116,6 +135,10 @@ func (s *play) firstLesson(id int32) (string, error) {
 		}
 		if err := s.transition(s.quest.Stage, 0, shots, gift{8542, 12}, gift{8594, 2}); err != nil {
 			return "", err
+		}
+		s.masterReminder = time.Time{}
+		if s.question == 7 {
+			s.question = 0
 		}
 		return "", s.send(s.shotVoice(shots))
 	}

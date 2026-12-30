@@ -12,6 +12,9 @@ func (t *huntingParty) playerPull() *npc {
 				continue
 			}
 			if v := a.view.Load(); v != nil && !v.dead && v.assistTarget != nil {
+				if bartzAidEnabled() && !lead.bartzAssist(lead.peers[a.id], v) {
+					continue
+				}
 				return v.assistTarget
 			}
 		}

@@ -428,6 +428,8 @@ type play struct {
 	game            *Game
 	worldBot        bool
 	qaPilot         bool
+	qaShop          qaShopRun
+	qaTravel        qaTravel
 	qaMiss          *qaCommand
 	huntWalk        huntWalk
 	maestroAccepted bool
@@ -929,6 +931,7 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
 		}
 		now := time.Now()
 		out = append(out, wolf...)
+		out = append(out, s.restoreGuide(now)...)
 		out = append(out, s.coolTimes(now))
 		if !s.potion.next.IsZero() {
 			out = append(out, s.potion.regenPacket())

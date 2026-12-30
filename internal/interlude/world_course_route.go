@@ -266,6 +266,9 @@ func (t *huntingParty) chooseCourse(now time.Time) *courseTrip {
 					step = s.supplyStep(t.campus, now)
 				}
 			} else {
+				if s.qaHunting(now) {
+					continue
+				}
 				step.lesson = s.nextLesson()
 			}
 			if step.use != 0 && s.count(step.use) > 0 {
@@ -292,6 +295,12 @@ func (t *huntingParty) chooseCourse(now time.Time) *courseTrip {
 			}
 			if n == nil {
 				continue
+			}
+			if s.qaPilot && step.restock != nil && step.sale == nil {
+				if s.qaHunting(now) || s.qaShop.blocked(now, s.selected.Xp) {
+					continue
+				}
+				s.qaShop.begin(step)
 			}
 			if step.key {
 				step.commands = []string{fmt.Sprintf("npc_%d_Buy 3000400", n.id)}
@@ -341,6 +350,9 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 		}
 	}
 	if !s.inside || !now.Before(trip.until) {
+		if s.inside && t.qaOptionalTrip() {
+			return t.qaLeaveTown(now, "deadline")
+		}
 		if s.inside {
 			if err := s.finishErrand(); err != nil {
 				return true, err
@@ -361,6 +373,9 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 		trip.last = from
 		trip.stalled = now.Add(20 * time.Second)
 	} else if !now.Before(trip.stalled) {
+		if t.qaOptionalTrip() {
+			return t.qaLeaveTown(now, "stationary")
+		}
 		if err := s.finishErrand(); err != nil {
 			return true, err
 		}
@@ -369,6 +384,9 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 		return false, nil
 	}
 	if trip.back {
+		if t.qaOptionalTrip() {
+			return t.qaResumeHunt(now)
+		}
 		dest := t.home
 		if run := trip.step.restock; run != nil {
 			dest = run.field
@@ -469,6 +487,9 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 				return true, err
 			}
 		}
+		if s.qaPilot && trip.step.restock != nil && trip.step.sale == nil {
+			defer s.qaShop.finishVisit(s, trip.step, s.shopCounts(trip.step))
+		}
 		if err := s.visitCourse(n, trip.step, now); err != nil {
 			return true, err
 		}
@@ -498,7 +519,7 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 		}
 		return true, t.continueCourse(now)
 	}
-	return true, trip.walk(t.campus, n.location(), now)
+	return t.qaTripWalk(n.location(), now)
 }
 
 func (t *huntingParty) continueCourse(now time.Time) error {

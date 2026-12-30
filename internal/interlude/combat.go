@@ -24,24 +24,25 @@ type hitBonus struct {
 	Low   bonusValue `xml:"low"`
 }
 type impact struct {
-	servitorID int32
-	melee      bool
-	allies     []knownPeer
-	center     point
-	channel    *spellChannel
-	targets    []*npc
-	support    func(time.Time) error
-	recipient  knownPeer
-	shot       float64
-	launch     bool
-	checkSight bool
-	charged    bool
-	heal       *skillDefinition
-	at         time.Time
-	target     *npc
-	damage     int32
-	flags      byte
-	spell      *attackSkill
+	servitorID    int32
+	melee         bool
+	poleSecondary bool
+	allies        []knownPeer
+	center        point
+	channel       *spellChannel
+	targets       []*npc
+	support       func(time.Time) error
+	recipient     knownPeer
+	shot          float64
+	launch        bool
+	checkSight    bool
+	charged       bool
+	heal          *skillDefinition
+	at            time.Time
+	target        *npc
+	damage        int32
+	flags         byte
+	spell         *attackSkill
 }
 
 func (n *npc) health(now time.Time, damage int32) int32 {
@@ -255,7 +256,7 @@ func (s *play) tickWithNPCs(now time.Time, observe func(*play, time.Time) error)
 			continue
 		}
 		n := h.target
-		if n == nil || n != s.visible[s.target] {
+		if n == nil || !h.poleSecondary && n != s.visible[s.target] || h.poleSecondary && (s.visible[n.id] != n || !s.poleHostile(n)) {
 			continue
 		}
 		if h.spell != nil && (h.spell.id == 42 || h.spell.id == 254) {
@@ -265,7 +266,7 @@ func (s *play) tickWithNPCs(now time.Time, observe func(*play, time.Time) error)
 			continue
 		}
 		if n.health(now, 0) == 0 {
-			if h.spell == nil {
+			if h.spell == nil && !h.poleSecondary {
 				out = append(out, packet{0x25})
 			}
 			continue
@@ -492,6 +493,7 @@ func (s *play) strike(now time.Time, n *npc, t template, roll func(int32) int32)
 	count := 1
 	hitDelay := period / 2
 	bow := false
+	var extra []*npc
 	for _, item := range s.bag() {
 		if item.EquippedSlot != 7 {
 			continue
@@ -499,6 +501,8 @@ func (s *play) strike(now time.Time, n *npc, t template, roll func(int32) int32)
 		if item.def.bow {
 			bow = true
 			hitDelay = period
+		} else if item.def.pole {
+			extra = s.poleTargets(n, t, item.def, now)
 		} else if item.def.mask == 16384 {
 			count = 2
 		}
@@ -511,12 +515,25 @@ func (s *play) strike(now time.Time, n *npc, t template, roll func(int32) int32)
 	}
 	charged, used := s.shots.loaded[1] != 0, false
 	msg := packet{5}.ints(s.selected.ObjectID)
-	for i := 1; i <= count; i++ {
-		h := impact{melee: !bow, target: n, at: now.Add(time.Duration(hitDelay*int32(i)/int32(count)) * time.Millisecond)}
+	percent := 85.0
+	for i := 1; i <= count+len(extra); i++ {
+		target := n
+		at := now.Add(time.Duration(hitDelay*int32(i)/int32(count)) * time.Millisecond)
+		var miss bool
+		if i > count {
+			target = extra[i-count-1]
+			at = now.Add(time.Duration(hitDelay) * time.Millisecond)
+			mod, proximity = s.game.bonus.condition(p, target, gameMinutes(s.game.reference, now) < 360)
+			miss = hitRate(t.accuracy, target.combatEvasion(now), mod) < int(roll(1000))
+			def = target.activeFactor("PD_UP", now) * target.shadeDefence(now) * math.Trunc(target.data.Stats.Defence.Physical) * (float64(target.data.Level+89) / 100)
+		} else {
+			miss = missed[i-1]
+		}
+		h := impact{melee: !bow, target: target, at: at, poleSecondary: i > count}
 		if charged {
 			h.flags = 0x10 | shotGrade[s.game.defs[s.shots.loaded[1]].grade]
 		}
-		if missed[i-1] {
+		if miss {
 			h.flags |= 0x80
 		} else {
 			d := 76 * t.attack * proximity / def
@@ -531,26 +548,30 @@ func (s *play) strike(now time.Time, n *npc, t template, roll func(int32) int32)
 			// Formulas.calcAttackTraitBonus precedes both spread rolls and the floor.
 			weaponBonus := 1.0
 			if bow {
-				weaponBonus = n.bowMultiplier(now)
+				weaponBonus = target.bowMultiplier(now)
 			}
-			d *= s.attackTraits(now, n.data, weaponBonus)
+			d *= s.attackTraits(now, target.data, weaponBonus)
 			// Player.ini 0.1.27 enables the extra auto-attack roll.
 			d *= rollFactor(t.spread, roll)
 			d *= rollFactor(t.spread, roll)
 			if t.traits.fire > 0 && d > 0 {
-				h.damage = int32(max(1, d)*n.elementBonus(&attackSkill{element: 0, elementPower: t.traits.fire}, now)) / int32(count)
+				h.damage = int32(max(1, d)*target.elementBonus(&attackSkill{element: 0, elementPower: t.traits.fire}, now)) / int32(count)
 			} else {
 				h.damage = autoPhysicalDamage(d) / int32(count)
 			}
 			// Creature.doAttackHitByBow casts calcPhysDam before scaling.
 			if bow && s.game.distanceBowDamage {
-				h.damage = rangedBowDamage(h.damage, p, n.location())
+				h.damage = rangedBowDamage(h.damage, p, target.location())
 			}
 		}
+		if h.poleSecondary {
+			h.damage = int32(float64(h.damage) * percent / 100)
+			percent /= 1.15
+		}
 		s.pending = append(s.pending, h)
-		msg = msg.ints(n.id, h.damage).bytes(h.flags)
+		msg = msg.ints(target.id, h.damage).bytes(h.flags)
 		if i == 1 {
-			msg = msg.ints(p.x, p.y, p.z).short(uint16(count - 1))
+			msg = msg.ints(p.x, p.y, p.z).short(uint16(count + len(extra) - 1))
 		}
 	}
 	loc := n.location()
@@ -625,12 +646,12 @@ func (s *play) castPoint(now time.Time, n *npc, t template, w *attackSkill, arme
 	}
 	if elementalSpell(w.id) {
 		var targets []*npc
-		if !careerChant(w.id) && !servitorBuff(w.id) {
+		if !careerChant(w.id) && !servitorTarget(w.id) {
 			targets = s.spellTargets(n, w, now, rand.IntN)
 		}
 		s.pending = []impact{{targets: targets, target: n, launch: true, checkSight: hit > 550, at: s.ready.Add(-400 * time.Millisecond), spell: w, charged: mult > 1, shot: mult}}
 		c, loc, id := s.selected, s.pet.pos, s.pet.id
-		if servitorBuff(w.id) {
+		if servitorTarget(w.id) {
 			s.pending[0].servitorID = id
 		}
 		if w.aura {
@@ -796,7 +817,7 @@ func (s *play) skillAction(b []byte, now time.Time, center *point) error {
 					}
 					return s.castPoint(now, nil, t, w, weapon != 20, *center)
 				}
-				if (d.ID == 1049 || undeadArea(d.ID)) && (n == nil || n.data.Race != "UNDEAD" || n.health(now, 0) <= 0) {
+				if (d.ID == 1049 || undeadArea(d.ID) || singleUndead(d.ID)) && (n == nil || n.data.Race != "UNDEAD" || n.health(now, 0) <= 0) {
 					return fail()
 				}
 				if w != nil && !s.seeds.permits(w.id, now) {
@@ -808,11 +829,11 @@ func (s *play) skillAction(b []byte, now time.Time, center *point) error {
 				if w != nil && w.modifier != nil && !s.canCastModifier(now, t, w) {
 					return fail()
 				}
-				if w != nil && (w.aura || summonArea(w.id) || servitorBuff(w.id)) {
+				if w != nil && (w.aura || summonArea(w.id) || servitorTarget(w.id)) {
 					if len(s.pending) > 0 || now.Before(s.ready) || s.game.geo == nil {
 						return fail()
 					}
-					if summonArea(w.id) || servitorBuff(w.id) {
+					if summonArea(w.id) || servitorTarget(w.id) {
 						if !s.pet.servitor() || s.pet.dead || s.companion.hp <= 0 || s.pet.id == 0 {
 							return fail()
 						}

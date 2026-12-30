@@ -129,7 +129,10 @@ func (s *play) lessons(t template, known map[int32]int32) []skillLearn {
 			if !promotedFighter(t.class) && !advanced || v.Def.ID != v.ID || v.Def.DisplayLevel != v.Level || !v.NPC || v.Auto || v.Cost <= 0 {
 				continue
 			}
-		case 1010, 1040, 1068, 1164:
+		case 1010, 1040, 1068, 1164, 1304:
+			if advanced && advancedModifier(v.ID) && v.Def.Attack != nil && v.Def.Attack.modifier != nil {
+				break
+			}
 			if v.Level != 1 || v.Def.Attack == nil || v.Def.Attack.modifier == nil || len(v.Books) != 1 || v.Books[0].Count != 1 || v.Cost <= 0 {
 				continue
 			}

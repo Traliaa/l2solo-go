@@ -319,18 +319,24 @@ func storyTalk(id, npc, stage, level, race int32, event string) storyStep {
 
 func (s *play) storyAction(cmd string) error {
 	n := s.serviceNPC()
-	if n == nil || s.game.stories == nil || !strings.Contains(s.page, `"bypass `+cmd+`"`) {
+	if n == nil || s.game.stories == nil {
+		return s.send(packet{37})
+	}
+	switch n.data.ID {
+	case 31361, 30129, 30131, 30404:
+		// ScriptLink excludes scripts with negative IDs (including Q00999).
+		// After normal quest routing, show the standard empty quest window.
+		if cmd == "Script" && n == s.pageSource && s.ownsCharacter() && hasBypass(s.page, cmd) {
+			return s.showPage(n, s.game.stories["noquest"])
+		}
+		return s.send(packet{37})
+	}
+	if !strings.Contains(s.page, `"bypass `+cmd+`"`) {
 		return s.send(packet{37})
 	}
 	var id int32
 	var name string
 	switch n.data.ID {
-	case 31361:
-		// ScriptLink shows the standard empty quest window for Kreed.
-		if cmd == "Script" && n == s.pageSource && s.ownsCharacter() {
-			return s.showPage(n, s.game.stories["noquest"])
-		}
-		return s.send(packet{37})
 	case nakusin, 30566, 30585, 30562, 30560, 30559, 30587:
 		if s.game.stories["30578-00"] == "" {
 			return s.send(packet{37})

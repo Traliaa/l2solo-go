@@ -13,6 +13,14 @@ type bartzRecruit struct {
 
 type bartzPartyFit map[*play]bartzRecruit
 
+func bartzProtected(s *play) bool {
+	switch s.user {
+	case "world1_trio_1", "world1_trio_2", "world1_trio_3":
+		return true
+	}
+	return false
+}
+
 func (t *worldTrio) bartzPartyFit(sessions []*play) bartzPartyFit {
 	if t.g == nil || os.Getenv("L2SOLO_BARTZ_PARTY") != "1" {
 		return nil
@@ -21,10 +29,7 @@ func (t *worldTrio) bartzPartyFit(sessions []*play) bartzPartyFit {
 	for _, s := range sessions {
 		// Read the same progression curve as play.base once per candidate.
 		r := bartzRecruit{level: t.g.classes[s.selected.ClassID].atXP(s.selected.Xp).level}
-		switch s.user {
-		case "world1_trio_1", "world1_trio_2", "world1_trio_3":
-			r.protected = true
-		}
+		r.protected = bartzProtected(s)
 		// Population.roleFor: tanks and bishops, including CT0 promotions.
 		switch s.selected.ClassID {
 		case 5, 6, 20, 33, 90, 91, 99, 106, 16, 97:

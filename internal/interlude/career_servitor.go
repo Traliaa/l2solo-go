@@ -92,7 +92,12 @@ func (s *play) servitorImpact(h impact, now time.Time) error {
 		return s.send(packet{0x76}.ints(s.selected.ObjectID, w.id, w.rank, 1, s.pet.id))
 	}
 	s.mp -= w.cost
-	s.applyServitor(w.id, now)
+	if servitorRecovery(w.id) {
+		t, _, _ := s.attributes()
+		s.recoverServitor(w, now, t.magic, h.shot)
+	} else {
+		s.applyServitor(w.id, now)
+	}
 	if h.charged {
 		if err := s.reload(2); err != nil {
 			return err

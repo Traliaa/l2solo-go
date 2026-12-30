@@ -39,15 +39,17 @@ func qaControl(ctx context.Context, c *sql.Conn) error {
 }
 
 type qaActor struct {
-	gaps    qaGaps
-	path    qaPath
-	id      trioID
-	session worldTrio
-	party   huntingParty
-	watch   qaWatch
-	current qaProgress
-	pos     point
-	npc     int32
+	hunt       qaHunt
+	diagnostic []any
+	gaps       qaGaps
+	path       qaPath
+	id         trioID
+	session    worldTrio
+	party      huntingParty
+	watch      qaWatch
+	current    qaProgress
+	pos        point
+	npc        int32
 }
 
 func (g *Game) qaRoster(ctx context.Context, c *sql.Conn) (actors []*qaActor, err error) {
@@ -155,6 +157,8 @@ func (a *qaActor) record(reason string, stop bool, err error, missing ...qaComma
 		args = append(args, "error", err)
 	}
 	args = append(args, "key", key)
+	args = append(args, a.diagnostic...)
+	a.diagnostic = nil
 	if reason == "progress" || reason == "complete" || reason == "shutdown" {
 		slog.Info("qa_pilot", args...)
 	} else {
@@ -204,6 +208,12 @@ func (g *Game) qaLoop(ctx context.Context) error {
 		return err
 	}
 	campus := courseMap{racial: true, knight: true, populationSecond: true}
+	probe, done := context.WithTimeout(ctx, 2*time.Second)
+	err = c.QueryRowContext(probe, "SELECT to_regclass('public.bot_errands') IS NOT NULL").Scan(&campus.errands)
+	done()
+	if err != nil {
+		return err
+	}
 	campus.index(g)
 	for _, a := range actors {
 		if err := a.prepare(g, &campus); err != nil {
@@ -274,6 +284,7 @@ func (g *Game) qaLoop(ctx context.Context) error {
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}
+				cursor, previous := a.party.response.cursor, a.party.trip
 				err = a.party.pulse(now)
 				// An interrupted quest reload may expose a partial snapshot. Keep the
 				// last confirmed journal entry until admission reloads committed data.
@@ -281,11 +292,13 @@ func (g *Game) qaLoop(ctx context.Context) error {
 					return ctx.Err()
 				}
 				if err != nil {
+					a.diagnostic = a.huntDetails(now)
 					a.record("command_failed", true, err)
 					a.close()
 					continue
 				}
 				a.snapshot()
+				a.observeHunt(now, cursor, previous)
 				if gap := a.gaps.required(a.path, a.current); gap != nil {
 					a.record("route_unavailable", true, gap)
 					a.close()
@@ -298,6 +311,7 @@ func (g *Game) qaLoop(ctx context.Context) error {
 					if reason != "progress" && !stop {
 						n, blocked := a.watch.miss(*c)
 						if n == 1 || blocked {
+							a.diagnostic = a.huntDetails(now)
 							a.record("missing_bypass", blocked, nil, *c)
 						}
 						if blocked {
@@ -307,7 +321,20 @@ func (g *Game) qaLoop(ctx context.Context) error {
 					}
 				}
 				if reason != "" {
-					a.record(reason, stop, nil)
+					var recoveryErr error
+					if reason == "no_progress" || reason == "transfer_stalled" {
+						a.diagnostic = a.huntDetails(now)
+						if reason == "no_progress" && !stop {
+							var action string
+							action, recoveryErr = a.reselectHunt(now)
+							a.diagnostic = append(a.diagnostic, "recovery", action)
+							if recoveryErr != nil {
+								stop = true
+							}
+						}
+					}
+					a.record(reason, stop, recoveryErr)
+					a.hunt = qaHunt{}
 				}
 				if stop {
 					a.close()

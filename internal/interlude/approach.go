@@ -15,6 +15,7 @@ func distance2(a, b point) float64 {
 
 func (s *play) stopMoving() packet {
 	c := s.selected
+	s.move.clickTail = nil
 	s.move.path = nil
 	s.move.remaining = nil
 	return packet{0x47}.ints(c.ObjectID, c.PosX, c.PosY, c.PosZ, c.Heading)

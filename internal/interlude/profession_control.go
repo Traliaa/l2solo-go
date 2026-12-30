@@ -6,7 +6,7 @@ import (
 )
 
 func controlStrike(id int32) bool { return id == 352 || id == 353 || id == 358 }
-func needsShield(id int32) bool   { return id == 352 || id == 353 || id == 368 }
+func needsShield(id int32) bool   { return id == 352 || id == 353 || id == 368 || id == 92 }
 func (d skillDefinition) bindControl(w *attackSkill, p map[*int32]string) error {
 	bad := fmt.Errorf("unexpected control skill %d", d.ID)
 	if d.MagicKind != "" || d.RawPower != "" || d.Reagent != "" || d.ChargeConsume != "" || d.EffectPoints == "" {

@@ -102,7 +102,7 @@ func (t *huntingParty) dispatchUnload(now time.Time) bool {
 	for i := range t.members {
 		index := (t.turn + i) % len(t.members)
 		s := t.members[index]
-		if now.Before(s.nextUnload) || !s.canUnload(now) {
+		if now.Before(s.nextUnload) || !s.canUnload(now) || s.qaHunting(now) && !s.inventoryPressure() {
 			continue
 		}
 		s.nextUnload = now.Add(5 * time.Second)

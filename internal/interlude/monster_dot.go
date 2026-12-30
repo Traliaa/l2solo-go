@@ -44,6 +44,9 @@ func (p *gamePack) loadMonsterDots(root string) error {
 func (w *attackSkill) dotEffect(now time.Time) herbEffect {
 	m := w.curse
 	stat := ""
+	if w.id == 412 && m.group == "HIT_DOWN" {
+		return herbEffect{cleansable: w.cleansable, stat: "accCombat", id: w.id, level: w.rank, group: m.group, priority: m.priority, amount: -m.value, duration: m.life, until: now.Add(m.life)}
+	}
 	switch m.group {
 	case "STUN":
 		if w.id == 362 {

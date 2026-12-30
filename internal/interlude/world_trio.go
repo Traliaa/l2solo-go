@@ -36,6 +36,8 @@ type trioSink struct{ net.Conn }
 func (trioSink) Write(b []byte) (int, error) { return len(b), nil }
 
 type worldTrio struct {
+	memory     bartzMemory
+	notebook   *bartzNotebook
 	huntTurn   int
 	qa         bool
 	claims     huntClaims
@@ -212,6 +214,7 @@ func (t *worldTrio) refresh(ctx context.Context) error {
 		}
 		return t.report(ctx, "off")
 	}
+	t.syncBartzMemory(q, now)
 	count := len(t.members)
 	next := admissionTarget(count, target, os.Getenv("L2SOLO_BARTZ_ADMISSION") == "1", memoryPressure)
 	query := `SELECT r.slot,r.username,r.actor,r.name,c.class_id FROM public.world_one_trio_ready r JOIN public.interlude_characters c ON c.object_id=r.actor WHERE r.slot<=$1 ORDER BY r.slot`
@@ -301,6 +304,7 @@ func (t *worldTrio) refresh(ctx context.Context) error {
 }
 
 type huntingParty struct {
+	observation  *bartzPullRecord
 	coverTank    *play
 	coverMob     *npc
 	coverUntil   time.Time
@@ -449,7 +453,12 @@ func (t *worldTrio) open(ctx context.Context, ids []trioID) error {
 	return t.loadErrands(ctx, t.members[start:])
 }
 
-func (t *worldTrio) close() error { return t.trim(0) }
+func (t *worldTrio) close() error {
+	if t.notebook != nil {
+		t.flushBartzMemory(context.Background())
+	}
+	return t.trim(0)
+}
 func (t *worldTrio) trim(n int) error {
 	if n == 0 {
 		t.league.stop()

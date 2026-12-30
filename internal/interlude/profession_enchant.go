@@ -15,7 +15,9 @@ type rankChange struct {
 	Key  string `xml:",chardata"`
 }
 type rankEffect struct {
-	Mul []struct {
+	Ticks  int    `xml:"ticks,attr"`
+	Chance string `xml:"chance"`
+	Mul    []struct {
 		Stat string `xml:"stat,attr"`
 		Raw  string `xml:",chardata"`
 	} `xml:"mul"`
@@ -79,7 +81,7 @@ func (p *gamePack) loadStrikeRanks(root string, batches map[int32]map[int32]skil
 		}
 		ranks[key] = &strikeRank{price: price, attack: *a}
 	}
-	if len(ranks) != 16*60+6*30 {
+	if len(ranks) != 25*60+6*30 {
 		return fmt.Errorf("incomplete fighter enchantments: %d", len(ranks))
 	}
 	p.fighterRanks = ranks
@@ -120,7 +122,7 @@ func (d skillDefinition) applyRank(a *attackSkill, price summonSpec) error {
 		}
 		changes = append([]rankChange{{Name: "power", Key: e.Power}}, changes...)
 	}
-	var power, cost, magic, activation, hp bool
+	var power, cost, magic, activation, hp, duration, hate, reuse bool
 	for _, c := range changes {
 		var value int32
 		for _, tbl := range d.Tables {
@@ -132,7 +134,10 @@ func (d skillDefinition) applyRank(a *attackSkill, price summonSpec) error {
 				return bad
 			}
 			v, err := strconv.ParseInt(values[index], 10, 32)
-			if err != nil || v <= 0 {
+			if c.Name == "effectPoint" && d.ID == 92 {
+				v = -v
+			}
+			if err != nil || v <= 0 || v > 2147483647 {
 				return bad
 			}
 			value = int32(v)
@@ -142,6 +147,24 @@ func (d skillDefinition) applyRank(a *attackSkill, price summonSpec) error {
 			return bad
 		}
 		switch c.Name {
+		case "effectPoint":
+			if d.ID != 92 {
+				return bad
+			}
+			a.hate, hate = value, true
+		case "reuseDelay":
+			if d.ID != 92 {
+				return bad
+			}
+			a.reuse, reuse = value, true
+		case "abnormalTime":
+			if !singleHold(d.ID) || a.curse == nil || value > 120 {
+				return bad
+			}
+			curse := *a.curse
+			curse.life = time.Duration(value) * time.Second
+			a.curse = &curse
+			duration = true
 		case "activateRate":
 			a.activation, activation = value, true
 		case "power":
@@ -156,6 +179,35 @@ func (d skillDefinition) applyRank(a *attackSkill, price summonSpec) error {
 			return bad
 		}
 	}
+	if secondPhysical(d.ID) {
+		if !magic || hp || duration {
+			return bad
+		}
+		first := start == 101
+		switch d.ID {
+		case 92:
+			if cost == first || hate != first || reuse != first || power || activation {
+				return bad
+			}
+		case 223:
+			if cost == first || power == first || activation != first || len(d.EnchantEffects) != 2 || d.EnchantEffects[0].Name != "PhysicalDamage" || d.EnchantEffects[1].Name != "DamOverTime" || d.EnchantEffects[1].Ticks != 5 || d.EnchantEffects[1].Power != "#dot" {
+				return bad
+			}
+		case 412:
+			if cost != first || activation == first || power {
+				return bad
+			}
+		}
+		a.rank = price.Rank
+		return nil
+	}
+	if singleHold(d.ID) {
+		if !magic || len(changes) != 2 || duration != (start == 101) || activation != (start == 141) {
+			return bad
+		}
+		a.rank = price.Rank
+		return nil
+	}
 	if !magic || hp != (start == 141 && d.ID == 81) || cost != (start == 141 && d.ID != 81) {
 		return bad
 	}
@@ -164,10 +216,17 @@ func (d skillDefinition) applyRank(a *attackSkill, price summonSpec) error {
 			return bad
 		}
 	} else if stunStrike(d.ID) {
-		if len(d.EnchantEffects) != 2 || d.EnchantEffects[0].Name != "PhysicalDamage" || d.EnchantEffects[1].Name != "Stun" || activation != (start == 101) || power != (start == 141) {
+		want := 2
+		if d.ID == 101 {
+			want = 3
+			if len(d.EnchantEffects) != want || d.EnchantEffects[2].Name != "TargetCancel" || d.EnchantEffects[2].Chance != "40" {
+				return bad
+			}
+		}
+		if len(d.EnchantEffects) != want || d.EnchantEffects[0].Name != "PhysicalDamage" || d.EnchantEffects[1].Name != "Stun" || activation != (start == 101) || power != (start == 141) {
 			return bad
 		}
-	} else if activation || power != (start == 101 || d.ID == 190) {
+	} else if activation || power != (start == 101 || d.ID == 190 || d.ID == 263) {
 		return bad
 	}
 	a.rank = price.Rank

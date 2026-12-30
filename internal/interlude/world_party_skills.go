@@ -66,6 +66,12 @@ func (t *huntingParty) aid(now time.Time) error {
 		}
 	}
 	for _, heal := range []bool{true, false} {
+		if heal && bartzAidEnabled() {
+			if used, err := t.bartzHeal(now); used || err != nil {
+				return err
+			}
+			continue
+		}
 		if !heal {
 			for _, s := range t.members {
 				if s.partyReady(now) && len(s.move.path) == 0 && s.closingOn == nil {
@@ -166,6 +172,12 @@ func (s *play) attackWithSkill(now time.Time, n *npc) (bool, error) {
 		return busy, err
 	}
 	base := s.base()
+	if s.qaPilot {
+		if id := s.qaSelfSkill(now, base); id != 0 {
+			err := s.action(packet{0x2f}.ints(id, 0).bytes(0), now)
+			return len(s.pending) > 0, err
+		}
+	}
 	for _, d := range base.skills {
 		switch d.ID {
 		case 3, 16, 29, 56, 70, 1177, 1090, 1147:

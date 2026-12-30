@@ -52,6 +52,7 @@ func professionListenerPack(t *testing.T) gamePack {
 	}
 	for _, tier := range []bool{false, true} {
 		total, bound := 0, 0
+		missing := map[int32]int{}
 		for class, tpl := range g.classes {
 			if !profession.IsAdvanced(int(class)) || (class >= 88) != tier {
 				continue
@@ -63,9 +64,12 @@ func professionListenerPack(t *testing.T) gamePack {
 				total++
 				if v.Def.ID == v.ID && v.Def.DisplayLevel == v.Level {
 					bound++
+				} else {
+					missing[v.ID]++
 				}
 			}
 		}
+		t.Logf("third=%v unbound ranks by skill (%d IDs) %v", tier, len(missing), missing)
 		t.Logf("third=%v class/rank bindings %d/%d", tier, bound, total)
 	}
 	if g.report.PlayerCap != 80 || g.classes[94].atXP(4199999999).level != 79 || g.classes[94].atXP(4200000000).level != 80 || g.classes[94].atXP(6300000000).level != 80 {
@@ -75,6 +79,7 @@ func professionListenerPack(t *testing.T) gamePack {
 }
 
 func checkProfessionTraining(t *testing.T, p gamePack) {
+	t.Run("second", func(t *testing.T) { checkSecondClasses(t, p) })
 	t.Run("buffRoutes", func(t *testing.T) { checkBuffRoutes(t, p) })
 	t.Run("masteries", func(t *testing.T) { checkMasteryPack(t, p) })
 	if m := p.gludio; m != nil {

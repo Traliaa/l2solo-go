@@ -1,6 +1,7 @@
 package interlude
 
 import (
+	"bytes"
 	"database/sql"
 	"fmt"
 	"l2solo/internal/storage"
@@ -141,9 +142,35 @@ func checkQuest(t *testing.T, p gamePack, db *sql.DB, class int32, v lesson) {
 		t.Fatal("stale claim")
 	}
 	login()
-	talk(30598)
+	guide := int32(30598)
+	if v.race == 2 {
+		guide = 30600
+		if s.quest.Stage != 4 || s.quest.GuideReward || len(s.restoreGuide(now)) != 2 {
+			t.Fatal("missing route after login", s.quest)
+		}
+		talk(v.helper)
+		if s.page != p.tutorial["30575-05"] {
+			t.Fatal("helper did not finish")
+		}
+		talk(v.master)
+		if !hasBypass(s.page, "Script") {
+			t.Fatal("missing quest button")
+		}
+		must(s.bypass(packet{}.text("Script")))
+		if s.page == "" || s.page != p.stories["noquest"] {
+			t.Fatal("missing ScriptLink response")
+		}
+		must(s.bypass(cmd))
+	}
+	talk(guide)
+	if !s.masterReminder.IsZero() {
+		t.Fatal("guide reminder still armed")
+	}
 	login()
-	talk(30598)
+	if len(s.restoreGuide(now)) != 0 {
+		t.Fatal("finished tutorial restored")
+	}
+	talk(guide)
 	totals := map[int32]int32{}
 	for _, it := range s.bag() {
 		totals[it.ItemID] += it.Quantity
@@ -223,5 +250,65 @@ func TestApproachGremlin(t *testing.T) {
 	s.advance(now)
 	if err = s.tick(now); err != nil || len(s.pending) == 0 || s.auto != n || !p.geo.canSeeTarget(position(s.selected), n.point) || p.geo.canMoveToTarget(position(s.selected), n.point, geoPolicy{avoidObstructed: true, pathfinding: true}) {
 		t.Fatal("visible gremlin refused", err, position(s.selected))
+	}
+}
+
+func TestDarkStarterReturn(t *testing.T) {
+	sink := &kreedSink{}
+	s := &play{stream: &stream{Conn: sink}, game: &Game{}, user: "qa", inside: true, visible: map[int32]*npc{}}
+	s.actor = &participant{id: 7, owner: s.user}
+	s.selected = &character{ObjectID: 7, OwnerName: s.user, ClassID: 31, Sp: 50}
+	s.health = 1
+	s.game.classes = roster{31: {race: 2}}
+	s.game.stories = stories{"noquest": "empty"}
+	s.game.tutorial = map[string]string{"30129-04": `<a action="bypass Script">`, "30575-05": "finished", "tutorial_15": "map"}
+	s.quest.Stage = 4
+	now := time.Unix(100, 0)
+	route := s.restoreGuide(now)
+	if len(route) != 2 || !bytes.Equal(route[1], packet{0xeb}.ints(0, 1, 12116, 16666, -4610)) || s.journal != (journal{}) {
+		t.Fatal(route)
+	}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(s.tutorialTick(now.Add(59 * time.Second)))
+	if len(sink.frames) != 0 {
+		t.Fatal("early reminder")
+	}
+	must(s.tutorialTick(now.Add(time.Minute)))
+	if s.question != 7 || len(sink.frames) != 3 || !bytes.Equal(sink.frames[0][2:], packet{0xa1}.ints(7)) {
+		t.Fatal(sink.frames)
+	}
+	must(s.tutorialHint(packet{0x7d}.ints(7)))
+	if !bytes.Equal(sink.frames[len(sink.frames)-1][2:], packet{0xa0}.text("map")) {
+		t.Fatal("missing guide hint")
+	}
+	for _, id := range []int32{30131, 30404, 30129, 30129} {
+		n := &npc{id: id, data: &npcData{ID: id, Type: "Folk"}}
+		s.target = n.id
+		s.visible[n.id] = n
+		must(s.talk(n, 0))
+		if id != 30129 {
+			if s.page != "finished" {
+				t.Fatal(id, s.page)
+			}
+			continue
+		}
+		sink.frames = nil
+		must(s.process(t.Context(), packet{0x21}.text("Script")))
+		if len(sink.frames) != 2 || !bytes.Equal(sink.frames[0][2:], packet{15}.ints(n.id).text("empty").ints(0)) {
+			t.Fatal(sink.frames)
+		}
+		must(s.process(t.Context(), packet{0x21}.text("Script Q00999_T0Tutorial 30129_02")))
+		if s.quest.Stage != 4 || s.quest.GuideReward || s.selected.Sp != 50 || s.journal != (journal{}) {
+			t.Fatal(s.quest)
+		}
+	}
+	s.quest.GuideReward = true
+	if len(s.restoreGuide(now)) != 0 {
+		t.Fatal("repeat route after reward")
 	}
 }

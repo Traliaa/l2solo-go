@@ -137,6 +137,9 @@ func (s *play) nextLesson() skillLearn {
 		if arena && v.Def.BlockedOlympiad == "true" {
 			continue
 		}
+		if s.qaPilot && !s.qaLessonFits(v) {
+			continue
+		}
 		switch v.ID {
 		case 172, 254, 42:
 			score = 1
@@ -151,6 +154,10 @@ func (s *play) nextLesson() skillLearn {
 		case 70, 1090, 1147, 141, 142, 244, 249, 250:
 			score = 5
 		default:
+			if s.qaPilot && qaStarterLesson(s.selected.ClassID, v.ID) {
+				score = 6
+				break
+			}
 			if !arena || v.Def.Attack == nil || v.Def.Attack.hit <= 0 {
 				continue
 			}
@@ -246,6 +253,11 @@ func (s *play) visitCourse(n *npc, step courseStep, now time.Time) error {
 		}
 	}
 	if v := step.lesson; v.ID != 0 && s.trainer == n.id {
+		if s.qaPilot {
+			if current := s.nextLesson(); current.ID != v.ID || current.Level != v.Level {
+				return nil
+			}
+		}
 		return s.process(s.ctx, packet{0x6c}.ints(v.ID, v.Level, 0))
 	}
 	return nil

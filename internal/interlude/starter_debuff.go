@@ -163,6 +163,12 @@ func fearDestination(p, src point, geo *region) point {
 	return geo.getValidLocation(p, point{int32(float64(p.x) + 500*math.Cos(radians)), int32(float64(p.y) + 500*math.Sin(radians)), p.z}, geoPolicy{})
 }
 func (n *npc) setCurse(now time.Time, m *npcCurse, src point, geo *region) {
+	if m.group == "PA_DOWN" && now.Before(n.weakUntil) {
+		if m.priority < n.weakness.priority {
+			return
+		}
+		n.weakUntil = time.Time{}
+	}
 	if m.blocksTrait && (m.group == "ROOT_PHYSICALLY" || m.group == "ROOT_MAGICALLY") {
 		if now.Before(n.curses["ROOT_PHYSICALLY"].until) || now.Before(n.curses["ROOT_MAGICALLY"].until) {
 			return
@@ -236,6 +242,9 @@ func (n *npc) curseFactor(group string) float64 {
 		case "ATTACK_TIME_UP", "critRate", "critDmg":
 			factor = .7
 		}
+	}
+	if v, ok := n.curses["CASTING_TIME_UP"]; ok && group == "vortexCast" {
+		factor *= v.value
 	}
 	if v, ok := n.curses["ALL_SPEED_DOWN"]; ok {
 		switch group {

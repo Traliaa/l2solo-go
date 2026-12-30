@@ -1,0 +1,87 @@
+package interlude
+
+import (
+	"slices"
+	"time"
+)
+
+// Extra lessons in the five StartingClass trees. available still controls
+// the class, minimum level, next rank and implemented server handlers.
+func qaStarterLesson(class, id int32) bool {
+	switch class {
+	case 18:
+		return id == 58 || id == 77 || id == 91
+	case 31:
+		return id == 77 || id == 91 || id == 294
+	case 44:
+		return id == 295
+	case 53:
+		return id == 150
+	}
+	return false
+}
+
+func (s *play) qaLessonFits(v skillLearn) bool {
+	switch v.ID {
+	case 150:
+		return v.Def.Bonus > 1
+	case 294, 295:
+		return v.Def.Bonus > 0
+	case 3, 16, 29, 56, 58, 70, 77, 91:
+	default:
+		return true
+	}
+	w := v.Def.Attack
+	if w == nil || w.id != v.ID || w.rank != v.Level || w.initial < 0 || w.cost <= 0 || w.hit <= 0 {
+		return false
+	}
+	// Budget at full MP, independent of temporary depletion or reuse.
+	t := s.base()
+	if float64(w.initial+w.cost) > t.mp*.75 {
+		return false
+	}
+	if w.physical() {
+		for _, item := range s.bag() {
+			if item.EquippedSlot == 7 {
+				return slices.Contains(w.weapons, item.def.weaponType)
+			}
+		}
+		return false
+	}
+	if v.ID == 58 {
+		return w.heal > 0
+	}
+	return v.ID == 70 || w.selfBuff()
+}
+
+// Only at engagement, before starting an attack. Leave the selected mob
+// alone: the ordinary skill handler resolves self-only casts.
+func (s *play) qaSelfSkill(now time.Time, t template) int32 {
+	var aura int32
+	for _, d := range t.skills {
+		w := d.Attack
+		if d.disabled || w == nil || w.id != d.ID || w.rank != d.DisplayLevel || !qaStarterLesson(t.class, d.ID) || !w.selfOnly() || !s.canCastModifier(now, t, w) || float64(s.mp-w.initial-w.cost) < t.mp*.25 {
+			continue
+		}
+		if d.ID == 58 {
+			if w.heal > 0 && s.health < t.hp*.55 {
+				return d.ID
+			}
+			continue
+		}
+		if w.modifier == nil || s.health < t.hp*.7 {
+			continue
+		}
+		active := false
+		for id, b := range s.boosts {
+			if now.Before(b.until) && (id == d.ID || w.modifier.group != "" && b.group == w.modifier.group) {
+				active = true
+				break
+			}
+		}
+		if !active {
+			aura = d.ID
+		}
+	}
+	return aura
+}

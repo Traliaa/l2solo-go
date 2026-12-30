@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"l2solo/internal/gamedata"
@@ -19,6 +20,7 @@ import (
 )
 
 type itemDef struct {
+	poleAngle, poleExtra                 int32
 	noTrade, noDestroy, noDrop           bool
 	marketName                           string
 	petSpecies                           string
@@ -219,6 +221,27 @@ func (items itemBatch) lookup(root string, id int32) (itemDef, error) {
 					return d, fmt.Errorf("invalid damage spread %d", id)
 				}
 				d.stats[s.Key] = int32(n)
+			}
+		}
+		if d.pole {
+			for _, attr := range i.Sets {
+				if attr.Key != "damage_range" {
+					continue
+				}
+				fields := strings.Split(attr.Value, ";")
+				if len(fields) != 4 {
+					return d, fmt.Errorf("invalid pole range %d", id)
+				}
+				angle, err := strconv.ParseInt(fields[3], 10, 32)
+				if err != nil || angle < 0 || angle > 360 {
+					return d, fmt.Errorf("invalid pole angle %d", id)
+				}
+				d.poleAngle = int32(angle)
+			}
+			for _, ref := range i.Skills {
+				if ref.ID == 3599 && ref.Type == "" && ref.Level == 1 {
+					d.poleExtra = 4 // CT0 0.1.27 Polearm Multi-attack, verified at pack load.
+				}
 			}
 		}
 		if d.bow {

@@ -152,6 +152,10 @@ func (r *region) block(p point) (byte, []byte, int) {
 }
 
 func (r *region) nearest(p point) (surface, bool) {
+	return r.layerAt(p, true)
+}
+
+func (r *region) layerAt(p point, allowFallback bool) (surface, bool) {
 	bType, b, n := r.block(p)
 	if n == 0 {
 		return surface{}, false
@@ -173,7 +177,7 @@ func (r *region) nearest(p point) (surface, bool) {
 	}
 	// MultilayerBlock.getNearestZ falls back to getNextLowerZ.
 	// The NSWE mask still refers to getNearestLayer at the requested Z.
-	if bType == 2 && int64(best.z)-int64(p.z) > 1000 {
+	if allowFallback && bType == 2 && int64(best.z)-int64(p.z) > 1000 {
 		best.z = lower
 		if lower == math.MinInt32 {
 			best.z = p.z

@@ -287,6 +287,9 @@ func (t *huntingParty) pulse(now time.Time) error {
 			continue
 		}
 		if t.campus != nil {
+			if s.qaPilot && t.qaAvoidField(now) {
+				continue
+			}
 			if err := t.campus.walk(s, dest, now); err != nil {
 				return err
 			}

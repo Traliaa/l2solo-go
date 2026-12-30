@@ -13,7 +13,7 @@ import (
 func isVortex(id int32) bool { return id >= 1339 && id <= 1343 }
 func elementalSpell(id int32) bool {
 	_, extra := professionOffense[id]
-	return resurrectionBlessing(id) || id == 341 || id == 1409 || servitorBuff(id) || memberBlessing(id) || careerChant(id) || fighterStrike(id) || energySkill(id) || hateAura(id) || fieldMagic(id) || channelMagic(id) || protection(id) || seedSpell(id) || extra || isVortex(id) || id == 1176 || id == 1295 || id == 1296
+	return threatControl(id) || id == 15 || id == 28 || resurrectionBlessing(id) || id == 341 || id == 1409 || servitorTarget(id) || memberBlessing(id) || careerChant(id) || fighterStrike(id) || energySkill(id) || hateAura(id) || fieldMagic(id) || channelMagic(id) || protection(id) || seedSpell(id) || extra || isVortex(id) || id == 1176 || id == 1295 || id == 1296
 }
 
 type vortexEffect struct {
@@ -225,7 +225,7 @@ func (s *play) elementImpact(h impact, now time.Time, roll func(int) int) error 
 		return cancel()
 	}
 	t, _, weapon := s.attributes()
-	if servitorBuff(w.id) {
+	if servitorTarget(w.id) {
 		return s.servitorImpact(h, now)
 	}
 	if careerChant(w.id) {
@@ -297,6 +297,15 @@ func (s *play) elementImpact(h impact, now time.Time, roll func(int) int) error 
 		if s.visible[n.id] != n || n.health(now, 0) <= 0 || n.castleTower || n.castleGuard && !s.guardHostile(n) {
 			continue
 		}
+		if threatControl(w.id) {
+			power := s.attackPower(w)
+			n.applyThreatControl(s.actor, w, n.elementBonus(&power, now), roll)
+			continue
+		}
+		if w.id == 15 {
+			n.applyCharm(s.actor, w.hate)
+			continue
+		}
 		if controlStrike(w.id) {
 			if err := s.controlNPC(n, w, now, roll); err != nil {
 				return err
@@ -310,9 +319,9 @@ func (s *play) elementImpact(h impact, now time.Time, roll func(int) int) error 
 			s.hateImpact(n, w, now, roll)
 			continue
 		}
-		if hateAura(w.id) || fighterStrike(w.id) {
+		if w.id == 28 || hateAura(w.id) || fighterStrike(w.id) {
 			if physicalArea(w.id) || fighterStrike(w.id) {
-				if w.id == 452 || w.id == 361 {
+				if w.id == 452 || w.id == 361 || w.id == 101 {
 					n.cancelTarget(w, roll(100))
 				}
 				if w.id == 347 {

@@ -12,6 +12,8 @@ import (
 )
 
 type motion struct {
+	stairs    bool
+	clickTail []point
 	remaining []point
 	path      []point
 	start     time.Time
@@ -41,6 +43,9 @@ func (s *play) advance(now time.Time) {
 	s.selected.PosX, s.selected.PosY, s.selected.PosZ = p.x, p.y, p.z
 	if i >= last {
 		s.move.path = nil
+		if len(s.move.remaining) == 0 {
+			s.move.clickTail = nil
+		}
 	} else {
 		s.move.path = s.move.path[i:]
 	}
@@ -55,6 +60,7 @@ func (s *play) movement(b []byte, now time.Time) []packet {
 	c := s.selected
 	from := position(c)
 	reject := func() []packet {
+		s.move.clickTail = nil
 		s.move.path = nil
 		s.move.remaining = nil
 		return []packet{{0x25}, location(*c)}
@@ -65,12 +71,22 @@ func (s *play) movement(b []byte, now time.Time) []packet {
 			return reject()
 		}
 		reported := readPoint(b[1:])
-		if absDelta(reported.x, from.x) > 96 || absDelta(reported.y, from.y) > 96 || absDelta(reported.z, from.z) > 64 || le.Uint32(b[17:]) != 0 {
+		near := absDelta(reported.x, from.x) <= 96 && absDelta(reported.y, from.y) <= 96
+		dz := absDelta(reported.z, from.z)
+		onFoot := le.Uint32(b[17:]) == 0
+		if !near || dz > 64 || !onFoot {
+			// A delayed stair report can still refer to the same floor.
+			// Never move to the reported point or accept another layer.
+			if s.move.stairs && len(s.move.clickTail) > 0 && (len(s.move.path) > 0 || len(s.move.remaining) > 0) &&
+				onFoot && near && dz <= 200 && s.game.geo.sameClickFloor(from, reported) {
+				return nil
+			}
 			if (s.closingOn != nil || s.shieldWalk != nil || s.picking != 0) && len(s.move.path) > 0 {
 				// A stale ValidatePosition is not a request to cancel a server route.
 				dest := s.move.path[len(s.move.path)-1]
 				return []packet{location(*c), packet{1}.ints(c.ObjectID, dest.x, dest.y, dest.z, from.x, from.y, from.z)}
 			}
+			s.move.clickTail = nil
 			s.move.path = nil
 			s.move.remaining = nil
 			return []packet{location(*c)}
@@ -85,6 +101,7 @@ func (s *play) movement(b []byte, now time.Time) []packet {
 		}
 		target, origin := readPoint(b[1:]), readPoint(b[13:])
 		if target == origin {
+			s.move.clickTail = nil
 			s.move.path = nil
 			s.move.remaining = nil
 			return []packet{packet{0x47}.ints(c.ObjectID, from.x, from.y, from.z, c.Heading), {0x25}}
@@ -96,8 +113,9 @@ func (s *play) movement(b []byte, now time.Time) []packet {
 		if len(destinations) == 0 {
 			return reject()
 		}
+		s.move.clickTail = nil
 		s.move.remaining = destinations
-		if next := s.nextSegment(now); next != nil {
+		if next := s.beginSegment(now, !s.worldBot && !s.localMapBot && le.Uint32(b[25:]) == 1); next != nil {
 			return []packet{next}
 		}
 		return reject()
@@ -179,6 +197,10 @@ func (s *play) speed() int {
 }
 
 func (s *play) nextSegment(now time.Time) packet {
+	return s.beginSegment(now, false)
+}
+
+func (s *play) beginSegment(now time.Time, groundClick bool) packet {
 	if s.controlled(now, true) {
 		s.move.remaining = nil
 		return nil
@@ -186,12 +208,15 @@ func (s *play) nextSegment(now time.Time) packet {
 	from := position(s.selected)
 	rerouted := false
 	for len(s.move.remaining) > 0 {
-		dest := s.move.remaining[0]
-		s.move.remaining = s.move.remaining[1:]
+		rest := s.move.remaining
+		dest := rest[0]
+		s.move.remaining = rest[1:]
 		// Local parties often leave from the same point. Each motion owns
 		// its own slice header; advance only reslices the immutable points.
 		var path []point
-		if s.writes != nil {
+		if groundClick {
+			path = s.move.clickTail
+		} else if s.writes != nil {
 			path = s.writes.segment
 		}
 		if len(path) == 0 || path[0] != from || path[len(path)-1] != dest {
@@ -220,12 +245,31 @@ func (s *play) nextSegment(now time.Time) packet {
 			s.move.remaining = nil
 			return nil
 		}
+		var tail []point
+		if groundClick && len(path) > 0 {
+			leg := s.game.geo.clickLeg(path)
+			if len(leg) > 0 {
+				// Reuse the exact rounded line at the next deadline. The final
+				// one-point tail also identifies an active mouse movement.
+				tail = path[len(leg)-1:]
+			}
+			if len(tail) > 1 {
+				dest = leg[len(leg)-1]
+				s.move.remaining = rest
+			}
+			path = leg
+		}
 		if len(path) == 0 || s.castleBlocks(path) {
+			if groundClick {
+				s.move.remaining = nil
+				return nil
+			}
 			continue
 		}
 		angle := math.Atan2(float64(dest.y-from.y), float64(dest.x-from.x))
 		s.selected.Heading = int32(math.Round(angle*32768/math.Pi)) & 65535
-		s.move = motion{path: path, remaining: s.move.remaining, start: now, dirty: true}
+		stairs := groundClick && (len(tail) > 1 || len(s.move.clickTail) > 1)
+		s.move = motion{stairs: stairs, clickTail: tail, path: path, remaining: s.move.remaining, start: now, dirty: true}
 		return packet{1}.ints(s.selected.ObjectID, dest.x, dest.y, dest.z, from.x, from.y, from.z)
 	}
 	return nil
@@ -290,7 +334,7 @@ func (r routeReader) readUntil(buf []byte) (int, error) {
 		}
 		s.advance(now)
 		if len(s.move.path) == 0 {
-			next := s.nextSegment(now)
+			next := s.beginSegment(now, len(s.move.clickTail) > 0)
 			if next == nil {
 				break
 			}
