@@ -144,7 +144,7 @@ func TestBartzFarmContactRefusals(t *testing.T) {
 }
 
 // Called only by TestWorldOneTrio on its disposable PostgreSQL cluster.
-func testBartzContactStorage(t *testing.T, g *Game) {
+func openBartzFarmStorage(t *testing.T, g *Game) *play {
 	t.Helper()
 	ctx := t.Context()
 	must := func(err error) {
@@ -167,14 +167,25 @@ func testBartzContactStorage(t *testing.T, g *Game) {
 	must(s.list(ctx))
 	must(s.process(ctx, packet{13}.ints(0)))
 	must(s.process(ctx, packet{3}))
-	defer s.leave()
 	s.publishPeer()
+	return s
+}
+
+func testBartzContactStorage(t *testing.T, g *Game) {
+	t.Helper()
+	ctx := t.Context()
+	s := openBartzFarmStorage(t, g)
+	defer s.leave()
 	p, n, now := contactWalk(t, s)
 	checkContactPulse(t, p, n, now)
-	must(s.savePosition(ctx))
+	if err := s.savePosition(ctx); err != nil {
+		t.Fatal(err)
+	}
 	var saved point
 	var xp int64
-	must(g.db.QueryRowContext(ctx, "SELECT pos_x,pos_y,pos_z,xp FROM interlude_characters WHERE object_id=$1", id).Scan(&saved.x, &saved.y, &saved.z, &xp))
+	if err := g.db.QueryRowContext(ctx, "SELECT pos_x,pos_y,pos_z,xp FROM interlude_characters WHERE object_id=$1", s.actor.id).Scan(&saved.x, &saved.y, &saved.z, &xp); err != nil {
+		t.Fatal(err)
+	}
 	if saved != p.home || xp != 0 {
 		t.Fatal("unexpected saved arrival or award", saved, p.home, xp)
 	}
