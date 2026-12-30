@@ -200,4 +200,72 @@ func testJointHunt(t *testing.T, g *Game) {
 		}
 		t.Log("joint group", i+1, "heal shield revive, guest xp", s.selected.Xp)
 	}
+	// Advance the server clock beyond resurrection reuse. Set up an add
+	// attacking each healer, then simulate leader death during recovery.
+	now = now.Add(125 * time.Second)
+	for range 40 {
+		step()
+	}
+	var adds []*npc
+	for i, p := range w.parties {
+		tank, h := p.members[0], p.members[2]
+		tank.learned = append(tank.learned, guardAura())
+		at := position(h.selected)
+		n := &npc{id: int32(850000 + i), point: at, data: &npcData{Type: "Monster", Level: 1}, hp: 5000, maxHP: 5000, respawn: time.Hour}
+		n.data.Stats.Defence.Physical, n.data.Stats.Defence.Magic = 50, 50
+		n.data.Stats.Attack.Power, n.data.Stats.Attack.Speed, n.data.Stats.Attack.Reach = 2, 500, 90
+		n.provoke(h.actor)
+		g.mobiles = append(g.mobiles, n)
+		g.npcs[cellID(at)] = append(g.npcs[cellID(at)], n)
+		adds = append(adds, n)
+		guests[i].health = 20
+		guests[i].publishPeer()
+	}
+	for range 30 {
+		step()
+	}
+	for i, p := range w.parties {
+		tank, h := p.members[0], p.members[2]
+		n := adds[i]
+		if botEnemy(n) != tank.actor || n.hate[tank.actor] < 3594 || tank.skillReuse[18].IsZero() || guests[i].health < 55 {
+			t.Fatal("cover", i, n.hate[tank.actor], tank.mp, h.mp, guests[i].health, p.focus == n, len(tank.learned))
+		}
+		tank.health = 0
+		tank.actor.here.Store(nil)
+		tank.auto = nil
+		tank.pending = nil
+		tank.publishPeer()
+		h.ready = now.Add(750 * time.Millisecond)
+	}
+	for range 30 {
+		step()
+	}
+	for i, p := range w.parties {
+		tank, h := p.members[0], p.members[2]
+		if tank.health < 65 || tank.actor.here.Load() == nil || !h.skillReuse[1016].After(now) || tank.actor.roster() != guests[i].actor.roster() || len(tank.actor.roster().members) != 4 {
+			t.Fatal("leader recovery", i, tank.health, h.mp, h.skillReuse[1016].Sub(now), h.raising(), h.auto != nil, h.ready.Sub(now), h.target)
+		}
+	}
+	var before [3]int32
+	for i, n := range adds {
+		before[i] = n.hp
+	}
+	for range 55 {
+		step()
+	}
+	for i, n := range adds {
+		tank := w.parties[i].members[0]
+		if n.hp >= before[i] || botEnemy(n) != tank.actor {
+			t.Fatal("leader did not regain aggro", i, before[i], n.hp, n.hate[tank.actor], tank.mp, n.hate[w.parties[i].members[1].actor], n.hate[w.parties[i].members[2].actor])
+		}
+	}
+	for range 495 {
+		step()
+	}
+	for i, n := range adds {
+		if n.hp != 0 {
+			t.Fatal("did not resume", i, n.hp)
+		}
+		t.Log("cover, emergency heal, leader recovery and resumed combat", i+1)
+	}
 }

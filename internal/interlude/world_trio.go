@@ -292,6 +292,11 @@ func (t *worldTrio) refresh(ctx context.Context) error {
 }
 
 type huntingParty struct {
+	coverTank    *play
+	coverMob     *npc
+	coverUntil   time.Time
+	rescueUntil  time.Time
+	rescueID     int32
 	formation    huntFormation
 	claims       huntClaims
 	survey       fieldSurvey

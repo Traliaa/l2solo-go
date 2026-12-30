@@ -38,11 +38,15 @@ func (t *huntingParty) pulse(now time.Time) error {
 		return nil
 	}
 
+	if err := t.coverParty(now); err != nil {
+		return err
+	}
 	for _, s := range t.members {
 		if s.health <= 0 {
 			return t.recoverMember(now, s)
 		}
 	}
+	t.rescueID = 0
 	if err := t.aid(now); err != nil {
 		return err
 	}
@@ -225,6 +229,9 @@ func (t *huntingParty) pulse(now time.Time) error {
 			}
 		}
 		if n := t.focus; n != nil && s.visible[n.id] == n {
+			if t.yieldDamage(s, n, now) {
+				continue
+			}
 			if err := s.engageMob(n, now); err != nil {
 				return err
 			}

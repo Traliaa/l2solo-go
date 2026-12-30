@@ -29,7 +29,7 @@ func (t *huntingParty) recoverMember(now time.Time, dead *play) error {
 		}
 	}
 	for _, s := range t.members {
-		if !s.partyReady(now) || !dead.worldBot || dead.actor == nil || dead.actor.match.Load() != nil || dead.game != s.game || s.peers[dead.actor.id].actor != dead.actor {
+		if !s.partyReady(now) || s.controlled(now, false) || !dead.worldBot || dead.actor == nil || dead.actor.match.Load() != nil || dead.game != s.game || s.peers[dead.actor.id].actor != dead.actor {
 			continue
 		}
 		hp := math.Max(1, math.Round(dead.base().hp*.7))
@@ -40,10 +40,20 @@ func (t *huntingParty) recoverMember(now time.Time, dead *play) error {
 			return err
 		}
 	}
+	// Give a busy healer one bounded recovery window. Do not lose the
+	// leader to a town restart just because a swing or heal was in flight.
+	if dead.actor != nil {
+		if caster := t.waitForRevival(now, dead); caster != nil {
+			return caster.stopAttack()
+		}
+	}
 	return dead.process(dead.ctx, packet{0x6d}.ints(0))
 }
 
 func (t *huntingParty) aid(now time.Time) error {
+	if err := t.emergency(now); err != nil {
+		return err
+	}
 	// One support cast per group at a time, including the launch phase.
 	for _, s := range t.members {
 		if s.raising() {
@@ -69,7 +79,7 @@ func (t *huntingParty) aid(now time.Time) error {
 			}
 		}
 		for _, s := range t.members {
-			if !s.partyReady(now) || len(s.move.path) != 0 || s.closingOn != nil {
+			if !s.partyReady(now) || s.controlled(now, false) || len(s.move.path) != 0 || s.closingOn != nil {
 				continue
 			}
 			r := s.actor.roster()

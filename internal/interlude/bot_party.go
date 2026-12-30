@@ -90,16 +90,6 @@ func (s *play) emergencyPotion(now time.Time, maxHP float64) error {
 	return nil
 }
 
-// Read the server's actual hate list. A selected NPC alone is not aggro.
-func botEnemy(n *npc) *participant {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	if n.hp <= 0 {
-		return nil
-	}
-	return n.enemy()
-}
-
 func (p *botParty) ready(v pop.FightView, at point) bool {
 	vitals := p.vitals
 	together := true
