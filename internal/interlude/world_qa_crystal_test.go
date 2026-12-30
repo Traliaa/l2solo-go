@@ -31,6 +31,7 @@ func qaSmithFixture(t *testing.T) *play {
 	s := qaArtisanFixture(t)
 	s.journal[216] = 6
 	s.botBook = []int32{315}
+	s.bags[1] = append(s.bags[1], held{InterludeItem: storage.InterludeItem{CharacterID: 1, ObjectID: 3122, ItemID: 3122, Quantity: 1, EquippedSlot: -1}})
 	for _, id := range []int32{3138, 3134} {
 		s.bags[1] = append(s.bags[1], held{InterludeItem: storage.InterludeItem{CharacterID: 1, ObjectID: id, ItemID: id, Quantity: 7, EquippedSlot: -1}})
 	}
@@ -76,7 +77,7 @@ func TestQACrystalOrigin(t *testing.T) {
 			t.Fatal("untracked inventory")
 		}
 		drop := &pile{source: 71, owner: 1, item: id, count: 1, saved: true, token: "committed"}
-		s.qaCrystal = qaCrystalRun{source: 71, item: id}
+		s.qaCrystal = s.qaCrystalTarget(m, n, id)
 		s.qaMarkDrop([]*pile{drop})
 		other := *drop
 		s.qaReceiveDrop(&other, row)

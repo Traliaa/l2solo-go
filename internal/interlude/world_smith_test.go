@@ -10,11 +10,17 @@ import (
 // The ledger models committed inventory and MP between commands. Combat
 // rewards, regeneration and persistence are deterministic test boundaries.
 func TestSmithObjectives(t *testing.T) {
+	t.Run("empty", func(t *testing.T) { checkSmithObjectives(t, 0) })
+	t.Run("one_saved_crystal", func(t *testing.T) { checkSmithObjectives(t, 1) })
+}
+
+func checkSmithObjectives(t *testing.T, saved int32) {
+	t.Helper()
 	s := qaArtisanFixture(t)
 	s.selected.Xp = 4000
 	s.game.defs[3139] = itemDef{stackable: true}
 	s.game.defs[3030] = itemDef{stackable: true}
-	items := map[int32]int32{}
+	items := map[int32]int32{1458: saved}
 	var worn bag
 	for _, id := range []int32{847, 890} {
 		d := s.game.defs[id]
@@ -181,17 +187,20 @@ func TestSmithObjectives(t *testing.T) {
 			}
 		}
 		s.journal[q] = stage
-		if q == 216 && items[1458] != 10 {
+		if q == 216 && items[1458] != 10+saved {
 			t.Fatal("key reserve", items[1458])
 		}
 		if stage != -1 || items[warsmithPath.proofs[i]] != 1 {
 			t.Fatal("unfinished", q, stage, items)
 		}
 	}
+	if items[1458] != saved {
+		t.Fatal("crystal balance after key", items[1458], saved)
+	}
 	if spentMP != 800 || crystals != 80 || fees != 7000 || skins != 100 || len(s.botBook) != 2 || items[7562] != 158 {
 		t.Fatal(spentMP, crystals, fees, skins, s.botBook, items)
 	}
-	for _, id := range []int32{57, 1867, 3023, 3024, 3030, 3139, 1458, 3134, 3138, 3273, 3274, 3275} {
+	for _, id := range []int32{57, 1867, 3023, 3024, 3030, 3139, 3134, 3138, 3273, 3274, 3275} {
 		if items[id] != 0 {
 			t.Fatal("unexpected balance", id, items[id])
 		}

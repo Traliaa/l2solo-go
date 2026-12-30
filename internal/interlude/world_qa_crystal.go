@@ -12,6 +12,7 @@ import (
 // old possession into loot from a dedicated solo gathering trip.
 type qaCrystalRun struct {
 	source, item, alternate int32
+	deficit, batch          int32
 	drop                    *pile
 	receipt                 storage.InterludeItem
 	using, keyRecovery      bool
@@ -57,22 +58,26 @@ func (s *play) qaCrystalNeed() int32 {
 	return max(0, total-s.count(1458))
 }
 
-// Only after handing in the rings may a short Titan Key order use one
-// indivisible Ring of Devotion. The real deficit stays unchanged for QA
-// progress. The ordinary crystal transaction keeps the entire 32-D yield.
-func (s *play) qaCrystalBatch() int32 {
+// Do not consume a fresh spare for a trial that cannot be finished
+// with the saved materials and the character's current recipe book.
+func (s *play) qaCrystalDemand() int32 {
 	need := s.qaCrystalNeed()
-	if need < 1 || need > 10 || s.journal[216] != -1 || s.journal[221] != 8 {
-		return need
-	}
-	if s.base().level < 38 || s.count(3119) != 1 || s.count(3272) != 1 || s.game.defs[890].price != 18000 {
+	if need <= 0 || need > 80 {
 		return 0
 	}
-	r := s.game.recipes[314]
+	r := s.finalRecipe()
 	if !slices.Contains(s.botBook, r.ID) && !r.canRegister(s.botBook, s.craftLimit(), s.findItem(r.Scroll)) {
 		return 0
 	}
-	return 32
+	if r.ID == 315 {
+		left := 7 - s.count(3139)
+		if s.base().level < 36 || left < 1 || left > 7 || s.count(3122) != 1 || s.count(3119) != 0 || s.count(3134) < left || s.count(3138) < left {
+			return 0
+		}
+	} else if s.journal[216] != -1 || s.journal[221] != 8 || s.base().level < 38 || s.count(3119) != 1 || s.count(3272) != 1 {
+		return 0
+	}
+	return need
 }
 
 // RequestCrystallizeItem always converts the whole instance. With a
@@ -90,8 +95,8 @@ func qaCrystalPart(need, yield int32) bool {
 
 var qaCrystalSources = [...]struct{ id, yield int32 }{{847, 48}, {890, 32}, {604, 38}, {40, 38}}
 
-func (s *play) qaCrystalSource(m *courseMap, need, item, yield int32) bool {
-	if !qaCrystalPart(need, yield) || m.ingredients[item] {
+func (s *play) qaCrystalSource(m *courseMap, item, yield int32) bool {
+	if m.ingredients[item] {
 		return false
 	}
 	h := held{InterludeItem: storage.InterludeItem{ItemID: item, Quantity: 1}, def: s.game.defs[item]}
@@ -99,44 +104,72 @@ func (s *play) qaCrystalSource(m *courseMap, need, item, yield int32) bool {
 }
 
 func (s *play) qaCrystalHunt(m *courseMap) courseStep {
-	need := s.qaCrystalBatch()
+	step, _, _ := s.qaCrystalPlan(m)
+	return step
+}
+
+// CT0 converts whole objects. For these four templates the possible
+// batches below are ordered by both yield and total template price.
+// Keep an exact single jewelry target even with empty slots. Earlier
+// drops can fill both slots before a later identical spare.
+// Armor drops cannot provide their own strictly stronger replacement.
+// Always check the actual worn items again at conversion time.
+func (s *play) qaCrystalPlan(m *courseMap) (courseStep, int32, int32) {
+	need := s.qaCrystalDemand()
 	if need == 0 {
-		return courseStep{}
+		return courseStep{}, 0, 0
 	}
-	// Spoil grants are not solo ground drops and carry no pickup receipt.
+	key := s.journal[216] == -1
 	sources := courseMap{drops: m.drops, byID: m.byID}
 	var plans [len(qaCrystalSources)]courseStep
+	var usable [len(qaCrystalSources)]bool
 	for i, v := range qaCrystalSources {
-		if !s.qaCrystalSource(m, need, v.id, v.yield) {
+		if key && v.id != 890 || !s.qaCrystalSource(m, v.id, v.yield) {
 			continue
 		}
 		plans[i] = s.gather(&sources, v.id)
 		plans[i].crystal = v.id
+		d := s.game.defs[v.id]
+		usable[i] = d.category == 2 && v.yield == need || s.qaCrystalCovered(&held{InterludeItem: storage.InterludeItem{CharacterID: s.actor.id, ItemID: v.id}, def: d})
+	}
+	// Keep the cheapest candidate in each tier. A repeated template
+	// represents two independent kills and pickups.
+	var best courseStep
+	var total int32
+	ready := false
+	consider := func(step courseStep, batch int32, safe bool) {
+		if batch < need || batch > 80 || batch-need >= 32 || key && batch != 32 {
+			return
+		}
+		if total == 0 || safe && !ready || safe == ready && batch < total {
+			best, total, ready = step, batch, safe
+		}
 	}
 	for i, step := range plans {
 		if len(step.mobs) == 0 {
 			continue
 		}
-		left := need - qaCrystalSources[i].yield
-		for j, other := range plans {
-			if left == 0 || left == qaCrystalSources[j].yield && len(other.mobs) > 0 {
-				return step
+		first := qaCrystalSources[i].yield
+		consider(step, first, usable[i])
+		for j := i; j < len(plans); j++ {
+			if len(plans[j].mobs) > 0 {
+				consider(step, first+qaCrystalSources[j].yield, usable[i] && usable[j])
 			}
 		}
 	}
-	return courseStep{}
+	return best, need, total
 }
 
-// A single drop group can advertise both wanted items. Bind the second
-// template only if the selected monster actually drops it.
+// Recheck a queued trip and bind the receipt to this deficit. An alternate
+// must belong to the same batch and the selected monster's drop table.
 func (s *play) qaCrystalTarget(m *courseMap, n *npc, item int32) qaCrystalRun {
-	need := s.qaCrystalBatch()
-	run := qaCrystalRun{source: n.id, item: item, keyRecovery: s.journal[216] == -1 && s.journal[221] == 8}
-	if run.keyRecovery && (need != 32 || item != 890 || !slices.Contains(m.drops[item], n.data.ID) || !s.qaCrystalSource(m, need, item, 32)) {
+	step, need, batch := s.qaCrystalPlan(m)
+	if item == 0 || item != step.crystal || !slices.Contains(step.mobs, n.data.ID) {
 		return qaCrystalRun{}
 	}
+	run := qaCrystalRun{source: n.id, item: item, keyRecovery: s.journal[216] == -1, deficit: need, batch: batch}
 	for _, v := range qaCrystalSources {
-		if v.id != item && slices.Contains(m.drops[v.id], n.data.ID) && s.qaCrystalSource(m, need, v.id, v.yield) {
+		if v.id != item && slices.Contains(m.drops[v.id], n.data.ID) && qaCrystalPart(batch, v.yield) && s.qaCrystalSource(m, v.id, v.yield) {
 			run.alternate = v.id
 			break
 		}
@@ -146,7 +179,7 @@ func (s *play) qaCrystalTarget(m *courseMap, n *npc, item int32) qaCrystalRun {
 
 func (s *play) qaMarkDrop(drops []*pile) {
 	q := &s.qaCrystal
-	if q.source == 0 || q.drop != nil || q.receipt.ObjectID != 0 || s.qaCrystalNeed() == 0 {
+	if q.source == 0 || q.drop != nil || q.receipt.ObjectID != 0 || q.deficit <= 0 || q.deficit != s.qaCrystalDemand() {
 		return
 	}
 	for _, v := range drops {
@@ -177,13 +210,13 @@ func qaCrystalTemplate(h held) bool {
 	}
 	switch h.ItemID {
 	case 847:
-		return d.category == 2 && n == 48 && d.slot == 1 && d.mask == 6 && d.stats["mDef"] > 0
+		return d.price == 26900 && d.category == 2 && n == 48 && d.slot == 1 && d.mask == 6 && d.stats["mDef"] > 0
 	case 890:
-		return d.category == 2 && n == 32 && d.slot == 4 && d.mask == 48 && d.stats["mDef"] > 0
+		return d.price == 18000 && d.category == 2 && n == 32 && d.slot == 4 && d.mask == 48 && d.stats["mDef"] > 0
 	case 604:
-		return d.category == 1 && n == 38 && d.slot == 9 && d.mask == 512 && d.stats["pDef"] == 19
+		return d.price == 20900 && d.category == 1 && n == 38 && d.slot == 9 && d.mask == 512 && d.stats["pDef"] == 19
 	case 40:
-		return d.category == 1 && n == 38 && d.slot == 12 && d.mask == 4096 && d.stats["pDef"] == 19
+		return d.price == 20900 && d.category == 1 && n == 38 && d.slot == 12 && d.mask == 4096 && d.stats["pDef"] == 19
 	}
 	return false
 }
@@ -197,9 +230,13 @@ func (s *play) qaSpareCrystal(h *held) bool {
 	if s.qaCrystal.keyRecovery != keyRecovery || keyRecovery && (h.ItemID != 890 || d.price != 18000) {
 		return false
 	}
-	if !qaCrystalTemplate(*h) || !qaCrystalPart(s.qaCrystalBatch(), d.crystalBase) {
+	if s.qaCrystal.deficit <= 0 || s.qaCrystal.deficit != s.qaCrystalDemand() || !qaCrystalTemplate(*h) || !qaCrystalPart(s.qaCrystal.batch, d.crystalBase) {
 		return false
 	}
+	return s.qaCrystalCovered(h)
+}
+func (s *play) qaCrystalCovered(h *held) bool {
+	d := h.def
 	if d.category == 1 {
 		// Boots and gloves require a strictly stronger piece already worn.
 		for _, other := range s.bag() {
