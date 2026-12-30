@@ -137,7 +137,7 @@ func (w *worldTrio) bartzRaidKit(now time.Time) error {
 	}
 parties:
 	for _, p := range w.parties {
-		if p.raid.boss != nil || p.raid.travel != nil || p.raid.coalition != nil || now.Before(p.raid.kitCheck) || w.massBusy(p) || len(p.members) != 3 || p.members[0].game != w.g {
+		if p.raid.boss != nil || p.raid.travel != nil || p.raid.coalition != nil || p.raid.regroup != nil || now.Before(p.raid.kitCheck) || w.massBusy(p) || len(p.members) != 3 || p.members[0].game != w.g {
 			continue
 		}
 		r, ok := p.raidRosterReady(now)

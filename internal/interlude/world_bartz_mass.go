@@ -210,6 +210,9 @@ func (m *bartzMass) close(now time.Time) error {
 			err = errors.Join(err, p.leaveBartzRaid(now))
 		}
 	}
+	if m.coalition != nil {
+		m.coalition.rememberLoss(now)
+	}
 	return err
 }
 

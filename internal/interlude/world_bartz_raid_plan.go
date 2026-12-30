@@ -101,7 +101,7 @@ func (w *worldTrio) bartzRaidPlan(now time.Time) {
 	candidates := map[*npc][]bartzSeat{}
 	previous := map[*huntingParty]*raidWatch{}
 	for _, p := range w.parties {
-		if p.raid.coalition != nil {
+		if p.raid.coalition != nil || p.raid.regroup != nil {
 			continue // the two clan leaders own the live-boss watch
 		}
 		old := p.raid.plan

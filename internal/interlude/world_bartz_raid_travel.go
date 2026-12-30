@@ -11,12 +11,13 @@ import (
 // RaidTransit.watch, restricted to existing open-world CT0 spawns. No
 // command channel is created until everyone has actually walked into range.
 type bartzTransit struct {
-	boss  *npc
-	teams []bartzSeat
-	goal  point
-	paths map[*play][]point
-	leg   map[*play]point
-	until time.Time
+	coalition *raidCoalition
+	boss      *npc
+	teams     []bartzSeat
+	goal      point
+	paths     map[*play][]point
+	leg       map[*play]point
+	until     time.Time
 }
 
 func (s bartzSeat) transitTarget(b *npc, claims huntClaims) bool {
@@ -158,10 +159,21 @@ func (v *bartzTransit) release(now time.Time, arrived bool) error {
 			}
 		}
 	}
+	if !arrived && v.coalition != nil {
+		v.coalition.rememberLoss(now)
+	}
 	return err
 }
 
 func (v *bartzTransit) step(w *worldTrio, now time.Time) error {
+	if c := v.coalition; c != nil {
+		if !c.travelReady(w, now) {
+			return v.release(now, false)
+		}
+		if w.claims[v.boss] == c.seats[0].party && c.seats[0].party.focus == nil {
+			delete(w.claims, v.boss)
+		}
+	}
 	if !now.Before(v.until) || distance3(v.goal, v.boss.location()) > 650 {
 		return v.release(now, false)
 	}
@@ -201,7 +213,14 @@ func (v *bartzTransit) step(w *worldTrio, now time.Time) error {
 				return v.release(now, false)
 			}
 		}
-		return v.release(now, true)
+		if err := v.release(now, true); err != nil {
+			return err
+		}
+		if v.coalition != nil {
+			_, err := w.scheduleCoalition(v.coalition, now)
+			return err
+		}
+		return nil
 	}
 	for _, team := range v.teams {
 		for _, s := range []*play{team.raid.tank, team.raid.damage, team.raid.medic} {
@@ -229,6 +248,7 @@ func (w *worldTrio) bartzRaidTravel(now time.Time) error {
 	enabled := w.g != nil && !w.qa && w.g.server.ID == 1 && w.g.geo != nil && os.Getenv("L2SOLO_BARTZ_RAID_TRAVEL") == "1"
 	mass := enabled && os.Getenv("L2SOLO_BARTZ_MASS") == "1"
 	solo := enabled && os.Getenv("L2SOLO_BARTZ_RAID") == "1"
+	coalitions := mass && os.Getenv("L2SOLO_BARTZ_COALITION") == "1" && os.Getenv("L2SOLO_BARTZ_COALITION_TRAVEL") == "1"
 	reserved := map[*npc]bool{}
 	for _, p := range w.parties {
 		v := p.raid.travel
@@ -236,13 +256,16 @@ func (w *worldTrio) bartzRaidTravel(now time.Time) error {
 			continue
 		}
 		reserved[v.boss] = true
-		if len(v.teams) > 1 && !mass || len(v.teams) == 1 && !solo {
+		if len(v.teams) > 1 && !mass || len(v.teams) == 1 && !solo || v.coalition != nil && !coalitions {
 			if err := v.release(now, false); err != nil {
 				return err
 			}
-		} else if err := v.step(w, now); err != nil {
+		} else if err := v.advance(w, now); err != nil {
 			return err
 		}
+	}
+	if err := w.advanceRegroups(now, coalitions, reserved); err != nil {
+		return err
 	}
 	if !solo && !mass {
 		return nil
@@ -276,6 +299,7 @@ func (w *worldTrio) bartzRaidTravel(now time.Time) error {
 			best, seat.distance = b, d
 		}
 		if best != nil && seat.distance > 700 {
+			seat.raid.boss = best
 			candidates[best] = append(candidates[best], seat)
 		}
 	}
@@ -283,6 +307,18 @@ func (w *worldTrio) bartzRaidTravel(now time.Time) error {
 		seats := candidates[b]
 		if len(seats) == 0 {
 			continue
+		}
+		if coalitions {
+			if c := selectCoalition(seats); c != nil {
+				if err := w.departCoalition(c, now); err != nil {
+					return err
+				}
+				continue
+			}
+			seats = slices.DeleteFunc(seats, clanSeat)
+			if len(seats) == 0 {
+				continue
+			}
 		}
 		var teams []bartzSeat
 		if mass && len(seats) > 1 {
