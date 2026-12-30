@@ -6,6 +6,7 @@ import (
 )
 
 type bartzRaid struct {
+	coalition                  *raidCoalition
 	plan                       *raidWatch
 	planCheck, buyCheck        time.Time
 	loot                       *bartzRaidLoot
@@ -307,6 +308,10 @@ func (t *huntingParty) bartzRaidPulse(now time.Time) (bool, error) {
 	r := &t.raid
 	if r.plan != nil {
 		if t.underAttack() || !now.Before(r.plan.until) {
+			if r.coalition != nil {
+				r.coalition.cancel(now)
+				return false, nil
+			}
 			r.plan, r.planCheck = nil, now.Add(time.Minute)
 			return false, nil
 		}
