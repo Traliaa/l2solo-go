@@ -44,6 +44,10 @@ func (j *giranJourney) canPay(s *play) bool {
 // Consider only reachable town gatekeepers with the actual NORMAL bypass.
 // Prefer direct links, allowing one transfer where towns are not adjacent.
 func (t *worldTrio) giranRoute(s *play) []giranLeg {
+	return t.giranRouteBy(s, false)
+}
+
+func (t *worldTrio) giranRouteBy(s *play, cheapest bool) []giranLeg {
 	var best []giranLeg
 	var cost int32
 	var walk float64
@@ -70,7 +74,7 @@ func (t *worldTrio) giranRoute(s *play) []giranLeg {
 				}
 				fare := spent + l.fare(level)
 				if !giranCenter(landing) {
-					if len(path) == 0 && len(best) != 1 && distance3(landing, from) > 1600 && t.campus.town(landing) {
+					if len(path) == 0 && (cheapest || len(best) != 1) && distance3(landing, from) > 1600 && t.campus.town(landing) {
 						search(landing, []giranLeg{l}, fare, distance+approach)
 					}
 					continue
@@ -79,7 +83,11 @@ func (t *worldTrio) giranRoute(s *play) []giranLeg {
 					continue
 				}
 				total := distance + approach + distance3(landing, point{82000, 148600, -3464})
-				if len(best) == 0 || len(path)+1 < len(best) || len(path)+1 == len(best) && (fare < cost || fare == cost && total < walk) {
+				better := len(path)+1 < len(best) || len(path)+1 == len(best) && (fare < cost || fare == cost && total < walk)
+				if cheapest {
+					better = fare < cost || fare == cost && better
+				}
+				if len(best) == 0 || better {
 					best, cost, walk = append(slices.Clone(path), l), fare, total
 				}
 			}
