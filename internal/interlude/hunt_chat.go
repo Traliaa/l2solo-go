@@ -27,7 +27,7 @@ func (s *play) hearQuestion(msg packet) {
 	}
 	channel := le.Uint32(msg[5:])
 	local := !s.qaPilot && g.bartzChatEnabled()
-	if g.dialogue == nil && !local || channel != 0 && channel != 3 && !(local && channel == 2) {
+	if g.dialogue == nil && !local || channel != 0 && channel != 3 && (!local || channel != 2) {
 		return
 	}
 	sender, rest := readText(msg[9:], 32)
