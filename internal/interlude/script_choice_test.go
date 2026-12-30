@@ -22,7 +22,8 @@ func TestProfessionAndVillageScriptChoices(t *testing.T) {
 			g.orcPages[quest] = map[string]string{entry: "entry"}
 		}
 		n := &npc{id: 71, data: &npcData{ID: id, Type: "Folk"}}
-		s := &play{inside: true, user: "qa", game: g, stream: &stream{Conn: &packetSink{}}, target: n.id, visible: map[int32]*npc{n.id: n}, selected: &character{OwnerName: "qa", ObjectID: 1}, actor: &participant{id: 1, owner: "qa"}}
+		s := &play{inside: true, user: "qa", game: g, stream: &stream{Conn: &packetSink{}}, target: n.id, visible: map[int32]*npc{n.id: n}, selected: &character{OwnerName: "qa", ObjectID: 1}}
+		s.actor = &participant{id: 1, owner: "qa"}
 		s.health = 100
 		if quest == 402 {
 			s.knight = &route402{source: n, pages: map[string]string{"30417-01.htm": "entry"}}
@@ -107,7 +108,8 @@ func TestSharedFighterCollections(t *testing.T) {
 			g.orcPages = map[int32]map[string]string{tc.quest: {tc.resume: "resume", "30556-02.htm": "Toma"}}
 			g.stories = stories{"30578-00": "root", "30585-02": "done", "30554-01": "root", "30517-02": "done"}
 			n := &npc{id: 71, data: &npcData{ID: tc.id, Type: "Folk"}}
-			s := &play{inside: true, user: "qa", game: g, stream: &stream{Conn: &packetSink{}}, target: n.id, visible: map[int32]*npc{n.id: n}, selected: &character{OwnerName: "qa", ObjectID: 1, ClassID: tc.parent}, actor: &participant{id: 1, owner: "qa"}}
+			s := &play{inside: true, user: "qa", game: g, stream: &stream{Conn: &packetSink{}}, target: n.id, visible: map[int32]*npc{n.id: n}, selected: &character{OwnerName: "qa", ObjectID: 1, ClassID: tc.parent}}
+			s.actor = &participant{id: 1, owner: "qa"}
 			s.pageSource = n
 			s.health = 100
 			s.journal[tc.story], s.journal[tc.quest] = 1, tc.stage

@@ -435,7 +435,8 @@ func TestFirstMasterProofPages(t *testing.T) {
 			g.orcMasters = map[int32]map[string]string{30500: pages}
 			g.warehouseMasters = map[int32]map[string]string{30498: pages, 30499: pages}
 			n := &npc{id: 71, data: &npcData{ID: tc.master, Type: "VillageMasterFighter", pages: map[int]string{0: `<a action="bypass ` + tc.script + `">`}}}
-			s := &play{inside: true, user: "fighter", game: g, stream: &stream{Conn: &packetSink{}}, target: n.id, visible: map[int32]*npc{n.id: n}, selected: &character{OwnerName: "fighter", ObjectID: 1, ClassID: tc.parent, Xp: 19}, actor: &participant{id: 1, owner: "fighter"}}
+			s := &play{inside: true, user: "fighter", game: g, stream: &stream{Conn: &packetSink{}}, target: n.id, visible: map[int32]*npc{n.id: n}, selected: &character{OwnerName: "fighter", ObjectID: 1, ClassID: tc.parent, Xp: 19}}
+			s.actor = &participant{id: 1, owner: "fighter"}
 			s.health = 100
 			s.master, s.pageSource = n.id, n
 			cmd := tc.script + " " + tc.action
