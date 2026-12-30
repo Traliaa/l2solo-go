@@ -227,6 +227,12 @@ func (s *play) buyStock(n *npc, step courseStep) error {
 		return nil
 	}
 	if s.qaPilot && step.buy.id != 0 {
+		if step.buy.id == 1785 {
+			if !s.qaOreOrder(n, step) {
+				return nil
+			}
+			return s.process(s.ctx, packet{0x1f}.ints(step.list, 1, 1785, step.buy.count))
+		}
 		if step.buy.id == 736 {
 			if !s.qaScrollOrder(n, step, s.commandTime()) {
 				return nil

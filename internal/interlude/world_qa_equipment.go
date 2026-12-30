@@ -65,6 +65,13 @@ func (s *play) qaSupplies(m *courseMap, now time.Time) courseStep {
 			return scroll
 		}
 	}
+	if stock.restock == nil && s.qaPilot && s.selected != nil && s.selected.ClassID == 57 {
+		if _, _, ore := s.qaShotPlan(); ore > 0 {
+			if trip := s.qaLocalTrip(m, 1785, ore, s.supplyBudget(true)); trip.restock != nil {
+				return trip
+			}
+		}
+	}
 	budget := s.qaGearBudget(now)
 	if budget <= 0 || s.gearUpgrade() != 0 {
 		return stock

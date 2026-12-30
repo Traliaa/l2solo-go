@@ -3,6 +3,7 @@ package interlude
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"l2solo/internal/storage"
 )
@@ -10,6 +11,8 @@ import (
 func TestQASmithShotPayment(t *testing.T) {
 	for _, grade := range []string{"D", "C"} {
 		t.Run(grade, func(t *testing.T) {
+			t.Setenv("L2SOLO_BARTZ_STOCK", "1")
+			t.Setenv("L2SOLO_BARTZ_SHOTS", "1")
 			db := qaCartDB(t)
 			ctx := t.Context()
 			must := func(err error) {
@@ -38,6 +41,39 @@ func TestQASmithShotPayment(t *testing.T) {
 				t.Fatal("untrained registration")
 			}
 			exec("INSERT INTO interlude_training VALUES (1,172,$1)", r.Level)
+			m, n := qaOreStore(s)
+			exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES (1,57,50000)")
+			owned := int32(0)
+			if grade == "C" {
+				owned = 4
+			}
+			exec("DELETE FROM pg_temp.interlude_items WHERE item_id=1785")
+			if owned != 0 {
+				exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES (1,1785,$1)", owned)
+			}
+			must(s.loadBags(ctx))
+			step := s.qaSupplies(m, time.Now())
+			need := r.Materials[0].Count - owned
+			if step.restock == nil || step.buy != (offer{id: 1785, count: need, price: 275}) {
+				t.Fatal("initial quote", step.buy)
+			}
+			s.game.tax[n.id] = 20
+			must(s.buyStock(n, step))
+			must(s.loadBags(ctx))
+			if s.count(57) != 50000 || s.count(1785) != owned {
+				t.Fatal("stale quote charged")
+			}
+			step = s.qaSupplies(m, time.Now())
+			if step.restock == nil || step.buy != (offer{id: 1785, count: need, price: 300}) {
+				t.Fatal("revised quote", step.buy)
+			}
+			must(s.buyStock(n, step))
+			s.merchant, s.shop = n.id, step.list
+			must(s.buyStock(n, step))
+			must(s.loadBags(ctx))
+			if s.count(57) != 50000-300*need || s.count(1785) != r.Materials[0].Count {
+				t.Fatal("ore payment", s.count(57), s.count(1785))
+			}
 			order, scroll := s.smithOrder()
 			if order.ID != r.ID || scroll == nil {
 				t.Fatal("missing order")

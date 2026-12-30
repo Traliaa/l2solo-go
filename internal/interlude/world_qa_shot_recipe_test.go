@@ -2,6 +2,7 @@ package interlude
 
 import (
 	"testing"
+	"time"
 
 	"l2solo/internal/storage"
 )
@@ -98,5 +99,55 @@ func TestQASmithShotLimits(t *testing.T) {
 	s.findItem(1463).Quantity++
 	if got, _ := s.smithOrder(); got.ID != 0 {
 		t.Fatal("enough for one attack")
+	}
+}
+
+// Merchant 30081 advertises list 3008100. Keep the existing potion
+// cooldown active so the order exercises only the Soul Ore deficit.
+func qaOreStore(s *play) (*courseMap, *npc) {
+	g := s.game
+	d := g.defs[1785]
+	d.price = 250
+	g.defs[1785] = d
+	n := &npc{id: 74, point: position(s.selected), data: &npcData{Type: "Merchant", ID: 30081, pages: map[int]string{0: `<a action="bypass -h npc_%objectId%_Buy 3008100">`}}}
+	g.shops = map[int32]storeList{3008100: {NPCs: []int32{30081}, Items: []product{{ID: 1060}, {ID: 1785}}}}
+	g.tax = map[int32]int32{n.id: 10}
+	s.visible = map[int32]*npc{n.id: n}
+	s.target, s.merchant, s.shop = n.id, n.id, 3008100
+	s.potion.next = time.Now().Add(time.Minute)
+	m := &courseMap{qaEquipment: true}
+	m.indexVendor(g, n)
+	return m, n
+}
+
+func TestQASmithShotOre(t *testing.T) {
+	t.Setenv("L2SOLO_BARTZ_STOCK", "1")
+	t.Setenv("L2SOLO_BARTZ_SHOTS", "1")
+	s, _ := qaSmithShot(t, "D")
+	m, n := qaOreStore(s)
+	s.findItem(1785).Quantity = 1
+	s.bags[1] = append(s.bag(), held{storage.InterludeItem{ItemID: 57, ObjectID: 57, Quantity: 12549, EquippedSlot: -1}, s.game.defs[57]})
+	quote := func() courseStep { return s.qaSupplies(m, time.Now()) }
+	if quote().restock != nil {
+		t.Fatal("spent reserve")
+	}
+	s.findItem(57).Quantity++
+	step := quote()
+	if step.buy != (offer{id: 1785, count: 2, price: 275}) || !s.qaOreOrder(n, step) {
+		t.Fatal("exact deficit", step.buy)
+	}
+	s.findItem(1785).Quantity++
+	if s.qaOreOrder(n, step) {
+		t.Fatal("obsolete amount")
+	}
+	s.findItem(1785).Quantity--
+	delete(s.visible, n.id)
+	if s.qaOreOrder(n, step) {
+		t.Fatal("invisible merchant")
+	}
+	s.visible[n.id] = n
+	delete(n.data.pages, 0)
+	if s.qaOreOrder(n, step) || quote().restock != nil {
+		t.Fatal("missing Buy link")
 	}
 }
