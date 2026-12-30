@@ -256,6 +256,19 @@ func (s *play) buyStock(n *npc, step courseStep) error {
 		}
 		available = min(available, s.count(57)-run.back.fare-s.shotReserve())
 	}
+	// The original quote includes both fares. A later debit may make
+	// its cash allowance too high even when the reserve still fits.
+	if s.qaPilot {
+		cash, out, back := int64(s.count(57)), int64(run.out.fare), int64(run.back.fare)
+		if out < 0 || back < 0 {
+			return nil
+		}
+		limit := (cash+out)/10 - out - back
+		if limit <= 0 {
+			return nil
+		}
+		available = min(available, int32(limit))
+	}
 	if current := s.budgetCart(s.offers(n), k, shots, min(available, run.budget)); current != run.cart {
 		return nil
 	}

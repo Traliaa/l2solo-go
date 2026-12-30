@@ -1,0 +1,133 @@
+package interlude
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"strconv"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	_ "github.com/jackc/pgx/v5/stdlib"
+	"l2solo/internal/storage"
+)
+
+// Dedicated disposable cluster only, started with -c l2solo.qa_cart=on.
+// pg_temp is the entire search path. A replacement connection cannot
+// silently fall through to tables in public.
+func TestQACartPayment(t *testing.T) {
+	if os.Getenv("QA_CART_PORT") == "" {
+		t.Skip("requires disposable QA cart cluster")
+	}
+	port, err := strconv.ParseUint(os.Getenv("QA_CART_PORT"), 10, 16)
+	if err != nil || port == 0 || os.Getenv("QA_CART_PASSWORD") == "" {
+		t.Fatal("invalid cart test configuration")
+	}
+	dsn := fmt.Sprintf("postgres://%s@127.0.0.1:%d/postgres?sslmode=disable&search_path=pg_temp", url.UserPassword("qa_cart", os.Getenv("QA_CART_PASSWORD")), port)
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal("cannot open cart test database")
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	ctx := t.Context()
+	var isolated bool
+	if err = db.QueryRowContext(ctx, "SELECT current_setting('l2solo.qa_cart',true)='on' AND current_setting('search_path')='pg_temp' AND inet_server_addr()='127.0.0.1'::inet").Scan(&isolated); err != nil || !isolated {
+		t.Fatal("not an isolated QA cart cluster")
+	}
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("CREATE TEMP TABLE interlude_characters(object_id integer PRIMARY KEY,owner_name text NOT NULL)")
+	exec("CREATE TEMP TABLE interlude_items(object_id serial PRIMARY KEY,character_id integer NOT NULL,item_id integer NOT NULL,quantity integer NOT NULL CHECK(quantity>0),equipped_slot integer NOT NULL DEFAULT -1,enchant_level integer NOT NULL DEFAULT 0,CONSTRAINT reject_shots CHECK(item_id<>1835))")
+	t.Setenv("L2SOLO_BARTZ_STOCK", "1")
+	t.Setenv("L2SOLO_BARTZ_SHOTS", "1")
+	s, n := qaMixedCart(t, qaPaths[0], 273)
+	s.game.db, s.game.q = db, storage.New(db)
+	s.game.kits = map[int32]json.RawMessage{}
+	exec("INSERT INTO interlude_characters VALUES (1,$1)", s.user)
+	exec("INSERT INTO interlude_items(character_id,item_id,quantity,equipped_slot) VALUES (1,57,50000,-1),(1,7000,1,-1),(1,7001,1,7)")
+	check := func(money, potions, shots int32) {
+		t.Helper()
+		if err := s.loadBags(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if s.count(57) != money || s.count(1060) != potions || s.count(1835) != shots {
+			t.Fatal("stored balances", s.count(57), s.count(1060), s.count(1835))
+		}
+	}
+	check(50000, 0, 0)
+	quote := func() courseStep {
+		k := s.huntShotKind()
+		budget := s.supplyBudget(true)
+		cart := s.budgetCart(s.offers(n), k, true, budget)
+		return courseStep{npc: n.data.ID, list: 3008100, restock: &supplyRun{vendor: n, cart: cart, budget: budget}}
+	}
+	buy := func(step courseStep) error {
+		s.target, s.merchant, s.shop = n.id, n.id, step.list
+		return s.buyStock(n, step)
+	}
+	step := quote()
+	if cart := step.restock.cart; cart[0].count != 50 || cart[1].count != 4 {
+		t.Fatal(cart)
+	}
+	s.game.tax[n.id] = 20
+	if err = buy(step); err != nil {
+		t.Fatal(err)
+	}
+	check(50000, 0, 0)
+	s.game.tax[n.id] = 10
+	var pgErr *pgconn.PgError
+	if err = buy(step); !errors.As(err, &pgErr) || pgErr.ConstraintName != "reject_shots" {
+		t.Fatal("expected second-row refusal", err)
+	}
+	check(50000, 0, 0)
+	exec("ALTER TABLE pg_temp.interlude_items DROP CONSTRAINT reject_shots")
+	if err = buy(step); err != nil {
+		t.Fatal(err)
+	}
+	check(45022, 50, 4)
+	if err = buy(step); err != nil {
+		t.Fatal(err)
+	}
+	check(45022, 50, 4)
+	// A fresh quote can use the new tax. The previous request cannot
+	// silently use the old ten-percent allowance after money is spent.
+	exec("DELETE FROM pg_temp.interlude_items WHERE item_id IN (1060,1835)")
+	exec("UPDATE pg_temp.interlude_items SET quantity=50000 WHERE item_id=57")
+	check(50000, 0, 0)
+	s.game.tax[n.id] = 20
+	s.merchant, s.shop = n.id, 3008100
+	fresh := quote()
+	if cart := fresh.restock.cart; cart[0].count != 46 || cart[0].price != 108 || cart[1].count != 4 || cart[1].price != 8 {
+		t.Fatal("new tax", cart)
+	}
+	exec("UPDATE pg_temp.interlude_items SET quantity=40000 WHERE item_id=57")
+	if err = buy(fresh); err != nil {
+		t.Fatal(err)
+	}
+	check(40000, 0, 0)
+	if err = buy(fresh); err != nil {
+		t.Fatal(err)
+	}
+	check(40000, 0, 0)
+	s.merchant, s.shop = n.id, 3008100
+	fresh = quote()
+	if cart := fresh.restock.cart; cart[0].count != 37 || cart[1].count != 0 {
+		t.Fatal("reduced budget", cart)
+	}
+	if err = buy(fresh); err != nil {
+		t.Fatal(err)
+	}
+	check(36004, 37, 0)
+	if err = buy(fresh); err != nil {
+		t.Fatal(err)
+	}
+	check(36004, 37, 0)
+}
