@@ -12,11 +12,16 @@ import (
 // GuildCall adapted to one existing clan party. A claim is an intention,
 // never a reservation against players. Combat remains in huntingParty.pulse.
 type bartzClanRun struct {
-	party  *huntingParty
-	leader *play
-	roster *partyRoster
-	target *npc
-	until  time.Time
+	escort               *npc
+	escortUntil, checked time.Time
+	clan                 string
+	members              [3]int32
+	owners               [3]string
+	party                *huntingParty
+	leader               *play
+	roster               *partyRoster
+	target               *npc
+	until                time.Time
 }
 
 func (w *worldTrio) tryBartzClanExpedition(now time.Time) (*huntingParty, error) {
@@ -75,7 +80,8 @@ func (w *worldTrio) launchClanRun(p *huntingParty, l *play, n *npc, now time.Tim
 	p.focus = n
 	p.response.begin(n, p.members, now)
 	w.claims[n] = p
-	w.clanPlans.run = &bartzClanRun{p, l, l.actor.roster(), n, now.Add(45 * time.Second)}
+	w.clanPlans.run = &bartzClanRun{party: p, leader: l, roster: l.actor.roster(), target: n, until: now.Add(45 * time.Second),
+		clan: l.actor.clan.name, members: p.supplyMembers(), owners: p.supplyOwners()}
 }
 
 func (w *worldTrio) cancelBartzClanExpedition(now time.Time) {
@@ -84,9 +90,18 @@ func (w *worldTrio) cancelBartzClanExpedition(now time.Time) {
 		return
 	}
 	p, n := r.party, r.target
+	if r.escort != nil {
+		n = r.escort
+	}
 	if w.bartzClanWorkEnabled(clanExpeditionFlag) && now.Before(r.until) && slices.Contains(w.parties, p) && p.focus == n &&
-		p.trip == nil && p.raid.plan == nil && p.raid.boss == nil && p.raid.mass == nil && p.raid.travel == nil && p.clanTeam(r.leader) && r.sameRoster() && p.priority(n, now) > 0 {
-		return
+		p.trip == nil && p.raid.plan == nil && p.raid.boss == nil && p.raid.mass == nil && p.raid.travel == nil && p.clanTeam(r.leader) && r.sameRoster() {
+		if w.bartzClanWorkEnabled(clanEscortFlag) {
+			if w.clanEscort(r, now) {
+				return
+			}
+		} else if r.escort == nil && p.priority(n, now) > 0 {
+			return
+		}
 	}
 	w.clanPlans.run = nil
 	if p.focus == n {

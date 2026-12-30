@@ -243,6 +243,7 @@ func testClanPlansStorage(t *testing.T, w *worldTrio, guest *play, now time.Time
 	if got, err := w.tryBartzClanExpedition(now); err != nil || got != p || p.focus != mob || w.claims[mob] != p {
 		t.Fatal("clan hunt", err, p.priority(mob, now))
 	}
+	testClanEscortStorage(t, w, guest, mob, now)
 	w.cancelBartzClanExpedition(now.Add(time.Minute))
 	if w.clanPlans.run != nil || p.focus != nil || w.claims[mob] != nil {
 		t.Fatal("expired clan hunt")
