@@ -107,7 +107,7 @@ func (w *attackSkill) elementChance(d *npcData, mods *statMods, magic, shot, att
 		chance = chance * math.Sqrt(magic*shot) * 11 / def
 	}
 	// CT0 DefenceTrait 4045. Apply the multiplier before the skill chance clamp.
-	if w.id == 1336 || w.id == 1338 || controlStrike(w.id) || stunStrike(w.id) || w.id == 361 || w.id == 48 || w.id == 452 || w.id == 107 || w.id == 404 || w.id == 437 || w.id == 1247 || w.id == 1092 || w.id == 1097 || w.id == 1072 || w.id == 1208 || w.id == 1246 || w.id == 1272 {
+	if w.id == 92 || w.id == 1336 || w.id == 1338 || controlStrike(w.id) || stunStrike(w.id) || w.id == 361 || w.id == 48 || w.id == 452 || w.id == 107 || w.id == 404 || w.id == 437 || w.id == 1247 || w.id == 1092 || w.id == 1097 || w.id == 1072 || w.id == 1208 || w.id == 1246 || w.id == 1272 {
 		for _, r := range d.SkillList {
 			if r.ID == 4045 {
 				if w.id == 1336 || w.id == 1338 || w.id == 353 || w.id == 358 || w.id == 437 || w.id == 1092 || w.id == 1246 || w.id == 1272 {

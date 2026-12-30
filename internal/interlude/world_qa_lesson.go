@@ -22,13 +22,13 @@ func qaStarterLesson(class, id int32) bool {
 }
 
 func qaStrikeForClass(class, id int32) bool {
-	return id == 260 && (class == 46 || class == 57) || id == 190 && class == 46
+	return id == 92 && (class == 4 || class == 5) || id == 260 && (class == 46 || class == 57) || id == 190 && class == 46
 }
 
 func qaFirstLesson(class, id int32) bool {
 	switch class {
 	case 4, 19, 32, 5, 20, 33:
-		return id == 147 || id == 153 || id == 217 || id == 232
+		return qaStrikeForClass(class, id) || id == 147 || id == 153 || id == 217 || id == 232
 	case 45, 56, 46, 57:
 		return qaStrikeForClass(class, id) || id == 100 || id == 211 || id == 212 || id == 227 || id == 231 ||
 			id == 205 && (class == 56 || class == 57) || id == 257 && (class == 45 || class == 46)
@@ -36,14 +36,18 @@ func qaFirstLesson(class, id int32) bool {
 	return false
 }
 
+func (s *play) qaShieldEquipped() bool {
+	return slices.ContainsFunc(s.bag(), func(h held) bool {
+		return h.EquippedSlot == 8 && h.def.isShield()
+	})
+}
+
 func (s *play) qaLessonFits(v skillLearn) bool {
 	switch v.ID {
 	case 147:
 		return v.Def.Mode == "P" && v.Def.Bonus > 0
 	case 153:
-		return v.Def.Mode == "P" && v.Def.block.stat == "rShld" && v.Def.block.value > 1 && slices.ContainsFunc(s.bag(), func(h held) bool {
-			return h.EquippedSlot == 8 && h.def.isShield()
-		})
+		return v.Def.Mode == "P" && v.Def.block.stat == "rShld" && v.Def.block.value > 1 && s.qaShieldEquipped()
 	case 217, 232:
 		if v.Def.Mode != "P" || v.Def.Bonus <= 0 {
 			return false
@@ -62,7 +66,7 @@ func (s *play) qaLessonFits(v skillLearn) bool {
 		return v.Def.Bonus > 1
 	case 294, 295:
 		return v.Def.Bonus > 0
-	case 190, 260:
+	case 92, 190, 260:
 		if !qaStrikeForClass(s.selected.ClassID, v.ID) || !qaStrikeDefinition(v.Def) {
 			return false
 		}
@@ -82,6 +86,9 @@ func (s *play) qaLessonFits(v skillLearn) bool {
 	t := s.base()
 	if float64(w.initial+w.cost) > t.mp*.75 {
 		return false
+	}
+	if v.ID == 92 {
+		return s.qaShieldEquipped()
 	}
 	if w.physical() {
 		for _, item := range s.bag() {
@@ -104,7 +111,13 @@ func (s *play) qaLessonFits(v skillLearn) bool {
 func qaStrikeDefinition(d skillDefinition) bool {
 	w := d.Attack
 	if d.disabled || d.TargetKind != "ONE" || w == nil || w.id != d.ID || w.rank <= 0 || w.rank != d.DisplayLevel || w.initial != 0 ||
-		w.power <= 0 || w.cost <= 0 || w.hit <= 0 || w.reuse <= 0 || w.reach <= 0 || w.area != 0 || w.aura {
+		w.cost <= 0 || w.hit <= 0 || w.reuse <= 0 || w.reach <= 0 || w.area != 0 || w.aura {
+		return false
+	}
+	if d.ID == 92 {
+		return d.Mode == "A2" && w.power == 0 && w.reach == 40 && w.escape == 400 && w.trait == "SHOCK" && w.curse != nil && w.curse.group == "STUN" && w.curse.con && w.curse.life == 9*time.Second
+	}
+	if w.power <= 0 {
 		return false
 	}
 	switch d.ID {
@@ -116,10 +129,22 @@ func qaStrikeDefinition(d skillDefinition) bool {
 	return false
 }
 
-// Prefer control with a blunt weapon, then Fatal Strike on its own
-// cooldown. Both go through the ordinary CT0 target and cast handlers.
+// Both combat modes use the ordinary CT0 target and cast handlers.
+// Knights can use Shield Stun from their first transfer.
 func (s *play) qaSecondStrike(now time.Time, n *npc, t template) int32 {
-	if !s.qaPilot || (t.class != 46 && t.class != 57) || t.level < 40 || n == nil || n.data == nil || !huntSpawn(n) ||
+	switch t.class {
+	case 4:
+		if t.level < 20 {
+			return 0
+		}
+	case 5, 46, 57:
+		if t.level < 40 {
+			return 0
+		}
+	default:
+		return 0
+	}
+	if !s.qaPilot || n == nil || n.data == nil || !huntSpawn(n) ||
 		s.visible[n.id] != n || s.physicalMuted(now) || !finitePositive(t.mp) {
 		return 0
 	}
@@ -140,7 +165,7 @@ func (s *play) qaSecondStrike(now time.Time, n *npc, t template) int32 {
 	}
 	if best != 0 {
 		n.mu.Lock()
-		alive := n.hp > 0
+		alive := n.hp > 0 && (best != 92 || !n.resolving && !now.Before(n.curses["STUN"].until))
 		n.mu.Unlock()
 		if !alive {
 			return 0

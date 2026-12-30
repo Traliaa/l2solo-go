@@ -191,7 +191,7 @@ func (s *play) lessons(t template, known map[int32]int32) []skillLearn {
 				!v.NPC || v.Auto || v.Cost <= 0 || !combatBook(v) {
 				continue
 			}
-		case 28, 100, 112, 223, 255, 302, 320:
+		case 28, 92, 100, 112, 223, 255, 302, 320:
 			w := v.Def.Attack
 			if s.game.careers == nil || (!advanced && !firstCombatSkill(t.class, v.ID, v.Level)) ||
 				v.Def.ID != v.ID || v.Def.DisplayLevel != v.Level || w == nil || w.id != v.ID || w.rank != v.Level ||
@@ -423,7 +423,7 @@ func (s *play) learn(b []byte) error {
 			switch v.ID {
 			case 190, 260:
 				requiresPrevious = requiresPrevious || c.ClassID == 46
-			case 58, 70, 77, 91, 1105, 1229, 1251, 1045, 1268, 1016, 1040, 1068, 1126, 15, 28, 100, 112, 223, 245, 248, 255, 285, 302, 312, 320, 1368, 1031, 1069, 1172, 1201, 1151, 1380, 1395, 1398, 1159, 1231, 1217, 1219, 1013, 1020, 1401, 1402:
+			case 58, 70, 77, 91, 92, 1105, 1229, 1251, 1045, 1268, 1016, 1040, 1068, 1126, 15, 28, 100, 112, 223, 245, 248, 255, 285, 302, 312, 320, 1368, 1031, 1069, 1172, 1201, 1151, 1380, 1395, 1398, 1159, 1231, 1217, 1219, 1013, 1020, 1401, 1402:
 				requiresPrevious = true
 			}
 			if requiresPrevious && v.Level > 1 {
