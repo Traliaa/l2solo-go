@@ -143,10 +143,11 @@ func (s *play) applyPartyPetHeal(h summonHealing, now time.Time) error {
 
 func (s *play) deliverPartyPets(h impact, amount float64) (bool, error) {
 	heal := summonHealing{id: h.servitorID, amount: amount}
-	if h.spell.id == 1229 {
+	switch h.spell.id {
+	case 1229:
 		heal.effect = h.spell.buff(h.at)
 		heal.effect.next = h.at.Add(heal.effect.period)
-	} else if h.spell.id == 1219 {
+	case 1219:
 		heal.effect = h.spell.greaterEffect(h.at)
 	}
 	own, err := s.receivePetHeal(heal, h.at)
