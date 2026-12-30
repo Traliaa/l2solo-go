@@ -192,12 +192,13 @@ func (x *dwarfStep) deliverSupplies() {
 			x.delta[57] = 820
 		}
 	case 30360:
-		if x.stage == 1 {
+		switch x.stage {
+		case 1:
 			x.page = "30360-01.htm"
 			x.clear(1153)
 			x.swap(1154, 1155, 1156)
 			x.stage = 2
-		} else if x.stage == 2 {
+		case 2:
 			x.page = "30360-02.htm"
 		}
 	case 30355, 30357:

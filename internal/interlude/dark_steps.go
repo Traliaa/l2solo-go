@@ -207,14 +207,15 @@ func (x *dwarfStep) adventureBegins() {
 			}
 		}
 	case 30355:
-		if x.stage == 1 {
+		switch x.stage {
+		case 1:
 			if x.action == "30355-02.htm" {
 				x.stage = 2
 				x.swap(7573)
 			} else {
 				x.page = "30355-01.htm"
 			}
-		} else if x.stage == 2 {
+		case 2:
 			x.page = "30355-03.htm"
 		}
 	case 30144:

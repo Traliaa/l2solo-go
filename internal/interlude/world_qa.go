@@ -50,15 +50,20 @@ type qaActor struct {
 	npc     int32
 }
 
-func (g *Game) qaRoster(ctx context.Context, c *sql.Conn) ([]*qaActor, error) {
+func (g *Game) qaRoster(ctx context.Context, c *sql.Conn) (actors []*qaActor, err error) {
 	q, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	rows, err := c.QueryContext(q, "SELECT slot,username,actor,name,starter,class_id,xp FROM public.world_one_qa_ready ORDER BY slot")
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	actors := make([]*qaActor, 0, len(qaPaths))
+	defer func() {
+		if closeErr := rows.Close(); closeErr != nil {
+			actors = nil
+			err = errors.Join(err, closeErr)
+		}
+	}()
+	actors = make([]*qaActor, 0, len(qaPaths))
 	for rows.Next() {
 		var slot int
 		var starter int32

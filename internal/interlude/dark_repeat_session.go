@@ -11,7 +11,7 @@ import (
 
 func (s *play) darkRepeatTalk(n *npc, q *darkRepeatQuest, action string) error {
 	if n == nil || n.data.ID != q.npc || n != s.serviceNPC() || n != s.pageSource ||
-		!hasBypass(s.page, "Script "+q.name+" "+action) && !(action == "talk" && hasBypass(s.page, "Script")) {
+		!hasBypass(s.page, "Script "+q.name+" "+action) && (action != "talk" || !hasBypass(s.page, "Script")) {
 		return s.send(packet{37})
 	}
 	x, err := s.darkRepeatChange(q, action, 0, 0)
@@ -88,12 +88,13 @@ func (s *play) darkRepeatChange(q *darkRepeatQuest, action string, item, count i
 			if v.EquippedSlot >= 0 {
 				continue
 			}
-			if v.ItemID == q.item {
+			switch v.ItemID {
+			case q.item:
 				if v.Quantity <= 0 || x.first > math.MaxInt32-v.Quantity {
 					return errRefused
 				}
 				x.first += v.Quantity
-			} else if v.ItemID == q.second {
+			case q.second:
 				if v.Quantity <= 0 || x.second > math.MaxInt32-v.Quantity {
 					return errRefused
 				}
