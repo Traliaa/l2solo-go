@@ -194,7 +194,12 @@ func TestQAStingImpact(t *testing.T) {
 			if len(s.pending) != 1 || !s.keepsCastTarget() || s.mp != 23 {
 				t.Fatal("cast")
 			}
-			s.target = other.id
+			if err := s.action(packet{4}.ints(other.id, 0, 0, 0).bytes(0), now.Add(time.Millisecond)); err != nil {
+				t.Fatal(err)
+			}
+			if s.target != other.id || len(s.pending) != 1 || s.pending[0].target != n {
+				t.Fatal("selection redirected or interrupted Sting")
+			}
 			switch mode {
 			case "immune":
 				n.data.SkillList = []npcSkillRef{{ID: 4437, Level: "5"}}
