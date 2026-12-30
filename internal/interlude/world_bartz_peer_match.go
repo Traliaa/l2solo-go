@@ -17,7 +17,7 @@ type peerOffer struct {
 // gatekeeper town radius as the existing bazaar. Never approach a player.
 func (t *worldTrio) peerFree(s *play, now time.Time) bool {
 	if s == nil || s.game != t.g || !s.worldBot || s.qaPilot || s.localMapBot || !s.ownsCharacter() || !s.actor.mapBot ||
-		!(strings.HasPrefix(s.user, "world1_trio_") || strings.HasPrefix(s.user, "w1_starter_")) ||
+		!strings.HasPrefix(s.user, "world1_trio_") && !strings.HasPrefix(s.user, "w1_starter_") ||
 		!s.marketReady(now) || s.health <= s.base().hp*.55 || s.actor.pendingInvite.Load() || s.mount != 0 ||
 		s.managing || s.storeMenu != 0 || s.store != nil || s.bazaar.visit != nil || s.errand != nil ||
 		s.qaPair.restore.ObjectID != 0 || s.inSiege(s.battlefield) || !t.campus.town(position(s.selected)) {
