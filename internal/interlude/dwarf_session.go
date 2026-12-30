@@ -991,7 +991,7 @@ func (s *play) runDwarfWith(x *dwarfStep, exchange func(func(context.Context, *s
 	}
 	if dark && x.action == "kill" {
 		out = append(out, darkSound(x.q != 165 && x.q != 169 || x.delta[1031] > 0 || x.q == 165 && x.stage == 2))
-	} else if (familyRoutes[x.q] != nil || villageWeapon(x.q)) && x.action == "kill" && !(x.q == 108 && x.stage == 5 && x.count(1564) < 10 && x.count(1565) < 10) {
+	} else if (familyRoutes[x.q] != nil || villageWeapon(x.q)) && x.action == "kill" && (x.q != 108 || x.stage != 5 || x.count(1564) >= 10 || x.count(1565) >= 10) {
 		sound := "ItemSound.quest_itemget"
 		if x.stage == 3 || x.q == 105 || x.q == 106 || x.q == 107 || x.q == 108 && (x.stage == 6 || x.stage == 12) {
 			sound = "ItemSound.quest_middle"

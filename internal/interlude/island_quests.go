@@ -26,14 +26,15 @@ func (x *dwarfStep) searchNest() {
 			x.page = "31553-03.htm"
 		}
 	case 32015:
-		if x.stage == 1 {
+		switch x.stage {
+		case 1:
 			if x.action == "32015-02.htm" {
 				x.stage = 2
 				x.swap(8083)
 			} else {
 				x.page = "32015-01.htm"
 			}
-		} else if x.stage == 2 {
+		case 2:
 			x.page = "32015-02.htm"
 		}
 	case 31554:
@@ -51,7 +52,8 @@ func (x *dwarfStep) searchNest() {
 func (x *dwarfStep) primevalIsle() {
 	switch x.n {
 	case 31338:
-		if x.stage == 0 {
+		switch x.stage {
+		case 0:
 			switch {
 			case x.level < 75:
 				x.page = "31338-00.htm"
@@ -61,7 +63,7 @@ func (x *dwarfStep) primevalIsle() {
 				x.stage = 1
 				x.swap(8777)
 			}
-		} else if x.stage == 1 {
+		case 1:
 			x.page = "31338-01c.htm"
 		}
 	case 32113:

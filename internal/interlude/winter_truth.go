@@ -29,10 +29,11 @@ func (x *dwarfStep) otherTruth() {
 		switch x.action {
 		case "talk":
 			x.page = map[int32]string{1: "32020-03.htm", 2: "32020-04.htm", 3: "32020-05.htm", 4: "32020-11.htm", 5: "32020-13.htm", 6: "32020-14.htm", 9: "32020-15.htm", 10: "32020-17.htm", 11: "32020-20.htm", 12: "32020-18.htm"}[x.stage]
-			if x.stage == 5 {
+			switch x.stage {
+			case 5:
 				x.stage = 6
 				x.swap(8080)
-			} else if x.stage == 12 {
+			case 12:
 				x.stage = -1
 				x.delta[57] = 60044
 			}

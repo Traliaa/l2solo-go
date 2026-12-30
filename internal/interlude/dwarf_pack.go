@@ -165,7 +165,7 @@ func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
 		}
 		for _, f := range files {
 			name := filepath.Base(f)
-			if (q.id != 16 || name != "altar_nocrystal.htm") && !(q.id == 115 && strings.HasPrefix(name, "Sculpture-")) {
+			if (q.id != 16 || name != "altar_nocrystal.htm") && (q.id != 115 || !strings.HasPrefix(name, "Sculpture-")) {
 				prefix, _, _ := strings.Cut(name, "-")
 				id, err := strconv.Atoi(prefix)
 				if err != nil {

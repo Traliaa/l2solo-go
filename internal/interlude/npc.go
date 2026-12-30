@@ -632,7 +632,7 @@ func (p *gamePack) loadSpawnSet(root string, include func(int32) bool, missing m
 					drikus := d.Type == "VillageMasterOrc" && row.ID == 30505
 					petVendor := d.Type == "PetManager" && (row.ID >= 30827 && row.ID <= 30829)
 					baitVendor := d.Type == "Fisherman" && baitFisherman(row.ID)
-					if row.Delay <= 0 || d.Type != "FeedableBeast" && d.Type != "Monster" && d.Type != "Folk" && d.Type != "VillageMaster" && d.Type != "Merchant" && !(d.Type == "Warehouse" && (row.ID == 30521 || row.ID == 30522)) && !baitVendor && !petVendor && !drikus && !thifiell && !trainer && !darkSpawn(row.ID, d.Type) && !sentinel {
+					if row.Delay <= 0 || d.Type != "FeedableBeast" && d.Type != "Monster" && d.Type != "Folk" && d.Type != "VillageMaster" && d.Type != "Merchant" && (d.Type != "Warehouse" || (row.ID != 30521 && row.ID != 30522)) && !baitVendor && !petVendor && !drikus && !thifiell && !trainer && !darkSpawn(row.ID, d.Type) && !sentinel {
 						continue
 					}
 				} else if field && !extra && !dutyZone && !trialZone {

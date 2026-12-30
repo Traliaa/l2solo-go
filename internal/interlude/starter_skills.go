@@ -108,11 +108,12 @@ func (s *play) finishRestoration(h impact) error {
 			a.shields.mu.Unlock()
 			return cancel()
 		}
-		if w.id == 1013 {
+		switch w.id {
+		case 1013:
 			a.shields.pending = append(a.shields.pending, shieldDelivery{recharge: w})
-		} else if w.id == 1217 {
+		case 1217:
 			s.queueGreater(&a.shields, h, amount)
-		} else {
+		default:
 			a.shields.healing += amount
 		}
 		if w.id == 1020 {
