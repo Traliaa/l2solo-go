@@ -40,7 +40,16 @@ func checkSmithObjectives(t *testing.T, saved int32) {
 	m := &courseMap{drops: map[int32][]int32{57: {20079}, 1867: {20079}, 847: {20228}, 890: {20228}}, byID: map[int32][]*npc{20079: {ant}, 20228: {n}}}
 	loot := func(source *npc, id, amount int32) *pile {
 		t.Helper()
-		for _, v := range source.data.roll(s.base().level, func() float64 { return 0 }) {
+		// One reward per group at x1. Miss 847 to exercise the later
+		// 890 row, while passing the level gate on both attempts.
+		draw := 0
+		for _, v := range source.data.roll(s.base().level, func() float64 {
+			draw++
+			if id == 890 && draw == 2 {
+				return .99
+			}
+			return 0
+		}) {
 			if v.ID == id && v.Min <= amount && amount <= v.Max {
 				return &pile{source: source.id, owner: 1, item: v.ID, count: amount, saved: true, token: "committed"}
 			}
