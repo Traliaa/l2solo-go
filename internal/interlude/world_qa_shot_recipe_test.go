@@ -136,6 +136,11 @@ func TestQASmithShotOre(t *testing.T) {
 	if step.buy != (offer{id: 1785, count: 2, price: 275}) || !s.qaOreOrder(n, step) {
 		t.Fatal("exact deficit", step.buy)
 	}
+	s.botBook = nil
+	if s.qaOreOrder(n, step) || quote().restock != nil {
+		t.Fatal("unread recipe book")
+	}
+	s.botBook = []int32{}
 	s.findItem(1785).Quantity++
 	if s.qaOreOrder(n, step) {
 		t.Fatal("obsolete amount")

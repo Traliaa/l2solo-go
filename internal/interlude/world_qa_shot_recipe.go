@@ -18,7 +18,7 @@ func (s *play) qaShotOrder() (craftRecipe, *held) {
 // Return the missing Soul Ore only if all other prerequisites are met.
 // Verify the eventual batch load separately from the shop's carry limit.
 func (s *play) qaShotPlan() (craftRecipe, *held, int32) {
-	if !s.qaPilot || !s.worldBot || !s.ownsCharacter() || s.game.server.ID != 1 || s.selected.ClassID != 57 || s.game.trialRecipesOnly {
+	if !s.qaPilot || !s.worldBot || !s.ownsCharacter() || s.game.server.ID != 1 || s.selected.ClassID != 57 || s.botBook == nil || s.game.trialRecipesOnly {
 		return craftRecipe{}, nil, 0
 	}
 	if s.qaSavingForTrial() || s.shots.loaded[1] != 0 || s.auto != nil || len(s.pending) > 0 || s.fishingSession != nil || time.Now().Before(s.ready) {
