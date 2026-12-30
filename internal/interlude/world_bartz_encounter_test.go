@@ -27,7 +27,13 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 		must(err)
 	}
 	mass := os.Getenv("TEST_TRIO_MASS") == "1"
-	kit := os.Getenv("TEST_TRIO_RAID_KIT") == "1"
+	buy := os.Getenv("TEST_TRIO_RAID_BUY") == "1"
+	treasury := os.Getenv("TEST_TRIO_TREASURY") == "1"
+	kit := os.Getenv("TEST_TRIO_RAID_KIT") == "1" || buy
+	if buy {
+		t.Setenv("L2SOLO_BARTZ_RAID_BUY", "1")
+		t.Setenv("L2SOLO_BARTZ_RAID_PLAN", "1")
+	}
 	fund := os.Getenv("TEST_TRIO_CLAN_FUND") == "1"
 	if kit {
 		t.Setenv("L2SOLO_BARTZ_RAID_KIT", "1")
@@ -77,11 +83,16 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 	c.class = 4
 	g.classes[4] = c
 	g.defs = itemDefs{57: {slot: -1, stackable: true}}
+	if treasury {
+		h := kitArmor(6, 80)
+		h.mask, h.grade, h.price, h.heavy = 64, "NONE", 2000, false
+		g.defs[6105] = h
+	}
 	if kit {
 		raidKitFixture(g)
 	}
 	g.npcs = cells{}
-	if clans || create || fund {
+	if clans || create || fund || treasury {
 		g.nobleSkills = []skillDefinition{{ID: 1323, DisplayLevel: 1}}
 	}
 	p := &huntingParty{home: home, origin: home}
@@ -95,6 +106,9 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 		w.parties = append(w.parties, &huntingParty{home: home, origin: home})
 	}
 	for i, class := range classes {
+		if buy && i == 3 {
+			continue
+		}
 		user := fmt.Sprintf("w1_starter_%d", i+4)
 		if i == 3 {
 			user = "observer"
@@ -104,7 +118,9 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 		must(g.db.QueryRowContext(ctx, `INSERT INTO interlude_characters(owner_name,slot,name,class_id,sex,hair,color,face,pos_x,pos_y,pos_z,xp)
  VALUES ($1,0,$2,$3,0,0,0,0,$4,$5,$6,200000) RETURNING object_id`, user, []string{"Tank", "Caster", "Healer", "Observer", "Shield", "Wizard", "Medic"}[i], class, home.x, home.y, home.z).Scan(&id))
 		exec("INSERT INTO interlude_bags(character_id) VALUES ($1)", id)
-		if kit && i != 3 {
+		if buy && i != 3 {
+			exec("INSERT INTO interlude_items(character_id,item_id,quantity,equipped_slot) VALUES ($1,1,1,7),($1,57,100000,-1)", id)
+		} else if kit && i != 3 {
 			exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,1,1),($1,1060,20),($1,1835,100),($1,2509,100)", id)
 		}
 		if fund && i == 1 {
@@ -124,11 +140,16 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 			exec("INSERT INTO interlude_clans(leader,name,rank) VALUES ($1,'IronOath',2)", id)
 			exec("INSERT INTO interlude_members(member,clan) VALUES ($1,$1)", id)
 		}
-		if !create && (fund && i == 0 || !fund && clans && (i == 0 || i == 3)) {
+		if treasury && i == 0 {
+			exec("UPDATE interlude_characters SET sp=100000 WHERE object_id=$1", id)
+			exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,57,2418000)", id)
+			exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,6105,1),($1,6105,1)", id)
+		}
+		if !buy && !create && (treasury && i < 3 || fund && i == 0 || !treasury && !fund && clans && (i == 0 || i == 3)) {
 			if i == 0 {
 				leader = id
 				rank := 3
-				if fund {
+				if fund || treasury {
 					rank = 1
 				}
 				if growth {
@@ -171,7 +192,11 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 		testClanFundStorage(t, &w, guest, now)
 		return
 	}
-	if clans {
+	if treasury {
+		testClanPlansStorage(t, &w, guest, now)
+		return
+	}
+	if clans && !buy {
 		if !p.members[0].actor.clan.leader || guest.actor.clan.id != leader {
 			t.Fatal("clan not loaded on entry")
 		}
@@ -214,6 +239,16 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 		d.Reward.XP, d.Reward.SP = 900, 90
 	}
 	offsetX := int32(50)
+	if buy {
+		offsetX = 500
+		n := &npc{id: 810033, point: home, data: &npcData{ID: 30101, Type: "Merchant", pages: map[int]string{0: `<html><body><a action="bypass -h npc_%objectId%_Buy 89">Shop</a></body></html>`}}}
+		n.y += 60
+		k := cellID(n.point)
+		g.npcs[k] = append(g.npcs[k], n)
+		g.shops = map[int32]storeList{89: {NPCs: []int32{30101}, Items: []product{{ID: 1060}, {ID: 1835}, {ID: 2509}}}}
+		g.tax = map[int32]int32{}
+		w.campus.index(g)
+	}
 	if march {
 		offsetX = 1300
 	}
@@ -222,8 +257,16 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 	if len(r.guards) != 1 {
 		t.Fatal("guard registration")
 	}
+	if buy {
+		r.boss.hp = 0
+		r.hideUntil(now.Add(15 * time.Second))
+	}
 	for _, s := range w.members {
 		must(s.syncNPCs())
+	}
+	if buy {
+		testRaidSupplies(t, &w, r, now)
+		now = now.Add(15 * time.Second)
 	}
 	joined, walking := false, false
 	for i := 0; i < 900 && !r.down.Load(); i++ {

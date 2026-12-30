@@ -85,7 +85,7 @@ func (w *worldTrio) cancelBartzClanExpedition(now time.Time) {
 	}
 	p, n := r.party, r.target
 	if w.bartzClanWorkEnabled(clanExpeditionFlag) && now.Before(r.until) && slices.Contains(w.parties, p) && p.focus == n &&
-		p.trip == nil && p.raid.boss == nil && p.raid.mass == nil && p.raid.travel == nil && p.clanTeam(r.leader) && r.sameRoster() && p.priority(n, now) > 0 {
+		p.trip == nil && p.raid.plan == nil && p.raid.boss == nil && p.raid.mass == nil && p.raid.travel == nil && p.clanTeam(r.leader) && r.sameRoster() && p.priority(n, now) > 0 {
 		return
 	}
 	w.clanPlans.run = nil
