@@ -38,7 +38,7 @@ func qaStrikeForClass(class, id int32) bool {
 func qaFirstLesson(class, id int32) bool {
 	switch class {
 	case 4, 19, 32, 5, 20, 33:
-		return qaStrikeForClass(class, id) || id == 147 || id == 153 || id == 217 || id == 232
+		return qaStrikeForClass(class, id) || id == 147 || id == 153 || id == 191 || id == 217 || id == 232
 	case 45, 56, 46, 57:
 		return qaStrikeForClass(class, id) || id == 100 || id == 211 || id == 212 || id == 227 || id == 231 ||
 			id == 205 && (class == 56 || class == 57) || id == 257 && (class == 45 || class == 46)
@@ -54,6 +54,13 @@ func (s *play) qaShieldEquipped() bool {
 
 func (s *play) qaLessonFits(v skillLearn) bool {
 	switch v.ID {
+	case 191:
+		d := v.Def
+		if !qaFirstLesson(s.selected.ClassID, v.ID) || d.Mode != "P" || d.TargetKind != "SELF" || len(v.Books) != 0 || len(d.passive) != 1 {
+			return false
+		}
+		op := d.passive[0]
+		return op.stat == "regMp" && op.value > 0 && !op.multiply && op.when == ""
 	case 147:
 		return v.Def.Mode == "P" && v.Def.Bonus > 0
 	case 153:
