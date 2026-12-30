@@ -64,12 +64,12 @@ func TestBartzOrdersStayTargets(t *testing.T) {
 	p.response.pullRadius = 1750
 	n := &npc{id: 400, data: &npcData{Type: "Monster", Level: 1}, point: camp.anchor, hp: 100, maxHP: 100}
 	a.visible = map[int32]*npc{n.id: n}
-	n.point.x += 900
+	n.x += 900
 	if p.priority(n, now) != 1 {
 		t.Fatal("local hunt blocked")
 	}
 	p.focus = n
-	n.point.x++
+	n.x++
 	if p.allowed(n, now) || p.bartzStay().anchor != camp.anchor {
 		t.Fatal("distant neutral target or drifting anchor")
 	}
