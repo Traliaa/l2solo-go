@@ -139,7 +139,8 @@ func (s *play) lessons(t template, known map[int32]int32) []skillLearn {
 		// Only offer ranks whose effects are executable. Never charge for a placeholder.
 		switch v.ID {
 		case 248:
-			if s.game.careers == nil || !(t.class == 56 && v.Level == 1 || (t.class == 57 || t.class == 118) && v.Level >= 1 && v.Level <= 5) || v.Def.ID != 248 || v.Def.DisplayLevel != v.Level || v.Def.Mode != "P" || !v.NPC || v.Auto || v.Cost <= 0 || len(v.Books) != 0 {
+			eligible := t.class == 56 && v.Level == 1 || (t.class == 57 || t.class == 118) && v.Level >= 1 && v.Level <= 5
+			if s.game.careers == nil || !eligible || v.Def.ID != 248 || v.Def.DisplayLevel != v.Level || v.Def.Mode != "P" || !v.NPC || v.Auto || v.Cost <= 0 || len(v.Books) != 0 {
 				continue
 			}
 		case 312:

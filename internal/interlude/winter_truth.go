@@ -88,9 +88,10 @@ func (x *dwarfStep) otherTruth() {
 		}
 	case 32022:
 		if x.action == "talk" {
-			if x.stage == 8 {
+			switch x.stage {
+			case 8:
 				x.page = "32022-01.htm"
-			} else if x.stage == 9 {
+			case 9:
 				x.page = "32022-03.htm"
 			}
 		} else if x.action == "32022-02.htm" && x.stage == 8 {
