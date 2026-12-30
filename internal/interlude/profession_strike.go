@@ -144,6 +144,11 @@ func (s *play) matchStrike(peer knownPeer, v *peerView, t template, w *attackSki
 			dmg = max(1, dmg/5)
 		}
 		hit := matchHit{damage: dmg, animation: anim, attempt: s.physicalAttempt(t, w, flags)}
+		// A failed Backstab still rolls Lethal, but cannot provoke a
+		// physical reaction when no direct hit passed the position check.
+		if w.id == 30 && dmg == 0 {
+			hit.attempt = nil
+		}
 		if w.id == 342 {
 			hit.touchDeath = w
 		}

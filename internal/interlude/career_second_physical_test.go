@@ -87,7 +87,7 @@ func TestSecondPhysicalPack(t *testing.T) {
 	if root == "" {
 		t.Skip("requires CT0 0.1.27 pack")
 	}
-	for id, maxRank := range map[int32]int32{92: 52, 223: 49, 263: 37, 412: 10} {
+	for id, maxRank := range map[int32]int32{30: 37, 92: 52, 223: 49, 263: 37, 412: 10} {
 		lo := id / 100 * 100
 		var batch struct {
 			Skills []skillDefinition `xml:"skill"`
@@ -111,7 +111,7 @@ func TestSecondPhysicalPack(t *testing.T) {
 				}
 				d.DisplayLevel = rank
 				d.Attack = w
-				if id == 263 {
+				if id == 30 || id == 263 {
 					checkStrike(t, d)
 				} else {
 					checkSecondPhysical(t, d)

@@ -273,7 +273,7 @@ func inheritedProfessionLessons(root string) (map[int][]skillLearn, error) {
 				continue
 			}
 			if (src.id == 32 || src.id == 35) && v.ID != 101 {
-				if v.ID != 105 && v.ID != 115 && v.ID != 129 && v.ID != 223 && v.ID != 28 {
+				if v.ID != 2 && v.ID != 105 && v.ID != 115 && v.ID != 129 && v.ID != 223 && v.ID != 28 {
 					continue
 				}
 			}

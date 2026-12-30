@@ -55,7 +55,12 @@ func checkStrike(t *testing.T, d skillDefinition) {
 			t.Fatal(err)
 		}
 	}
-	if d.ID == 263 {
+	if d.ID == 30 {
+		w := d.Attack
+		if w.rank != 37 || w.magicLevel != 74 || w.power != 5479 || w.blow != 30 || w.physicalCrit != 20 || w.cool != 720 || w.hit != 1080 || w.reuse != 11000 || w.reach != 40 || w.escape != 400 || w.cost != 125 || !w.follow || w.fullLethal != 4 || w.halfLethal != 1 {
+			t.Fatal("Backstab", w)
+		}
+	} else if d.ID == 263 {
 		w := d.Attack
 		if w.rank != 37 || w.reach != 40 || w.cost != 75 || w.halfLethal != 0 || w.blow != 20 || w.physicalCrit != 0 || w.cool != 720 || w.lethalRoll(w.magicLevel+6, 1, 49999) != fullLethal || w.lethalRoll(w.magicLevel, 1, 50000) != noLethal || w.lethalRoll(w.magicLevel+7, 1, 0) != noLethal {
 			t.Fatal("Deadly Blow", w)

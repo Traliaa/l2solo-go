@@ -13,7 +13,7 @@ import (
 	"l2solo/internal/storage"
 )
 
-var secondLines = []int32{15, 19, 28, 49, 65, 92, 101, 102, 115, 122, 127, 129, 164, 216, 223, 263, 289, 402, 403, 412, 1028, 1040, 1042, 1064, 1068, 1069, 1160, 1164, 1169, 1170, 1201, 1222, 1245, 1263, 1269, 1304, 1386, 1394}
+var secondLines = []int32{2, 11, 12, 15, 19, 28, 30, 49, 65, 92, 101, 102, 115, 122, 127, 129, 164, 216, 223, 263, 289, 402, 403, 412, 1028, 1040, 1042, 1064, 1068, 1069, 1075, 1126, 1127, 1160, 1164, 1169, 1170, 1201, 1222, 1245, 1263, 1269, 1304, 1386, 1394}
 
 func checkSecondClasses(t *testing.T, p gamePack) {
 	for id, extra := range map[int32]int32{15: 4, 4834: 0} {
@@ -139,7 +139,11 @@ func checkSecondClasses(t *testing.T, p gamePack) {
 				if i < 0 {
 					t.Fatal("lost lesson", skill, rank)
 				}
-				if skill == 164 || skill == 216 {
+				if threatControl(skill) {
+					checkThreatControl(t, s.learned[i])
+				} else if servitorRecovery(skill) {
+					checkServitorRecovery(t, s.learned[i])
+				} else if skill == 164 || skill == 216 {
 					checkSecondPassive(t, s.learned[i])
 				} else if skill == 15 || skill == 28 {
 					checkSingleThreat(t, s.learned[i])

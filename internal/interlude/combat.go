@@ -646,12 +646,12 @@ func (s *play) castPoint(now time.Time, n *npc, t template, w *attackSkill, arme
 	}
 	if elementalSpell(w.id) {
 		var targets []*npc
-		if !careerChant(w.id) && !servitorBuff(w.id) {
+		if !careerChant(w.id) && !servitorTarget(w.id) {
 			targets = s.spellTargets(n, w, now, rand.IntN)
 		}
 		s.pending = []impact{{targets: targets, target: n, launch: true, checkSight: hit > 550, at: s.ready.Add(-400 * time.Millisecond), spell: w, charged: mult > 1, shot: mult}}
 		c, loc, id := s.selected, s.pet.pos, s.pet.id
-		if servitorBuff(w.id) {
+		if servitorTarget(w.id) {
 			s.pending[0].servitorID = id
 		}
 		if w.aura {
@@ -829,11 +829,11 @@ func (s *play) skillAction(b []byte, now time.Time, center *point) error {
 				if w != nil && w.modifier != nil && !s.canCastModifier(now, t, w) {
 					return fail()
 				}
-				if w != nil && (w.aura || summonArea(w.id) || servitorBuff(w.id)) {
+				if w != nil && (w.aura || summonArea(w.id) || servitorTarget(w.id)) {
 					if len(s.pending) > 0 || now.Before(s.ready) || s.game.geo == nil {
 						return fail()
 					}
-					if summonArea(w.id) || servitorBuff(w.id) {
+					if summonArea(w.id) || servitorTarget(w.id) {
 						if !s.pet.servitor() || s.pet.dead || s.companion.hp <= 0 || s.pet.id == 0 {
 							return fail()
 						}

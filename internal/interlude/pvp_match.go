@@ -190,6 +190,9 @@ func (s *play) matchTickAt(now time.Time) error {
 			}
 			for range hits {
 				absorbed := min(s.matchCP, max(0, h.damage))
+				if h.attempt != nil && h.attempt.skill != nil && h.attempt.skill.id == 30 {
+					absorbed = 0
+				}
 				s.matchCP -= absorbed
 				s.health -= float64(max(0, h.damage) - absorbed)
 				if s.health <= 0 {

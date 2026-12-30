@@ -165,10 +165,20 @@ func (s *play) matchDamage(now time.Time, t template, v *peerView, w *attackSkil
 	if w == nil && hitRate(t.accuracy, v.evasion, mod) < int(roll(1000)) {
 		return 0, 0x80
 	}
+	// Backstab.calcSuccess runs before the shield check. Lethal is rolled
+	// independently by the caller, even if the primary effect is refused.
+	backstab := w != nil && w.id == 30
+	draw := func(k int) int { return int(roll(int32(k))) }
+	if backstab && !w.backstabSuccess(t, proximity, draw) {
+		return 0, 0
+	}
 	def := math.Max(1, v.defence)
 	ignore := w != nil && (fighterStrike(w.id) && w.focusLimit == 0 && !lethalSkill(w.id) && !bowStrike(w.id) || w.id == 261 || w.id == 284)
 	if !ignore && v.blockRate > 0 && shieldSector(combatDirection(v.point, pos), v.heading, v.blockAngle) {
 		if roll(100) > 90 {
+			if backstab && w.physicalCritical(t, draw(1000)) {
+				return 2, 0x40
+			}
 			return 1, 0x40
 		}
 		rate := v.blockRate
@@ -188,6 +198,9 @@ func (s *play) matchDamage(now time.Time, t template, v *peerView, w *attackSkil
 		return dmg, 0
 	}
 
+	if backstab {
+		return w.backstabDamage(t, def, proximity, shot, mult, attr, draw), 0
+	}
 	if w != nil && lethalDagger(w.id) {
 		return w.blowDamage(t, def, proximity, shot, mult, attr, func(k int) int { return int(roll(int32(k))) }), 0
 	}

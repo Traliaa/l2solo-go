@@ -81,7 +81,7 @@ func (p *gamePack) loadStrikeRanks(root string, batches map[int32]map[int32]skil
 		}
 		ranks[key] = &strikeRank{price: price, attack: *a}
 	}
-	if len(ranks) != 24*60+6*30 {
+	if len(ranks) != 25*60+6*30 {
 		return fmt.Errorf("incomplete fighter enchantments: %d", len(ranks))
 	}
 	p.fighterRanks = ranks
