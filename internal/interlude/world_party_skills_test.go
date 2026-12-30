@@ -122,6 +122,8 @@ func testMixedParty(t *testing.T, base *Game) {
 	lead.actor.here.Store(nil)
 	lead.publishPeer()
 
+	// Isolate the spell cost from a possible mana regeneration tick.
+	h.regen = now.Add(time.Minute)
 	before := h.mp
 	for range 8 {
 		pulse()
