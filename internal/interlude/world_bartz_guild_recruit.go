@@ -73,7 +73,7 @@ type guildVolunteer struct {
 // This one read sees membership, rank, capacity, both owners and marks in
 // one PostgreSQL snapshot. Only bot IDs from this world's chat are queried.
 // It does not expose a player's bag to a bot or hold Game.mu during SQL.
-func (s *play) guildVolunteers(ctx context.Context, c clanRecord, online map[int32]*participant) ([]guildVolunteer, error) {
+func (s *play) guildVolunteers(ctx context.Context, c clanRecord, online map[int32]*participant) (candidates []guildVolunteer, err error) {
 	ids := make([]int32, 0, len(online))
 	for id := range online {
 		ids = append(ids, id)
@@ -92,8 +92,11 @@ func (s *play) guildVolunteers(ctx context.Context, c clanRecord, online map[int
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var candidates []guildVolunteer
+	defer func() {
+		if closeErr := rows.Close(); err == nil && closeErr != nil {
+			candidates, err = nil, closeErr
+		}
+	}()
 	for rows.Next() {
 		var id int32
 		var owner, name string

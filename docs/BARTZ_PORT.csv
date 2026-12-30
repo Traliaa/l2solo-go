@@ -42,7 +42,7 @@
 "EscapeRoute.java","8fc63caee256a028cf27b9bec49f24205fac5fb8c5a372a9f2d330d18c955440","pending",
 "Expeditions.java","10081a7a96567c4ffd40798bbb72c7e34cae9e9a7935240c0e482b1ab0f341c0","excluded",
 "FaceTrade.java","1bd00e2f49e307b79613539a312900c6307e78c852f38ce62b58b60befce1c2d","partial","world_bartz_peer_match.go, market_inventory.go"
-"FarmArrival.java","1835227eb6f77ad22e70d1c862079cbfff676a5e5d6877086885f4f5099354b6","pending",
+"FarmArrival.java","1835227eb6f77ad22e70d1c862079cbfff676a5e5d6877086885f4f5099354b6","partial","world_bartz_farm_arrival.go"
 "FarmChoice.java","b20b12babebf177a1df9683ecdcbd5024177024ec482ef773b8f05712d7247fc","partial","world_bartz_fields.go, world_bartz_stall.go"
 "FarmContact.java","b43513e644ada819911795ec60ded98380e87e9f54a869cbc80c7af5e4452673","partial","world_bartz_farm_contact.go"
 "FarmKit.java","50789ed77de168aa14365768315f1119d5e92b7a241a71f8129dd1d2c7a74c7b","pending",
@@ -63,7 +63,7 @@
 "GiranGear.java","c2b9a8267626e7b2a4a3149e7e4515cf992cc1086e877d88cd5a0da1aa185e0b","partial","world_bartz_giran.go"
 "GiranHold.java","0080e54abac9eae25239fac17b6aef1971e13d407eb5ea496e994fe36dd25f73","pending",
 "GiranMarket.java","310d77385570797f438c65cabf77b69837cd13a658969dca4fa168057c3c40b9","partial","world_bartz_giran.go + world_bartz_giran_stall.go + world_bartz_giran_travel.go + world_bartz_giran_demand.go + world_bartz_giran_specialty.go + world_bartz_giran_production.go"
-"GiranNext.java","7566c5bdd9b76af4638926d4528dfdb481ba74e4225776509bb6cc4784c818b4","pending",
+"GiranNext.java","7566c5bdd9b76af4638926d4528dfdb481ba74e4225776509bb6cc4784c818b4","partial","world_bartz_giran_site.go"
 "GiranQuotes.java","eea56b226f2bc7a5f42ba796f056245f266cdeeedab98627f832facacac758fa","partial","world_bartz_giran_quotes.go + world_bartz_giran_competition.go + world_bartz_giran_demand.go"
 "GiranShift.java","4fb8ae35186f8402e423284492768eb28994e886d5cdf0544c62b28ea20df551","partial","world_bartz_giran_shift.go"
 "GiranSquare.java","636e4ee5bf2e02243d81f0634f6518971924b2ef772eccbf48c1057068819be2","partial","world_bartz_giran.go + world_bartz_giran_travel_route.go"
@@ -74,7 +74,7 @@
 "GuildAvailability.java","3fa11b58fca1b7515ae611eb7dcd1e289926a2a95fa30aad81629e9f6ae50a25","partial","world_bartz_clan_availability.go"
 "GuildCall.java","085b9b8daa75247b8b26f5daf151c69e5af31a97851325e2aa7503463cc9a577","partial","world_bartz_clan_expedition.go"
 "GuildLife.java","373f082161f8b2cc02eeac8c6db33a6c88dcce0bf0e4fc0a66527e4bf3732381","partial","world_bartz_clan_status.go"
-"GuildRecruit.java","d4d82a56eae6a6963a7e69589fc6726f6157b5190654fa89d3b7f089e96015a8","pending",
+"GuildRecruit.java","d4d82a56eae6a6963a7e69589fc6726f6157b5190654fa89d3b7f089e96015a8","partial","world_bartz_guild_recruit.go"
 "GuildSiege.java","7b221fd68a32687cf134244cc2d4ebc93cd4ef5a4d98831b0b7f6765e26a9af5","pending",
 "HealthStock.java","7d101cd293e31416b8e8a578e7de17a8c05b86d333019f7d64d6a3e7562d442b","partial","world_bartz_stock.go, world_supply.go, world_town.go"
 "Hunt.java","5c1a45316794291a6104fd28c6debd481224d7fcb5e129c7fe030d763972765f","partial","world_bartz_spoil.go, world_trio_hunt.go"
