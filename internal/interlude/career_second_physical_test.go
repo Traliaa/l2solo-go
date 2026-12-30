@@ -63,7 +63,7 @@ func checkSecondPhysical(t *testing.T, d skillDefinition) {
 		}
 		n.tickCurses(now.Add(3330 * time.Millisecond))
 		n.tickCurses(now.Add(3330 * time.Millisecond))
-		if n.hp != hp-339 {
+		if n.hp != hp-340 || n.fraction < .3399 || n.fraction > .3401 {
 			t.Fatal("bleed", hp, n.hp)
 		}
 		n.hp = 2

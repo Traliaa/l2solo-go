@@ -176,6 +176,12 @@ func fearDestination(p, src point, geo *region) point {
 	return geo.getValidLocation(p, point{int32(float64(p.x) + 500*math.Cos(radians)), int32(float64(p.y) + 500*math.Sin(radians)), p.z}, geoPolicy{})
 }
 func (n *npc) setCurse(now time.Time, m *npcCurse, src point, geo *region) {
+	// A refresh must not discard due ticks between two AI pulses.
+	if m.group == "BLEEDING" {
+		if old, ok := n.curses[m.group]; ok && old.period > 0 && !now.Before(old.next) {
+			n.tickCurses(now)
+		}
+	}
 	if m.group == "PA_DOWN" && now.Before(n.weakUntil) {
 		if m.priority < n.weakness.priority {
 			return

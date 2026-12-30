@@ -46,6 +46,7 @@ func (d skillDefinition) bindSecondPhysical(w *attackSkill, p map[*int32]string)
 		w.weapons = []string{"SWORD", "DAGGER", "DUAL"}
 		w.overHit = true
 		c.life, c.period = 20*time.Second, time.Duration(d.Effects[1].Ticks)*666*time.Millisecond
+		c.fractionalDot = true
 		c.value, err = d.scalar(d.Effects[1].Power)
 	case 412:
 		// The XML has affectRange but targetType ONE. There is no splash.

@@ -22,7 +22,17 @@ func qaStarterLesson(class, id int32) bool {
 }
 
 func qaStrikeForClass(class, id int32) bool {
-	return id == 92 && (class == 4 || class == 5) || id == 260 && (class == 46 || class == 57) || id == 190 && class == 46
+	switch id {
+	case 92:
+		return class == 4 || class == 5
+	case 223:
+		return class == 32 || class == 33
+	case 260:
+		return class == 46 || class == 57
+	case 190:
+		return class == 46
+	}
+	return false
 }
 
 func qaFirstLesson(class, id int32) bool {
@@ -66,7 +76,7 @@ func (s *play) qaLessonFits(v skillLearn) bool {
 		return v.Def.Bonus > 1
 	case 294, 295:
 		return v.Def.Bonus > 0
-	case 92, 190, 260:
+	case 92, 190, 223, 260:
 		if !qaStrikeForClass(s.selected.ClassID, v.ID) || !qaStrikeDefinition(v.Def) {
 			return false
 		}
@@ -121,6 +131,10 @@ func qaStrikeDefinition(d skillDefinition) bool {
 		return false
 	}
 	switch d.ID {
+	case 223:
+		return d.Mode == "A2" && w.reach == 40 && w.escape == 400 && w.follow && w.overHit &&
+			w.trait == "BLEED" && w.curse != nil && w.curse.group == "BLEEDING" && w.curse.con && w.curse.value > 0 &&
+			slices.Equal(w.weapons, []string{"SWORD", "DAGGER", "DUAL"})
 	case 260:
 		return d.Mode == "A2" && w.curse != nil && w.curse.group == "STUN" && slices.Equal(w.weapons, []string{"BLUNT"})
 	case 190:
@@ -137,7 +151,11 @@ func (s *play) qaSecondStrike(now time.Time, n *npc, t template) int32 {
 		if t.level < 20 {
 			return 0
 		}
-	case 5, 46, 57:
+	case 32:
+		if t.level < 24 {
+			return 0
+		}
+	case 5, 33, 46, 57:
 		if t.level < 40 {
 			return 0
 		}
@@ -165,7 +183,9 @@ func (s *play) qaSecondStrike(now time.Time, n *npc, t template) int32 {
 	}
 	if best != 0 {
 		n.mu.Lock()
-		alive := n.hp > 0 && (best != 92 || !n.resolving && !now.Before(n.curses["STUN"].until))
+		// Sting also deals immediate damage. An active bleed does not
+		// block a new hit after reuse, even if the old bleed is stronger.
+		alive := n.hp > 0 && !n.resolving && (best != 92 || !now.Before(n.curses["STUN"].until))
 		n.mu.Unlock()
 		if !alive {
 			return 0
