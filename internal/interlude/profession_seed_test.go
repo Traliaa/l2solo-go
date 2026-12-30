@@ -90,7 +90,8 @@ func TestEnergyBoltSeedResistance(t *testing.T) {
 	now := time.Now()
 	w := &attackSkill{id: 1274, element: -1}
 	n := &npc{data: &npcData{elementDefence: [6]int32{30, 50, 70}}}
-	s := play{life: life{boosts: make(map[int32]herbEffect)}}
+	var s play
+	s.boosts = make(map[int32]herbEffect)
 	until := now.Add(5 * time.Second)
 	s.seeds.add(1285, until)
 	check := func(at time.Time, want float64) {

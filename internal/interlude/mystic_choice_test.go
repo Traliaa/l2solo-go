@@ -36,7 +36,8 @@ func TestMysticScriptLinks(t *testing.T) {
 			g.orcPages = map[int32]map[string]string{416: {entry: "start", "30585-07.htm": "resume"}}
 			g.clericPages = map[string]string{"30022-01": "start"}
 			n := &npc{id: 71, data: &npcData{ID: tc.start}}
-			s := &play{inside: true, user: "m", game: g, stream: &stream{Conn: &packetSink{}}, target: n.id, visible: map[int32]*npc{n.id: n}, selected: &character{OwnerName: "m", ObjectID: 1, ClassID: tc.parent, Xp: 19}, life: life{actor: &participant{id: 1, owner: "m"}}}
+			s := &play{inside: true, user: "m", game: g, stream: &stream{Conn: &packetSink{}}, target: n.id, visible: map[int32]*npc{n.id: n}, selected: &character{OwnerName: "m", ObjectID: 1, ClassID: tc.parent, Xp: 19}}
+			s.actor = &participant{id: 1, owner: "m"}
 			s.health = 100
 			click := func(cmd, want string) {
 				t.Helper()
