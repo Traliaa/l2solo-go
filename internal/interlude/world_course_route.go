@@ -340,13 +340,14 @@ func (s *play) walkCourseLeg(to point, now time.Time) error {
 }
 
 type courseTrip struct {
-	actor   *play
-	step    courseStep
-	target  *npc
-	until   time.Time
-	back    bool
-	last    point
-	stalled time.Time
+	ivoryWalk bool
+	actor     *play
+	step      courseStep
+	target    *npc
+	until     time.Time
+	back      bool
+	last      point
+	stalled   time.Time
 
 	// Diagnostic counts for this trip only. Neither indicates quest credit.
 	qaScans, qaSwitches int
@@ -367,6 +368,11 @@ func (t *huntingParty) chooseCourse(now time.Time) *courseTrip {
 					if t.qaHolyRecall(s, now) {
 						step.use = 736
 					} else {
+						if t.qaIvoryWalk(s, now) {
+							if _, ok := s.qaIvoryNext(); ok {
+								return &courseTrip{actor: s, ivoryWalk: true, until: now.Add(14 * time.Minute)}
+							}
+						}
 						step = s.supplyStep(t.campus, now)
 					}
 				}
@@ -499,6 +505,17 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 		}
 		t.trip = nil
 		t.nextCourse = now.Add(time.Minute)
+		return false, nil
+	}
+	if trip.ivoryWalk {
+		if t.qaIvoryWalk(s, now) {
+			if to, ok := s.qaIvoryNext(); ok {
+				return true, s.processAt(s.ctx, packet{1}.ints(to.x, to.y, to.z, from.x, from.y, from.z, 1), now)
+			}
+		}
+		t.trip = nil
+		t.nextCourse = now
+		t.fieldLevel = 0
 		return false, nil
 	}
 	if trip.back {
