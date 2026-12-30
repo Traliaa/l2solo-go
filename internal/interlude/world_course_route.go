@@ -487,6 +487,11 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 		return true, nil
 	}
 	from := position(s.selected)
+	if trip.ivoryWalk != nil && s.controlled(now, true) {
+		// Root blocks movement. Keep the original deadline, without retrying clicks.
+		trip.stalled = time.Time{}
+		return true, nil
+	}
 	if trip.stalled.IsZero() || distance3(from, trip.last) > 40 || s.auto != nil {
 		trip.last = from
 		trip.stalled = now.Add(20 * time.Second)
@@ -567,7 +572,12 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 			}
 			s.qaTravel.holyRecall = now.Add(qaInterval)
 			t.fieldLevel = 0
-			return true, s.processAt(s.ctx, packet{0x14}.ints(s.findItem(736).ObjectID, 0), now)
+			before := s.count(736)
+			err := s.processAt(s.ctx, packet{0x14}.ints(s.findItem(736).ObjectID, 0), now)
+			if s.count(736) < before {
+				s.qaTravel.holyOnFoot = true
+			}
+			return true, err
 		}
 		if v := s.findItem(trip.step.use); v != nil {
 			return true, s.process(s.ctx, packet{0x14}.ints(v.ObjectID, 0))

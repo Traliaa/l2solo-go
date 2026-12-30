@@ -70,7 +70,7 @@ func (m *courseMap) qaOrenLessons(s *play, at point) bool {
 func (t *huntingParty) qaHolyRecall(s *play, now time.Time) bool {
 	if !s.qaPilot || len(t.members) != 1 || !s.worldBot || !s.ownsCharacter() || s.selected.ClassID != 5 ||
 		!qaIvoryFloor(position(s.selected)) || s.count(holyBookID) < 1 || !validTownScroll(s.findItem(736)) ||
-		now.Before(s.qaTravel.holyRecall) || s.qaSavingForTrial() || s.qaHunting(now) || !s.partyReady(now) ||
+		s.qaTravel.holyOnFoot || now.Before(s.qaTravel.holyRecall) || s.qaSavingForTrial() || s.qaHunting(now) || !s.partyReady(now) ||
 		s.auto != nil || s.closingOn != nil || len(s.move.path)+len(s.move.remaining) > 0 || !t.safeDeparture() {
 		return false
 	}

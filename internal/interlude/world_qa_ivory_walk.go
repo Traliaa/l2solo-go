@@ -92,9 +92,14 @@ func (r *region) qaRoadClick(from point, road []point) (point, bool) {
 	return point{}, false
 }
 
-func (s *play) qaIvoryNext() (point, bool) {
-	return s.game.geo.qaIvoryTurnHome(position(s.selected))
+// A restored stack cannot tell us whether the last session consumed
+// a scroll. Never replay UseItem for a book already present on login.
+func (s *play) qaResumeIvory() {
+	if s.qaPilot && s.selected != nil && s.selected.ClassID == 5 && s.count(holyBookID) > 0 {
+		s.qaTravel.holyOnFoot = true
+	}
 }
+
 func (r *region) qaIvoryTurnHome(from point) (point, bool) {
 	if to, ok := r.qaRoadClick(from, qaIvoryRoad[:]); ok {
 		return to, true
@@ -109,7 +114,7 @@ func (r *region) qaIvoryTurnHome(from point) (point, bool) {
 }
 
 func (t *huntingParty) qaIvoryWalk(s *play, now time.Time) bool {
-	if !s.qaPilot || len(t.members) != 1 || !s.worldBot || !s.ownsCharacter() || s.selected.ClassID != 5 || s.count(holyBookID) < 1 || s.count(736) != 0 ||
+	if !s.qaPilot || len(t.members) != 1 || !s.worldBot || !s.ownsCharacter() || s.selected.ClassID != 5 || s.count(holyBookID) < 1 || !s.qaTravel.holyOnFoot && s.count(736) != 0 ||
 		s.qaSavingForTrial() || s.qaHunting(now) || !s.partyReady(now) || s.auto != nil || s.closingOn != nil || len(s.move.path)+len(s.move.remaining) > 0 ||
 		t.campus == nil || !t.safeDeparture() || s.controlled(now, true) {
 		return false

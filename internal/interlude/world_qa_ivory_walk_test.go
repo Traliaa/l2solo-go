@@ -40,6 +40,17 @@ func TestQAIvoryRecovery(t *testing.T) {
 	if p.qaIvoryWalk(s, now) || !p.qaHolyRecall(s, now) {
 		t.Fatal("before charge")
 	}
+	// Even a remaining stack of one is ambiguous after a reconnect.
+	for _, quantity := range []int32{1, 2} {
+		s.findItem(736).Quantity = quantity
+		s.qaTravel = qaTravel{}
+		s.qaResumeIvory()
+		trip := p.chooseCourse(now)
+		if p.qaHolyRecall(s, now) || trip == nil || len(trip.ivoryWalk) == 0 || s.count(736) != quantity {
+			t.Fatal("replayed escape", quantity)
+		}
+	}
+	s.qaTravel = qaTravel{}
 	s.bags[1] = s.bag()[:2]
 	if p.qaHolyRecall(s, now) || s.count(57) != 0 || s.count(736) != 0 {
 		t.Fatal("after charge")
@@ -49,6 +60,17 @@ func TestQAIvoryRecovery(t *testing.T) {
 		t.Fatal("cast in progress")
 	}
 	s.pending = nil
+	s.boosts = map[int32]herbEffect{368: {id: 368, group: "ROOT_MAGICALLY", until: now.Add(time.Minute)}}
+	if p.qaIvoryWalk(s, now) {
+		t.Fatal("rooted")
+	}
+	s.boosts = nil
+	old := geo.tiles[[2]int32{22, 19}]
+	delete(geo.tiles, [2]int32{22, 19})
+	if p.qaIvoryTrip(s, now) != nil {
+		t.Fatal("missing Oren tile")
+	}
+	geo.tiles[[2]int32{22, 19}] = old
 	s.selected.Sp--
 	if p.qaIvoryWalk(s, now) {
 		t.Fatal("insufficient SP")
@@ -100,6 +122,7 @@ func TestQAIvoryRecovery(t *testing.T) {
 				s.advance(now)
 				s.move = motion{}
 				s.qaTravel = qaTravel{}
+				s.qaResumeIvory()
 				p.trip = nil
 				p.trip = p.chooseCourse(now)
 				if p.trip == nil || len(p.trip.ivoryWalk) == 0 {
@@ -144,7 +167,7 @@ func TestQAIvoryRecoveryMid(t *testing.T) {
 	for _, road := range [][]point{qaIvoryRoad[:], qaIvoryWest[:]} {
 		for j, a := range road[:len(road)-1] {
 			set(a)
-			b, ok := s.qaIvoryNext()
+			b, ok := s.game.geo.qaIvoryTurnHome(position(s.selected))
 			if !ok {
 				t.Errorf("blocked %d %v", j, a)
 				continue
@@ -157,7 +180,7 @@ func TestQAIvoryRecoveryMid(t *testing.T) {
 			for _, idx := range []int{len(path) / 4, len(path) / 2, 3 * len(path) / 4} {
 				at := path[idx]
 				set(at)
-				via, ok := s.qaIvoryNext()
+				via, ok := s.game.geo.qaIvoryTurnHome(position(s.selected))
 				if !ok || via != b {
 					t.Error("mid", j, a, at, b, via, ok)
 				}
@@ -220,7 +243,7 @@ func TestQAIvoryRecoverySample(t *testing.T) {
 				count++
 				s.selected.PosX, s.selected.PosY, s.selected.PosZ = a.x, a.y, a.z
 				for i := 0; i < 8; i++ {
-					via, ok := s.qaIvoryNext()
+					via, ok := s.game.geo.qaIvoryTurnHome(position(s.selected))
 					if !ok || i == 7 {
 						fail = append(fail, a)
 						break

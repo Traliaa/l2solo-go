@@ -7,6 +7,7 @@ import "time"
 type qaTravel struct {
 	holyRetry, holyPickup time.Time
 	holyRecall            time.Time
+	holyOnFoot            bool
 	goal                  point
 	best                  float64
 	deadline              time.Time
