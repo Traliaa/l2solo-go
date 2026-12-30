@@ -637,7 +637,7 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
 			}
 		}
 		// A cancelled escape must not leave the player locked until the old deadline.
-		if len(s.pending) == 1 && s.pending[0].spell != nil && s.pending[0].spell.id == 2214 {
+		if len(s.pending) == 1 && s.pending[0].spell != nil && (s.pending[0].spell.id == 2214 || s.pending[0].spell.id == 2013) {
 			switch b[0] {
 			case 1, 0x37:
 				s.ready = time.Time{}

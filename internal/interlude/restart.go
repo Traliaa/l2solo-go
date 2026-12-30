@@ -83,6 +83,16 @@ func (m *restartMap) load(root string) error {
 	return nil
 }
 func (m *restartMap) town(p point, race int32) []point {
+	town := m.townName(p, race)
+	if len(m.towns[town]) == 0 {
+		town = "talking_island_town"
+	}
+	return m.towns[town]
+}
+
+// Item casts need to distinguish a missing destination from the emergency
+// fallback used to revive a dead player.
+func (m *restartMap) townName(p point, race int32) string {
 	name := [...]string{"HUMAN", "ELF", "DARK_ELF", "ORC", "DWARF"}[race]
 	town := m.grid[xy{(p.x >> 15) + 20, (p.y >> 15) + 18}]
 	for _, z := range m.zones {
@@ -100,10 +110,7 @@ func (m *restartMap) town(p point, race int32) []point {
 	if alt := m.bans[town][name]; alt != "" {
 		town = alt
 	}
-	if len(m.towns[town]) == 0 {
-		town = "talking_island_town"
-	}
-	return m.towns[town]
+	return town
 }
 func (s *play) restoreLife(hp float64, level int32) {
 	s.reviveOffer = false
