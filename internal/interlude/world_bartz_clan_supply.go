@@ -30,16 +30,23 @@ func (p *huntingParty) supplyMembers() (ids [3]int32) {
 }
 
 func (w *worldTrio) tryBartzClanSupply(now time.Time) (*huntingParty, error) {
+	if w.bartzClanWorkEnabled(clanLedgerFlag) {
+		return w.clanPlan(now.Truncate(time.Microsecond), clanSupplyFlag, &w.clanPlans.supply, w.supplyLedgerClan)
+	}
 	return w.clanPlan(now, clanSupplyFlag, &w.clanPlans.supply, w.supplyClan)
 }
 
 // Reject split, equipped, linked or altered stacks. Never infer that a
 // replacement object in the same character's bag belongs to the clan.
 func (s *play) supplyStack(items bag, owner int32) (*held, bool) {
+	return s.supplyStackFor(items, owner, clanPotion)
+}
+
+func (s *play) supplyStackFor(items bag, owner, item int32) (*held, bool) {
 	var v *held
 	for i := range items {
 		h := &items[i]
-		if h.ItemID != clanPotion {
+		if h.ItemID != item {
 			continue
 		}
 		if v != nil || h.CharacterID != owner || !s.warehouseAllowed(*h, true) {
@@ -85,12 +92,21 @@ func (w *worldTrio) supplyMember(p *huntingParty, l *play, n *npc, now time.Time
 }
 
 type bartzSupplyMove struct {
+	ledger              bool
+	item                int32
 	party               *huntingParty
 	lead, mate, visitor *play
 	keeper              *npc
 	back                int32
 	action              string
 	now                 time.Time
+}
+
+func (m *bartzSupplyMove) product() int32 {
+	if m.ledger {
+		return m.item
+	}
+	return clanPotion
 }
 
 func (m *bartzSupplyMove) ready(w *worldTrio) bool {
@@ -101,6 +117,9 @@ func (m *bartzSupplyMove) ready(w *worldTrio) bool {
 	}
 	if id, err := s.warehouseAccess(n, true, m.back == 0); err != nil || id != l.actor.id {
 		return false
+	}
+	if m.ledger {
+		return w.bartzClanWorkEnabled(clanLedgerFlag) && l.actor.clan.rank >= 1 && b.actor.clan.rank >= 1 && peerNear(l, b) && b.bartzFundKeeper() == n
 	}
 	chosen, back := w.supplyMember(m.party, l, n, m.now)
 	return chosen == b && back == m.back
@@ -120,6 +139,11 @@ func (w *worldTrio) supplyClan(p *huntingParty, l *play, now time.Time) (bool, e
 		return false, nil
 	}
 	m := bartzSupplyMove{party: p, lead: l, mate: b, visitor: l, keeper: n, back: back, action: "WithdrawC", now: now}
+	return m.transfer(w)
+}
+
+func (m *bartzSupplyMove) transfer(w *worldTrio) (bool, error) {
+	l, b, n, p, back, now := m.lead, m.mate, m.keeper, m.party, m.back, m.now
 	if back > 0 {
 		m.visitor, m.action = b, "DepositC"
 	}
@@ -165,6 +189,9 @@ func (w *worldTrio) supplyClan(p *huntingParty, l *play, now time.Time) (bool, e
 		if !m.ready(w) {
 			return errRefused
 		}
+		if m.ledger {
+			return m.postLedger(ctx, tx, q, a, z, stored)
+		}
 		if back > 0 {
 			return m.deposit(ctx, tx, q, z, stored)
 		}
@@ -178,21 +205,28 @@ func (w *worldTrio) supplyClan(p *huntingParty, l *play, now time.Time) (bool, e
 	}
 
 	// Publish only after commit. The leader's inventory has zero net change.
-	if w.clanPlans.issued == nil {
-		w.clanPlans.issued = make(map[int32]bartzClanIssue)
-	}
-	record := w.clanPlans.issued[b.actor.id]
-	if back > 0 {
-		record.issued = 0
+	if m.ledger {
+		// Never let an old in-memory receipt authorize a return of ledger stock.
+		delete(w.clanPlans.issued, b.actor.id)
 	} else {
-		v := z.findItem(clanPotion)
-		record = bartzClanIssue{leader: l.actor.id, object: v.ObjectID, issued: v.Quantity - b.count(clanPotion), after: v.Quantity, clan: l.actor.clan.name, members: p.supplyMembers(), check: now.Add(5 * time.Minute), until: now.Add(30 * time.Minute)}
+		if w.clanPlans.issued == nil {
+			w.clanPlans.issued = make(map[int32]bartzClanIssue)
+		}
+		record := w.clanPlans.issued[b.actor.id]
+		if back > 0 {
+			record.issued = 0
+		} else {
+			v := z.findItem(clanPotion)
+			record = bartzClanIssue{leader: l.actor.id, object: v.ObjectID, issued: v.Quantity - b.count(clanPotion), after: v.Quantity, clan: l.actor.clan.name, members: p.supplyMembers(), check: now.Add(5 * time.Minute), until: now.Add(30 * time.Minute)}
+		}
+		w.clanPlans.issued[b.actor.id] = record
+	}
+	if back == 0 {
 		if w.peerTrade.bought == nil {
 			w.peerTrade.bought = make(map[[2]int32]time.Time)
 		}
-		w.peerTrade.bought[[2]int32{b.actor.id, clanPotion}] = record.until
+		w.peerTrade.bought[[2]int32{b.actor.id, m.product()}] = now.Add(30 * time.Minute)
 	}
-	w.clanPlans.issued[b.actor.id] = record
 	if b.bags == nil {
 		b.bags = make(map[int32]bag)
 	}
@@ -204,14 +238,26 @@ func (w *worldTrio) supplyClan(p *huntingParty, l *play, now time.Time) (bool, e
 func (m *bartzSupplyMove) withdrawPlan(stored bag) (bag, int32, error) {
 	l, b := m.lead, m.mate
 	owner := l.actor.id
-	v, ok := l.supplyStack(stored, owner)
-	if !ok || v == nil || v.Quantity <= 10 || b.count(clanPotion) >= 5 {
+	item := m.product()
+	reserve, limit := supplyBounds(item)
+	v, ok := l.supplyStackFor(stored, owner, item)
+	if !ok || v == nil || v.Quantity <= reserve || b.count(item) >= 5 {
 		return nil, 0, errRefused
 	}
-	if _, ok = l.supplyStack(l.bag(), owner); !ok {
+	if _, ok = l.supplyStackFor(l.bag(), owner, item); !ok {
 		return nil, 0, errRefused
 	}
-	amount := min(v.Quantity-10, 20-b.count(clanPotion))
+	amount := min(v.Quantity-reserve, limit-b.count(item))
+	if m.ledger {
+		unit := b.supplyUnit(item)
+		if unit <= 0 || !b.needsSupply(item) {
+			return nil, 0, errRefused
+		}
+		amount -= amount % unit
+		if amount <= 0 {
+			return nil, 0, errRefused
+		}
+	}
 	var left bag
 	for _, s := range []*play{l, b} {
 		stats := s.base()
@@ -236,19 +282,20 @@ func (m *bartzSupplyMove) withdraw(ctx context.Context, tx *sql.Tx, q *storage.Q
 	if err = side.write(ctx, tx, q, stored, left); err != nil {
 		return err
 	}
-	lines := []goodsLine{{item: clanPotion, qty: amount}}
+	item := m.product()
+	lines := []goodsLine{{item: item, qty: amount}}
 	if err = a.creditGoods(ctx, q, lines, l.base().maxLoad); err != nil {
 		return err
 	}
-	v := a.findItem(clanPotion)
-	if v == nil || v.Quantity != l.count(clanPotion)+amount {
+	v := a.findItem(item)
+	if v == nil || v.Quantity != l.count(item)+amount {
 		return errRefused
 	}
 	lines[0].object = v.ObjectID
 	if err = exchangeGoods(ctx, q, a, z, lines, nil, l.base().maxLoad, b.base().maxLoad); err != nil {
 		return err
 	}
-	if a.count(clanPotion) != l.count(clanPotion) || z.count(clanPotion) != b.count(clanPotion)+amount {
+	if a.count(item) != l.count(item) || z.count(item) != b.count(item)+amount {
 		return errRefused
 	}
 	return nil
@@ -256,11 +303,13 @@ func (m *bartzSupplyMove) withdraw(ctx context.Context, tx *sql.Tx, q *storage.Q
 
 func (m *bartzSupplyMove) depositPlan(stored bag) (bag, bag, error) {
 	b, owner := m.mate, m.lead.actor.id
-	if _, ok := b.supplyStack(stored, owner); !ok {
+	item := m.product()
+	reserve, _ := supplyBounds(item)
+	if _, ok := b.supplyStackFor(stored, owner, item); !ok {
 		return nil, nil, errRefused
 	}
-	v, ok := b.supplyStack(b.bag(), b.actor.id)
-	if !ok || v == nil || m.back <= 0 || m.back > v.Quantity-10 {
+	v, ok := b.supplyStackFor(b.bag(), b.actor.id, item)
+	if !ok || v == nil || m.back <= 0 || m.back > v.Quantity-reserve {
 		return nil, nil, errRefused
 	}
 	quote := *v
