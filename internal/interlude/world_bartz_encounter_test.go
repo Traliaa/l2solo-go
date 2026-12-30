@@ -602,4 +602,7 @@ func testBartzRaiseStorage(t *testing.T, lead, guest *play, now time.Time) {
 	if os.Getenv("TEST_TRIO_AVAILABILITY") == "1" {
 		testClanAvailabilityStorage(t, lead, guest, now)
 	}
+	if os.Getenv("TEST_TRIO_CLAN_STATUS") == "1" {
+		testClanStatusStorage(t, lead, guest, now)
+	}
 }
