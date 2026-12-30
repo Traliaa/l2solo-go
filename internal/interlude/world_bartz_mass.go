@@ -18,6 +18,7 @@ type bartzSeat struct {
 }
 
 type bartzMass struct {
+	coalition       *raidCoalition
 	teams           []*huntingParty
 	commander, tank *play
 	target          *npc
@@ -80,17 +81,9 @@ func massSeats(seats []bartzSeat) []bartzSeat {
 		}
 		group := []bartzSeat{lead}
 		low, high := lead.low, lead.high
-	next:
 		for _, s := range seats {
-			if s.party == lead.party || max(high, s.high)-min(low, s.low) > 7 {
+			if !lead.compatible(s, low, high) {
 				continue
-			}
-			to := position(lead.raid.tank.selected)
-			for _, member := range s.party.members {
-				from := position(member.selected)
-				if distance3(from, to) > 700 || !member.game.geo.huntSight(from, to) || !member.game.geo.canMoveToTarget(from, to, geoPolicy{}) {
-					continue next
-				}
 			}
 			low, high = min(low, s.low), max(high, s.high)
 			group = append(group, s)
@@ -103,6 +96,20 @@ func massSeats(seats []bartzSeat) []bartzSeat {
 		}
 	}
 	return nil
+}
+
+func (lead bartzSeat) compatible(s bartzSeat, low, high int32) bool {
+	if s.party == lead.party || max(high, s.high)-min(low, s.low) > 7 {
+		return false
+	}
+	to := position(lead.raid.tank.selected)
+	for _, member := range s.party.members {
+		from := position(member.selected)
+		if distance3(from, to) > 700 || !member.game.geo.huntSight(from, to) || !member.game.geo.canMoveToTarget(from, to, geoPolicy{}) {
+			return false
+		}
+	}
+	return true
 }
 
 // Do not start a fight while a second trio is still on its way.
@@ -139,11 +146,14 @@ func (m *bartzMass) gather(p *huntingParty, now time.Time) (bool, error) {
 // Use the very same Strategy Guide check and invitation handlers as
 // matchRequest. Hold Game.mu over both actions so no human invitation can
 // intervene and be accepted by the automated group.
-func openMassChannel(seats []bartzSeat, now time.Time) *channelView {
+func openMassChannel(seats []bartzSeat, now time.Time, coalition *raidCoalition) *channelView {
 	lead := seats[0].leader
 	g := lead.game
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if coalition != nil && !coalition.sameClans(g, now) {
+		return nil
+	}
 	for _, seat := range seats {
 		for _, s := range seat.party.members {
 			if s.actor.roster() != seat.raid.roster || s.actor.cc != nil || s.actor.invite != nil || !s.actor.mapBot {
@@ -205,6 +215,7 @@ func (m *bartzMass) close(now time.Time) error {
 
 func (w *worldTrio) bartzMass(now time.Time) error {
 	enabled := w.g != nil && w.g.server.ID == 1 && !w.qa && os.Getenv("L2SOLO_BARTZ_MASS") == "1"
+	coalitions := enabled && os.Getenv("L2SOLO_BARTZ_COALITION") == "1"
 	seen := map[*bartzMass]bool{}
 	for _, p := range w.parties {
 		m := p.raid.mass
@@ -212,6 +223,12 @@ func (w *worldTrio) bartzMass(now time.Time) error {
 			continue
 		}
 		seen[m] = true
+		if m.coalition != nil && (!coalitions || !m.coalition.intact(w.g, now)) {
+			if err := m.close(now); err != nil {
+				return err
+			}
+			continue
+		}
 		for _, q := range m.teams {
 			if !enabled || !slices.Contains(w.parties, q) || q.raid.mass != m || w.massBusy(q) || !q.raidIntact(now) || q.raid.boss.raid.down.Load() {
 				if err := m.close(now); err != nil {
@@ -220,6 +237,9 @@ func (w *worldTrio) bartzMass(now time.Time) error {
 				break
 			}
 		}
+	}
+	if err := w.advanceCoalitions(now, coalitions); err != nil {
+		return err
 	}
 	if !enabled || len(w.parties) < 2 {
 		return nil
@@ -248,27 +268,41 @@ func (w *worldTrio) bartzMass(now time.Time) error {
 		if len(seats) < 2 {
 			continue
 		}
-		selected := massSeats(seats)
-		if len(selected) < 2 {
-			continue
+		if coalitions {
+			reserved, err := w.proposeCoalition(seats, now)
+			if err != nil {
+				return err
+			}
+			if reserved {
+				continue
+			}
+			seats = slices.DeleteFunc(seats, clanSeat)
 		}
-		view := openMassChannel(selected, now)
-		if view == nil {
-			continue
-		}
-		lead := selected[0]
-		m := &bartzMass{commander: lead.leader, tank: lead.raid.tank, target: lead.raid.target, view: view, rally: position(lead.raid.tank.selected), gathering: true}
-		for _, s := range selected {
-			p := s.party
-			m.teams = append(m.teams, p)
-			s.raid.mass, s.raid.target = m, lead.raid.target
-			s.raid.deadline, s.raid.pullUntil = now.Add(5*time.Minute), now.Add(20*time.Second)
-			p.raid, p.focus = s.raid, boss
-		}
-		openRaidLoot(boss, m.teams)
-		if w.claims != nil {
-			w.claims[boss] = lead.party
+		if selected := massSeats(seats); len(selected) >= 2 {
+			w.launchMass(selected, now, nil)
 		}
 	}
 	return nil
+}
+
+func (w *worldTrio) launchMass(selected []bartzSeat, now time.Time, c *raidCoalition) bool {
+	view := openMassChannel(selected, now, c)
+	if view == nil {
+		return false
+	}
+	lead := selected[0]
+	boss := lead.raid.boss
+	m := &bartzMass{coalition: c, commander: lead.leader, tank: lead.raid.tank, target: lead.raid.target, view: view, rally: position(lead.raid.tank.selected), gathering: true}
+	for _, s := range selected {
+		p := s.party
+		m.teams = append(m.teams, p)
+		s.raid.mass, s.raid.target = m, lead.raid.target
+		s.raid.deadline, s.raid.pullUntil = now.Add(5*time.Minute), now.Add(20*time.Second)
+		p.raid, p.focus = s.raid, boss
+	}
+	openRaidLoot(boss, m.teams)
+	if w.claims != nil {
+		w.claims[boss] = lead.party
+	}
+	return true
 }
