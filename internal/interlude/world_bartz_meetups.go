@@ -39,6 +39,12 @@ func (w *worldTrio) rememberMeetup(p *huntingParty, r *bartzPullRecord, gained [
 	if leader < 0 {
 		return
 	}
+	if w.g.bartzReferralEnabled() {
+		w.rememberReferrals(p, r, gained)
+	}
+	if !w.meetupsEnabled() {
+		return
+	}
 	a := group.members[0]
 	for i, s := range p.members {
 		if i == leader || s.actor.id == a.id {
