@@ -13,7 +13,7 @@
 "BotEffects.java","6ebe12643029c167542dad10bcfeabfc1db12bdc47f315ea5aa11326e9cce6d6","pending",
 "BotInbox.java","010a38bff2aed78a9f028983d7963968413e9161483186e858e56de016bca3b7","pending",
 "BotPace.java","08fac428c24aaad558080784422ecddee7904abc170196259e82eb6c3d7e10ac","logic","pace.go"
-"BotParty.java","a19129abfcdd16f7553cc505e2b42941cf4e0eb24c43ddf937f6153f75ba69d1","pending",
+"BotParty.java","a19129abfcdd16f7553cc505e2b42941cf4e0eb24c43ddf937f6153f75ba69d1","partial","world_bartz_party.go"
 "Campaign.java","3b3749cd31d798e34c7600198e93a64a6eb6b2505af01d4668952bfe97b43daa","pending",
 "Captain.java","87b3cffa8a5c02f7fad56d52584e25ffabd9472ecea47db3915f919ed43db146","pending",
 "ChatFlow.java","8ce45de5996d03c3793c80614624940933e367f8b2e6222c53a4de2eb212acc3","pending",
@@ -40,7 +40,7 @@
 "Dialogue.java","a5374253a40f464b7cc100eb092215008dcf496b62f7cff76935c777c4fb2e9a","pending",
 "Diplomacy.java","6c94af9585788ed64329e3f05c36c47e4aaf9097839ace168e1a8bea0ddd1a2a","pending",
 "EscapeRoute.java","8fc63caee256a028cf27b9bec49f24205fac5fb8c5a372a9f2d330d18c955440","pending",
-"Expeditions.java","10081a7a96567c4ffd40798bbb72c7e34cae9e9a7935240c0e482b1ab0f341c0","pending",
+"Expeditions.java","10081a7a96567c4ffd40798bbb72c7e34cae9e9a7935240c0e482b1ab0f341c0","excluded",
 "FaceTrade.java","1bd00e2f49e307b79613539a312900c6307e78c852f38ce62b58b60befce1c2d","pending",
 "FarmArrival.java","1835227eb6f77ad22e70d1c862079cbfff676a5e5d6877086885f4f5099354b6","pending",
 "FarmChoice.java","b20b12babebf177a1df9683ecdcbd5024177024ec482ef773b8f05712d7247fc","pending",
@@ -51,7 +51,7 @@
 "FieldRally.java","53a2c755995b9e860165bb22847189c197683bc82d1636a3d18c54892ca7f67c","pending",
 "Footpath.java","e9f69660b8320598aed23b04aec5f05b7970db8dd1e895b78e60b4f3be0bacd2","pending",
 "Front.java","9208397943b2d05caf266c2400e09c2566e3cb375150fcf2058e4a0b924930df","pending",
-"FrostPass.java","22dce090d173bdcd346cc28cdcd8c0ea691d2d19385faa7300535b7381ad405f","pending",
+"FrostPass.java","22dce090d173bdcd346cc28cdcd8c0ea691d2d19385faa7300535b7381ad405f","excluded",
 "GearDeal.java","52be41668dd63c52c3d3e8351b8a46d3176ca1052e6bd4000ae1b1adf3b5a9f0","pending",
 "GearItem.java","3305c75dfaa968536ea31acca8b60ddb02bc6d5058744179e986231d4034a16f","pending",
 "GearPlan.java","feb347478813e75d97731f4ce0ef43209bf72e0bfc95741dce283e26b65a4ba4","pending",
@@ -78,13 +78,13 @@
 "GuildSiege.java","7b221fd68a32687cf134244cc2d4ebc93cd4ef5a4d98831b0b7f6765e26a9af5","pending",
 "HealthStock.java","7d101cd293e31416b8e8a578e7de17a8c05b86d333019f7d64d6a3e7562d442b","pending",
 "Hunt.java","5c1a45316794291a6104fd28c6debd481224d7fcb5e129c7fe030d763972765f","pending",
-"HuntBand.java","60c53338ae91db02d5f60cd538eace722e431059af5670f0da9e1306e79f70b3","pending",
+"HuntBand.java","60c53338ae91db02d5f60cd538eace722e431059af5670f0da9e1306e79f70b3","partial","world_bartz_party.go, world_bartz_hunt.go"
 "HuntCluster.java","dc436f51a97cf089cc9bcbec8fbab079b8ff8adb9f27e9ea5b42dae88d34bb92","pending",
 "HuntLesson.java","f1fc659563bf6d109e632c71429841b9e2e7d8320ef4ae34fb60abe00adc1a82","pending",
 "HuntMeet.java","35b565853375b1c9bbc9cd9bde4c50eaa0be56ba4ed0ccf28530fe53ab337e1c","pending",
 "HuntModel.java","d0006ab8ba9e06551f92ead400441c3c5bc6cbf56e58a0ea2687ddabe6b06af1","pending",
 "HuntPact.java","ae2faaef17bbd8e6001bf81d9a7d7983dee3f5d463f4f07c081518bf24f32de2","pending",
-"HuntRange.java","f02de0bbf30ab22bd5129397cfb5080165309653cd987098e18844961d4dcc76","pending",
+"HuntRange.java","f02de0bbf30ab22bd5129397cfb5080165309653cd987098e18844961d4dcc76","partial","world_bartz_hunt.go"
 "HuntTalk.java","6df4fe4d5abf48de55de68c8295d872dc8618b14f88aa2c26ea9f3603f8e5464","pending",
 "HuntTempo.java","7f0f5b5bd2332c690a0123421bf39377ca10dd89d29a0b5b3baf94bc52c676e1","pending",
 "HuntTerms.java","7a7f7467fe00db5629a87b4c1b51098697cba77befb28842935a633602c8f5ad","pending",
@@ -99,7 +99,7 @@
 "MarketMatch.java","3f9c7c1b23b2746eff9a329ae7bf07afa02e61a53fda09e887ee4f6d9d711c67","pending",
 "MarketTrip.java","fb881b8a3b7352de8e5300d70410483a906460318fca0cf8728491021ae522b1","pending",
 "MarketWords.java","57d7a25c2f2186ec5e6016eff06a1d4b52b5b81bc81d0853826c9129c1ae6831","pending",
-"Match.java","50cd7341a67a52dcfe43c2c453d19817a2e18642f8f32e13ea3a4a435121d47f","pending",
+"Match.java","50cd7341a67a52dcfe43c2c453d19817a2e18642f8f32e13ea3a4a435121d47f","partial","world_bartz_party.go"
 "Meetups.java","b920e87fc7020b75592b85a12cb681d4f84ecb946049c1b393da2684fc35a566","pending",
 "MemberBook.java","3c579ad8fb4973afe42f7bdb2aa4eaf5235b03b9991fd59d3cfbc9de1da8c079","pending",
 "MemberCodec.java","9cf20d3f73ad19d25869b1baf0472cdc52a99f29db915f18b2798b2cf40f70cb","pending",
@@ -128,7 +128,7 @@
 "Persona.java","239f33a12606946e5861d77d0d3401e6ef426e9e11e8c80ed98cf6ffcbbc8715","pending",
 "Place.java","95694294a0ef84ce6104b57c83058ae0dade194b79e59fa955cde06a7f0aa871","pending",
 "PlayerClan.java","5fd399834218447f6d43efac492275101d4647487d45516d8b9d02b31df65417","pending",
-"Population.java","0b7dbcdc71cc647a47798d167b9caa3da1c4fe98134fe732b9291d5609ccab85","partial","population.go"
+"Population.java","0b7dbcdc71cc647a47798d167b9caa3da1c4fe98134fe732b9291d5609ccab85","partial","population.go, interlude.go"
 "PriceBook.java","e1f659aea3417746f428addde2d8d081d2fb63263d523fe5e8b1a9c2cb14c156","pending",
 "ProofParty.java","543cf5141b5eedadfaf807280a44f9dc3f8227c3dddbf9bbbf22d90908d3866a","pending",
 "ProofRuns.java","933f3e01b915efd3edba6d731acf2123cfda6b012256d1885ac244010acd2e9b","pending",
@@ -145,7 +145,7 @@
 "RaidReadiness.java","ccfc1b4c00ef1fd40234b6e6c25ee05f25fca2127e3c1f82374fe34c784b4d7a","pending",
 "RaidRetry.java","39c80ef1bf9a252cc532a9bd150a1d18fa289f80ed32a925380b85a25d1c1ea0","pending",
 "RaidSeats.java","07d50bbb0910f5570d1f902fd4b3c7ae36b61f5acd618f0cda7f062da6fc25bb","pending",
-"RaidSpec.java","acb7821158c24f8cb0242cdc70de417a0cc3d3bc56a1843b2142a1b981b3ccfc","pending",
+"RaidSpec.java","acb7821158c24f8cb0242cdc70de417a0cc3d3bc56a1843b2142a1b981b3ccfc","excluded",
 "RaidTransit.java","fe5dfec886a80e3ea916026a32eb86a6b2a429af7eead8305cd70e6416ad0a21","pending",
 "RaidVote.java","50e321dce480ec7199826010515bc01063eb9747eb1e12c9a0ac2f71dcb504fe","pending",
 "RangedFire.java","0df8bbd7e3ce3e6a523c384ccbd0af96fafa947dac7f6e5cd1be5ff6202019a0","pending",

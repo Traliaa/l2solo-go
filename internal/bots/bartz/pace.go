@@ -7,9 +7,10 @@ import "time"
 type Mode struct {
 	Limit            int
 	Fixed, Scheduled bool
+	fullRoster       bool // Full preset selected before chronicle filtering.
 }
 
-func (m Mode) Full() bool { return m.Limit == 1000 && !m.Fixed && !m.Scheduled }
+func (m Mode) Full() bool { return (m.Limit == RosterSize || m.fullRoster) && !m.Fixed && !m.Scheduled }
 
 // Batch is the number of admissions per pass. Use zero for unknown memory use.
 func (m Mode) Batch(memoryRatio float64) int {

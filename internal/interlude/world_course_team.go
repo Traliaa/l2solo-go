@@ -57,6 +57,7 @@ func (t *worldTrio) formTeams(home point, sessions []*play, previous []*huntingP
 		}
 		t.parties = append(t.parties, p)
 	}
+	fit := t.bartzPartyFit(sessions)
 	var pools [3][]*play
 	for _, s := range sessions {
 		if free[s] {
@@ -75,22 +76,37 @@ func (t *worldTrio) formTeams(home point, sessions []*play, previous []*huntingP
 			present[fieldRole(s)] = true
 		}
 		for len(p.members) < 3 && left > 0 {
-			pick := -1
+			pick, at := -1, 0
 			for role, q := range pools {
 				if len(q) == 0 {
 					continue
 				}
+				idx := 0
+				if fit != nil {
+					idx = fit.candidate(p.members, q)
+					if idx < 0 {
+						continue
+					}
+				}
 				if !present[role] {
-					pick = role
+					pick, at = role, idx
 					break
 				}
 				if pick < 0 || len(q) > len(pools[pick]) {
-					pick = role
+					pick, at = role, idx
 				}
 			}
+			if pick < 0 {
+				// Start a separate team for the remaining level bands.
+				break
+			}
 			p.resetMarch()
-			p.members = append(p.members, pools[pick][0])
-			pools[pick] = pools[pick][1:]
+			p.members = append(p.members, pools[pick][at])
+			if at == 0 {
+				pools[pick] = pools[pick][1:]
+			} else {
+				pools[pick] = slices.Delete(pools[pick], at, at+1)
+			}
 			present[pick] = true
 			left--
 		}

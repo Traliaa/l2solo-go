@@ -11,7 +11,7 @@ import (
 var roster string
 
 // Scheduler is owned by a single world loop. Indices always refer to the
-// original roster, including when the login queue is reshuffled.
+// active roster. Profile.Index preserves the source slot across filters.
 type Scheduler struct {
 	mode     Mode
 	profiles []Profile
@@ -24,22 +24,30 @@ type Scheduler struct {
 	sessions Sessions
 }
 
-func NewScheduler(mode Mode, worldSeed, arrivalSeed int64) (*Scheduler, error) {
+func loadRoster(mode Mode, worldSeed int64) ([]Profile, error) {
 	if mode.Limit < 1 || mode.Limit > RosterSize || mode.Fixed && mode.Scheduled {
 		return nil, fmt.Errorf("require 1..%d bots and at most one of fixed and scheduled", RosterSize)
 	}
-	profiles, err := LoadPopulation(strings.NewReader(roster), worldSeed, mode.Limit, mode.Fixed)
+	return LoadPopulation(strings.NewReader(roster), worldSeed, mode.Limit, mode.Fixed)
+}
+
+func NewScheduler(mode Mode, worldSeed, arrivalSeed int64) (*Scheduler, error) {
+	profiles, err := loadRoster(mode, worldSeed)
 	if err != nil {
 		return nil, err
 	}
+	return newScheduler(mode, worldSeed, arrivalSeed, profiles), nil
+}
+
+func newScheduler(mode Mode, worldSeed, arrivalSeed int64, profiles []Profile) *Scheduler {
 	s := &Scheduler{
 		mode: mode, profiles: profiles, order: ArrivalOrder(mode.Limit, mode.Fixed, arrivalSeed),
 		due: make([]bool, mode.Limit), states: make([]State, mode.Limit),
 	}
-	for i, p := range profiles {
-		s.plans = append(s.plans, NewDayPlan(worldSeed, i, p.Kind))
+	for _, p := range profiles {
+		s.plans = append(s.plans, NewDayPlan(worldSeed, p.Index, p.Kind))
 	}
-	return s, nil
+	return s
 }
 
 type Snapshot struct {
@@ -71,5 +79,5 @@ func (s *Scheduler) Failed(i int, now time.Time) { s.sessions.Failed(i, Minute(n
 func (s *Scheduler) Winding(i int) bool          { return s.sessions.Winding(i) }
 func (s *Scheduler) Delay(i, tick int, state State) bool {
 	p := s.profiles[i]
-	return p.Duty == "WANDER" && s.mode.Delay(i, tick, p.Kind, s.due[i], state)
+	return p.Duty == "WANDER" && s.mode.Delay(p.Index, tick, p.Kind, s.due[i], state)
 }

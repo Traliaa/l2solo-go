@@ -29,10 +29,11 @@ type missedMob struct {
 	until time.Time
 }
 type huntResponse struct {
-	last   *npc
-	since  time.Time
-	missed [8]missedMob
-	cursor int
+	pullRadius float64 // retain the selected approach across survey resets
+	last       *npc
+	since      time.Time
+	missed     [8]missedMob
+	cursor     int
 }
 
 func (r *huntResponse) avoid(n *npc, now time.Time) bool {

@@ -180,6 +180,14 @@ func (t *huntingParty) pulse(now time.Time) error {
 				bestRank, best, t.focus = rank, d, n
 			}
 		}
+		if t.focus == nil && !recovering && !apart {
+			t.focus = t.bartzPull(now)
+			if t.focus != nil {
+				bestRank = 1
+			}
+		} else {
+			t.response.pullRadius = 0
+		}
 		if t.waitForPull(t.focus, bestRank, now) {
 			t.focus = nil
 			t.waitingParty = true
@@ -287,11 +295,19 @@ func (t *huntingParty) allowed(n *npc, now time.Time) bool { return t.priority(n
 // When choosing a new fight, protect the guest first, then the trio.
 // Never pull a monster fighting another party.
 func (t *huntingParty) priority(n *npc, now time.Time) int {
+	radius := 900.
+	if n == t.focus {
+		radius = max(radius, t.response.pullRadius)
+	}
+	return t.priorityWithin(n, now, radius)
+}
+
+func (t *huntingParty) priorityWithin(n *npc, now time.Time, radius float64) int {
 	if n == nil || n.data == nil || n.data.Type != "Monster" || n.raid != nil || n.castleGuard || n.castleTower || n.dwarfOwner != 0 {
 		return 0
 	}
 	lead := t.members[0]
-	if lead.visible[n.id] != n || n.data.Level > lead.base().level+2 || distance2(n.location(), t.home) > 900 || n.health(now, 0) <= 0 {
+	if lead.visible[n.id] != n || n.data.Level > lead.base().level+2 || distance2(n.location(), t.home) > radius || n.health(now, 0) <= 0 {
 		return 0
 	}
 	n.mu.Lock()
