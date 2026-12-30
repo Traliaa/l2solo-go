@@ -7,6 +7,7 @@ import (
 )
 
 type bartzStallMarket struct {
+	shifts    map[*play]chan goodsRequest
 	after     map[int32]*giranAfter
 	sweep     time.Time
 	quotes    map[*play]*giranStallQuote
@@ -174,6 +175,7 @@ func (t *worldTrio) bartzStalls(now time.Time) error {
 	for s, until := range m.active {
 		if s.actor == nil || !s.inside || s.store == nil || s.store.requests == nil {
 			t.closeGiranBook(s, giranInterrupted, now)
+			delete(m.shifts, s)
 			delete(m.quotes, s)
 			delete(m.active, s)
 			continue
@@ -181,16 +183,39 @@ func (t *worldTrio) bartzStalls(now time.Time) error {
 		if job := t.peerTrade.pending; job != nil && job.seller == s {
 			continue
 		}
-		if !enabled || !now.Before(until) || !s.sitting || !s.shopIdle() || s.actor.match.Load() != nil || s.health <= .55*s.base().hp ||
-			s.actor.roster() != nil || s.inSiege(s.battlefield) || !giranCenter(position(s.selected)) {
+		shift := m.shifts[s] == s.store.requests
+		expired := !now.Before(until)
+		unsafe := !enabled || !s.sitting || !s.shopIdle() || s.actor.match.Load() != nil || s.health <= .55*s.base().hp ||
+			s.actor.roster() != nil || s.inSiege(s.battlefield) || !giranCenter(position(s.selected)) || shift && s.giranShiftThreat()
+		if shift && expired && !unsafe && t.waitGiranShift(s, until, now) {
+			continue
+		}
+		if unsafe || expired {
+			// A terminal deadline or danger cannot take another payment.
+			// Explicitly answer a sender already waiting on this inbox.
+			if shift {
+				select {
+				case r := <-s.store.requests:
+					r.result <- errRefused
+				default:
+				}
+			}
+			delete(m.shifts, s)
 			delete(m.quotes, s)
 			delete(m.active, s)
+			prior := s.bazaar.reopen
 			s.bazaar.reopen = now.Add(time.Minute)
 			reason := giranInterrupted
-			if !now.Before(until) {
+			if expired && (!shift || !unsafe) {
 				reason = giranExpired
 			}
 			t.closeGiranBook(s, reason, now)
+			if shift && reason == giranExpired {
+				s.leaveGiranShift(now)
+			}
+			if shift && prior.After(s.bazaar.reopen) {
+				s.bazaar.reopen = prior
+			}
 			if err := s.closePrivate(); err != nil {
 				return err
 			}
@@ -279,7 +304,7 @@ func (t *worldTrio) admitGiranStall(s *play, mode byte, lines []goodsLine, now t
 		if m.active == nil {
 			m.active = map[*play]time.Time{}
 		}
-		m.active[s] = now.Add(5 * time.Minute)
+		m.active[s] = t.giranShiftEnd(s, now)
 		t.openGiranBook(s, now)
 		if compete || demand {
 			if m.quotes == nil {

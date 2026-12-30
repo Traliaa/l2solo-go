@@ -16,6 +16,7 @@ type giranAfter struct {
 	receipts, spent int64
 	fills           int
 	opened, closed  time.Time
+	keepUntil       time.Time
 	result          giranClose
 }
 
@@ -47,7 +48,7 @@ func (t *worldTrio) expireGiranBooks(now time.Time) {
 	m.sweep = now.Add(time.Minute)
 	maps.DeleteFunc(m.after, func(_ int32, a *giranAfter) bool {
 		if a.result == giranOpen {
-			return now.Sub(a.opened) > 10*time.Minute
+			return now.Sub(a.opened) > 10*time.Minute && now.After(a.keepUntil)
 		}
 		return now.Sub(a.closed) >= 30*time.Minute
 	})
@@ -76,6 +77,9 @@ func (t *worldTrio) openGiranBook(s *play, now time.Time) {
 		delete(m.after, oldest)
 	}
 	a := &giranAfter{opened: now, user: s.user, mode: s.store.mode, wallet: s.count(57), lines: map[int32]giranAfterLine{}}
+	if m.shifts[s] != nil {
+		a.keepUntil = m.active[s].Add(2 * time.Minute)
+	}
 	for _, l := range s.store.lines {
 		var stock int64
 		for _, v := range s.bag() {
