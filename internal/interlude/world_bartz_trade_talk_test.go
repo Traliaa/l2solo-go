@@ -109,10 +109,10 @@ func TestBartzTradeTalkIsolation(t *testing.T) {
 	w.g.server.ID = 2
 	hear(p.actor.id, 2, p.actor.name, "цена хилки")
 	w.g.server.ID = 1
-	s.tradeQuestions[0] = bartzTradeQuestion{p.actor, 1060, now}
+	s.tradeQuestions[0] = bartzTradeQuestion{player: p.actor, item: 1060, until: now}
 	hear(p.actor.id, 2, p.actor.name, "где")
 	old := &participant{id: p.actor.id, name: p.actor.name}
-	s.tradeQuestions[0] = bartzTradeQuestion{old, 1060, now.Add(time.Minute)}
+	s.tradeQuestions[0] = bartzTradeQuestion{player: old, item: 1060, until: now.Add(time.Minute)}
 	s.hearQuestion(packet{0x4a}.ints(p.actor.id, 2).text(p.actor.name).text("где"))
 	if len(p.inbox) > 0 {
 		t.Fatal("reused session")

@@ -141,7 +141,16 @@ func testBartzPeerStorage(t *testing.T, g *Game) {
 			}
 			exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,57,$2)", id, cash)
 		}
-		if stalls && os.Getenv("TEST_TRIO_WORDS") == "1" {
+		if stalls && os.Getenv("TEST_TRIO_GEAR_TALK") == "1" {
+			t.Setenv("L2SOLO_BARTZ_GIRAN", "")
+			helmet.grade, helmet.enchant, helmet.marketName = "D", &enchantGear{}, "Iron Helmet"
+			g.defs[6105] = helmet
+			if i == 0 {
+				exec("INSERT INTO interlude_items(character_id,item_id,quantity,enchant_level) VALUES ($1,6105,1,0),($1,6105,1,4)", id)
+			} else {
+				exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,57,50000)", id)
+			}
+		} else if stalls && os.Getenv("TEST_TRIO_WORDS") == "1" {
 			t.Setenv("L2SOLO_BARTZ_GIRAN", "")
 			g.defs[2509] = itemDef{slot: -1, stackable: true, weight: 1, price: 15, handler: "SpiritShot", marketName: "Spiritshot: No Grade"}
 			g.defs[3947] = itemDef{slot: -1, stackable: true, weight: 1, price: 35, handler: "BlessedSpiritShot", marketName: "Blessed Spiritshot: No Grade"}
@@ -360,6 +369,10 @@ func testGiranJourney(t *testing.T, w *worldTrio, start point) {
 
 func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid bool) {
 	t.Helper()
+	if os.Getenv("TEST_TRIO_GEAR_TALK") == "1" {
+		testGearTalkStorage(t, w, seller, buyer)
+		return
+	}
 	if os.Getenv("TEST_TRIO_WORDS") == "1" {
 		testMarketWordsStorage(t, w, seller, buyer, bid)
 		return
