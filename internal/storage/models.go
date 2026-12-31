@@ -172,22 +172,23 @@ type InterludeCastle struct {
 }
 
 type InterludeCharacter struct {
-	ObjectID  int32  `json:"object_id"`
-	OwnerName string `json:"owner_name"`
-	Slot      int32  `json:"slot"`
-	Name      string `json:"name"`
-	ClassID   int32  `json:"class_id"`
-	Sex       int32  `json:"sex"`
-	Hair      int32  `json:"hair"`
-	Color     int32  `json:"color"`
-	Face      int32  `json:"face"`
-	PosX      int32  `json:"pos_x"`
-	PosY      int32  `json:"pos_y"`
-	PosZ      int32  `json:"pos_z"`
-	Heading   int32  `json:"heading"`
-	Xp        int64  `json:"xp"`
-	Sp        int32  `json:"sp"`
-	PkKills   int32  `json:"pk_kills"`
+	ObjectID  int32           `json:"object_id"`
+	OwnerName string          `json:"owner_name"`
+	Slot      int32           `json:"slot"`
+	Name      string          `json:"name"`
+	ClassID   int32           `json:"class_id"`
+	Sex       int32           `json:"sex"`
+	Hair      int32           `json:"hair"`
+	Color     int32           `json:"color"`
+	Face      int32           `json:"face"`
+	PosX      int32           `json:"pos_x"`
+	PosY      int32           `json:"pos_y"`
+	PosZ      int32           `json:"pos_z"`
+	Heading   int32           `json:"heading"`
+	Xp        int64           `json:"xp"`
+	Sp        int32           `json:"sp"`
+	PkKills   int32           `json:"pk_kills"`
+	CurrentMp sql.NullFloat64 `json:"current_mp"`
 }
 
 type InterludeClan struct {

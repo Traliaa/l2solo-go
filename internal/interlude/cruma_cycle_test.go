@@ -78,6 +78,7 @@ func runCrumaHunt(t *testing.T, root string, d *npcData, mode string) {
 	}
 	if mode == "craft" {
 		s.selected.Name = path.name
+		s.move.dirty = true
 	}
 	slots := 0
 	s.combatRoll = func(k int32) int32 {

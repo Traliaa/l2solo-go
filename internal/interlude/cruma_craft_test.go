@@ -17,7 +17,8 @@ import (
 func prepareCrumaSmith(t *testing.T, s *play, root string) {
 	t.Helper()
 	g := s.game
-
+	s.restoreMana()
+	g.teachers = map[int32][]int32{}
 	b := g.classes[57]
 	b.maxLoad = 30000
 	g.classes[57] = b
@@ -48,7 +49,12 @@ func prepareCrumaSmith(t *testing.T, s *play, root string) {
 		t.Fatal("starting training", err)
 	}
 	for _, row := range rows {
-		s.learned = append(s.learned, skillDefinition{ID: row.SkillID, DisplayLevel: row.SkillLevel, Mode: "P"})
+		d := skillDefinition{ID: row.SkillID, DisplayLevel: row.SkillLevel, Mode: "P"}
+		b.training = append(b.training, skillLearn{ID: row.SkillID, Level: row.SkillLevel, Def: d})
+	}
+	g.classes[57] = b
+	if err := s.resumeTraining(s.ctx); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -275,8 +281,13 @@ func checkProducedShots(t *testing.T, s *play, reader *sql.DB, root string) {
 	toggle(1)
 	toggle(1)
 	check(474, 1464)
+	// Disconnect after paying for a load and before any regeneration tick.
+	s, reader = reconnectCrumaSmith(t, s, reader)
+	check(474, 0)
+	s.visible = map[int32]*npc{n.id: n}
+	s.target = n.id
 	now := time.Now()
-	strike := func(miss bool) {
+	strike := func(miss, charged bool) {
 		t.Helper()
 		stats, _, weapon := s.attributes()
 		draw := func(k int32) int32 {
@@ -287,7 +298,7 @@ func checkProducedShots(t *testing.T, s *play, reader *sql.DB, root string) {
 		}
 		before := n.hp
 		must(s.beginWithRoll(now, n, stats, weapon, nil, draw))
-		if len(s.pending) != 1 || s.pending[0].flags&0x12 != 0x12 {
+		if len(s.pending) != 1 || (s.pending[0].flags&0x10 != 0) != charged || charged && s.pending[0].flags&0x12 != 0x12 {
 			t.Fatal("charged attack", len(s.pending))
 		}
 		must(s.stopAttack())
@@ -297,12 +308,91 @@ func checkProducedShots(t *testing.T, s *play, reader *sql.DB, root string) {
 		}
 		now = s.ready.Add(time.Millisecond)
 	}
-	strike(true)
-	check(474, 1464)
-	strike(false)
+	strike(false, false)
+	check(474, 0)
+	toggle(1)
+	toggle(1)
 	check(472, 1464)
+	strike(true, true)
+	check(472, 1464)
+	strike(false, true)
+	check(470, 1464)
 	toggle(0)
-	check(472, 1464)
-	strike(false)
-	check(472, 0)
+	check(470, 1464)
+	strike(false, true)
+	check(470, 0)
+	// A return to character selection reuses play, unlike the disconnect above.
+	toggle(1)
+	check(468, 1464)
+	mana := float64(s.mp) + s.mpPart
+	must(s.process(s.ctx, packet{0x46}))
+	if s.selected != nil || s.inside || len(s.chars) != 1 {
+		t.Fatal("restart selection")
+	}
+	must(s.process(s.ctx, packet{13}.ints(0)))
+	must(s.process(s.ctx, packet{3}))
+	if s.botBook != nil || s.shots != (shots{}) || float64(s.mp)+s.mpPart != mana {
+		t.Fatal("stale restart state", s.botBook, s.shots, s.mp)
+	}
+	must(s.process(s.ctx, packet{0xac}.ints(0)))
+	if !slices.Equal(s.botBook, []int32{21}) {
+		t.Fatal("restart book", s.botBook)
+	}
+	check(468, 0)
+}
+
+// The second connection takes over the session. The former one observes
+// subsequent debits. No bag, charge state or learned recipe is copied.
+func reconnectCrumaSmith(t *testing.T, old *play, db *sql.DB) (*play, *sql.DB) {
+	t.Helper()
+	ctx := old.ctx
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	mp := float64(old.mp) + old.mpPart
+	if mp <= 0 || mp >= old.base().mp || old.game.db == db {
+		t.Fatal("pre-disconnect mana", mp)
+	}
+	bagBefore := map[int32]storage.InterludeItem{}
+	for _, v := range old.bag() {
+		bagBefore[v.ObjectID] = v.InterludeItem
+	}
+	must(old.saveSkillState(ctx, time.Now()))
+	old.leave()
+	must(old.savePosition(ctx))
+	g := &Game{gamePack: old.game.gamePack, server: old.game.server, db: db, q: storage.New(db)}
+	updated, err := g.q.SaveCharacterMana(ctx, storage.SaveCharacterManaParams{OwnerName: "wrong_owner", ObjectID: old.selected.ObjectID, Mana: 0})
+	must(err)
+	if updated != 0 {
+		t.Fatal("unowned MP save")
+	}
+	rows, err := g.q.InterludeCharacters(ctx, old.user)
+	must(err)
+	if len(rows) != 1 || rows[0].ObjectID != old.selected.ObjectID || !rows[0].CurrentMp.Valid || rows[0].CurrentMp.Float64 != mp {
+		t.Fatal("saved mana", mp)
+	}
+	s := &play{ctx: ctx, game: g, stream: &stream{Conn: &packetSink{}}, user: old.user, worldBot: true, qaPilot: true, chars: rows}
+	must(s.loadBags(ctx))
+	must(s.process(ctx, packet{13}.ints(0)))
+	must(s.process(ctx, packet{3}))
+	t.Cleanup(s.leave)
+	if float64(s.mp)+s.mpPart != mp || s.shots != (shots{}) || s.craftRank() != 4 || len(s.bag()) != len(bagBefore) {
+		t.Fatal("reentry", mp, s.mp, s.shots, s.craftRank(), len(s.bag()))
+	}
+	for _, v := range s.bag() {
+		if bagBefore[v.ObjectID] != v.InterludeItem {
+			t.Fatal("item changed", v.ItemID)
+		}
+	}
+	for range 2 {
+		must(s.process(ctx, packet{0xac}.ints(0)))
+		must(s.process(ctx, packet{0xaf}.ints(21)))
+		if !slices.Equal(s.botBook, []int32{21}) || float64(s.mp)+s.mpPart != mp || s.count(1459) != 40 || s.count(57) != 47375 || s.count(1785) != 0 || s.count(1805) != 0 || s.count(1464) != 474 {
+			t.Fatal("replayed production", s.botBook, s.mp)
+		}
+	}
+	return s, old.game.db
 }

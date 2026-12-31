@@ -10,6 +10,7 @@ import (
 const regenPeriod = 3 * time.Second
 
 type life struct {
+	manaReady       bool
 	sweepWarn       time.Time
 	gmPending       *gmProposal
 	reviveOffer     bool
@@ -208,6 +209,7 @@ func (s *play) enter() {
 	}
 	s.actor.here.Store(&presence{position(s.selected), t.level})
 	s.joinChat()
+	s.botBook = nil
 	s.mp = int32(t.mp)
 }
 func (s *play) leave() {
