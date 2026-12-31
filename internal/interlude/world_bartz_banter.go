@@ -121,7 +121,7 @@ func (w *worldTrio) startBanter(p *huntingParty, r *bartzPullRecord, gained [3]b
 	switch {
 	case r.outcome.danger || r.outcome.onHealer || r.outcome.reward() < 0:
 		topic = "rest"
-	case stat.n >= 2 && w.memory.score(a.actor.id, b.actor.id) >= 3:
+	case stat.n >= 2 && w.memory.score(a.actor.id, b.actor.id) >= 3 || w.rumorTeam(r.banterRoster, a.actor, now):
 		topic = "team"
 	}
 	if !w.sendBanter(p, r.banterRoster, a, a.banterLine(topic, false), now) {
