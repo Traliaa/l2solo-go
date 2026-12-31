@@ -331,7 +331,7 @@ func (s *play) landResolved(n *npc, now time.Time, damage int32, overHit bool, a
 	corpse := n.planSpoil(killerLevel, now, death)
 	n.resolving = true
 	n.mu.Unlock()
-	drops := planDrops(n, owner, now, level, &s.game.gamePack, rates)
+	drops := planDrops(n, owner, now, level, &s.game.gamePack, rates, s.dropRoll)
 	tutorialDrop := (n.data.ID == 18342 || n.data.ID == 20001) && s.quest.Stage == 2 && s.itemObject(6353) == 0
 	if tutorialDrop {
 		drops = append(drops, planPile(n, s.selected.ObjectID, now, 6353, 1, &s.game.gamePack))

@@ -9,9 +9,13 @@ import (
 )
 
 // Exercise the ordinary 200 ms QA scheduler and the synchronous reward path.
-// Only the disposable PostgreSQL fixture is used here. Inventory drops and
-// navigation between rooms are separate from this combat regression.
+// A disposable database and flat tile isolate combat from room navigation.
 func checkCrumaCycle(t *testing.T, root string, d *npcData) {
+	for _, mode := range []string{"combat", "miss", "ground", "auto"} {
+		t.Run(mode, func(t *testing.T) { runCrumaHunt(t, root, d, mode) })
+	}
+}
+func runCrumaHunt(t *testing.T, root string, d *npcData, mode string) {
 	ctx, open, db, key := quest404Database(t)
 	curve, err := loadExperience(root)
 	if err != nil || curve == nil || curve.Max <= 42 {
@@ -38,6 +42,9 @@ func checkCrumaCycle(t *testing.T, root string, d *npcData) {
 		t.Fatal(err)
 	}
 	path := qaPaths[3]
+	if mode != "combat" {
+		path = qaPaths[4]
+	}
 	xp := curve.ToLevel[41]
 	if _, err := db.ExecContext(ctx, "UPDATE interlude_characters SET xp=$1,class_id=$2 WHERE object_id=$3 AND owner_name=$4", xp, path.second, key.id, key.owner); err != nil {
 		t.Fatal(err)
@@ -55,11 +62,17 @@ func checkCrumaCycle(t *testing.T, root string, d *npcData) {
 	g.mods = base.mods
 	g.geo = &region{tiles: map[[2]int32]*region{{20, 21}: geo}}
 	data := *d
-	data.Groups = nil
+	if mode == "combat" {
+		data.Groups = nil
+	}
 	hp := int32(data.Stats.HP.Value)
 	n := &npc{id: 71001, data: &data, point: at, hp: hp, maxHP: hp, respawn: time.Duration(delay) * time.Second}
 	c := &character{ObjectID: key.id, OwnerName: key.owner, ClassID: path.second, Xp: xp, Sp: 17, PosX: at.x - 32, PosY: at.y, PosZ: at.z}
 	s := &play{ctx: ctx, game: g, stream: &stream{Conn: &packetSink{}}, user: key.owner, inside: true, worldBot: true, qaPilot: true, selected: c, bags: map[int32]bag{}, visible: map[int32]*npc{n.id: n}, cell: cellID(at)}
+	var recipe *crumaLootCheck
+	if mode != "combat" {
+		recipe = prepareCrumaLoot(t, root, s, n, mode)
+	}
 	slots := 0
 	s.combatRoll = func(k int32) int32 {
 		switch k {
@@ -125,6 +138,9 @@ func checkCrumaCycle(t *testing.T, root string, d *npcData) {
 	}
 	if n.hp != 0 || n.resolving || !resumed || hits < 3 || after < 2 || n.revive != now.Add(n.respawn-200*time.Millisecond) {
 		t.Fatal("cycle", slots, sleeping, woke, resumed, hits, after, n.hp, n.resolving, n.revive.Sub(now), s.health, s.target)
+	}
+	if recipe != nil {
+		recipe.settle(t, s, now, tick, mode)
 	}
 	for i := 0; i < 6; i++ {
 		tick()

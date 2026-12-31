@@ -407,6 +407,7 @@ type play struct {
 	// Optional session-local draw source for reproducible combat simulations.
 	// Live sessions keep the standard random source. No network configuration.
 	combatRoll   func(int32) int32
+	dropRoll     func() float64
 	hidingNPC    *npc
 	forestActive bool
 	digUntil     time.Time

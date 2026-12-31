@@ -288,9 +288,12 @@ type lootStore struct {
 }
 
 // Keep unpublished rolls private until the transaction awarding XP commits.
-func planDrops(n *npc, owner int32, now time.Time, level int32, pack *gamePack, rates rewardRates) []*pile {
+func planDrops(n *npc, owner int32, now time.Time, level int32, pack *gamePack, rates rewardRates, draw func() float64) []*pile {
+	if draw == nil {
+		draw = rand.Float64
+	}
 	var drops []*pile
-	for _, item := range n.data.rollRated(level, rand.Float64, rates.drop) {
+	for _, item := range n.data.rollRated(level, draw, rates.drop) {
 		drops = append(drops, planPile(n, owner, now, item.ID, rates.amount(item.ID, item.Min+rand.Int32N(item.Max-item.Min+1)), pack))
 	}
 	return drops

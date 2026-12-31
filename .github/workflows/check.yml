@@ -61,7 +61,8 @@ jobs:
                    for kind, starts in [("skills", [4000,4100,4200,4300,4400,4500,4600,4700,4900,5100]),
                                         ("npcs", [20100,20200,20600,20700,20800,21000])]
                    for lo in starts}
-          files.update({"dist/game/data/stats/players/experience.xml", "dist/game/data/spawns/Others/20_21.xml"})
+          files.update({"dist/game/data/stats/players/experience.xml", "dist/game/data/spawns/Others/20_21.xml",
+                        "dist/game/data/stats/items/01800-01899.xml"})
           for key, raw in reference.read_files({k: (g, d) for k, g, d in reference.catalog() if k in files}):
               dest = root / Path(key).relative_to("dist/game")
               dest.parent.mkdir(parents=True, exist_ok=True)
@@ -69,7 +70,7 @@ jobs:
           PY
           set -o pipefail
           export TEST_QUEST404_DB='postgres://postgres:ci@localhost/ct0_checks?sslmode=disable'
-          go test -v -count=1 -run '^TestLionheartFieldCT0$' ./internal/interlude | sed -E 's/^ +(lionheart_field|excuro|cruma_cycle)_test.go:([0-9]+): /::error file=internal\/interlude\/\1_test.go,line=\2::/'
+          go test -v -count=1 -run '^TestLionheartFieldCT0$' ./internal/interlude | sed -E 's/^ +(lionheart_field|excuro|cruma_cycle|cruma_loot)_test.go:([0-9]+): /::error file=internal\/interlude\/\1_test.go,line=\2::/'
       - name: Test release gate
         run: python3 -m unittest discover -s ops
       - name: Build deployment binary with embedded Svelte
