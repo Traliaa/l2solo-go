@@ -18,6 +18,9 @@ type bartzPullRecord struct {
 }
 
 func (w *worldTrio) observeBartzPull(p *huntingParty, now time.Time) {
+	if w.officerEnabled() {
+		w.observeOfficer(p, now)
+	}
 	if len(p.members) > 0 && p.members[0].banter.reply != nil {
 		w.finishBanter(p, now)
 	}
