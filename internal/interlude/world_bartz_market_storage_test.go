@@ -24,6 +24,10 @@ func testBartzPeerStorage(t *testing.T, g *Game) {
 		must(err)
 	}
 	t.Setenv("L2SOLO_BARTZ_PEER", "1")
+	gearDeal := os.Getenv("TEST_TRIO_GEAR_DEAL") == "1"
+	if gearDeal {
+		t.Setenv("L2SOLO_BARTZ_GEAR_DEAL", "1")
+	}
 	resale := os.Getenv("TEST_TRIO_RESALE") == "1"
 	specialty := os.Getenv("TEST_TRIO_SPECIALTY") == "1"
 	moving := os.Getenv("TEST_TRIO_GIRAN_TRAVEL") == "1" || resale
@@ -317,14 +321,37 @@ func testBartzPeerStorage(t *testing.T, g *Game) {
 	trade(now.Add(12 * time.Second))
 	verify(seller, price, 1)
 	verify(buyer, 49999-price, 1)
+	worn := func() int32 {
+		t.Helper()
+		for _, h := range buyer.bag() {
+			if h.ItemID == 6105 && h.CharacterID == buyer.actor.id && h.EquippedSlot == 6 && h.Quantity == 1 && buyer.actor.view.Load().gear[1] == 6105 {
+				return h.ObjectID
+			}
+		}
+		t.Fatal("paid helmet absent from slot or peer view")
+		return 0
+	}
+	var equipped int32
+	if gearDeal {
+		equipped = worn()
+		if equipped <= 0 || buyer.gearUpgrade() != 0 || w.peerTrade.bought[[2]int32{buyer.actor.id, 6105}] != now.Add(12*time.Second+30*time.Minute) {
+			t.Fatal("gear receipt", equipped)
+		}
+	}
 	must(w.market(now.Add(time.Minute)))
-	if w.peerTrade.pending != nil || buyer.gearUpgrade() == 0 {
+	if w.peerTrade.pending != nil || !gearDeal && buyer.gearUpgrade() == 0 {
 		t.Fatal("duplicate deal or unusable equipment")
 	}
 	must(seller.loadBags(ctx))
 	must(buyer.loadBags(ctx))
 	verify(seller, price, 1)
 	verify(buyer, 49999-price, 1)
+	if gearDeal {
+		if worn() != equipped {
+			t.Fatal("equipped object changed on reload")
+		}
+		t.Log("paid CT0 helmet equipped in slot 6 once", equipped)
+	}
 	var sales int
 	must(g.db.QueryRowContext(ctx, "SELECT count(*) FROM bot_market_prices WHERE actor=$1 AND product=6105 AND unit_price=$2 AND rate=$3 AND quantity=1 AND kind='ask'", seller.actor.id, price, rate).Scan(&sales))
 	if sales != 1 {
