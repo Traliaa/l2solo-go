@@ -321,6 +321,24 @@ func checkProducedShots(t *testing.T, s *play, reader *sql.DB, root string) {
 	check(470, 1464)
 	strike(false, true)
 	check(470, 0)
+	// A return to character selection reuses play, unlike the disconnect above.
+	toggle(1)
+	check(468, 1464)
+	mana := float64(s.mp) + s.mpPart
+	must(s.process(s.ctx, packet{0x46}))
+	if s.selected != nil || s.inside || len(s.chars) != 1 {
+		t.Fatal("restart selection")
+	}
+	must(s.process(s.ctx, packet{13}.ints(0)))
+	must(s.process(s.ctx, packet{3}))
+	if s.botBook != nil || s.shots != (shots{}) || float64(s.mp)+s.mpPart != mana {
+		t.Fatal("stale restart state", s.botBook, s.shots, s.mp)
+	}
+	must(s.process(s.ctx, packet{0xac}.ints(0)))
+	if !slices.Equal(s.botBook, []int32{21}) {
+		t.Fatal("restart book", s.botBook)
+	}
+	check(468, 0)
 }
 
 // The second connection takes over the session. The former one observes
@@ -346,6 +364,11 @@ func reconnectCrumaSmith(t *testing.T, old *play, db *sql.DB) (*play, *sql.DB) {
 	old.leave()
 	must(old.savePosition(ctx))
 	g := &Game{gamePack: old.game.gamePack, server: old.game.server, db: db, q: storage.New(db)}
+	updated, err := g.q.SaveCharacterMana(ctx, storage.SaveCharacterManaParams{OwnerName: "wrong_owner", ObjectID: old.selected.ObjectID, Mana: 0})
+	must(err)
+	if updated != 0 {
+		t.Fatal("unowned MP save")
+	}
 	rows, err := g.q.InterludeCharacters(ctx, old.user)
 	must(err)
 	if len(rows) != 1 || rows[0].ObjectID != old.selected.ObjectID || !rows[0].CurrentMp.Valid || rows[0].CurrentMp.Float64 != mp {
