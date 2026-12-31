@@ -231,6 +231,10 @@ func TestWorldOneTrio(t *testing.T) {
 			testBartzStallTimeoutStorage(t, g)
 			return
 		}
+		if os.Getenv("TEST_TRIO_RAID_MODEL") == "1" {
+			testBartzRaidModelStorage(t, g)
+			return
+		}
 		if os.Getenv("TEST_TRIO_ROUTE") == "1" {
 			testBartzRouteStorage(t, g)
 			return

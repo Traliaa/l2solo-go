@@ -189,6 +189,7 @@ func (w *worldTrio) giveClanGear(p *huntingParty, l *play, now time.Time) (bool,
 		return false, nil
 	}
 	a, z := l.goodsSnapshot(), b.goodsSnapshot()
+	roster := l.actor.roster()
 	ctx, cancel := context.WithTimeout(l.ctx, 3*time.Second)
 	defer cancel()
 	err := l.commitExchange(ctx, func(ctx context.Context, q *storage.Queries, _ *sql.Tx) error {
@@ -213,5 +214,13 @@ func (w *worldTrio) giveClanGear(p *huntingParty, l *play, now time.Time) (bool,
 	w.peerTrade.bought[[2]int32{b.actor.id, v.ItemID}] = now.Add(30 * time.Minute)
 	l.publishPeer()
 	b.publishPeer()
+	// clanGift excludes a pre-existing copy. creditGoods generated a
+	// new object in the recipient's snapshot, never reuse the donor ID.
+	if w.bartzClanWorkEnabled(clanKitFlag) {
+		if gift := z.findItem(v.ItemID); gift != nil && gift.ObjectID != v.ObjectID {
+			guard := bartzClanPledge{leader: l, donor: b, roster: roster, now: now}
+			return true, w.fitClanGift(p, guard, gift.InterludeItem)
+		}
+	}
 	return true, nil
 }

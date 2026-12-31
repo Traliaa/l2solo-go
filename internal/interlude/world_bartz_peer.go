@@ -82,7 +82,12 @@ func (t *worldTrio) pollPeer(now time.Time) error {
 			return r.err
 		}
 		b, s := job.buyer, job.seller
+		armor := t.receivedArmor(job, r, now)
 		b.bags[b.actor.id], s.bags[s.actor.id] = r.buyer, r.seller
+		var wearErr error
+		if armor != 0 && t.g.db != nil {
+			wearErr = t.wearDealArmor(b, armor, now, func(p packet) error { return b.process(b.ctx, p) })
+		}
 		if r.paid {
 			if m.bought == nil {
 				m.bought = make(map[[2]int32]time.Time)
@@ -94,6 +99,9 @@ func (t *worldTrio) pollPeer(now time.Time) error {
 		}
 		b.publishPeer()
 		s.publishPeer()
+		if wearErr != nil {
+			return wearErr
+		}
 		if r.paid && job.recipe != 0 {
 			return t.finishGiranProduction(b, job.recipe, r.product, now)
 		}

@@ -45,14 +45,14 @@
 "FarmArrival.java","1835227eb6f77ad22e70d1c862079cbfff676a5e5d6877086885f4f5099354b6","partial","world_bartz_farm_arrival.go"
 "FarmChoice.java","b20b12babebf177a1df9683ecdcbd5024177024ec482ef773b8f05712d7247fc","partial","world_bartz_fields.go, world_bartz_stall.go"
 "FarmContact.java","b43513e644ada819911795ec60ded98380e87e9f54a869cbc80c7af5e4452673","partial","world_bartz_farm_contact.go"
-"FarmKit.java","50789ed77de168aa14365768315f1119d5e92b7a241a71f8129dd1d2c7a74c7b","pending",
+"FarmKit.java","50789ed77de168aa14365768315f1119d5e92b7a241a71f8129dd1d2c7a74c7b","partial","world_bartz_clan_kit.go"
 "FieldDefense.java","dded0d57835fd79572e7f92e44d2b1e98b40211079f98e2478640cfeb414f1b0","pending",
 "FieldGrowth.java","a059237c1a9d48c9c3294a7242731ba9943fa15fe70f53e397c989829423b1b6","partial","world_bartz_growth.go, world_bartz_stall.go, world_trio_hunt.go"
 "FieldRally.java","53a2c755995b9e860165bb22847189c197683bc82d1636a3d18c54892ca7f67c","partial","world_bartz_lead.go, world_trio_hunt.go"
 "Footpath.java","e9f69660b8320598aed23b04aec5f05b7970db8dd1e895b78e60b4f3be0bacd2","partial","world_bartz_footpath.go, world_bartz_raid_route.go"
 "Front.java","9208397943b2d05caf266c2400e09c2566e3cb375150fcf2058e4a0b924930df","pending",
 "FrostPass.java","22dce090d173bdcd346cc28cdcd8c0ea691d2d19385faa7300535b7381ad405f","excluded",
-"GearDeal.java","52be41668dd63c52c3d3e8351b8a46d3176ca1052e6bd4000ae1b1adf3b5a9f0","pending",
+"GearDeal.java","52be41668dd63c52c3d3e8351b8a46d3176ca1052e6bd4000ae1b1adf3b5a9f0","partial","world_bartz_gear_deal.go"
 "GearItem.java","3305c75dfaa968536ea31acca8b60ddb02bc6d5058744179e986231d4034a16f","partial","world_bartz_gear.go, world_bartz_peer_match.go + world_bartz_clan_plans.go"
 "GearPlan.java","feb347478813e75d97731f4ce0ef43209bf72e0bfc95741dce283e26b65a4ba4","partial","world_bartz_gear.go, world_gear.go"
 "GearSA.java","fbbb29bce208406c8d2b7260857f977054294b01b90afb0089a6cdfb4d88b3db","pending",
@@ -82,7 +82,7 @@
 "HuntCluster.java","dc436f51a97cf089cc9bcbec8fbab079b8ff8adb9f27e9ea5b42dae88d34bb92","partial","world_bartz_fields.go"
 "HuntLesson.java","f1fc659563bf6d109e632c71429841b9e2e7d8320ef4ae34fb60abe00adc1a82","pending",
 "HuntMeet.java","35b565853375b1c9bbc9cd9bde4c50eaa0be56ba4ed0ccf28530fe53ab337e1c","partial","world_bartz_pact.go"
-"HuntModel.java","d0006ab8ba9e06551f92ead400441c3c5bc6cbf56e58a0ea2687ddabe6b06af1","pending",
+"HuntModel.java","d0006ab8ba9e06551f92ead400441c3c5bc6cbf56e58a0ea2687ddabe6b06af1","partial","world_bartz_raid_model.go"
 "HuntPact.java","ae2faaef17bbd8e6001bf81d9a7d7983dee3f5d463f4f07c081518bf24f32de2","partial","world_bartz_pact.go, party.go"
 "HuntRange.java","f02de0bbf30ab22bd5129397cfb5080165309653cd987098e18844961d4dcc76","partial","world_bartz_hunt.go"
 "HuntTalk.java","6df4fe4d5abf48de55de68c8295d872dc8618b14f88aa2c26ea9f3603f8e5464","partial","world_bartz_talk.go, world_bartz_resources.go"

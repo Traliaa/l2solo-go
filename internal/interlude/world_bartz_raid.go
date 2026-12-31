@@ -6,6 +6,8 @@ import (
 )
 
 type bartzRaid struct {
+	model                      *raidModel
+	assigned                   bool
 	routeBoss                  *npc
 	regroup                    *raidCoalition
 	coalition                  *raidCoalition
@@ -217,25 +219,51 @@ func (t *huntingParty) startBartzRaid(now time.Time) bool {
 		return false
 	}
 	from := position(r.tank.selected)
-	best := 700.
+	learn := !t.raid.assigned && t.raid.routeBoss == nil && t.allowRaidModel()
+	model := t.raid.model
+	if model != nil && !model.matches(&r) {
+		t.raid.model, model = nil, nil
+	}
+	level, action := int32(0), 0
+	if learn {
+		level, _ = r.tank.qaLevelXP()
+	}
+	best := 0.
 	var boss, target *npc
 	for _, n := range r.tank.visible {
 		if n == nil || n.raid == nil || n.raid.boss != n || n.data.Type != "RaidBoss" || n.raid.down.Load() {
 			continue
 		}
 		d := distance3(from, n.location())
-		if d > best || d == best && boss != nil && n.id >= boss.id {
+		if d > 700 {
+			continue
+		}
+		cost, key := d, 0
+		if learn {
+			key = raidAction(n.data.Level-level, d)
+			if model != nil {
+				cost = model.rows[key].cost(d)
+			}
+		}
+		if boss != nil && (cost > best || cost == best && n.id >= boss.id) {
 			continue
 		}
 		r.boss = n
 		if first := r.pick(t.claims, t); first != nil {
-			boss, target, best = n, first, d
+			boss, target, best, action = n, first, cost, key
 		}
 	}
 	if boss == nil {
 		return false
 	}
 	r.boss, r.target = boss, target
+	if learn {
+		if model == nil {
+			model = &raidModel{roster: r.roster, roles: r.modelRoles()}
+		}
+		r.model = model
+		model.start(now, action, &r)
+	}
 	r.deadline, r.pullUntil = now.Add(5*time.Minute), now.Add(20*time.Second)
 	t.raid, t.focus = r, boss
 	openRaidLoot(boss, []*huntingParty{t})
@@ -288,10 +316,11 @@ func (t *huntingParty) leaveBartzRaid(now time.Time) error {
 			}
 		}
 	}
+	model := t.finishRaidModel(now)
 	if t.focus == b {
 		t.focus = nil
 	}
-	t.raid = bartzRaid{retry: now.Add(time.Minute)}
+	t.raid = bartzRaid{retry: now.Add(time.Minute), model: model}
 	return nil
 }
 
@@ -351,6 +380,10 @@ func (t *huntingParty) bartzRaidPulse(now time.Time) (bool, error) {
 			}
 		}
 		r.target, r.pullUntil = target, now.Add(20*time.Second)
+		if target == r.boss && r.model != nil {
+			// Guard rewards alone cannot confirm a boss kill.
+			r.model.xp = r.modelXP()
+		}
 		if r.mass != nil {
 			r.mass.target = target
 		}
