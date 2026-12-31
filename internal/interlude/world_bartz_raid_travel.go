@@ -11,6 +11,7 @@ import (
 // RaidTransit.watch, restricted to existing open-world CT0 spawns. No
 // command channel is created until everyone has actually walked into range.
 type bartzTransit struct {
+	progress  map[*play]raidWalkProgress
 	trace     map[*play][]point
 	rerouted  bool
 	coalition *raidCoalition
@@ -238,6 +239,9 @@ func (v *bartzTransit) step(w *worldTrio, now time.Time) error {
 			}
 		}
 	}
+	if v.progress != nil && v.raidWalkExpired(now) {
+		return v.release(now, false)
+	}
 	if waiting {
 		return nil
 	}
@@ -267,8 +271,13 @@ func (v *bartzTransit) step(w *worldTrio, now time.Time) error {
 		}
 		return nil
 	}
-	if len(v.leg) == 0 && w.navigatorEnabled() {
-		v.trace = make(map[*play][]point)
+	if len(v.leg) == 0 {
+		if v.checkRaidWalk(w) {
+			v.progress = make(map[*play]raidWalkProgress)
+		}
+		if v.progress != nil || w.navigatorEnabled() {
+			v.trace = make(map[*play][]point)
+		}
 	}
 	for _, team := range v.teams {
 		for _, s := range []*play{team.raid.tank, team.raid.damage, team.raid.medic} {
@@ -289,6 +298,9 @@ func (v *bartzTransit) step(w *worldTrio, now time.Time) error {
 			v.leg[s], v.paths[s] = to, path[1:]
 			if v.trace != nil {
 				v.trace[s] = s.move.path
+			}
+			if v.progress != nil {
+				v.progress[s] = raidWalkProgress{from, len(s.move.path), now, slices.Contains(interrupted, s)}
 			}
 		}
 	}
