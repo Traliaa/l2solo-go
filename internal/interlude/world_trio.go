@@ -520,7 +520,9 @@ func (t *worldTrio) open(ctx context.Context, ids []trioID) error {
 				return err
 			}
 		}
-		if !s.ownsCharacter() {
+		// A restored corpse still owns this session. The party scheduler
+		// must be able to request revival before any living action is legal.
+		if !s.ownsSessionCharacter() {
 			return errors.New("trio admission failed")
 		}
 		s.publishPeer()
