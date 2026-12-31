@@ -8,7 +8,7 @@ import (
 )
 
 func fighterSelf(id int32) bool {
-	return id == 112 || id == 445 || chargeDefence(id) || id == 440 || fighterSpirit(id) || detectWeakness(id) || id == 78 || id == 297 || id == 451 || id == 461
+	return id == 34 || id == 112 || id == 445 || chargeDefence(id) || id == 440 || fighterSpirit(id) || detectWeakness(id) || id == 78 || id == 297 || id == 451 || id == 461
 }
 
 func (d skillDefinition) bindFighterSelf(w *attackSkill, p map[*int32]string) error {
@@ -20,6 +20,9 @@ func (d skillDefinition) bindFighterSelf(w *attackSkill, p map[*int32]string) er
 	}
 	bad := fmt.Errorf("unexpected fighter self skill %d/%d", d.ID, w.rank)
 	limit := int32(2)
+	if d.ID == 34 {
+		limit = 3
+	}
 	if d.ID == 112 {
 		limit = 4
 	}
@@ -30,6 +33,18 @@ func (d skillDefinition) bindFighterSelf(w *attackSkill, p map[*int32]string) er
 	delete(p, &w.power)
 	d.DisplayLevel = w.rank
 	e := d.Effects[0]
+	if d.ID == 34 {
+		if d.Mode != "A1" || d.Ranks != "3" || d.RawInitial != "" || d.Conditions.Using.Kind != "" || len(d.SelfEffects) > 0 || e.Name != "DispelBySlot" || e.Dispel != "#dispelAbnormals" {
+			return bad
+		}
+		for _, tbl := range d.Tables {
+			if tbl.Name == e.Dispel && strings.Join(strings.Fields(tbl.Values), " ") == "BLEEDING,3 BLEEDING,7 BLEEDING,9" {
+				w.bleedLimit = [...]int32{3, 7, 9}[w.rank-1]
+				return nil
+			}
+		}
+		return bad
+	}
 	if d.ID == 440 {
 		if w.rank != 1 || d.Ranks != "1" || d.Mode != "A1" || e.Name != "CpHeal" || e.Power != "1000" {
 			return bad
@@ -115,6 +130,10 @@ func (d skillDefinition) bindFighterSelf(w *attackSkill, p map[*int32]string) er
 	return err
 }
 
+func fighterSelfMillis(w *attackSkill, t template) int32 {
+	return max(500, int32(float64(w.hit)*300/float64(t.pSpeed)))
+}
+
 func (s *play) castFighterSelf(now time.Time, t template, w *attackSkill) error {
 	if w.id == 442 && t.pass.weapon != "DUAL" || w.id == 443 && t.pass.weapon != "DUALFIST" {
 		return s.send(packet{37})
@@ -136,7 +155,7 @@ func (s *play) castFighterSelf(now time.Time, t template, w *attackSkill) error 
 	}
 	c := s.selected
 	id := c.ObjectID
-	ms := max(500, int32(float64(w.hit)*300/float64(t.pSpeed)))
+	ms := fighterSelfMillis(w, t)
 	reuse := int32(float32(w.reuse) * (333 / float32(t.pSpeed)))
 	seat := s.seat
 	chance := t.masteryChance()
@@ -147,8 +166,14 @@ func (s *play) castFighterSelf(now time.Time, t template, w *attackSkill) error 
 	s.mp -= w.initial
 	s.startReuse(w.id, w.rank, now, reuse)
 	s.ready = now.Add(time.Duration(ms) * time.Millisecond)
-	s.pending = []impact{{at: s.ready.Add(-400 * time.Millisecond), support: func(time.Time) error {
-		s.pending = append(s.pending, impact{at: s.ready, support: func(at time.Time) error {
+	// Keep Bandage visible to ordinary movement and cast cancellation
+	// through both phases, even if the player changes selection.
+	var self *attackSkill
+	if w.id == 34 {
+		self = w
+	}
+	s.pending = []impact{{spell: self, at: s.ready.Add(-400 * time.Millisecond), support: func(time.Time) error {
+		s.pending = append(s.pending, impact{spell: self, at: s.ready, support: func(at time.Time) error {
 			if s.health <= 0 || s.mp < w.cost || chargeDefence(w.id) && s.energy.current(at) < w.energySpend {
 				return s.send(packet{0x49}.ints(id))
 			}
@@ -167,6 +192,10 @@ func (s *play) castFighterSelf(now time.Time, t template, w *attackSkill) error 
 					restored = s.restoreMatchCP(w.cpHeal)
 				}
 				return s.send(packet{0x64}.ints(1405, 1, 1, restored), s.mana(), s.info())
+			}
+			if w.id == 34 {
+				s.cureSlot("BLEEDING", w.bleedLimit)
+				return s.send(s.mana(), s.effects(at))
 			}
 			if w.id == 461 {
 				for key, h := range s.boosts {

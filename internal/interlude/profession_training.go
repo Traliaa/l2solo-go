@@ -17,7 +17,7 @@ func advancedDwarf(class int32) bool {
 
 func dwarfCombatSkill(id int32) bool {
 	switch id {
-	case 36, 100, 245, 248, 260, 302, 320, 328, 329, 339, 340, 347, 362, 422, 424, 440:
+	case 34, 36, 100, 245, 248, 260, 302, 320, 328, 329, 339, 340, 347, 362, 422, 424, 440:
 		return true
 	}
 	return passiveLayouts[id] != ""
@@ -76,6 +76,8 @@ func firstCombatSkill(class, skill, rank int32) bool {
 		return true
 	}
 	switch skill {
+	case 34:
+		return rank == 1 && (class == 45 || class == 54 || class == 56)
 	case 45:
 		return class == 4 && rank >= 1 && rank <= 9
 	case 92:

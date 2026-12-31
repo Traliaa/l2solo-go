@@ -18,7 +18,7 @@ func (s *play) keepsCastTarget() bool {
 		return false
 	}
 	h := s.pending[0]
-	return s.castingStarterStrike() || h.capturedPlayerHeal() || h.target != nil && h.spell != nil && (h.spell.directMysticAttack() || wizardBolt(h.spell.id) || h.spell.id == 223)
+	return h.spell != nil && h.spell.id == 34 || s.castingStarterStrike() || h.capturedPlayerHeal() || h.target != nil && h.spell != nil && (h.spell.directMysticAttack() || wizardBolt(h.spell.id) || h.spell.id == 223)
 }
 
 func starterAttack(id int32) bool {
