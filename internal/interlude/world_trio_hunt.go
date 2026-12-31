@@ -31,6 +31,9 @@ func (t *huntingParty) pulse(now time.Time) error {
 		}
 	}
 	lead := t.members[0]
+	if t.response.lessons != nil {
+		t.finishHuntLesson(now)
+	}
 	for _, s := range t.members {
 		if s.qaRestSeat {
 			if busy, err := t.qaResumeRest(s, now); busy || err != nil {
@@ -237,6 +240,7 @@ func (t *huntingParty) pulse(now time.Time) error {
 		}
 		best := 901.
 		bestRank := 0
+		lesson := t.huntLessonChoice()
 		material := t.qaSmithMaterial()
 		var spoilers bartzSpoilers
 		if spoil {
@@ -264,6 +268,12 @@ func (t *huntingParty) pulse(now time.Time) error {
 					if mate.visible[n.id] == n {
 						d = max(d, min(900., distance3(position(mate.selected), at)))
 					}
+				}
+				if lesson.owner != nil && lessonMonster(n) {
+					if !freshLessonMonster(n, now) {
+						continue
+					}
+					d = lesson.cost(n, d)
 				}
 				d = growth.cost(n, d)
 				if material != 0 && lead.qaSmithSource(t.campus, n, material, now) {
@@ -301,6 +311,9 @@ func (t *huntingParty) pulse(now time.Time) error {
 			lead.qaStartRing(t.campus, t.focus, now)
 		}
 		t.response.begin(t.focus, t.members, now)
+		if bestRank == 1 && t.focus != nil && lesson.owner != nil && t.trip == nil {
+			t.beginHuntLesson(lesson, now)
+		}
 		// Check real threats before resting. Let distant members finish
 		// regrouping even while somebody is recovering HP or MP.
 		if rest && t.focus == nil {
