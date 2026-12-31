@@ -5,6 +5,8 @@ import "time"
 // Optional errands must leave time for hunting even if successive clicks
 // keep alternating between two sides of an obstacle.
 type qaTravel struct {
+	crumaMoving, crumaHome  bool
+	crumaNext, crumaRetry   time.Time
 	holyRetry, supplyPickup time.Time
 	holyRecall              time.Time
 	holyOnFoot              bool

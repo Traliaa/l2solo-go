@@ -179,6 +179,11 @@ func (t *huntingParty) pulse(now time.Time) error {
 		} else {
 			t.regroupUntil = time.Time{}
 			if camp == nil && ordered == nil {
+				if !rest && assist == nil && lead.qaPilot {
+					if busy, err := t.qaCrumaPulse(lead, now); busy || err != nil {
+						return err
+					}
+				}
 				if busy, err := t.coursePulse(now); busy || err != nil {
 					if err != nil {
 						return err
