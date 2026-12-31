@@ -21,6 +21,9 @@ type botQuestion struct {
 // Only the named hunter answers general chat. In party chat the leader
 // also accepts questions without an address. Never enqueue bot replies.
 func (s *play) hearQuestion(msg packet) {
+	if v := s.bazaar.street; v != nil && v.hear(msg) {
+		return
+	}
 	g := s.game
 	if !s.worldBot || s.health <= 0 || len(msg) < 9 || msg[0] != 0x4a {
 		return
