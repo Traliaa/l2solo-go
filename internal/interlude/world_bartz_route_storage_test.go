@@ -1,6 +1,7 @@
 package interlude
 
 import (
+	"os"
 	"testing"
 	"time"
 )
@@ -60,6 +61,9 @@ func testRaidGatePayment(t *testing.T, w *worldTrio, b *raidParty, now time.Time
 	w.g.gates[30001][0].Fee = 1000
 	now = now.Add(5 * time.Second)
 	d := w.g.gates[30001][0]
+	if os.Getenv("TEST_TRIO_FOOTPATH") == "1" {
+		d = verifyFootpathChoice(t, w, b, now)
+	}
 	before := d.cost(41, time.Now())
 	step(now)
 	after := d.cost(41, time.Now())
