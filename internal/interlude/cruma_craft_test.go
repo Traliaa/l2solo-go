@@ -164,7 +164,13 @@ func checkCrumaSmith(t *testing.T, s *play, root string, reader *sql.DB, now tim
 	}
 	// A separate, unbound drop pays for ore. It is never offered for conversion.
 	sale := hunt(20604, 883, 8, false)
-	shop, vendor := qaOreStore(s)
+	vendor := &npc{id: 74, point: position(s.selected), data: &npcData{Type: "Merchant", ID: 30081, pages: map[int]string{}}}
+	s.visible = map[int32]*npc{vendor.id: vendor}
+	s.target = vendor.id
+	g.shops = map[int32]storeList{}
+	g.tax = map[int32]int32{vendor.id: 10}
+	s.potion.next = time.Now().Add(time.Minute)
+	shop := &courseMap{qaEquipment: true, stores: []townStore{{vendor, 3008100}}}
 	var list storeList
 	xml("buylists/3008100.xml", &list)
 	page, err := os.ReadFile(filepath.Join(root, "data/html/merchant/30081.htm"))
@@ -176,7 +182,7 @@ func checkCrumaSmith(t *testing.T, s *play, root string, reader *sql.DB, now tim
 	g.shops[3008100] = list
 	must(s.shopMenu(vendor, 0, true))
 	must(s.process(s.ctx, packet{0x1e}.ints(0, 1, sale, 883, 1)))
-	if s.count(57) != 51500 || s.count(883) != 2 {
+	if s.count(57) != 51500 || s.findItem(883) != nil || !s.qaRingSlotsReady() {
 		t.Fatal("sale", s.count(57), s.count(883))
 	}
 	fresh := hunt(20604, 883, 8, true)
@@ -185,7 +191,7 @@ func checkCrumaSmith(t *testing.T, s *play, root string, reader *sql.DB, now tim
 	}
 	must(s.qaCrystallize(time.Now()))
 	must(s.qaCrystallize(time.Now()))
-	if s.count(1459) != 41 || s.count(883) != 2 {
+	if s.count(1459) != 41 || s.findItem(883) != nil {
 		t.Fatal("conversion", s.count(1459), s.count(883))
 	}
 	for _, id := range worn {
