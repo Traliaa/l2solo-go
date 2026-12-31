@@ -7,6 +7,7 @@ import (
 )
 
 type bartzStallMarket struct {
+	survey    giranSurvey
 	shifts    map[*play]chan goodsRequest
 	after     map[int32]*giranAfter
 	sweep     time.Time
@@ -172,6 +173,10 @@ func (t *worldTrio) bartzStalls(now time.Time) error {
 	if !enabled && len(m.active) == 0 {
 		return nil
 	}
+	survey := enabled && os.Getenv("L2SOLO_BARTZ_GIRAN_SURVEY") == "1"
+	if survey {
+		m.survey.sample(t.g, now)
+	}
 	for s, until := range m.active {
 		if s.actor == nil || !s.inside || s.store == nil || s.store.requests == nil {
 			t.closeGiranBook(s, giranInterrupted, now)
@@ -251,23 +256,26 @@ func (t *worldTrio) bartzStalls(now time.Time) error {
 		return nil
 	}
 	m.next = now.Add(3 * time.Second)
-	for range min(len(t.parties), 80) {
-		p := t.parties[m.turn%len(t.parties)]
-		m.turn = (m.turn + 1) % len(t.parties)
-		if p.trip != nil || p.focus != nil || len(p.members) != 1 {
-			continue
-		}
-		s := p.members[0]
-		if t.giranTravelBusy(p) || !t.peerFree(s, now) || s.actor.roster() != nil || now.Before(s.bazaar.reopen) {
-			continue
-		}
-		at := position(s.selected)
-		if !giranCenter(at) {
-			continue
-		}
-		surface, ok := s.game.geo.nearest(at)
-		if !ok || absDelta(surface.z, at.z) > maxStep || surface.mask != 15 || !s.shopSite() {
-			continue
+	window := min(len(t.parties), 80)
+	rank := survey && m.survey.average > 0 && !m.survey.fair
+	m.survey.fair = false
+	var ranked []giranCandidate
+	n := window
+	if rank {
+		ranked = t.rankedStalls(now, window)
+		n = len(ranked)
+	}
+	for i := range n {
+		var s *play
+		if rank {
+			s = ranked[i].s
+		} else {
+			p := t.parties[m.turn%len(t.parties)]
+			m.turn = (m.turn + 1) % len(t.parties)
+			s = t.localStallCandidate(p, now, survey)
+			if s == nil {
+				continue
+			}
 		}
 		mode, lines := t.stallList(s, now)
 		if len(lines) == 0 {
@@ -277,8 +285,12 @@ func (t *worldTrio) bartzStalls(now time.Time) error {
 			return err
 		}
 		if s.store != nil {
+			m.survey.fair = rank
 			return nil
 		}
+	}
+	if rank && window > 0 {
+		m.turn = (m.turn + window) % len(t.parties)
 	}
 	return nil
 }

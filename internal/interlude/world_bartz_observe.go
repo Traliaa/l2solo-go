@@ -42,7 +42,7 @@ func (w *worldTrio) observeBartzPull(p *huntingParty, now time.Time) {
 	if group == nil {
 		return
 	}
-	if r.ids[0] == 0 && w.meetupsEnabled() {
+	if r.ids[0] == 0 && w.trackBartzPeers() {
 		r.meetupRoster = group
 	}
 	n := r.target
@@ -119,7 +119,7 @@ func (w *worldTrio) observeBartzPull(p *huntingParty, now time.Time) {
 			}
 		}
 	}
-	if r.meetupRoster != nil && r.meetupRoster == group && w.meetupsEnabled() {
+	if r.meetupRoster != nil && r.meetupRoster == group && w.trackBartzPeers() {
 		w.rememberMeetup(p, r, gained)
 	}
 }

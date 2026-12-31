@@ -75,6 +75,9 @@ func (s *play) bartzReply(q botQuestion, id int32, sender string, private bool) 
 	if private && s.bartzTradeTalkEnabled() && s.bartzTradeReply(q, id, sender) {
 		return true
 	}
+	if private && (s.bartzReferralReply(q, id, sender) || s.bartzClanInterestReply(q, id, sender)) {
+		return true
+	}
 	line := s.bartzLine(q.text)
 	if line == "" {
 		return false

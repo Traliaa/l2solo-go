@@ -20,6 +20,7 @@ type social struct {
 	nextGesture     time.Time
 	trioReplyAfter  time.Time
 	bartzReplyAfter time.Time
+	referrals       []bartzReferral
 	bartzRecent     [4]bartzRecentTopic
 	clanQuestions   bartzClanQuestions
 	clanGrowth      bartzClanGrowth

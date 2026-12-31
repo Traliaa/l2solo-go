@@ -39,6 +39,11 @@ func (s *play) tradeLabel(id int32) string {
 }
 
 func (s *play) tradeMatch(l goodsLine, key string) bool {
+	if s.game.server.ID == 1 && os.Getenv("L2SOLO_BARTZ_MARKET_WORDS") == "1" {
+		if match, known := marketWordMatch(key, l.item, s.game.defs[l.item]); known {
+			return match
+		}
+	}
 	if key == strconv.Itoa(int(l.item)) || key == s.tradeLabel(l.item) {
 		return true
 	}

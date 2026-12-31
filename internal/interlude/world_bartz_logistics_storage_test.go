@@ -70,7 +70,7 @@ func testClanLedgerStorage(t *testing.T, w *worldTrio, now time.Time) {
 	tick := func(delay time.Duration, want *huntingParty, fail bool) {
 		t.Helper()
 		now = now.Add(delay)
-		if got, err := w.tryBartzClanSupply(now); got != want || (err != nil) != fail {
+		if got, err := scheduledLedgerTick(t, w, now); got != want || (err != nil) != fail {
 			t.Fatal("ledger transaction", got == p, err)
 		}
 	}

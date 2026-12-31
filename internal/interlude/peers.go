@@ -20,6 +20,7 @@ type peerLook struct {
 	walking                                          bool
 }
 type peerView struct {
+	referralReady                 bool // AI only; never included in the public packet.
 	guildVolunteer                bool // AI-only readiness, never serialized
 	guideProtectionEnd            int64
 	siegeBlocksRaise              bool
@@ -174,6 +175,9 @@ func (s *play) publishPeer() {
 	if s.worldBot && s.game.bartzGuildRecruitEnabled() {
 		at := s.commandTime()
 		v.guildVolunteer = s.actor.roster() == nil && s.bartzClanFree(at) && !at.Before(s.woundedUntil) && s.closingSpell == nil && s.shieldWalk == nil
+	}
+	if s.worldBot && s.game.bartzReferralEnabled() {
+		v.referralReady = s.actor.roster() == nil && s.referralHunter(s.commandTime())
 	}
 	if old := s.actor.view.Load(); old != nil {
 		v.generation = old.generation

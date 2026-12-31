@@ -32,6 +32,10 @@ func testBartzPeerStorage(t *testing.T, g *Game) {
 		t.Setenv("L2SOLO_BARTZ_PRICE_HISTORY", "1")
 	}
 	compete := os.Getenv("TEST_TRIO_COMPETITION") == "1"
+	survey := os.Getenv("TEST_TRIO_SURVEY") == "1"
+	if survey {
+		t.Setenv("L2SOLO_BARTZ_GIRAN_SURVEY", "1")
+	}
 	stalls := os.Getenv("TEST_TRIO_STALLS") == "1" || moving || compete
 	if compete {
 		t.Setenv("L2SOLO_BARTZ_COMPETITION", "1")
@@ -92,6 +96,8 @@ func testBartzPeerStorage(t *testing.T, g *Game) {
 			w.campus.gates = append(w.campus.gates, n)
 		}
 		at.x -= 8000
+	}
+	if moving || survey {
 		c.curve = &experienceData{Max: 43, ToLevel: make([]int64, 44)}
 		c.gains = map[int]levelGain{}
 		for i := 1; i <= 43; i++ {
@@ -101,7 +107,7 @@ func testBartzPeerStorage(t *testing.T, g *Game) {
 		g.classes[0], g.experience = c, c.curve
 	}
 	users := []string{"w1_starter_4", "w1_starter_5"}
-	if compete {
+	if compete || survey {
 		users = append(users, "w1_starter_6")
 	}
 	for i, user := range users {
@@ -120,6 +126,9 @@ func testBartzPeerStorage(t *testing.T, g *Game) {
 		must(g.db.QueryRowContext(ctx, `INSERT INTO interlude_characters(owner_name,slot,name,class_id,sex,hair,color,face,pos_x,pos_y,pos_z)
  VALUES ($1,0,$3,0,0,0,0,0,$2,$4,$5) RETURNING object_id`, user, x, []string{"Seller", "Buyer", "Rival"}[i], at.y, at.z).Scan(&id))
 		exec("INSERT INTO interlude_bags(character_id) VALUES ($1)", id)
+		if survey && i != 2 {
+			exec("UPDATE interlude_characters SET xp=100000 WHERE object_id=$1", id)
+		}
 		if moving {
 			xp := 410000
 			if os.Getenv("TEST_TRIO_FREE_GATE") == "1" {
@@ -132,7 +141,12 @@ func testBartzPeerStorage(t *testing.T, g *Game) {
 			}
 			exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,57,$2)", id, cash)
 		}
-		if resale {
+		if stalls && os.Getenv("TEST_TRIO_WORDS") == "1" {
+			t.Setenv("L2SOLO_BARTZ_GIRAN", "")
+			g.defs[2509] = itemDef{slot: -1, stackable: true, weight: 1, price: 15, handler: "SpiritShot", marketName: "Spiritshot: No Grade"}
+			g.defs[3947] = itemDef{slot: -1, stackable: true, weight: 1, price: 35, handler: "BlessedSpiritShot", marketName: "Blessed Spiritshot: No Grade"}
+			exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,2509,12),($1,3947,12),($1,57,50000)", id)
+		} else if resale {
 			t.Setenv("L2SOLO_BARTZ_GIRAN", "")
 			if i == 0 {
 				exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,6105,1),($1,6105,1)", id)
@@ -187,12 +201,30 @@ func testBartzPeerStorage(t *testing.T, g *Game) {
 	must(seller.syncPeers())
 	must(buyer.syncPeers())
 	if stalls {
-		if compete {
+		if compete || survey {
 			rival := w.members[2]
 			must(rival.syncPeers())
 			w.members = []*play{seller, rival}
 			w.parties = []*huntingParty{w.parties[0], w.parties[2]}
+			if survey {
+				w.giranStalls.turn = 1
+				for _, p := range w.parties {
+					if w.localStallCandidate(p, time.Now(), true) == nil {
+						t.Fatal("ineligible survey candidate")
+					}
+				}
+			}
 			testBartzStallStorage(t, &w, seller, buyer, bid)
+			if survey {
+				must(rival.loadBags(ctx))
+				cash, stock := int32(0), int32(80)
+				if bid {
+					cash, stock = 50000, 3
+				}
+				if rival.count(57) != cash || rival.count(1060) != stock || rival.store != nil {
+					t.Fatal("survey changed rival stock")
+				}
+			}
 			return
 		}
 		w.members, w.parties = w.members[:1], w.parties[:1]
@@ -328,6 +360,10 @@ func testGiranJourney(t *testing.T, w *worldTrio, start point) {
 
 func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid bool) {
 	t.Helper()
+	if os.Getenv("TEST_TRIO_WORDS") == "1" {
+		testMarketWordsStorage(t, w, seller, buyer, bid)
+		return
+	}
 	totals := os.Getenv("TEST_TRIO_TOTALS") == "1"
 	if totals {
 		t.Setenv("L2SOLO_BARTZ_TOTALS", "1")
@@ -367,6 +403,13 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 	}
 	if seller.store == nil || seller.store.mode != mode || !bartzStallBusy(w.parties[0]) {
 		t.Fatal("bot failed to open store", seller.store)
+	}
+	survey := os.Getenv("TEST_TRIO_SURVEY") == "1"
+	if survey {
+		if w.giranStalls.survey.average != 7 || !w.giranStalls.survey.fair || w.members[1].store != nil || w.parties[0].members[0] != seller {
+			t.Fatal("survey did not prefer local second candidate", w.giranStalls.survey)
+		}
+		t.Log("survey 1,10,10: preferred level 10 over first eligible level 1")
 	}
 	id, obj := seller.actor.id, seller.itemObject(1060)
 	book := w.giranStalls.after[id]
@@ -486,7 +529,7 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 		t.Log("ask to bid pressure, 95 to 85, stale order rejected, 80 potions and 50000 adena conserved")
 		return
 	}
-	if len(w.members) == 2 {
+	if len(w.members) == 2 && !survey {
 		rival := w.members[1]
 		base, step, kind := int32(90), int32(-1), "ask"
 		if bid {
