@@ -11,7 +11,7 @@ func streetWorld(t *testing.T) (*worldTrio, *play, *play, *play, time.Time) {
 	w, s, b, h, now := replyWorld(t, false)
 	t.Setenv("L2SOLO_BARTZ_STREET", "1")
 	t.Setenv("L2SOLO_BARTZ_SQUARE", "")
-	w.campus.gates[0].point.y -= 500
+	w.campus.gates[0].y -= 500
 	s.selected.PosY += 300
 	s.publishPeer()
 	// peerGearWorld moves the actors from the combat fixture. Say2
