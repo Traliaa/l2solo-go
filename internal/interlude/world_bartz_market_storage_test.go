@@ -422,7 +422,11 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 		t.Setenv("L2SOLO_BARTZ_GIRAN_SHIFT", "1")
 		seller.pathDraw = func(n int) int { return n - 1 }
 	}
-	after := os.Getenv("TEST_TRIO_AFTER") == "1" || shift
+	checkPayment := os.Getenv("TEST_TRIO_STALL_AUDIT") == "1"
+	if checkPayment {
+		t.Setenv("L2SOLO_BARTZ_STALL_AUDIT", "1")
+	}
+	after := os.Getenv("TEST_TRIO_AFTER") == "1" || shift || checkPayment
 	if after {
 		t.Setenv("L2SOLO_BARTZ_GIRAN_AFTER", "1")
 	}
@@ -506,6 +510,13 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 		askTotal("за всё?", want)
 	}
 	view()
+	if checkPayment {
+		testStallAuditRollback(t, w, seller, buyer, bid, order)
+		if book.fills != 0 || book.spent != 0 || book.receipts != 0 {
+			t.Fatal("rollback counted as fill")
+		}
+		view()
+	}
 	if shift {
 		until := w.giranStalls.active[seller]
 		if until.Sub(now) != 14*time.Minute || w.giranStalls.shifts[seller] != seller.store.requests {
