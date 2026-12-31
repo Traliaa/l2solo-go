@@ -11,6 +11,8 @@ import (
 // RaidTransit.watch, restricted to existing open-world CT0 spawns. No
 // command channel is created until everyone has actually walked into range.
 type bartzTransit struct {
+	trace     map[*play][]point
+	rerouted  bool
 	coalition *raidCoalition
 	boss      *npc
 	teams     []bartzSeat
@@ -183,7 +185,7 @@ func (v *bartzTransit) release(now time.Time, arrived bool) error {
 		p.raid.retry = p.raid.travelCheck
 		for _, s := range p.members {
 			to, ok := v.leg[s]
-			if path := s.move.path; ok && len(path) > 0 && path[len(path)-1] == to && s.worldBot && s.ownsSessionCharacter() &&
+			if path := s.move.path; ok && len(path) > 0 && path[len(path)-1] == to && v.ownsRaidMove(s) && s.worldBot && s.ownsSessionCharacter() &&
 				s.closingOn == nil && s.shieldWalk == nil && s.picking == 0 {
 				err = errors.Join(err, s.send(s.stopMoving()))
 			}
@@ -208,6 +210,7 @@ func (v *bartzTransit) step(w *worldTrio, now time.Time) error {
 		return v.release(now, false)
 	}
 	waiting, arrived := false, true
+	var interrupted []*play
 	for _, team := range v.teams {
 		p, r := team.party, &team.raid
 		if p.raid.travel != v || !slices.Contains(w.parties, p) || len(p.members) != 3 || w.massBusy(p) ||
@@ -219,10 +222,16 @@ func (v *bartzTransit) step(w *worldTrio, now time.Time) error {
 				s.auto != nil || s.closingOn != nil || s.sitting || s.picking != 0 || s.health < .65*s.base().hp {
 				return v.release(now, false)
 			}
+			if !v.ownsRaidMove(s) {
+				return v.release(now, false)
+			}
 			if len(s.move.path) != 0 || len(s.move.remaining) != 0 || !s.partyReady(now) || s.controlled(now, true) {
 				waiting = true
 			} else if end, ok := v.leg[s]; ok && position(s.selected) != end {
-				return v.release(now, false)
+				if v.rerouted || v.trace == nil || !w.navigatorEnabled() || !slices.Contains(v.trace[s], position(s.selected)) {
+					return v.release(now, false)
+				}
+				interrupted = append(interrupted, s)
 			}
 			if len(v.paths[s]) > 0 {
 				arrived = false
@@ -231,6 +240,12 @@ func (v *bartzTransit) step(w *worldTrio, now time.Time) error {
 	}
 	if waiting {
 		return nil
+	}
+	if len(interrupted) != 0 {
+		if !v.replanRaid(w, now, interrupted) {
+			return v.release(now, false)
+		}
+		arrived = false
 	}
 	if arrived {
 		for _, team := range v.teams {
@@ -252,6 +267,9 @@ func (v *bartzTransit) step(w *worldTrio, now time.Time) error {
 		}
 		return nil
 	}
+	if len(v.leg) == 0 && w.navigatorEnabled() {
+		v.trace = make(map[*play][]point)
+	}
 	for _, team := range v.teams {
 		for _, s := range []*play{team.raid.tank, team.raid.damage, team.raid.medic} {
 			path := v.paths[s]
@@ -269,6 +287,9 @@ func (v *bartzTransit) step(w *worldTrio, now time.Time) error {
 				return v.release(now, false)
 			}
 			v.leg[s], v.paths[s] = to, path[1:]
+			if v.trace != nil {
+				v.trace[s] = s.move.path
+			}
 		}
 	}
 	return nil
