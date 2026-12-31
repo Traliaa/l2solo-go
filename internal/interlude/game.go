@@ -437,6 +437,7 @@ type play struct {
 	game            *Game
 	worldBot        bool
 	qaPilot         bool
+	qaRestSeat      bool
 	qaShop          qaShopRun
 	qaCrystal       qaCrystalRun
 	qaPair          qaPairState

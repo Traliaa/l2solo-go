@@ -46,7 +46,7 @@ func qaFirstLesson(class, id int32) bool {
 		}
 		return qaStrikeForClass(class, id) || id == 112 || id == 147 || id == 153 || id == 191 || id == 217 || id == 232
 	case 45, 56, 46, 57:
-		return qaStrikeForClass(class, id) || id == 34 || id == 100 || id == 211 || id == 212 || id == 227 || id == 231 ||
+		return qaStrikeForClass(class, id) || id == 34 || id == 148 || id == 100 || id == 211 || id == 212 || id == 227 || id == 231 ||
 			id == 205 && (class == 56 || class == 57) || id == 257 && (class == 45 || class == 46)
 	}
 	return false
@@ -75,6 +75,8 @@ func (s *play) qaLessonFits(v skillLearn) bool {
 		}
 		op := d.passive[0]
 		return op.stat == "regMp" && op.value > 0 && !op.multiply && op.when == ""
+	case 148:
+		return v.NPC && !v.Auto && v.Cost > 0 && len(v.Books) == 0 && v.Level == v.Def.DisplayLevel && qaVitalForce(s.selected.ClassID, v.Def)
 	case 147:
 		return v.Def.Mode == "P" && v.Def.Bonus > 0
 	case 153:

@@ -31,6 +31,13 @@ func (t *huntingParty) pulse(now time.Time) error {
 		}
 	}
 	lead := t.members[0]
+	for _, s := range t.members {
+		if s.qaRestSeat {
+			if busy, err := t.qaResumeRest(s, now); busy || err != nil {
+				return err
+			}
+		}
+	}
 	if lead.qaPilot && len(t.members) == 1 && lead.selected != nil {
 		// Defer decisions such as a level-40 free gate to the next tick
 		// when the committed award has changed the effective level.
@@ -146,7 +153,7 @@ func (t *huntingParty) pulse(now time.Time) error {
 			}
 			if s.health < .4*s.base().hp {
 				t.resting = true
-				return nil
+				return t.qaStartRest(s, now)
 			}
 		}
 		if busy, err := t.bartzRegroup(now); busy || err != nil {

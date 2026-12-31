@@ -220,6 +220,11 @@ func TestBandageCast(t *testing.T) {
 // The teacher and XP curve are synthetic. Prices and levels come from
 // OrcRaider/Destroyer and Artisan/Warsmith in the original CT0 trees.
 func TestBandageTraining(t *testing.T) {
+	checkQARecoveryTraining(t, 34, bandageSkill, [][3]int32{{20, 3400, 3700}, {46, 50000, 67000}})
+}
+
+func checkQARecoveryTraining(t *testing.T, id int32, skill func(*testing.T, int32) skillDefinition, prices [][3]int32) {
+	t.Helper()
 	for i, path := range qaPaths[3:] {
 		t.Run(path.name, func(t *testing.T) {
 			db := qaCartDB(t)
@@ -243,11 +248,14 @@ func TestBandageTraining(t *testing.T) {
 			g.teachers = map[int32][]int32{n.data.ID: {path.first, path.second}}
 			exec("INSERT INTO interlude_characters VALUES(1,$1,$2,0,0)", s.user, path.first)
 			var tree []skillLearn
-			for j, class := range []int32{path.first, path.second} {
+			for j, row := range prices {
+				level, price := row[0], row[i+1]
+				class := path.first
+				if level >= 40 {
+					class = path.second
+				}
 				rank := int32(j + 1)
-				price := [2][2]int32{{3400, 50000}, {3700, 67000}}[i][j]
-				level := []int32{20, 46}[j]
-				tree = append(tree, skillLearn{ID: 34, Level: rank, Required: level, Cost: price, NPC: true, Def: bandageSkill(t, rank)})
+				tree = append(tree, skillLearn{ID: id, Level: rank, Required: level, Cost: price, NPC: true, Def: skill(t, rank)})
 				tpl := g.classes[class]
 				tpl.training = tree
 				g.classes[class] = tpl
@@ -261,19 +269,19 @@ func TestBandageTraining(t *testing.T) {
 					t.Fatal("unaffordable")
 				}
 				s.selected.Sp++
-				if v := s.nextLesson(); v.ID != 34 || v.Level != rank || v.Cost != price {
+				if v := s.nextLesson(); v.ID != id || v.Level != rank || v.Cost != price {
 					t.Fatal("missing", class, rank)
 				}
 				exec("UPDATE pg_temp.interlude_characters SET xp=$1,sp=$2,class_id=$3", s.selected.Xp, price, class)
 				check := func(wantRank, wantSP int32) {
 					t.Helper()
 					var sp, got int32
-					must(db.QueryRowContext(ctx, "SELECT sp, COALESCE((SELECT skill_level FROM pg_temp.interlude_training WHERE skill_id=34),0) FROM pg_temp.interlude_characters").Scan(&sp, &got))
+					must(db.QueryRowContext(ctx, "SELECT sp, COALESCE((SELECT skill_level FROM pg_temp.interlude_training WHERE skill_id=$1),0) FROM pg_temp.interlude_characters", id).Scan(&sp, &got))
 					if got != wantRank || sp != wantSP {
 						t.Fatal("rank/SP", got, sp, wantRank, wantSP)
 					}
 				}
-				request := packet{0x6c}.ints(34, rank, 0)
+				request := packet{0x6c}.ints(id, rank, 0)
 				s.trainer = 0
 				must(s.learn(request))
 				check(rank-1, price)
@@ -285,11 +293,11 @@ func TestBandageTraining(t *testing.T) {
 				must(s.learn(request))
 				check(rank-1, price)
 				exec("UPDATE pg_temp.interlude_characters SET class_id=$1", class)
-				if rank == 2 {
+				if rank > 1 {
 					exec("DELETE FROM pg_temp.interlude_training")
 					must(s.learn(request))
 					check(0, price)
-					exec("INSERT INTO pg_temp.interlude_training VALUES (1,34,1)")
+					exec("INSERT INTO pg_temp.interlude_training VALUES (1,$1,$2)", id, rank-1)
 				}
 				exec("UPDATE pg_temp.interlude_characters SET sp=sp-1")
 				must(s.learn(request))
@@ -300,7 +308,7 @@ func TestBandageTraining(t *testing.T) {
 				check(rank, 0)
 				s.learned = nil
 				must(s.resumeTraining(ctx))
-				if len(s.learned) != 1 || s.learned[0].DisplayLevel != rank || !bandageRank(class, s.learned[0]) {
+				if len(s.learned) != 1 || s.learned[0].DisplayLevel != rank || s.learned[0].ID != id || !s.qaLessonFits(skillLearn{ID: id, Level: rank, Required: level, Cost: price, NPC: true, Def: s.learned[0]}) {
 					t.Fatal("reload", rank)
 				}
 			}
