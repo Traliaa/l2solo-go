@@ -3,6 +3,9 @@ package interlude
 import "time"
 
 type botBazaar struct {
+	street                 *streetWalk
+	streetAfter            time.Time
+	lastWindow             int32
 	square                 *squareBoard
 	neighbours             *neighbourDesk
 	meet                   *bazaarDesk
@@ -197,6 +200,11 @@ func (t *huntingParty) marketPulse(now time.Time) (bool, error) {
 		}
 		if s.waitSquareReply(t, now) {
 			return true, nil
+		}
+		if v := s.bazaar.street; v != nil {
+			if busy, err := v.pulse(t, now); busy || err != nil {
+				return busy, err
+			}
 		}
 		if s.stall == nil && s.bazaar.visit == nil {
 			continue
