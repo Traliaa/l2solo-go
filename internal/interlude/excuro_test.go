@@ -19,6 +19,7 @@ func checkExcuro(t *testing.T, data *npcData) {
 			s.selected.PosX = spawnX
 			base := s.game.classes[0]
 			base.mDef = 350
+			base.pDef = 2000
 			s.game.classes[0] = base
 			now := time.Now()
 			roll := func(k int32) int32 {
@@ -107,15 +108,41 @@ func checkExcuro(t *testing.T, data *npcData) {
 				t.Fatal("attacked while asleep", err)
 			}
 			if mode == "hit" {
-				wake = at.Add(2 * time.Second)
+				s.publishPeer()
+				n.provoke(s.actor)
 				before := s.health
-				s.damageFrom(n, 1, wake, roll)
-				if s.health != before-1 || s.controlled(wake, false) {
-					t.Fatal("waking hit", s.health)
+				miss := func(k int32) int32 { return k - 1 }
+				// First the monster misses. Neither the swing nor a missed impact wakes us.
+				respond := func(when time.Time, draw func(int32) int32) {
+					t.Helper()
+					if err := s.respondWithRoll(n, when, draw); err != nil {
+						t.Fatal(err)
+					}
 				}
+				respond(at.Add(time.Second), miss)
+				if n.victim != s.actor || n.amount != 0 {
+					t.Fatal("expected miss", n.amount)
+				}
+				respond(n.hit, miss)
+				if s.health != before || !s.controlled(n.hit, false) {
+					t.Fatal("miss woke target")
+				}
+				respond(n.ready, roll)
+				wake = n.hit
+				damage := n.amount
+				if n.victim != s.actor || damage <= 0 || !s.controlled(wake.Add(-1), false) {
+					t.Fatal("expected pending hit", damage)
+				}
+				respond(wake, roll)
+				if s.health != before-float64(damage) || s.health <= 0 || s.controlled(wake, false) {
+					t.Fatal("waking hit", s.health, damage)
+				}
+			} else if !s.expireBoosts(wake) {
+				t.Fatal("sleep did not expire")
 			}
+			s.writes = &pulseWrites{at: wake}
 			if err := s.engageMob(n, wake); err != nil || s.auto == nil || s.target != n.id {
-				t.Fatal("no resumed attack", err)
+				t.Fatal(mode, "no resumed attack", err, s.target, s.health, s.controlled(wake, false), s.partyReady(wake))
 			}
 		})
 	}
