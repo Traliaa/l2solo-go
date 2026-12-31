@@ -114,6 +114,10 @@ func (t *huntingParty) pulse(now time.Time) error {
 		}
 	}
 	ordered := t.bartzOrderedAssist(now)
+	if (t.captain != nil || t.formation.captainGroup != nil) && t.captainWaiting(now, ordered) {
+		t.waitingParty = true
+		return nil
+	}
 	t.resumeErrand(now)
 	if busy, err := t.qaPickupSupply(now); busy || err != nil {
 		return err
