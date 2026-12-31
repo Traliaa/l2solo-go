@@ -23,14 +23,7 @@ jobs:
         with:
           node-version: '24.24.0'
       - run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.11.3
-      - name: Check Go and Linux builds
-        shell: bash
-        run: |
-          log="$RUNNER_TEMP/check.log"
-          if ! (make check && make linux) 2>&1 | tee "$log"; then
-            grep -E '^--- FAIL: Test|^[[:space:]]+battle_roar[a-z_]*_test.go:[0-9]+:|^panic:|^internal/interlude/.*\.go:[0-9]+:' "$log" | head -20 | cut -c1-240 | sed 's/^/::error::/' || true
-            exit 1
-          fi
+      - run: make check && make linux
       - run: TEST_DATABASE_URL=postgres://postgres:ci@localhost/postgres?sslmode=disable go test -race -count=1 -run TestPostgres ./cmd/l2solo
       - name: Check warehouse transfers and concurrent quests
         env:
