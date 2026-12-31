@@ -226,3 +226,31 @@ func testBartzReturnStorage(t *testing.T, g *Game) {
 		t.Log("new Game, same CT0 characters, tied triage and one real targeted return heal, no second aid receipt")
 	})
 }
+
+func TestBartzReturnRequestInstant(t *testing.T) {
+	_, b, h, now := returnPair(t)
+	r := h.actor.roster()
+	if r == nil {
+		t.Fatal("missing party")
+	}
+	h.noteAidReturnLocked(r, "хил меня", now)
+	choice := b.aidReturnChoice(r, h.actor, now)
+	if choice.rank != 2 {
+		t.Fatal("request not registered")
+	}
+	copy := choice
+	copy.request = now.In(time.FixedZone("test", 3*60*60))
+	if !choice.matches(copy) {
+		t.Fatal("same instant in another zone")
+	}
+	copy.consume(b.game, h.actor)
+	if !h.actor.standing.aidRequest.at.IsZero() {
+		t.Fatal("request still pending")
+	}
+	next := now.Add(time.Second)
+	h.noteAidReturnLocked(r, "хил меня", next)
+	copy.consume(b.game, h.actor)
+	if !h.actor.standing.aidRequest.at.Equal(next) {
+		t.Fatal("newer request consumed")
+	}
+}

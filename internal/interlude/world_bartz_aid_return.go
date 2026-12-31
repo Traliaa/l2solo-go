@@ -68,13 +68,17 @@ func (c aidReturnChoice) valid(s *play, h *participant, now time.Time) bool {
 		return true
 	}
 	v := h.view.Load()
-	return v.selectable(position(s.selected)) && v.hp > 0 && v.maxHP > 0 && float64(v.hp)/float64(v.maxHP) < .81 && !h.awaitingHeal() && s.aidReturnChoice(c.roster, h, now) == c
+	return v.selectable(position(s.selected)) && v.hp > 0 && v.maxHP > 0 && float64(v.hp)/float64(v.maxHP) < .81 && !h.awaitingHeal() && c.matches(s.aidReturnChoice(c.roster, h, now))
 }
 
 func (c aidReturnChoice) consume(g *Game, h *participant) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if h.standing != nil && h.standing.aidRequest.at == c.request && h.standing.aidRequest.group.Value() == c.roster {
+	if h.standing != nil && h.standing.aidRequest.at.Equal(c.request) && h.standing.aidRequest.group.Value() == c.roster {
 		h.standing.aidRequest = aidReturnRequest{}
 	}
+}
+
+func (c aidReturnChoice) matches(other aidReturnChoice) bool {
+	return c.rank == other.rank && c.roster == other.roster && c.request.Equal(other.request)
 }
