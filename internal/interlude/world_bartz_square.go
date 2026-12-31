@@ -11,6 +11,7 @@ import (
 // PublicSquare.trade adapted to the local CT0 channel. Ask about a real
 // supply deficit, never advertise a sale or manufacture a market order.
 type squareBoard struct {
+	purchase    *squarePurchase
 	reply       *squareReply
 	turn        int
 	next, sweep time.Time

@@ -75,6 +75,9 @@ func testSquareDelivery(t *testing.T, w *worldTrio, s *play) {
 	checkSaleInbox(t, p, s, "[Бот] Почём SS NG в Гиране? Нужно 2450 шт.")
 	if seller != nil {
 		checkReplyStorage(t, w, s, seller, p, now)
+		if os.Getenv("TEST_TRIO_PURCHASE") == "1" {
+			return
+		}
 	}
 	check()
 	must(p.say(packet{}.text("не показывай объявления площади").ints(2).text(s.actor.name)))

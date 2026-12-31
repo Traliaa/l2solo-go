@@ -113,6 +113,7 @@ func (s *play) say(b []byte) error {
 		r := s.actor.party.Load()
 		msg := packet{0x4a}.ints(c.ObjectID, 3).text(c.Name).text(text)
 		if r != nil {
+			s.noteAidReturnLocked(r, text, s.commandTime())
 			if g.bartzOrdersEnabled() {
 				s.bartzPartyCommandLocked(r, text, s.commandTime())
 			}

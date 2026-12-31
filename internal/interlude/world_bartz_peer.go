@@ -77,6 +77,15 @@ func (t *worldTrio) pollPeer(now time.Time) error {
 		m.pending = nil
 		m.next = now.Add(5 * time.Second)
 		if job.retail != nil {
+			if job.buyer != nil {
+				if r.buyer != nil {
+					job.buyer.bags[job.buyer.actor.id] = r.buyer
+					job.buyer.publishPeer()
+				}
+				if r.paid {
+					m.markPurchase(job.buyer, r.product, now)
+				}
+			}
 			return job.retail.finish(job.seller, r, now)
 		}
 		if r.err != nil {
@@ -90,10 +99,7 @@ func (t *worldTrio) pollPeer(now time.Time) error {
 			wearErr = t.wearDealArmor(b, armor, now, func(p packet) error { return b.process(b.ctx, p) })
 		}
 		if r.paid {
-			if m.bought == nil {
-				m.bought = make(map[[2]int32]time.Time)
-			}
-			m.bought[[2]int32{b.actor.id, r.product}] = now.Add(30 * time.Minute)
+			m.markPurchase(b, r.product, now)
 			if job.resale != nil {
 				t.startResale(b, job.resale, now)
 			}
