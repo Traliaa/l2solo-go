@@ -7,6 +7,9 @@ import (
 	"time"
 )
 
+// These self casts keep their spell identity through both support phases.
+func trackedFighterSelf(id int32) bool { return id == 34 || id == 94 || id == 121 }
+
 func fighterSelf(id int32) bool {
 	return id == 34 || id == 121 || id == 112 || id == 445 || chargeDefence(id) || id == 440 || fighterSpirit(id) || detectWeakness(id) || id == 78 || id == 297 || id == 451 || id == 461
 }
@@ -156,7 +159,7 @@ func (s *play) castFighterSelf(now time.Time, t template, w *attackSkill) error 
 	if err := s.stopAttack(); err != nil {
 		return err
 	}
-	if (w.id == 34 || w.id == 121) && (len(s.move.path)+len(s.move.remaining)+len(s.move.clickTail) > 0) {
+	if trackedFighterSelf(w.id) && (len(s.move.path)+len(s.move.remaining)+len(s.move.clickTail) > 0) {
 		if err := s.send(s.stopMoving()); err != nil {
 			return err
 		}
@@ -174,10 +177,10 @@ func (s *play) castFighterSelf(now time.Time, t template, w *attackSkill) error 
 	s.mp -= w.initial
 	s.startReuse(w.id, w.rank, now, reuse)
 	s.ready = now.Add(time.Duration(ms) * time.Millisecond)
-	// Keep Bandage and Battle Roar visible to ordinary movement and cast cancellation
+	// Keep these self casts visible to ordinary movement and cast cancellation
 	// through both phases, even if the player changes selection.
 	var self *attackSkill
-	if w.id == 34 || w.id == 121 {
+	if trackedFighterSelf(w.id) {
 		self = w
 	}
 	s.pending = []impact{{spell: self, at: s.ready.Add(-400 * time.Millisecond), support: func(time.Time) error {

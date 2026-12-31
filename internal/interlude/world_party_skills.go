@@ -215,6 +215,9 @@ func (s *play) attackWithSkill(now time.Time, n *npc) (bool, error) {
 			}
 			return len(s.pending) > 0, err
 		}
+		if id == 0 && s.qaRageReady(now, n, base) {
+			id = 94
+		}
 		if id == 0 && s.qaArrowReady(now, n, base) {
 			id = 112
 		}
