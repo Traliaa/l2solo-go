@@ -114,6 +114,7 @@ type gamePack struct {
 	headquarters     *npcData
 	gludio           *castleMap
 	striders         [3]petTemplate
+	alliancePages    [5]string
 	nobleSkills      []skillDefinition
 	enchants         map[int32]enchantScroll
 	dwarves          *dwarfPack

@@ -52,8 +52,12 @@ GRANT SELECT(character_id,owner_name,enabled,revision) ON interlude_gm_events TO
 GRANT SELECT(object_id,owner_name,name) ON interlude_characters TO soloapp;
 GRANT SELECT, INSERT(character_id,owner_name,character_name,revision,enabled,actor) ON interlude_gm_events TO soloapp;
 GRANT SELECT, INSERT, UPDATE ON interlude_classes, interlude_profession_pets TO sologin;
-GRANT SELECT, INSERT, UPDATE(rank) ON interlude_clans TO sologin;
+GRANT SELECT, INSERT, UPDATE(rank,alliance,imperium) ON interlude_clans TO sologin;
 GRANT SELECT, INSERT, DELETE ON interlude_members TO sologin;
+GRANT SELECT, INSERT, DELETE ON interlude_alliances TO sologin;
+GRANT SELECT, INSERT, UPDATE, DELETE ON interlude_ally_penalties TO sologin;
+GRANT SELECT, INSERT, UPDATE, DELETE ON interlude_ally_crests TO sologin;
+GRANT USAGE ON SEQUENCE interlude_ally_crests_crest_id_seq TO sologin;
 GRANT SELECT, UPDATE(lord,phase,fortifications,mercenaries,start_at) ON interlude_castles TO sologin;
 GRANT SELECT, INSERT, UPDATE(defending,waiting), DELETE ON interlude_attackers TO sologin;
 GRANT SELECT ON interlude_cabal TO sologin;

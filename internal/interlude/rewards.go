@@ -29,13 +29,18 @@ type presence struct {
 type participant struct {
 	publicParty     *publicPartyRequest // One private request, guarded by Game.mu.
 	world           *peerIndex          // Fixed before publication for the lifetime of this session.
+	ambitionDirty   atomic.Bool
+	tombMove        sync.Mutex
+	tombMoving      bool
 	meat            atomic.Pointer[meatInbox]
 	formal          [3]atomic.Pointer[sealRun]
 	herbs           atomic.Pointer[sealRun]
 	fangs, invaders atomic.Pointer[sealRun]
+	relics          atomic.Pointer[sealRun]
 	craftsman       atomic.Pointer[sealRun]
 	elrokian        atomic.Pointer[sealRun]
 	ocean           atomic.Pointer[sealRun]
+	oath            atomic.Pointer[sealRun]
 	questRadius     int
 	questDwarf      bool
 	bait            [len(baitRoutes)]atomic.Pointer[sealRun]
@@ -49,17 +54,20 @@ type participant struct {
 	mapBot          bool      // Immutable after entry, independent of character and account names.
 	worldHunter     bool      // Game.mu, chat routing excludes local solo companions.
 	localSocial
-	indexed    bool // Written and read only by the owning session.
-	cellSlot   int  // guarded by peerIndex.mu
-	pkChanged  atomic.Bool
-	clanInvite clanInvitation
-	clan       clanRecord
-	clanUpdate atomic.Pointer[clanRecord]
-	field      atomic.Pointer[NobleField]
-	request    practiceRequest // protected by Game.mu
-	match      atomic.Pointer[matchSeat]
-	petChanged atomic.Bool
-	penance    atomic.Pointer[storage.Penance]
+	indexed     bool // Written and read only by the owning session.
+	cellSlot    int  // guarded by peerIndex.mu
+	pkChanged   atomic.Bool
+	allyInvite  *allyInvitation
+	allyID      allianceIdentity
+	allyRefresh atomic.Bool
+	clanInvite  clanInvitation
+	clan        clanRecord
+	field       atomic.Pointer[NobleField]
+	request     practiceRequest // protected by Game.mu
+	match       atomic.Pointer[matchSeat]
+	petChanged  atomic.Bool
+	penance     atomic.Pointer[storage.Penance]
+	clanUpdate  atomic.Pointer[clanRecord]
 	matchState
 	master        *participant
 	party         atomic.Pointer[partyRoster]
@@ -97,7 +105,7 @@ func (n *npc) splitRated(finisher *participant, excess int32, rates rewardRates)
 	var total, highest int64
 	for a, damage := range n.damage {
 		p := a.here.Load()
-		if damage <= 1 || p == nil || distance3(n.location(), p.point) > 1500 {
+		if damage <= 1 || p == nil || n.tomb != nil && !n.tomb.eligible(a) || distance3(n.location(), p.point) > 1500 {
 			continue
 		}
 		total += damage
@@ -148,15 +156,15 @@ func (n *npc) splitRated(finisher *participant, excess int32, rates rewardRates)
 	for _, r := range parties {
 		var credit int64
 		for _, a := range r.members {
-			if d := n.damage[a]; d > 1 {
+			if d := n.damage[a]; d > 1 && (n.tomb == nil || n.tomb.eligible(a)) {
 				credit += d
 			}
 		}
-		if credit > highest {
+		if credit > highest && (n.tomb == nil || n.tomb.eligible(r.members[0])) {
 			owner = r.members[0].id
 			highest = credit
 		}
-		if view := r.members[0].looters.Load(); view != nil {
+		if view := r.members[0].looters.Load(); view != nil && n.tomb == nil {
 			r = &view.pool
 		}
 		if !slices.Contains(pools, r) {
@@ -171,7 +179,10 @@ func (s *play) award(shares []share, firstKill bool, death *storage.CommitRaidDe
 	return s.awardKill(shares, firstKill, death, nil, nil)
 }
 func (s *play) awardKill(shares []share, firstKill bool, death *storage.CommitRaidDeathParams, drops []*pile, corpse *spoilRecord) error {
-	if death == nil && len(shares) == 0 && !firstKill && len(drops) == 0 && corpse == nil {
+	return s.commitKill(shares, firstKill, death, drops, corpse, nil)
+}
+func (s *play) commitKill(shares []share, firstKill bool, death *storage.CommitRaidDeathParams, drops []*pile, corpse *spoilRecord, event *tombKill) error {
+	if event == nil && death == nil && len(shares) == 0 && !firstKill && len(drops) == 0 && corpse == nil {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
@@ -232,11 +243,22 @@ func (s *play) awardKill(shares []share, firstKill bool, death *storage.CommitRa
 	if err = saveKillDrops(ctx, q, drops); err != nil {
 		return err
 	}
-	if err = tx.Commit(); err != nil {
-		if len(drops) == 0 && corpse == nil {
+	if event != nil {
+		if err = event.write(ctx, q, tx, s.game.server.ID); err != nil {
 			return err
 		}
-		committed, probeErr := s.game.killCommitted(ctx, drops, corpse)
+	}
+	if err = tx.Commit(); err != nil {
+		var committed bool
+		var probeErr error
+		switch {
+		case event != nil:
+			committed, probeErr = event.r.committed(ctx, s.game, event.next)
+		case len(drops) > 0 || corpse != nil:
+			committed, probeErr = s.game.killCommitted(ctx, drops, corpse)
+		default:
+			return err
+		}
 		if probeErr != nil {
 			return errors.Join(errKillUnknown, err, probeErr)
 		}

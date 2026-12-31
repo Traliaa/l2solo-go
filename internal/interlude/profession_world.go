@@ -160,7 +160,7 @@ func (p *gamePack) loadCareers(root, dir string) error {
 	for _, n := range []int32{27214, 27215, 27216, 21646, 21647, 21648, 21649, 21650, 21651} {
 		wanted[n] = true
 	}
-	if p.dwarves != nil && p.report.Warsmith && p.report.BountyHunter {
+	if p.dwarves != nil && p.fullDwarfPack() {
 		if err := loadPages("farm", filepath.Join(dir, "631")); err != nil {
 			return err
 		}
@@ -210,7 +210,7 @@ func (p *gamePack) loadCareers(root, dir string) error {
 			return fmt.Errorf("missing summon %d", id)
 		}
 	}
-	if p.dwarves != nil && p.report.Warsmith && p.report.BountyHunter {
+	if p.dwarves != nil && p.fullDwarfPack() {
 		if err := c.loadFarmSupport(root); err != nil {
 			return err
 		}

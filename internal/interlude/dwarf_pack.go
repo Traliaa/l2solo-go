@@ -27,9 +27,20 @@ var dwarfQuests = []dwarfQuest{
 	{109, 31553, "Q00109_InSearchOfTheNest"},
 	{110, 31338, "Q00110_ToThePrimevalIsle"},
 	{111, 32113, "Q00111_ElrokianHuntersProof"},
+	{112, 30572, "Q00112_WalkOfFate"},
+	{113, 31979, "Q00113_StatusOfTheBeaconTower"},
+	{114, 32041, "Q00114_ResurrectionOfAnOldManager"},
 	{115, 32020, "Q00115_TheOtherSideOfTruth"},
 	{116, 30535, "Q00116_BeyondTheHillsOfWinter"},
 	{117, 32053, "Q00117_TheOceanOfDistantStars"},
+	{503, 30760, "Q00503_PursuitOfClanAmbition"},
+	{501, 30756, "Q00501_ProofOfClanAlliance"},
+	{118, 30298, "Q00118_ToLeadAndBeLed"},
+	{619, 31538, "Q00619_RelicsOfTheOldEmpire"},
+	{620, 31453, "Q00620_FourGoblets"},
+	{119, 31453, "Q00119_LastImperialPrince"},
+	{120, managerStone, "Q00120_PavelsLastResearch"},
+	{121, managerNewyear, "Q00121_PavelTheGiant"},
 	{348, 30864, "Q00348_AnArrogantSearch"}, {234, 31002, "Q00234_FatesWhisper"},
 	{235, 30721, "Q00235_MimirsElixir"},
 	{373, 30166, "Q00373_SupplierOfReagents"},
@@ -89,17 +100,25 @@ var dwarfQuests = []dwarfQuest{
 }
 
 type dwarfPack struct {
-	hellmann    *raidParty
-	babies      map[int32]*petTemplate
-	petManagers map[int32]bool
-	ticketList  packet
-	forestLines map[int32][]string
-	destiny     bool
-	abercrombie [3]string
-	alliance    map[int32][3]string
-	pages       map[int32]map[string]string
-	talks       map[int32]map[int32]bool
-	summons     map[int32]*npcData
+	secondRoom               [4][]tombSpawn
+	tombDoors                [4][6]tombDoor
+	gatePages                map[int32]string
+	noTombKey                string
+	firstRoom                [4][]tombSpawn
+	sepulchers               [4]territory
+	managers                 map[int32]map[string]string
+	academyLink, academyForm string
+	hellmann                 *raidParty
+	babies                   map[int32]*petTemplate
+	petManagers              map[int32]bool
+	ticketList               packet
+	forestLines              map[int32][]string
+	destiny                  bool
+	abercrombie              [3]string
+	alliance                 map[int32][3]string
+	pages                    map[int32]map[string]string
+	talks                    map[int32]map[int32]bool
+	summons                  map[int32]*npcData
 }
 
 func warsmithTrial(q int32) bool { return q == 216 || q == 221 || q == 231 }
@@ -139,8 +158,10 @@ func dwarfField(id int32) bool {
 	}
 	return dwarfHunt(id)
 }
+func (p *gamePack) fullDwarfPack() bool { return p.report.Warsmith && p.report.BountyHunter }
+
 func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
-	full := p.report.Warsmith && p.report.BountyHunter
+	full := p.fullDwarfPack()
 	d := &dwarfPack{forestLines: map[int32][]string{}, destiny: full && hasDestiny(root), alliance: map[int32][3]string{}, pages: map[int32]map[string]string{}, talks: map[int32]map[int32]bool{}, summons: map[int32]*npcData{}}
 	dir := filepath.Join(root, "data")
 	if full {
@@ -162,7 +183,10 @@ func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
 	var tunatunMenu string
 	extraNPCs := map[int32]bool{}
 	for _, q := range dwarfQuests {
-		if !full && !villageOrIsland(q.id) && (!p.report.Warsmith || !warsmithTrial(q.id)) {
+		if !full && !northernQuest(q.id) && !villageOrIsland(q.id) && (!p.report.Warsmith || !warsmithTrial(q.id)) {
+			continue
+		}
+		if clanProof(q.id) && !d.destiny {
 			continue
 		}
 		if q.id == 631 || q.id == 20 && !farm || destinyQuest(q.id) && !d.destiny {
@@ -170,7 +194,7 @@ func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
 		}
 		route, meeting := meetings[q.id]
 		delivery, isDelivery := deliveries[q.id]
-		if q.id >= 11 && q.id <= 25 || q.id >= 31 && q.id <= 39 || familyRoutes[q.id] != nil || homeQuest(q.id) || villageOrIsland(q.id) || baitFor(q.id) != nil || !full && warsmithTrial(q.id) {
+		if clanProof(q.id) || q.id >= 11 && q.id <= 25 || q.id >= 31 && q.id <= 39 || familyRoutes[q.id] != nil || homeQuest(q.id) || northernQuest(q.id) || villageOrIsland(q.id) || baitFor(q.id) != nil || !full && warsmithTrial(q.id) {
 			if _, err := os.Stat(filepath.Join(dir, "scripts/quests", q.name)); os.IsNotExist(err) {
 				continue
 			} else if err != nil {
@@ -183,18 +207,24 @@ func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
 		if err != nil {
 			return err
 		}
-		if len(files) != map[int32]int{11: 9, 12: 9, 13: 5, 14: 5, 15: 9, 16: 23, 17: 23, 18: 9, 19: 7, 20: 12, 21: 44, 22: 77, 23: 55, 24: 69, 25: 80, 27: 12, 28: 12, 29: 12, 30: 12, 31: 25, 32: 25, 33: 19, 34: 20, 35: 13, 36: 10, 37: 24, 38: 22, 39: 12, 42: 15, 43: 15, 44: 15, 45: 22, 46: 22, 47: 22, 48: 22, 49: 22, 50: 7, 51: 7, 52: 7, 53: 7, 101: 18, 102: 18, 103: 17, 104: 9, 105: 9, 106: 11, 108: 34, 107: 12, 109: 10, 110: 10, 111: 38, 115: 39, 116: 9, 117: 24, 348: 98, 234: 58, 235: 34, 241: 59, 242: 37, 246: 15, 247: 12, 373: 57, 216: 52, 221: 109, 225: 54, 231: 40, 99: 72, 100: 72, 605: 28, 611: 28, 609: 13, 615: 13, 624: 7}[q.id] {
+		if q.id == 620 {
+			files, err = p.loadSepulcherManagers(root, d, files, extraNPCs)
+			if err != nil {
+				return err
+			}
+		}
+		if len(files) != map[int32]int{501: 40, 503: 86, 11: 9, 12: 9, 13: 5, 14: 5, 15: 9, 16: 23, 17: 23, 18: 9, 19: 7, 20: 12, 21: 44, 22: 77, 23: 55, 24: 69, 25: 80, 27: 12, 28: 12, 29: 12, 30: 12, 31: 25, 32: 25, 33: 19, 34: 20, 35: 13, 36: 10, 37: 24, 38: 22, 39: 12, 42: 15, 43: 15, 44: 15, 45: 22, 46: 22, 47: 22, 48: 22, 49: 22, 50: 7, 51: 7, 52: 7, 53: 7, 101: 18, 102: 18, 103: 17, 104: 9, 105: 9, 106: 11, 108: 34, 107: 12, 109: 10, 110: 10, 111: 38, 115: 39, 116: 9, 117: 24, 118: 31, 112: 6, 113: 6, 114: 106, 119: 16, 120: 177, 121: 6, 619: 9, 620: 29, 348: 98, 234: 58, 235: 34, 241: 59, 242: 37, 246: 15, 247: 12, 373: 57, 216: 52, 221: 109, 225: 54, 231: 40, 99: 72, 100: 72, 605: 28, 611: 28, 609: 13, 615: 13, 624: 7}[q.id] {
 			return fmt.Errorf("incomplete dwarf pages %d: %d", q.id, len(files))
 		}
 		for _, f := range files {
 			name := filepath.Base(f)
-			if (q.id != 16 || name != "altar_nocrystal.htm") && (q.id != 115 || !strings.HasPrefix(name, "Sculpture-")) {
+			if (q.id != 16 || name != "altar_nocrystal.htm") && !(q.id == 115 && strings.HasPrefix(name, "Sculpture-")) {
 				prefix, _, _ := strings.Cut(name, "-")
 				id, err := strconv.Atoi(prefix)
 				if err != nil {
 					return err
 				}
-				if q.id >= 200 || q.id >= 11 && q.id <= 25 || q.id >= 31 && q.id <= 39 || familyRoutes[q.id] != nil || homeQuest(q.id) || villageOrIsland(q.id) || baitFor(q.id) != nil {
+				if q.id >= 200 || q.id >= 11 && q.id <= 25 || q.id >= 31 && q.id <= 39 || familyRoutes[q.id] != nil || homeQuest(q.id) || northernQuest(q.id) || villageOrIsland(q.id) || baitFor(q.id) != nil {
 					talk[int32(id)] = true
 				}
 			}
@@ -206,6 +236,44 @@ func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
 				h = strings.Split(h, `<a action="bypass Script Q00348_AnArrogantSearch 30864-37.htm"`)[0] + "</body></html>"
 			}
 			pages[name] = h
+		}
+		if clanProof(q.id) {
+			for id := range talk {
+				if id == 30765 {
+					continue
+				}
+				extraNPCs[id] = true
+			}
+			for _, id := range proofMobs[q.id] {
+				extraNPCs[id] = true
+			}
+			for _, id := range proofItems[q.id] {
+				item, e := p.readItem(root, id)
+				if e != nil {
+					return e
+				}
+				p.defs[id] = item
+			}
+		}
+		if q.id == 118 {
+			folder := filepath.Join(dir, "scripts/village_master/ClanMaster")
+			menu, err := pathHTML(filepath.Join(folder, "9000-12.htm"))
+			if err != nil {
+				return err
+			}
+			d.academyForm, err = pathHTML(filepath.Join(folder, "9000-12a.htm"))
+			if err != nil {
+				return err
+			}
+			for _, line := range strings.Split(menu, "\n") {
+				if hasBypass(line, academyOpen) {
+					d.academyLink = strings.TrimSpace(line)
+					break
+				}
+			}
+			if d.academyLink == "" || !hasBypass(d.academyForm, "npc_%objectId%_create_academy $name") {
+				return fmt.Errorf("incomplete academy form")
+			}
 		}
 		if q.id == 115 {
 			for id := range iceSculptures {
@@ -220,6 +288,20 @@ func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
 				return fmt.Errorf("invalid Rafforty speech")
 			}
 			d.forestLines[115] = lines
+		}
+		if q.id == 619 {
+			if err := p.loadRelics(root, q, pages, extraNPCs); err != nil {
+				return err
+			}
+		} else if q.id == 620 {
+			extraNPCs[31453] = true
+			if err := p.loadGoblets(root, d, pages, q.name); err != nil {
+				return err
+			}
+		} else if northernQuest(q.id) {
+			if err := p.loadNorthern(root, q, pages, extraNPCs); err != nil {
+				return err
+			}
 		}
 		if villageOrIsland(q.id) {
 			if err := p.loadVillageWeapon(root, q, pages, extraNPCs); err != nil {
@@ -479,7 +561,14 @@ func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
 		}
 	}
 	if d.destiny {
+		// Blood Queen drops the Blood Mark needed to reach clan level 3.
+		extraNPCs[18001] = true
 		if err := p.loadDestiny(root, d); err != nil {
+			return err
+		}
+	}
+	if len(d.managers) > 0 {
+		if err := d.loadTombDoors(root, extraNPCs); err != nil {
 			return err
 		}
 	}
@@ -497,6 +586,15 @@ func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
 			if id == abercrombie && d.pages[18] != nil {
 				n.data.pages = map[int]string{0: d.abercrombie[0]}
 			}
+			if h := d.gatePages[id]; h != "" {
+				if !d.sepulchers[(id-31925)/5].includes(n.point) {
+					return fmt.Errorf("misplaced sepulcher gatekeeper %d", id)
+				}
+				n.data.pages = map[int]string{0: h}
+			}
+			if h := d.managers[id]; h != nil {
+				n.data.pages = map[int]string{0: h[""]}
+			}
 			if pages, ok := d.alliance[id]; ok {
 				n.data.pages = map[int]string{0: pages[1]}
 			}
@@ -506,6 +604,13 @@ func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
 				}
 				if id == 32020 && d.pages[115] != nil {
 					h, err := pathHTML(filepath.Join(dir, "scripts/ai/areas/FrozenLabyrinth/Rafforty/32020.html"))
+					if err != nil {
+						return err
+					}
+					n.data.pages = map[int]string{0: h}
+				}
+				if id == 31453 && (d.pages[119] != nil || d.pages[620] != nil) {
+					h, err := pathHTML(filepath.Join(dir, "scripts/ai/areas/ImperialTomb/FourSepulchers/31453.html"))
 					if err != nil {
 						return err
 					}
@@ -561,11 +666,19 @@ func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
 	if d.pages[22] != nil {
 		summons = append(summons, 31528, 27217)
 	}
+	if d.pages[114] != nil {
+		summons = append(summons, managerGolem)
+	}
 	if d.pages[25] != nil {
 		summons = append(summons, 31536, 27218)
 	}
 	if d.pages[115] != nil {
 		summons = append(summons, 32019)
+	}
+	for _, q := range dwarfQuests {
+		if clanProof(q.id) && d.pages[q.id] != nil {
+			summons = append(summons, proofSummons[q.id]...)
+		}
 	}
 	for _, id := range summons {
 		lo := id / 100 * 100
@@ -578,7 +691,7 @@ func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
 				continue
 			}
 			if id < 30000 {
-				if def.Type != "Monster" || !def.validateCombat(id == 27217 || id == 27218) {
+				if def.Type != "Monster" || !def.validateCombat(id == 27217 || id == 27218 || id == managerGolem) {
 					return fmt.Errorf("invalid dwarf summon %d %s", id, def.Type)
 				}
 				def.armed, err = p.monsterArmed(root, def.Equipment.RightHand)
@@ -599,6 +712,25 @@ func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
 		}
 	}
 	missing := map[int32]bool{}
+	for q, mobs := range proofMobs {
+		if d.pages[q] != nil {
+			for _, id := range mobs {
+				if !seen[id] {
+					missing[id] = true
+				}
+			}
+		}
+	}
+	for id := range d.gatePages {
+		if !seen[id] {
+			missing[id] = true
+		}
+	}
+	for id := range d.managers {
+		if !seen[id] {
+			missing[id] = true
+		}
+	}
 	for _, talk := range d.talks {
 		for id := range talk {
 			if !seen[id] && d.summons[id] == nil {
@@ -625,6 +757,20 @@ func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
 	}
 	if d.pages[117] != nil {
 		for _, id := range []int32{22023, 22024} {
+			if !seen[id] {
+				missing[id] = true
+			}
+		}
+	}
+	if d.pages[619] != nil {
+		for _, id := range []int32{21798, 21799, 21800} {
+			if !seen[id] {
+				missing[id] = true
+			}
+		}
+	}
+	if d.pages[118] != nil {
+		for _, id := range []int32{20919, 20920, 20921, 20927} {
 			if !seen[id] {
 				missing[id] = true
 			}
@@ -695,7 +841,7 @@ func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
 }
 func dwarfQuestMonster(id int32) bool {
 	switch id {
-	case 27182, 27183, 27184, 27113, 27317, 27092, 27093, 27133, 27214, 27215, 27216, 27248, 27249, 27259, 27260, 27308, 27309:
+	case 27178, 27179, 27180, 27181, 27173, 27174, 27175, 27176, 27177, 27182, 27183, 27184, 27113, 27317, 27092, 27093, 27133, 27214, 27215, 27216, 27248, 27249, 27259, 27260, 27308, 27309:
 		return true
 	}
 	return false

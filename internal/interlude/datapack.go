@@ -31,7 +31,7 @@ type template struct {
 	baseFireRes                                     int32
 	pass                                            passiveState
 	traits                                          professionTraits
-	clanID, relation, mount                         int32
+	clanID, allyID, allyCrest, relation, mount      int32
 	noble, hero                                     byte
 	originalClass                                   int32
 	currentCP                                       int32

@@ -140,6 +140,11 @@ func (s *play) tick(now time.Time) error {
 // A local owner may supply its own NPC observer. Network sessions always
 // follow the per-connection status and packet path.
 func (s *play) tickWithNPCs(now time.Time, observe func(*play, time.Time) error) error {
+	if s.actor != nil && s.game != nil && s.game.sepulcherEntry.stage != nil {
+		if err := s.tickTomb(now); err != nil {
+			return err
+		}
+	}
 	if s.energy.expire(now) {
 		if err := s.send(s.penaltyStatus()); err != nil {
 			return err
@@ -194,6 +199,9 @@ func (s *play) tickWithNPCs(now time.Time, observe func(*play, time.Time) error)
 		return err
 	}
 	if s.actor != nil {
+		if err := s.proofTick(now); err != nil {
+			return err
+		}
 		if err := s.tutorialTick(now); err != nil {
 			return err
 		}
@@ -368,6 +376,11 @@ func (s *play) tickWithNPCs(now time.Time, observe func(*play, time.Time) error)
 		var applied int32
 		if err := s.landMeasured(n, now, h.damage, false, &applied); err != nil {
 			return err
+		}
+		if applied > 0 && h.spell == nil && n.data.ID == 27181 && s.game.dwarves != nil && s.game.dwarves.pages[503] != nil {
+			if err := s.graveHit(n, now); err != nil {
+				return err
+			}
 		}
 		if h.melee && applied > 0 && s.health > 0 {
 			if amount := meleeAbsorption(s.boosts, now, h.damage, applied); amount > 0 {

@@ -7,9 +7,10 @@ import (
 // Membership and invitations are owned by Game.mu. Delivery always goes
 // through the recipient's connection, including after a party leader leaves.
 type clanInvitation struct {
-	from  *participant
-	until time.Time
-	clan  bool
+	academy bool
+	from    *participant
+	until   time.Time
+	clan    bool
 }
 
 func (g *Game) notifyLocked(a *participant, p packet) bool {
@@ -25,6 +26,15 @@ func (s *play) socialRequest(b []byte) error {
 	if !s.ownsCharacter() || (b[0] == 0x24 || b[0] == 0x29) && (s.flood == nil || !s.flood.Allow()) {
 		return s.send(packet{37})
 	}
+	if len(b) == 9 && b[0] == 0x24 && int32(le.Uint32(b[5:])) == -1 {
+		found, err := s.academyExists()
+		if err != nil {
+			return err
+		}
+		if !found {
+			return s.send(packet{37})
+		}
+	}
 	g.mu.Lock()
 	ok := g.socialLocked(a, b, s.commandTime())
 	g.mu.Unlock()
@@ -34,7 +44,11 @@ func (s *play) socialRequest(b []byte) error {
 	return nil
 }
 func (g *Game) socialLocked(a *participant, b []byte, now time.Time) bool {
-	if b[0] != 0x24 || len(b) != 9 || le.Uint32(b[5:]) != 0 || !a.clan.leader {
+	if len(b) != 9 || b[0] != 0x24 || !a.clan.leader {
+		return false
+	}
+	unit := int32(le.Uint32(b[5:]))
+	if unit != 0 && (unit != -1 || a.clan.rank < 5 || g.dwarves == nil || g.dwarves.pages[118] == nil) {
 		return false
 	}
 	for v := range g.chat {
@@ -46,10 +60,18 @@ func (g *Game) socialLocked(a *participant, b []byte, now time.Time) bool {
 		if a.worldHunter && a.mapBot && g.guildPromisedLocked(v, now) {
 			return false
 		}
-		if v == a || now.Before(v.clanInvite.until) || v.clan.id != 0 || !g.notifyLocked(v, packet{0x32}.ints(a.id).text(a.clan.name)) {
+		invite := packet{0x32}.ints(a.id).text(a.clan.name)
+		if unit == -1 {
+			view := v.view.Load()
+			if view == nil || !academyEligible(view.class, view.level) {
+				return false
+			}
+			invite = invite.ints(-1).text(a.clan.name)
+		}
+		if v == a || now.Before(v.clanInvite.until) || v.clan.id != 0 || !g.notifyLocked(v, invite) {
 			return false
 		}
-		v.clanInvite = clanInvitation{from: a, until: now.Add(15 * time.Second), clan: true}
+		v.clanInvite = clanInvitation{academy: unit == -1, from: a, until: now.Add(15 * time.Second), clan: true}
 		return true
 	}
 	return false

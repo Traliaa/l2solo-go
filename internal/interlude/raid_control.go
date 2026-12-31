@@ -3,6 +3,9 @@ package interlude
 import "time"
 
 func (s *play) controlled(now time.Time, movement bool) bool {
+	if movement && s.trial.poison > now.UnixMilli() && s.trial.poison != 0 {
+		return true
+	}
 	for _, h := range s.boosts {
 		if now.Before(h.until) && (h.group == "SLEEP" || h.group == "STUN" || h.group == "PARALYZE" || h.id == 367 || h.id == 441 || movement && (h.group == "ROOT_MAGICALLY" || h.id == 368)) {
 			return true

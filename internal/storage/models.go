@@ -117,6 +117,14 @@ type DirectoryEvent struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+type FourSepulcher struct {
+	ServerID  int32           `json:"server_id"`
+	Manager   int32           `json:"manager"`
+	ExpiresMs int64           `json:"expires_ms"`
+	Revision  int32           `json:"revision"`
+	Visit     json.RawMessage `json:"visit"`
+}
+
 type GameServer struct {
 	ID              int32        `json:"id"`
 	Name            string       `json:"name"`
@@ -150,6 +158,23 @@ type Hf5CatalogSource struct {
 type InterludeAdventure struct {
 	CharacterID int32 `json:"character_id"`
 	ControlID   int32 `json:"control_id"`
+}
+
+type InterludeAlliance struct {
+	Leader int32  `json:"leader"`
+	Name   string `json:"name"`
+}
+
+type InterludeAllyCrest struct {
+	Leader  int32  `json:"leader"`
+	CrestID int32  `json:"crest_id"`
+	Image   []byte `json:"image"`
+}
+
+type InterludeAllyPenalty struct {
+	Clan      int32     `json:"clan"`
+	Kind      int32     `json:"kind"`
+	ExpiresAt time.Time `json:"expires_at"`
 }
 
 type InterludeAttacker struct {
@@ -204,10 +229,12 @@ type InterludeCharacter struct {
 }
 
 type InterludeClan struct {
-	Leader   int32  `json:"leader"`
-	Name     string `json:"name"`
-	Rank     int32  `json:"rank"`
-	Alliance int32  `json:"alliance"`
+	Leader     int32  `json:"leader"`
+	Name       string `json:"name"`
+	Rank       int32  `json:"rank"`
+	Alliance   int32  `json:"alliance"`
+	Imperium   bool   `json:"imperium"`
+	Reputation int32  `json:"reputation"`
 }
 
 type InterludeClass struct {
@@ -254,6 +281,12 @@ type InterludeItem struct {
 	Quantity     int32 `json:"quantity"`
 	EquippedSlot int32 `json:"equipped_slot"`
 	EnchantLevel int32 `json:"enchant_level"`
+}
+
+type InterludeMacro struct {
+	CharacterID int32           `json:"character_id"`
+	NextID      int32           `json:"next_id"`
+	Entries     json.RawMessage `json:"entries"`
 }
 
 type InterludeMember struct {
@@ -408,4 +441,35 @@ type VisibleLoot struct {
 	Amount    int32           `json:"amount"`
 	Payload   json.RawMessage `json:"payload"`
 	ExpiresAt time.Time       `json:"expires_at"`
+}
+
+type WorldSessionControl struct {
+	ServerID     int32     `json:"server_id"`
+	Paused       bool      `json:"paused"`
+	Request      string    `json:"request"`
+	Action       string    `json:"action"`
+	Status       string    `json:"status"`
+	Revision     int64     `json:"revision"`
+	RequestedAt  time.Time `json:"requested_at"`
+	Disconnected int32     `json:"disconnected"`
+}
+
+type WorldWipeHistory struct {
+	BackupID      int64           `json:"backup_id"`
+	WorldID       int32           `json:"world_id"`
+	Revision      int64           `json:"revision"`
+	OperatorName  string          `json:"operator_name"`
+	CreatedAt     time.Time       `json:"created_at"`
+	Characters    int64           `json:"characters"`
+	Fingerprint   string          `json:"fingerprint"`
+	Manifest      json.RawMessage `json:"manifest"`
+	PreviousPause sql.NullBool    `json:"previous_pause"`
+	RestoredAt    sql.NullTime    `json:"restored_at"`
+	RestoredBy    sql.NullString  `json:"restored_by"`
+}
+
+type WorldWipeRow struct {
+	BackupID   int64           `json:"backup_id"`
+	SourceName string          `json:"source_name"`
+	Payload    json.RawMessage `json:"payload"`
 }

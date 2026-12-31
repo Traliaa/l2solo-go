@@ -105,6 +105,7 @@ type npcData struct {
 	} `xml:"collision>height"`
 }
 type npc struct {
+	tomb         *tombRoom
 	forestPeriod string
 
 	fieldOwner  int32
@@ -634,13 +635,14 @@ func (p *gamePack) loadSpawnSet(root string, include func(int32) bool, missing m
 						return fmt.Errorf("invalid dwarf spawn %d", d.ID)
 					}
 				} else if missing != nil {
-					trainer := d.Type == "Trainer" && (row.ID == 30526 || row.ID == 30116 || row.ID == 30156 || row.ID == 30144)
+					trainer := d.ID == 30512 && d.Type == "VillageMasterDwarf" || d.Type == "Trainer" && (row.ID == 30298 || row.ID == 30526 || row.ID == 30116 || row.ID == 30156 || row.ID == 30144 || row.ID == 30572 || row.ID == 31979)
 					sentinel := d.Type == "Guard" && (row.ID == 30580 || row.ID == 30218 || row.ID == 30284 || medicineFor[row.ID] != 0 || mirrorGuard(row.ID))
 					thifiell := d.Type == "VillageMasterDElf" && row.ID == 30358
+					newyear := d.Type == "VillageMasterDwarf" && row.ID == 31961
 					drikus := d.Type == "VillageMasterOrc" && row.ID == 30505
 					petVendor := d.Type == "PetManager" && (row.ID >= 30827 && row.ID <= 30829)
 					baitVendor := d.Type == "Fisherman" && baitFisherman(row.ID)
-					if row.Delay <= 0 || d.Type != "FeedableBeast" && d.Type != "Monster" && d.Type != "Folk" && d.Type != "VillageMaster" && d.Type != "Merchant" && (d.Type != "Warehouse" || (row.ID != 30521 && row.ID != 30522)) && !baitVendor && !petVendor && !drikus && !thifiell && !trainer && !darkSpawn(row.ID, d.Type) && !sentinel {
+					if row.Delay <= 0 || d.Type != "FeedableBeast" && d.Type != "Monster" && d.Type != "Folk" && d.Type != "VillageMaster" && d.Type != "Merchant" && (d.Type != "Warehouse" || (row.ID != 30521 && row.ID != 30522)) && !baitVendor && !petVendor && !newyear && !drikus && !thifiell && !trainer && !darkSpawn(row.ID, d.Type) && !sentinel {
 						continue
 					}
 				} else if field && !extra && !dutyZone && !trialZone {
@@ -842,7 +844,7 @@ func (s *play) syncNPCs() error {
 		d.hellmann.hellmannCycle(s.game.reference, now, night)
 	}
 	var ghosts []*npc
-	if s.game.dwarves != nil && (s.game.dwarves.pages[21] != nil || s.game.dwarves.pages[115] != nil) || s.game.careers != nil || s.game.wing != nil || s.game.duty != nil || s.game.report.ElvenMystics || s.game.report.OrcPaths {
+	if s.game.dwarves != nil && (s.game.dwarves.pages[21] != nil || s.game.dwarves.pages[115] != nil || s.game.dwarves.pages[114] != nil) || s.game.careers != nil || s.game.wing != nil || s.game.duty != nil || s.game.report.ElvenMystics || s.game.report.OrcPaths {
 		ghosts = s.game.temporaryNPCs(time.Now())
 	}
 	if s.game.fishing != nil {

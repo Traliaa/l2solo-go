@@ -20,7 +20,7 @@ const (
 )
 
 func villageOrIsland(q int32) bool {
-	return villageWeapon(q) || q >= 109 && q <= 111 || q == 115 || q == 116 || q == 117
+	return villageWeapon(q) || q >= 109 && q <= 111 || q == 115 || q == 116 || q == 117 || q == 118
 }
 func villageWeapon(q int32) bool { return q >= 101 && q <= 108 }
 
@@ -121,6 +121,12 @@ func (p *gamePack) loadVillageWeapon(root string, q dwarfQuest, pages map[string
 		ids = []int32{8495, 8488}
 		npcs = []int32{32052, 32053, 32054, 32055, 32076, 22023, 22024}
 		if err := checkNorthernPages(q, pages, []string{"32052-01.htm", "32052-02.htm", "32052-03.htm", "32052-04.htm", "32052-05.htm", "32052-06.htm", "32053-00.htm", "32053-01.htm", "32053-02.htm", "32053-03.htm", "32053-04.htm", "32053-05.htm", "32053-06.htm", "32054-01.htm", "32054-02.htm", "32054-03.htm", "32055-01.htm", "32055-02.htm", "32055-03.htm", "32055-04.htm", "32055-05.htm", "32076-01.htm", "32076-02.htm", "32076-03.htm"}, [][2]string{{"32052-01.htm", "32052-02.htm"}, {"32052-03.htm", "32052-04.htm"}, {"32052-05.htm", "32052-06.htm"}, {"32053-01.htm", "32053-02.htm"}, {"32053-03.htm", "32053-04.htm"}, {"32053-05.htm", "32053-06.htm"}, {"32054-01.htm", "32054-02.htm"}, {"32054-02.htm", "32054-03.htm"}, {"32055-01.htm", "32055-02.htm"}, {"32055-03.htm", "32055-04.htm"}, {"32076-01.htm", "32076-02.htm"}}); err != nil {
+			return err
+		}
+	case 118:
+		ids = []int32{1458, 8062, 8063, 7850, 7851, 7852, 7853, 7854, 7855, 7856, 7857, 7858, 7859}
+		npcs = []int32{30298, 20919, 20920, 20921, 20927}
+		if err := checkNorthernPages(q, pages, []string{"30298-01.htm", "30298-02.htm", "30298-02a.htm", "30298-02b.html", "30298-03.htm", "30298-04.html", "30298-05.html", "30298-05a.html", "30298-05b.html", "30298-05c.html", "30298-05d.html", "30298-05e.html", "30298-05f.html", "30298-05g.html", "30298-06.html", "30298-06a.html", "30298-06b.html", "30298-06c.html", "30298-06d.html", "30298-06e.html", "30298-07.html", "30298-08.html", "30298-09.html", "30298-10.html", "30298-11.html", "30298-11a.html", "30298-12.html", "30298-14.html", "30298-15.html", "30298-16.html", "30298-17.html"}, [][2]string{{"30298-01.htm", "30298-03.htm"}, {"30298-05.html", "30298-05a.html"}, {"30298-05.html", "30298-05b.html"}, {"30298-05.html", "30298-05c.html"}, {"30298-05a.html", "30298-05d.html"}, {"30298-05a.html", "30298-05g.html"}, {"30298-05b.html", "30298-05e.html"}, {"30298-05b.html", "30298-05g.html"}, {"30298-05c.html", "30298-05f.html"}, {"30298-05c.html", "30298-05g.html"}, {"30298-08.html", "30298-10.html"}}); err != nil {
 			return err
 		}
 	case 111:

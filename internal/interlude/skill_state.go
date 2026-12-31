@@ -113,7 +113,14 @@ func (s *play) restoreVitals() {
 	s.vitalsReady = true
 }
 
-func (s *play) saveSkillState(parent context.Context, now time.Time) error {
+func (s *play) saveSkillState(parent context.Context, now time.Time) (saveErr error) {
+	if s.worldBot {
+		defer func() {
+			if saveErr != nil {
+				s.game.botSaveFailed.Store(true)
+			}
+		}()
+	}
 	if s.selected == nil || s.actor == nil {
 		return nil
 	}

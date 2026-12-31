@@ -145,6 +145,23 @@ func (x *dwarfStep) baitQuest(r *baitRoute) {
 // Publish a fresh identity for each collection so an in-flight party kill
 // cannot credit a later run after cancellation.
 func (a *participant) rememberCollection(q, stage int32) {
+	if q == 619 {
+		if stage == 1 {
+			// A recipe exchange leaves the current hunt active.
+			a.relics.CompareAndSwap(nil, &sealRun{stage: stage})
+		} else {
+			a.relics.Store(nil)
+		}
+		return
+	}
+	if q == 118 {
+		var run *sealRun
+		if oathCrystals(stage) > 0 || oathCondition(stage) == 6 {
+			run = &sealRun{stage: stage}
+		}
+		a.oath.Store(run)
+		return
+	}
 	if q == 117 {
 		var run *sealRun
 		if stage == 7 {

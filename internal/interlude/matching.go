@@ -1,8 +1,13 @@
 package interlude
 
 import (
+	"context"
+	"database/sql"
+	"errors"
 	"slices"
 	"time"
+
+	"l2solo/internal/storage"
 )
 
 func (a *participant) setRoom(r *matchRoom) { a.room = r; a.inRoom.Store(r != nil) }
@@ -23,7 +28,7 @@ type matchRoom struct {
 	members                                []*participant
 }
 
-func (s *play) matchRequest(b packet) error {
+func (s *play) matchRequest(ctx context.Context, b packet) error {
 	op := uint16(b[0])
 	b = b[1:]
 	if op == 0xd0 {
@@ -31,9 +36,41 @@ func (s *play) matchRequest(b packet) error {
 		b = b[2:]
 	}
 	g := s.game
-	guide := op == 13 && s.count(8871) > 0
+	var authorized bool
+	var pending *invitation
+	if op == 13 || op == 14 && len(b) == 4 && le.Uint32(b) == 1 {
+		leader := s.actor
+		if leader == nil {
+			return s.send(packet{37})
+		}
+		if op == 13 {
+			r := leader.roster()
+			if r == nil || r.members[0] != leader {
+				return s.send(packet{37})
+			}
+		} else {
+			g.mu.Lock()
+			pending = s.actor.invite
+			g.mu.Unlock()
+			if pending == nil || pending.kind != 14 || pending.guest != s.actor {
+				return s.send(packet{37})
+			}
+			leader = pending.leader
+		}
+		// Never hold Game.mu during I/O or read another session's mutable bag.
+		if g.q != nil {
+			queryCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			rights, err := g.q.MPCCRights(queryCtx, storage.MPCCRightsParams{ObjectID: leader.id, OwnerName: leader.owner})
+			cancel()
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			authorized = err == nil && canInviteMPCC(rights)
+		}
+	}
 	g.mu.Lock()
-	ok := g.match(s.actor, op, b, s.commandTime(), guide)
+	// A replacement invitation must never inherit the previous result.
+	ok := (pending == nil || s.actor.invite == pending) && g.match(s.actor, op, b, s.commandTime(), authorized)
 	g.mu.Unlock()
 	if !ok {
 		return s.send(packet{37})
@@ -143,7 +180,7 @@ func (g *Game) joinRoom(a *participant, r *matchRoom) bool {
 	r.members = append(r.members, a)
 	return true
 }
-func (g *Game) match(a *participant, op uint16, b packet, now time.Time, guide bool) bool {
+func (g *Game) match(a *participant, op uint16, b packet, now time.Time, authorized bool) bool {
 	if a == nil || g.chat[a] == nil || a.here.Load() == nil {
 		return false
 	}
@@ -152,7 +189,7 @@ func (g *Game) match(a *participant, op uint16, b packet, now time.Time, guide b
 	arg := func(i int) int32 { return int32(le.Uint32(b[i*4:])) }
 	switch op {
 	case 13, 14, 15, 38, 0xaa:
-		return g.channel(a, op, b, now, guide)
+		return g.channel(a, op, b, now, authorized)
 	case 0x6f:
 		if len(b) != 12 {
 			return false

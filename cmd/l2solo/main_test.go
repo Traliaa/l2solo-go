@@ -87,6 +87,9 @@ func TestPostgres(t *testing.T) {
 	if !t.Run("Wizard schema", func(t *testing.T) { testWizardSchema(t, db) }) {
 		return
 	}
+	if !t.Run("Academy upgrade", func(t *testing.T) { testAcademyUpgrade(t, db) }) {
+		return
+	}
 	for range 2 {
 		if err := goose.Up(db, "migrations"); err != nil {
 			t.Fatal(err)

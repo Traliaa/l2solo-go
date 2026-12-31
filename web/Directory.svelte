@@ -5,7 +5,7 @@
  type Directory={
    players:Player[], next:string,
    characters?:Record<string,{server_id:number,id:number,name:string,gm:boolean}[]>,unavailable?:number[],
-   servers:{id:number,name:string,address:string,port:number,present?:number[]|null,online:boolean,chronicle:string,wanted:boolean,command_revision:number,state:string}[],
+   servers:{id:number,name:string,address:string,port:number,control?:{profile_enabled:boolean,wipe_ready:boolean,paused:boolean,action:string,status:string,disconnected:number},present?:number[]|null,online:boolean,chronicle:string,wanted:boolean,command_revision:number,state:string}[],
    events:{action:string,target:string,created_at:string}[]
  }
  let {admin,en,manage}:{admin:boolean,en:boolean,manage:(name:string,server:number,id:number)=>void}=$props()
@@ -170,6 +170,51 @@
    if(!validQuery)return
    void run('',undefined,undefined,{q:query,status})
  }
+ type Operation='logout'|'resume'|'wipe'
+ const labels={logout:'Разлогинить всех',resume:'Возобновить ботов',wipe:'Вайп мира'}
+ type Preview={id:number,name:string,count:number,token:string,action:Operation}
+ let preview=$state<Preview>(),typed=$state('')
+ async function worldAction(id:number,action:Operation,decision?:Preview){
+   if(busy||!admin||stale||decision&&(decision.action!==action||decision.id!==id||action==='wipe'&&typed!==decision.name))return
+   generation++
+   busy=true
+   error=0
+   created=notice=''
+   const target=data?.servers.find(s=>s.id===id)
+   const title='#'+id+' · '+target?.name+' — '
+   try{
+    const body=decision?{id,action,step:'execute',name:action==='wipe'?typed:decision.name,token:decision.token}:{id,action,step:'preview'}
+    const response=await fetch('/api/directory/world-action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:controller.signal})
+    if(!response.ok){
+     const refusal:Record<string,string>={
+      profile_disabled:'Профиль ботов выключен. Включите популяцию в настройках мира и подтвердите возобновление заново.',
+      not_paused:'Пауза уже снята.',
+      stop_unconfirmed:'Остановка мира не подтверждена. Проверьте состояние сервера и незавершённые команды.',
+      pending:'Предыдущая команда ещё не завершена. Проверьте состояние мира.'
+     }
+     if(response.status===409){
+      const reason=(await response.json().catch(()=>null))?.reason
+      if(Object.hasOwn(refusal,reason)){notice=title+refusal[reason];return}
+     }
+     notice=title+(response.status===401||response.status===403?'Нужны права администратора.':decision?'Результат не подтверждён. Проверьте состояние мира и ботов. Для повтора откройте новый предпросмотр.':'Действие недоступно. Проверьте состояние мира и обновите список.')
+     return
+    }
+    if(!decision){
+     const result:Preview=await response.json()
+     if(result.id!==id||result.name!==target?.name||!result.token)throw new Error()
+     typed=''
+     preview={...result,action}
+    }else{
+     notice=title+(action==='wipe'?'Вайп завершён. Боты на паузе.':'Команда принята. Следите за результатом в карточке мира.')
+     await load(cursor)
+    }
+   }catch{
+    notice=title+'Нет подтверждения от сервера. Проверьте состояние мира перед новой попыткой.'
+   }finally{
+    if(decision){preview=undefined;typed=''}
+    busy=false
+   }
+ }
  onMount(()=>{void run('');const timer=setInterval(poll,3000);return ()=>{clearInterval(timer);controller.abort()}})
 </script>
 {#snippet icon(id:string)}
@@ -274,6 +319,30 @@
       {#if s.wanted}
        <button disabled={busy||stale} onclick={()=>control(s,false)}>{t('Остановить','Stop')}</button>
       {/if}
+      {@const pending=s.control?.status==='saving'||s.control?.status==='queued'||s.control?.status==='unknown'}
+      <button disabled={busy||stale||pending||!s.control||!s.wanted||!s.online||s.state!=='online'} onclick={()=>worldAction(s.id,'logout')}>Разлогинить всех</button>
+      {#if s.control?.paused}
+       <button disabled={busy||stale||pending||!s.control.profile_enabled||!s.wanted||!s.online||s.state!=='online'} onclick={()=>worldAction(s.id,'resume')}>Возобновить ботов</button>
+      {/if}
+      <button class="bad" disabled={busy||stale||!s.control?.wipe_ready||s.wanted||s.online||s.state!=='offline'} onclick={()=>worldAction(s.id,'wipe')}>Вайп мира</button>
+      <small class="control-status" role="status">
+       {#if !s.control}Управление сессиями недоступно.
+       {:else}
+        Профиль ботов {s.control.profile_enabled?'включён':'выключен'}.
+        {#if s.control.paused}Боты на паузе. {/if}
+        {#if s.control.paused&&!s.control.profile_enabled}Для возобновления включите популяцию в настройках мира. {/if}
+        {#if !s.wanted&&s.state==='offline'&&!s.control.wipe_ready}Для вайпа требуется подтверждённая остановка мира и завершение команд. {/if}
+        {#if s.control.status==='unknown'}<span class="bad">Сохранение не подтверждено. Проверьте журнал перед дальнейшими действиями.</span>
+        {:else if pending}Команда выполняется…
+        {:else if s.control.status==='done'&&!(s.control.paused&&s.control.action==='resume')}
+         {s.control.action==='logout'?'Отключено сессий — '+s.control.disconnected+'.':'Пауза снята. Действуют настройки ботов.'}
+        {:else if s.control.status==='blocked'}<span class="bad">Возобновление отклонено. При обработке команды профиль был выключен.</span>
+        {:else if s.control.status==='unavailable'}<span class="bad">Запуск ботов не разрешён в процессе мира. Пауза сохранена.</span>
+        {:else if s.control.status==='failed'}<span class="bad">Команда не завершена или сохранение не подтверждено. Проверьте журнал.</span>
+        {:else if s.control.status==='expired'}<span class="bad">Нет подтверждения выполнения. Проверьте мир.</span>
+        {/if}
+       {/if}
+      </small>
      {/if}
     </div></div>
    {:else}<p>{t('Каталог пуст','No servers yet')}</p>{/each}
@@ -325,7 +394,30 @@
    </article>
   </div>
  </div>
- {#if creating==='player'&&admin}
+ {#if preview&&admin}
+  {@const d=preview}
+  <dialog use:modal aria-labelledby="operation-title" oncancel={e=>{e.preventDefault();if(!busy)preview=undefined}}>
+   <h2 id="operation-title">{labels[d.action]} · #{d.id} · {d.name}</h2>
+   {#if d.action==='wipe'}
+    <p class="bad">Будут удалены все персонажи мира, включая ботов ({d.count}), и весь игровой прогресс этого мира. Отменить удаление нельзя.</p>
+    <p>Аккаунты и доступы сохранятся. Мир останется остановленным. После успешного вайпа боты останутся на паузе.</p>
+    <label>Введите имя мира точно как показано — <strong>{d.name}</strong>
+     <input bind:value={typed} autocomplete="off" spellcheck="false" disabled={busy}/>
+    </label>
+   {:else if d.action==='logout'}
+    <p>Игроки будут отключены с сохранением прогресса. Старые билеты входа в этот мир перестанут действовать. Игроки смогут войти снова.</p>
+    <p>Боты будут приостановлены до отдельного возобновления. Настройки сохранятся.</p>
+   {:else}
+    <p>После вайпа обычные боты получат новых стартовых персонажей без прежнего прогресса. Пять тестовых персонажей QA запускаются только вручную.</p>
+    <p>Снять паузу в этом мире? Боты будут запускаться согласно настройкам. Отключённые останутся выключенными.</p>
+   {/if}
+   <small>Подтверждение действует 90 секунд.</small>
+   <footer>
+    <button disabled={busy} onclick={()=>preview=undefined}>Отмена</button>
+    <button class:bad={d.action==='wipe'} disabled={busy||stale||d.action==='wipe'&&typed!==d.name} onclick={()=>worldAction(d.id,d.action,d)}>{busy?'Ожидание…':labels[d.action]}</button>
+   </footer>
+  </dialog>
+ {:else if creating==='player'&&admin}
   <dialog use:modal aria-labelledby="new-title" oncancel={e=>{e.preventDefault();closeForm()}}>
    <div class="heading">
     <h2 id="new-title">{@render icon('users')}{t('Новый аккаунт','New account')}</h2>
@@ -443,6 +535,7 @@
  .realm small{font:12px ui-monospace,monospace;text-transform:none;color:var(--muted);letter-spacing:0}
  .state{color:var(--muted);margin-right:auto}
  .state.live{color:var(--green)}
+ .control-status{flex-basis:100%}
  .world-actions{margin-top:8px}
  .world-actions button,.realms .heading button{min-height:29px;font-size:11px;padding:5px 9px}
  .realms details{margin-top:13px}

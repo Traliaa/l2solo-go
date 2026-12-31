@@ -30,6 +30,7 @@ func TestCareerWorld(t *testing.T) {
 	t.Run("training", func(t *testing.T) { checkProfessionTraining(t, p) })
 	t.Run("destroyItem", func(t *testing.T) { checkDestroyItem(t, p) })
 	t.Run("partyMeat", func(t *testing.T) { checkPartyMeat(t, p) })
+	t.Run("macros", func(t *testing.T) { checkMacroWorld(t, p) })
 	t.Run("partyWorld", func(t *testing.T) { checkPartyWorld(t, p) })
 	t.Run("petBattle", func(t *testing.T) { checkPetBattle(t, p) })
 	t.Run("petCare", func(t *testing.T) { checkPetCare(t, p) })

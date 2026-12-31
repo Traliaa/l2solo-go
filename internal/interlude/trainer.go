@@ -448,6 +448,9 @@ func (s *play) learn(b []byte) error {
 		return s.send(packet{37})
 	}
 	kind := int32(le.Uint32(b[9:]))
+	if kind == 2 {
+		return s.learnImperium(n, b)
+	}
 	var list []skillLearn
 	switch {
 	case kind == 1 && n.data.Type == "Fisherman" && s.anglingData() != nil:

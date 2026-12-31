@@ -71,7 +71,7 @@ func (a *console) directory(ctx context.Context, w http.ResponseWriter, r *http.
 		body := map[string]any{"players": players, "next": next, "servers": servers, "events": events}
 		if admin {
 			body["characters"], body["unavailable"] = a.accountWorlds(ctx, players, servers)
-			body["servers"] = withPresence(ctx, servers)
+			body["servers"] = a.controlPresence(ctx, servers)
 		}
 		if err := json.NewEncoder(w).Encode(body); err != nil {
 			return
@@ -86,6 +86,13 @@ func (a *console) directory(ctx context.Context, w http.ResponseWriter, r *http.
 		password := []byte(body.Password)
 		defer clear(password)
 		err = a.accounts.RegisterBy(ctx, body.Username, password, actor)
+	case "/api/directory/world-action":
+		if !admin || actor == "" || r.Method != http.MethodPost {
+			w.WriteHeader(403)
+			return
+		}
+		a.worldAction(ctx, w, r, actor)
+		return
 	case "/api/directory/control":
 		var body struct {
 			ID       int32
@@ -110,7 +117,7 @@ func (a *console) directory(ctx context.Context, w http.ResponseWriter, r *http.
 				return
 			}
 			if admin && r.URL.Query().Get("presence") == "1" {
-				_ = json.NewEncoder(w).Encode(withPresence(ctx, rows))
+				_ = json.NewEncoder(w).Encode(a.controlPresence(ctx, rows))
 				return
 			}
 			_ = json.NewEncoder(w).Encode(rows)

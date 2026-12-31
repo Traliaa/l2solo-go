@@ -118,6 +118,7 @@ func (a *console) accountWorlds(ctx context.Context, players []storage.Directory
 }
 
 type directoryServer struct {
+	Control *worldStatus `json:"control,omitempty"`
 	storage.ListServersRow
 	Present []int32 `json:"present"`
 }

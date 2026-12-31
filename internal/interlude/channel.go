@@ -5,6 +5,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"l2solo/internal/storage"
 )
 
 // Game.mu owns requests, rooms and channel rosters. Combat readers only see
@@ -156,7 +158,16 @@ func (g *Game) ask(i *invitation, now time.Time, op uint16) bool {
 	b.pendingInvite.Store(true)
 	return true
 }
-func (g *Game) channel(a *participant, op uint16, b packet, now time.Time, guide bool) bool {
+
+// RequestExAskJoinMPCC and ClanMember.calculatePledgeClass. For a non-leader
+// in the main unit, level 7 gives rank 4 and level 8 gives rank 5. Nobles
+// (including heroes) are at least rank 5 even without a clan.
+func canInviteMPCC(r storage.MPCCRightsRow) bool {
+	baronOrHigher := r.Noble || r.ClanLevel >= 8
+	return r.ClanLeader && r.ClanLevel >= 5 || r.Guide || baronOrHigher && r.Imperium
+}
+
+func (g *Game) channel(a *participant, op uint16, b packet, now time.Time, authorized bool) bool {
 	g.partyGuard.Lock()
 	defer g.partyGuard.Unlock()
 	r, c := a.roster(), a.cc
@@ -167,7 +178,7 @@ func (g *Game) channel(a *participant, op uint16, b packet, now time.Time, guide
 	commander := c != nil && c.groups[0] == r && leader
 	switch op {
 	case 13:
-		if !leader || c != nil && !commander || !guide {
+		if !leader || c != nil && !commander || !authorized {
 			return false
 		}
 		other := g.named(b).roster()
@@ -185,7 +196,7 @@ func (g *Game) channel(a *participant, op uint16, b packet, now time.Time, guide
 			return true
 		}
 		src := i.leader.roster()
-		if !leader || c != nil || r.cursor != i.dest || src == nil || src.cursor != i.origin || src.members[0] != i.leader {
+		if !authorized || !leader || c != nil || r.cursor != i.dest || src == nil || src.cursor != i.origin || src.members[0] != i.leader {
 			return false
 		}
 		ch := i.leader.cc

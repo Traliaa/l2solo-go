@@ -645,8 +645,28 @@ SELECT (has_table_privilege('interlude_classes','SELECT')
  AND has_column_privilege('interlude_characters','sp','UPDATE')
  AND has_column_privilege('interlude_characters','class_id','UPDATE'))::boolean AS ready;
 
+-- name: MPCCRights :one
+-- Clan skills are granted by current membership, never by character training.
+SELECT COALESCE(c.rank, 0)::integer AS clan_level,
+       COALESCE(c.leader = p.object_id, false)::boolean AS clan_leader,
+       EXISTS (SELECT FROM interlude_items WHERE character_id=p.object_id AND item_id=8871 AND quantity>0 AND equipped_slot=-1) AS guide,
+       EXISTS (SELECT FROM interlude_quests WHERE character_id=p.object_id AND quest_id=247 AND stage=-1) AS noble,
+       COALESCE(c.imperium AND c.rank>=5 AND c.reputation>=0, false)::boolean AS imperium
+FROM interlude_characters p
+LEFT JOIN interlude_members m ON m.member=p.object_id
+LEFT JOIN interlude_clans c ON c.leader=m.clan
+WHERE p.object_id=$1 AND p.owner_name=$2;
+
+-- name: LearnClanImperium :execrows
+UPDATE interlude_clans c SET imperium=true
+WHERE c.leader=$1 AND c.rank>=5 AND c.reputation>=0 AND NOT c.imperium
+AND EXISTS (SELECT FROM interlude_members m WHERE m.member=c.leader AND m.clan=c.leader);
+
 -- name: LiveClan :one
-SELECT c.* FROM interlude_clans c JOIN interlude_members m ON c.leader=m.clan WHERE m.member=$1;
+SELECT c.leader,c.name,c.rank,c.alliance,c.imperium,c.reputation,
+ coalesce(ac.crest_id,0)::integer AS ally_crest_id
+FROM interlude_clans c JOIN interlude_members m ON c.leader=m.clan
+LEFT JOIN interlude_ally_crests ac ON ac.leader=c.alliance WHERE m.member=$1;
 -- name: FoundClan :one
 INSERT INTO interlude_clans(leader,name) VALUES($1,$2) ON CONFLICT DO NOTHING RETURNING leader;
 -- name: LockClan :one
@@ -658,7 +678,7 @@ ON CONFLICT DO NOTHING RETURNING member;
 -- name: LeaveClan :one
 DELETE FROM interlude_members WHERE member=$1 AND member<>clan RETURNING member;
 -- name: RaiseClan :one
-UPDATE interlude_clans SET rank=rank+1 WHERE leader=$1 AND rank=$2 AND rank<4 RETURNING rank;
+UPDATE interlude_clans SET rank=rank+1 WHERE leader=$1 AND rank=$2 AND rank<5 RETURNING rank;
 -- name: PayClanSP :one
 UPDATE interlude_characters SET sp=sp-sqlc.arg(cost)::integer WHERE object_id=$1 AND sp>=sqlc.arg(cost)::integer RETURNING sp;
 -- name: CastleStatus :one
@@ -674,9 +694,11 @@ DELETE FROM interlude_attackers a USING interlude_castles c WHERE a.castle=c.cas
 -- name: SiegeClans :many
 SELECT a.clan,a.defending,k.alliance FROM interlude_attackers a JOIN interlude_clans k ON k.leader=a.clan WHERE a.castle=$1 AND a.start_at=$2 AND NOT a.waiting;
 -- name: ClanRoster :many
-SELECT p.object_id,p.name,p.class_id,p.sex,p.xp,c.leader,c.name AS clan_name,c.rank
+SELECT p.object_id,p.name,p.class_id,p.sex,p.xp,c.leader,c.name AS clan_name,c.rank,c.reputation,c.alliance,coalesce(a.name,'')::text AS ally_name,
+ coalesce(ac.crest_id,0)::integer AS ally_crest_id
 FROM interlude_members m JOIN interlude_characters p ON p.object_id=m.member
-JOIN interlude_clans c ON c.leader=m.clan WHERE c.leader=$1
+JOIN interlude_clans c ON c.leader=m.clan LEFT JOIN interlude_alliances a ON a.leader=c.alliance
+LEFT JOIN interlude_ally_crests ac ON ac.leader=a.leader WHERE c.leader=$1
 ORDER BY (p.object_id=c.leader) DESC,p.object_id;
 -- name: EngraveGludio :one
 UPDATE interlude_castles c SET lord=sqlc.arg(winner)::integer, fortifications='{}',mercenaries='[]',
@@ -1032,3 +1054,88 @@ WHERE m.world=1 AND m.helper=sqlc.arg(helper)
 AND (m.helped_at<=sqlc.arg(as_of)::timestamptz-interval '2160 hours'
  OR m.witness IN (SELECT a.witness FROM public.bot_aid_memory a WHERE a.world=1 AND a.helper=sqlc.arg(helper)
  ORDER BY a.helped_at DESC, a.witness OFFSET 32));
+
+-- name: FoundAlliance :one
+INSERT INTO interlude_alliances(leader,name)
+SELECT c.leader,sqlc.arg(name)::text FROM interlude_clans c
+JOIN interlude_members m ON m.member=c.leader AND m.clan=c.leader
+WHERE c.leader=$1 AND c.rank>=5 AND c.alliance=0
+AND NOT EXISTS(SELECT FROM interlude_clans x WHERE x.alliance=c.leader)
+ON CONFLICT DO NOTHING RETURNING leader;
+
+-- name: AllyOffer :one
+SELECT a.name FROM interlude_alliances a
+JOIN interlude_clans c ON c.leader=a.leader AND c.alliance=a.leader
+JOIN interlude_clans guest ON guest.leader=sqlc.arg(guest) AND guest.alliance=0
+WHERE a.leader=sqlc.arg(leader) AND c.rank>=5
+AND (SELECT count(*) FROM interlude_clans x WHERE x.alliance=a.leader)<3;
+
+-- name: JoinAlliance :one
+UPDATE interlude_clans c SET alliance=sqlc.arg(ally)::integer
+WHERE c.leader=sqlc.arg(guest) AND c.alliance=0
+AND EXISTS(SELECT FROM interlude_alliances a JOIN interlude_members m ON m.member=a.leader AND m.clan=a.leader
+ WHERE a.leader=sqlc.arg(ally))
+AND EXISTS(SELECT FROM interlude_members m WHERE m.member=c.leader AND m.clan=c.leader)
+AND (SELECT count(*) FROM interlude_clans x WHERE x.alliance=sqlc.arg(ally))<3
+RETURNING c.leader;
+
+-- name: AllianceMembers :many
+SELECT a.name AS ally_name,a.leader AS ally,c.leader,c.rank,c.name AS clan_name,p.name AS leader_name,m.member
+FROM interlude_members self
+JOIN interlude_clans own ON own.leader=self.clan
+JOIN interlude_alliances a ON a.leader=own.alliance
+JOIN interlude_clans c ON c.alliance=a.leader
+JOIN interlude_characters p ON p.object_id=c.leader
+JOIN interlude_members m ON m.clan=c.leader
+WHERE self.member=$1
+ORDER BY (c.leader=a.leader) DESC,c.leader,m.member;
+
+-- name: ActiveAllyPenalty :one
+SELECT kind FROM interlude_ally_penalties WHERE clan=$1 AND expires_at>statement_timestamp();
+
+-- name: SaveAllyPenalty :exec
+INSERT INTO interlude_ally_penalties(clan,kind,expires_at) VALUES($1,$2,$3)
+ON CONFLICT(clan) DO UPDATE SET kind=excluded.kind, expires_at=excluded.expires_at;
+
+-- name: ClearAllyPenalty :exec
+DELETE FROM interlude_ally_penalties WHERE clan=$1;
+
+-- name: AllianceClanByName :one
+SELECT leader FROM interlude_clans WHERE lower(name)=lower(sqlc.arg(name)::text);
+
+-- name: DetachAllyClans :many
+UPDATE interlude_clans c SET alliance=0
+WHERE c.alliance=sqlc.arg(root)::integer
+ AND (sqlc.arg(target)::integer=0 OR c.leader=sqlc.arg(target))
+ AND EXISTS (SELECT FROM interlude_alliances a WHERE a.leader=sqlc.arg(root))
+ AND EXISTS (SELECT FROM interlude_members m WHERE m.member=sqlc.arg(actor)::integer AND m.clan=m.member)
+RETURNING c.leader;
+
+-- name: RemoveAlliance :one
+DELETE FROM interlude_alliances WHERE leader=$1 RETURNING leader;
+
+-- name: AllianceCrest :one
+SELECT image FROM interlude_ally_crests WHERE crest_id=$1;
+
+-- name: SaveAllianceCrest :one
+INSERT INTO interlude_ally_crests(leader,image)
+SELECT a.leader,sqlc.arg(image)::bytea FROM interlude_alliances a WHERE a.leader=sqlc.arg(leader)
+ON CONFLICT(leader) DO UPDATE SET crest_id=excluded.crest_id,image=excluded.image
+RETURNING crest_id;
+
+-- name: DeleteAllianceCrest :exec
+DELETE FROM interlude_ally_crests WHERE leader=$1;
+
+-- name: ReadMacros :one
+SELECT m.next_id,m.entries FROM interlude_macros m JOIN interlude_characters c ON c.object_id=m.character_id
+ WHERE m.character_id=$1 AND c.owner_name=$2;
+
+-- name: SaveMacros :execrows
+INSERT INTO interlude_macros(character_id,next_id,entries)
+ SELECT c.object_id,sqlc.arg(next_id)::integer,sqlc.arg(entries)::jsonb FROM interlude_characters c
+ WHERE c.object_id=sqlc.arg(character_id) AND c.owner_name=sqlc.arg(owner_name)
+ ON CONFLICT(character_id) DO UPDATE SET next_id=excluded.next_id,entries=excluded.entries;
+
+-- name: DeleteMacroShortcuts :exec
+DELETE FROM interlude_shortcuts s USING interlude_characters c
+ WHERE s.character_id=c.object_id AND s.character_id=$1 AND c.owner_name=$2 AND s.kind=4 AND s.target_id=$3;

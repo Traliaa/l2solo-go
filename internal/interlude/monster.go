@@ -126,6 +126,9 @@ func (s *play) landCombined(n *npc, now time.Time, damage int32, overHit bool, a
 	return s.landResolved(n, now, damage, overHit, applied, pet, dragon, life, noLethal)
 }
 func (s *play) landResolved(n *npc, now time.Time, damage int32, overHit bool, applied *int32, pet int32, dragon dragonHit, life *monsterMagic, lethal lethalResult) error {
+	if n.tomb != nil && !s.inTombWith(n, now) {
+		return nil
+	}
 	if n.forestPeriod != "" && !n.inPeriod(gameMinutes(s.game.reference, now) < 360) {
 		return nil
 	}
@@ -413,7 +416,7 @@ func (s *play) landResolved(n *npc, now time.Time, damage int32, overHit bool, a
 		}
 		// A hit queued before the summon's deadline may land after despawn.
 		summonExpired := false
-		if n.data.ID == 27045 || n.data.ID == 27056 || n.data.ID == 27058 {
+		if n.data.ID >= 27173 && n.data.ID <= 27177 || n.data.ID == 27045 || n.data.ID == 27056 || n.data.ID == 27058 {
 			_, live := s.game.spirits.claim(n, now)
 			summonExpired = !live
 		}
@@ -530,6 +533,13 @@ func (s *play) landResolved(n *npc, now time.Time, damage int32, overHit bool, a
 			}
 		}
 		return s.tutorialKill(n, tutorialDrop)
+	}
+	if n.tomb != nil {
+		grant, err := s.awardTomb(n, now, shares, drops, corpse)
+		if err = settle(err); err != nil {
+			return err
+		}
+		return s.publishRelic(grant)
 	}
 	// Tutorial progress and its XP must stay in the same transaction.
 	if s.career == nil && !hasPet && death == nil && s.writes != nil && !firstKill && len(shares) > 0 {
