@@ -58,7 +58,7 @@ func prepareCrumaSmith(t *testing.T, s *play, root string) {
 	}
 }
 
-func checkCrumaSmith(t *testing.T, s *play, root string, reader *sql.DB, now time.Time) {
+func checkCrumaSmith(t *testing.T, s *play, root string, reader *sql.DB, now time.Time, returning bool, excuro *npcData) {
 	t.Helper()
 	t.Setenv("L2SOLO_BARTZ_STOCK", "1")
 	t.Setenv("L2SOLO_BARTZ_SHOTS", "1")
@@ -85,7 +85,11 @@ func checkCrumaSmith(t *testing.T, s *play, root string, reader *sql.DB, now tim
 		must(err)
 		g.defs[id] = v
 	}
-	if !s.qaWarsmith() || s.count(1805) != 1 || s.count(57) != 0 || s.craftRank() != 4 {
+	wantScroll := int32(1)
+	if returning {
+		wantScroll = 0
+	}
+	if !s.qaWarsmith() || s.count(1805) != wantScroll || s.count(57) != 0 || s.craftRank() != 4 {
 		t.Fatal("qualification", s.qaWarsmith(), s.count(1805), s.count(57), s.craftRank())
 	}
 
@@ -148,16 +152,18 @@ func checkCrumaSmith(t *testing.T, s *play, root string, reader *sql.DB, now tim
 	if s.shotPouch().preferred != 1464 {
 		t.Fatal("weapon", s.shotPouch())
 	}
-	scroll := s.itemObject(1805)
 	mp := s.mp
-	must(s.smithCraft())
-	if !slices.Equal(s.botBook, []int32{21}) || s.count(1805) != 0 || s.mp != mp {
-		t.Fatal("registration", s.botBook, s.count(1805), s.mp, mp, s.shopIdle(), s.qaCRecipe().ID)
-	}
-	use(scroll)
-	must(s.recipeRequest(packet{0xaf}.ints(21)))
-	if s.count(1464) != 0 || s.mp != mp {
-		t.Fatal("unfunded craft")
+	if !returning {
+		scroll := s.itemObject(1805)
+		must(s.smithCraft())
+		if !slices.Equal(s.botBook, []int32{21}) || s.count(1805) != 0 || s.mp != mp {
+			t.Fatal("registration", s.botBook, s.count(1805), s.mp, mp, s.shopIdle(), s.qaCRecipe().ID)
+		}
+		use(scroll)
+		must(s.recipeRequest(packet{0xaf}.ints(21)))
+		if s.count(1464) != 0 || s.mp != mp {
+			t.Fatal("unfunded craft")
+		}
 	}
 	var worn []int32
 	for range 2 {
@@ -190,6 +196,10 @@ func checkCrumaSmith(t *testing.T, s *play, root string, reader *sql.DB, now tim
 	must(s.process(s.ctx, packet{0x1e}.ints(0, 1, sale, 883, 1)))
 	if s.count(57) != 51500 || s.findItem(883) != nil || !s.qaRingSlotsReady() {
 		t.Fatal("sale", s.count(57), s.count(883))
+	}
+	if returning {
+		checkDionReturn(t, s, reader, root, excuro)
+		return
 	}
 	fresh := hunt(20604, 883, 8, true)
 	if s.qaCrystal.receipt.ObjectID != fresh {

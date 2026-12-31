@@ -11,12 +11,13 @@ import (
 // Exercise the ordinary 200 ms QA scheduler and the synchronous reward path.
 // A disposable database and flat tile isolate combat from room navigation.
 func checkCrumaCycle(t *testing.T, root string, d *npcData) {
-	for _, mode := range []string{"combat", "miss", "ground", "auto", "restart", "craft", "death"} {
+	for _, mode := range []string{"combat", "miss", "ground", "auto", "restart", "craft", "death", "return"} {
 		t.Run(mode, func(t *testing.T) { runCrumaHunt(t, root, d, mode) })
 	}
 }
 func runCrumaHunt(t *testing.T, root string, d *npcData, mode string) {
-	ctx, open, db, key := questDBFixture(t, mode == "craft" || mode == "death")
+	smith := mode == "craft" || mode == "return"
+	ctx, open, db, key := questDBFixture(t, smith || mode == "death")
 	curve, err := loadExperience(root)
 	if err != nil || curve == nil || curve.Max <= 42 {
 		t.Fatal("experience", err)
@@ -46,7 +47,7 @@ func runCrumaHunt(t *testing.T, root string, d *npcData, mode string) {
 		path = qaPaths[4]
 	}
 	xp := curve.ToLevel[41]
-	if mode == "craft" {
+	if smith {
 		xp = curve.ToLevel[44]
 	}
 	if _, err := db.ExecContext(ctx, "UPDATE interlude_characters SET xp=$1,class_id=$2 WHERE object_id=$3 AND owner_name=$4", xp, path.second, key.id, key.owner); err != nil {
@@ -76,7 +77,7 @@ func runCrumaHunt(t *testing.T, root string, d *npcData, mode string) {
 	if mode != "combat" {
 		recipe = prepareCrumaLoot(t, root, s, n, mode)
 	}
-	if mode == "craft" || mode == "death" {
+	if smith || mode == "death" {
 		s.selected.Name = path.name
 		s.move.dirty = true
 	}
@@ -99,7 +100,7 @@ func runCrumaHunt(t *testing.T, root string, d *npcData, mode string) {
 	s.enter()
 	t.Cleanup(s.leave)
 	switch mode {
-	case "craft":
+	case "craft", "return":
 		prepareCrumaSmith(t, s, root)
 	case "death":
 		s.restoreVitals()
@@ -109,7 +110,7 @@ func runCrumaHunt(t *testing.T, root string, d *npcData, mode string) {
 	a.session.members = []*play{s}
 	a.party = huntingParty{members: a.session.members, home: position(c)}
 	now := time.Now()
-	if mode == "craft" {
+	if smith {
 		// Bound all six encounters (up to 80s each) before wall-clock shop checks.
 		now = now.Add(-10 * time.Minute)
 	}
@@ -171,8 +172,8 @@ func runCrumaHunt(t *testing.T, root string, d *npcData, mode string) {
 		t.Fatal("committed rewards", saved-xp, sp, err)
 	}
 	switch mode {
-	case "craft":
-		checkCrumaSmith(t, s, root, open(), now)
+	case "craft", "return":
+		checkCrumaSmith(t, s, root, open(), now, mode == "return", d)
 	case "death":
 		checkCrumaQADeath(t, s, n, open(), now, xp)
 	}

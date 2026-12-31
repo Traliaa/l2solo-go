@@ -40,7 +40,7 @@ func prepareCrumaLoot(t *testing.T, root string, s *play, n *npc, mode string) *
 		// Two draws each for adena and three jewelry candidates, then the
 		// level check and the recipe draw. All remaining candidates miss.
 		if check.draws == 10 {
-			if mode == "miss" {
+			if mode == "miss" || mode == "return" {
 				return 0.000394
 			}
 			return 0.000392
@@ -56,7 +56,7 @@ func (check *crumaLootCheck) settle(t *testing.T, s *play, now time.Time, tick f
 	if check.draws < 10 {
 		t.Fatal("no recipe draw", check.draws)
 	}
-	if mode == "miss" {
+	if mode == "miss" || mode == "return" {
 		if len(g.ground.items) != 0 || s.count(1805) != 0 || check.draws != 26 {
 			t.Fatal("miss", check.draws)
 		}
