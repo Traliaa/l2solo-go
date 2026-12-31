@@ -904,7 +904,7 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
 					return err
 				}
 				if len(s.pending) > 0 && (s.pending[0].spell != nil || s.pending[0].heal != nil) {
-					s.pending = nil
+					s.cancelPendingAction()
 					if err := s.send(packet{0x49}.ints(s.selected.ObjectID)); err != nil {
 						return err
 					}

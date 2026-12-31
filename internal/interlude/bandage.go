@@ -6,6 +6,15 @@ import (
 	"l2solo/internal/interlude/profession"
 )
 
+// Explicit deselection and movement abort the current cast. The
+// skill-specific cooldown already started and must survive the abort.
+func (s *play) cancelPendingAction() {
+	if len(s.pending) == 1 && s.pending[0].spell != nil && s.pending[0].spell.id == 34 {
+		s.ready = time.Time{}
+	}
+	s.pending = nil
+}
+
 // CT0 0.1.27 Bandage is a physical SELF dispel. It neither heals HP nor
 // removes poison. Keep its threshold separate from magical cures.
 func bandageRank(class int32, d skillDefinition) bool {

@@ -153,6 +153,11 @@ func (s *play) castFighterSelf(now time.Time, t template, w *attackSkill) error 
 	if err := s.stopAttack(); err != nil {
 		return err
 	}
+	if w.id == 34 && (len(s.move.path)+len(s.move.remaining)+len(s.move.clickTail) > 0) {
+		if err := s.send(s.stopMoving()); err != nil {
+			return err
+		}
+	}
 	c := s.selected
 	id := c.ObjectID
 	ms := fighterSelfMillis(w, t)
@@ -221,11 +226,18 @@ func (s *play) castFighterSelf(now time.Time, t template, w *attackSkill) error 
 			}
 			return s.send(status, s.penaltyStatus(), s.effects(at), s.info())
 		}})
+		if self != nil {
+			return nil
+		}
 		return s.send(packet{0x76}.ints(id, w.id, w.rank, 1, id))
 	}}}
 	anim := packet{0x48}.ints(id, id, w.id, w.rank, ms, reuse, c.PosX, c.PosY, c.PosZ, 0, c.PosX, c.PosY, c.PosZ)
+	msgs := []packet{anim}
 	if mastered {
-		return s.send(packet{0x64}.ints(2015, 0), anim)
+		msgs = []packet{packet{0x64}.ints(2015, 0), anim}
 	}
-	return s.send(anim)
+	if self != nil {
+		msgs = append(msgs, packet{0x76}.ints(id, w.id, w.rank, 1, id))
+	}
+	return s.send(msgs...)
 }

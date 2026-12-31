@@ -872,7 +872,7 @@ func (s *play) skillAction(b []byte, now time.Time, center *point) error {
 				return err
 			}
 		}
-		s.pending = nil
+		s.cancelPendingAction()
 		s.target = 0
 		return s.send(packet{0x2a}.ints(c.ObjectID, c.PosX, c.PosY, c.PosZ, 0))
 	}

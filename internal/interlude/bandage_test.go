@@ -117,7 +117,7 @@ func TestBandageCombat(t *testing.T) {
 				s.visible = map[int32]*npc{n.id: n}
 				s.target = n.id
 				now := time.Now()
-				s.boosts = map[int32]herbEffect{4088: {id: 4088, level: 1, group: "BLEEDING", priority: 7, until: now.Add(time.Minute)}}
+				s.boosts = map[int32]herbEffect{4088: {id: 4088, level: 6, group: "BLEEDING", priority: 7, until: now.Add(time.Minute)}}
 				busy, err := s.attackWithSkill(now, n)
 				if err != nil || !busy || !s.keepsCastTarget() || s.pending[0].spell == nil || s.pending[0].spell.id != 34 || s.mp != 100 || s.target != n.id {
 					t.Fatal("combat selection", busy, err)
@@ -178,7 +178,11 @@ func TestBandageCast(t *testing.T) {
 			}
 			switch mode {
 			case "cancel", "lateCancel":
-				if err := s.action(packet{0x37, 0, 0}, now.Add(time.Millisecond)); err != nil || len(s.pending) != 0 || s.mp != 41 || !s.skillReuse[34].Equal(reuse) || s.boosts[4088].group == "" {
+				cancelAt := now.Add(time.Millisecond)
+				if mode == "lateCancel" {
+					cancelAt = s.ready.Add(-250 * time.Millisecond)
+				}
+				if err := s.action(packet{0x37, 0, 0}, cancelAt); err != nil || len(s.pending) != 0 || s.mp != 41 || !s.ready.IsZero() || !s.skillReuse[34].Equal(reuse) || s.boosts[4088].group == "" {
 					t.Fatal("cancel", err)
 				}
 				return
@@ -214,6 +218,31 @@ func TestBandageCast(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestBandageMotion(t *testing.T) {
+	s := spellFixture(t, bandageSkill(t, 1), 1)
+	now := time.Now()
+	from := position(s.selected)
+	move := packet{1}.ints(from.x+96, from.y, from.z, from.x, from.y, from.z, 1)
+	s.movement(move, now)
+	if len(s.move.path) == 0 {
+		t.Fatal("missing initial walk")
+	}
+	s.Conn.(*packetSink).buf.Reset()
+	castShield(t, s, now)
+	peerPackets(t, s, 0x47, 0x48, 0x76, 0x6d)
+	if len(s.move.path)+len(s.move.remaining)+len(s.move.clickTail) != 0 || !s.keepsCastTarget() {
+		t.Fatal("still walking")
+	}
+	end := s.skillReuse[34]
+	s.advance(now.Add(time.Second))
+	if position(s.selected) != from {
+		t.Fatal("moved during cast")
+	}
+	if err := s.process(t.Context(), move); err != nil || len(s.pending) != 0 || !s.ready.IsZero() || len(s.move.path) == 0 || s.mp != 500 || !s.skillReuse[34].Equal(end) {
+		t.Fatal("move cancellation", err)
 	}
 }
 
