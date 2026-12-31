@@ -28,6 +28,7 @@ type bartzClanPlans struct {
 	run                        *bartzClanRun
 	supply                     bartzClanClock
 	restock                    bartzClanClock
+	recovery                   bartzClanClock
 	issued                     map[int32]bartzClanIssue
 }
 
@@ -51,6 +52,9 @@ func (w *worldTrio) runBartzClanPlans(now time.Time, clock func() time.Time) (*h
 		return p, err
 	}
 	if p, err := w.tryBartzClanRestock(now); p != nil || err != nil {
+		return p, err
+	}
+	if p, err := w.clanPlan(now, clanRecoveryFlag, &w.clanPlans.recovery, w.recoverClanMember); p != nil || err != nil {
 		return p, err
 	}
 	_, err := w.tryBartzClanExpedition(now)

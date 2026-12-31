@@ -11,6 +11,10 @@ func (f *bartzClanPledge) guardClear() bool {
 	if os.Getenv(clanGuardFlag) != "1" {
 		return true
 	}
+	return f.clanSafe()
+}
+
+func (f *bartzClanPledge) clanSafe() bool {
 	l, d, r := f.leader, f.donor, f.roster
 	g := l.game
 	if g.server.ID != 1 || r == nil || len(r.members) != 3 || r.members[0] != l.actor {
