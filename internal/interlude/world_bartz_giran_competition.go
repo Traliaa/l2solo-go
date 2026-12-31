@@ -154,6 +154,7 @@ func (t *worldTrio) refreshGiranQuote(now time.Time) error {
 	if err := owner.privateRemainder(lines); err != nil {
 		return err
 	}
+	t.announceGiranSale(owner, q.store, now)
 	q.store = owner.store
 	return nil
 }

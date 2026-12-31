@@ -7,6 +7,7 @@ import (
 )
 
 type bartzStallMarket struct {
+	sale        giranSale
 	shotChecked time.Time
 	survey      giranSurvey
 	shifts      map[*play]chan goodsRequest
@@ -169,6 +170,7 @@ func (s *play) openBartzStall(mode byte, lines []goodsLine) error {
 
 func (t *worldTrio) bartzStalls(now time.Time) error {
 	m := &t.giranStalls
+	m.sale.expire(now)
 	t.expireGiranBooks(now)
 	enabled := !t.qa && bartzStallsEnabled(t.g)
 	if !enabled && len(m.active) == 0 {
