@@ -2,6 +2,7 @@ package interlude
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -417,7 +418,11 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 	if visitor {
 		t.Setenv("L2SOLO_BARTZ_TRADE_WAIT", "1")
 	}
-	if tradeTalk || visitor {
+	link := os.Getenv("TEST_TRIO_MARKET_LINK") == "1"
+	if link {
+		t.Setenv("L2SOLO_BARTZ_MARKET_LINK", "1")
+	}
+	if tradeTalk || visitor || link {
 		t.Setenv("L2SOLO_BARTZ_CHAT", "1")
 		t.Setenv("L2SOLO_BARTZ_TRADETALK", "1")
 	}
@@ -501,6 +506,9 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 		if buyer.viewedStore != viewed {
 			t.Fatal("total opened or changed the trade window")
 		}
+	}
+	if link {
+		askTotal("Ссылка на хилки?", fmt.Sprintf("(лот %d), 10 шт. по 9 аден.", obj))
 	}
 	if visitor {
 		original := buyer.selected.PosX
@@ -712,7 +720,12 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 	if seller.store == nil || seller.store.lines[0].qty != 6 || buyer.count(1060) != 4 {
 		t.Fatal("partial fill", seller.store, buyer.count(1060))
 	}
-	if totals {
+	if link {
+		askTotal(fmt.Sprintf("(лот %d)", obj), fmt.Sprintf("(лот %d), 6 шт. по 9 аден.", obj))
+		if seller.tradeQuestions[0].player != nil || seller.walletTalk != nil {
+			t.Fatal("link changed dialogue")
+		}
+	} else if totals {
 		askTotal("за всё?", "Продаю 6 шт. по 9 аден, итого 54 адены.")
 		askTotal("сколько за 4?", "итого 36 аден.")
 	} else if tradeTalk {
@@ -734,6 +747,14 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 		t.Fatal("sellout", seller.store, seller.sitting, seller.count(1060), buyer.count(1060), seller.count(57), buyer.count(57))
 	}
 	audit("ask", 9, 2)
+	if link {
+		seller.bartzReplyAfter = time.Time{}
+		before := len(buyer.inbox)
+		seller.hearQuestion(packet{0x4a}.ints(buyer.actor.id, 2).text(buyer.actor.name).text(fmt.Sprintf("(лот %d)", obj)))
+		if len(buyer.inbox) != before || !seller.bartzReplyAfter.IsZero() {
+			t.Fatal("closed stall confirmed link")
+		}
+	}
 	if tradeTalk && seller.tradeQuestions[0].player != nil {
 		t.Fatal("closed ask kept dialogue")
 	}
