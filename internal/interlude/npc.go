@@ -807,7 +807,7 @@ func (s *play) loseNPCSelection(id int32) {
 }
 
 func (s *play) syncNPCs() error {
-	if !s.inside || len(s.game.npcs) == 0 {
+	if !s.inside || len(s.game.npcs) == 0 && s.arrival == nil {
 		return nil
 	}
 	now := s.commandTime()

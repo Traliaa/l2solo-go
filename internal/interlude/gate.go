@@ -135,6 +135,11 @@ func (s *play) teleportPacket(id int32, at point) packet {
 		// routeReader polls syncNPCs even without another client command.
 		s.arrival.deadline = s.commandTime().Add(time.Minute)
 		s.arrival.ready = false
+		// Drop follow/approach intentions from the old map as well as its path.
+		// Keep dirty: a town restart still needs to persist the new position.
+		s.move = motion{dirty: s.move.dirty}
+		s.shieldWalk, s.closingOn, s.closingSpell = nil, nil, nil
+		s.picking, s.approaching, s.target = 0, 0, 0
 		clear(s.visible)
 		s.observed = nil
 		s.hp = nil

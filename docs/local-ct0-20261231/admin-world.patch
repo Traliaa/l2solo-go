@@ -1,0 +1,2715 @@
+diff --git a/cmd/l2solo/directory.go b/cmd/l2solo/directory.go
+index 578b4c295e21750da931b9a0909a018daa917381..92aa35ed1ee5fa682458422e7654c17f8ce67792 100644
+--- a/cmd/l2solo/directory.go
++++ b/cmd/l2solo/directory.go
+@@ -71,7 +71,7 @@ func (a *console) directory(ctx context.Context, w http.ResponseWriter, r *http.
+ 		body := map[string]any{"players": players, "next": next, "servers": servers, "events": events}
+ 		if admin {
+ 			body["characters"], body["unavailable"] = a.accountWorlds(ctx, players, servers)
+-			body["servers"] = withPresence(ctx, servers)
++			body["servers"] = a.controlPresence(ctx, servers)
+ 		}
+ 		if err := json.NewEncoder(w).Encode(body); err != nil {
+ 			return
+@@ -86,6 +86,13 @@ func (a *console) directory(ctx context.Context, w http.ResponseWriter, r *http.
+ 		password := []byte(body.Password)
+ 		defer clear(password)
+ 		err = a.accounts.RegisterBy(ctx, body.Username, password, actor)
++	case "/api/directory/world-action":
++		if !admin || actor == "" || r.Method != http.MethodPost {
++			w.WriteHeader(403)
++			return
++		}
++		a.worldAction(ctx, w, r, actor)
++		return
+ 	case "/api/directory/control":
+ 		var body struct {
+ 			ID       int32
+@@ -110,7 +117,7 @@ func (a *console) directory(ctx context.Context, w http.ResponseWriter, r *http.
+ 				return
+ 			}
+ 			if admin && r.URL.Query().Get("presence") == "1" {
+-				_ = json.NewEncoder(w).Encode(withPresence(ctx, rows))
++				_ = json.NewEncoder(w).Encode(a.controlPresence(ctx, rows))
+ 				return
+ 			}
+ 			_ = json.NewEncoder(w).Encode(rows)
+diff --git a/cmd/l2solo/directory_worlds.go b/cmd/l2solo/directory_worlds.go
+index 34830b801360f5dca2002fbea29ebe7e339a3b12..5794aebc6d8a85562f4d3a6025b8e3fa573b2d12 100644
+--- a/cmd/l2solo/directory_worlds.go
++++ b/cmd/l2solo/directory_worlds.go
+@@ -118,6 +118,7 @@ func (a *console) accountWorlds(ctx context.Context, players []storage.Directory
+ }
+ 
+ type directoryServer struct {
++	Control *worldStatus `json:"control,omitempty"`
+ 	storage.ListServersRow
+ 	Present []int32 `json:"present"`
+ }
+diff --git a/cmd/l2solo/http.go b/cmd/l2solo/http.go
+index 569e07de636f01b16fb04ac4af7734c4350539aa..dbdd3e56f6a9072a9aa98aedbe430d8878d43433 100644
+--- a/cmd/l2solo/http.go
++++ b/cmd/l2solo/http.go
+@@ -29,14 +29,15 @@ type snapshot struct {
+ 	Revision  int64
+ }
+ type console struct {
+-	db       *sql.DB
+-	gateway  botconfig.Gateway
+-	accounts *players.Service
+-	q        *storage.Queries
+-	start    time.Time
+-	enabled  bool
+-	settings atomic.Pointer[storage.CurrentRow]
+-	live     atomic.Pointer[snapshot]
++	confirmations worldConfirmations
++	db            *sql.DB
++	gateway       botconfig.Gateway
++	accounts      *players.Service
++	q             *storage.Queries
++	start         time.Time
++	enabled       bool
++	settings      atomic.Pointer[storage.CurrentRow]
++	live          atomic.Pointer[snapshot]
+ }
+ 
+ func (a *console) status() snapshot {
+@@ -201,6 +202,7 @@ func (a *console) handler(login *auth) http.Handler {
+ 	mux.HandleFunc("PUT /api/directory/block", private)
+ 	mux.HandleFunc("POST /api/directory/servers", private)
+ 	mux.HandleFunc("POST /api/directory/control", private)
++	mux.HandleFunc("POST /api/directory/world-action", private)
+ 	mux.HandleFunc("GET /api/directory/servers", private)
+ 	mux.HandleFunc("GET /metrics", private)
+ 	mux.HandleFunc("GET /api/status", private)
+diff --git a/cmd/l2solo/world_action.go b/cmd/l2solo/world_action.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..455bc101e569a92c05215ebf36ea2806c45275b1
+--- /dev/null
++++ b/cmd/l2solo/world_action.go
+@@ -0,0 +1,297 @@
++package main
++
++import (
++	"context"
++	"crypto/rand"
++	"encoding/json"
++	"log/slog"
++	"net/http"
++	"sync"
++	"time"
++
++	"l2solo/internal/storage"
++)
++
++// Implemented by the wipe backend. Refuse both steps on builds without it.
++type worldWiper interface {
++	previewWorldWipe(context.Context, int32, string) (int64, string, error)
++	executeWorldWipe(context.Context, int32, string, string) error
++}
++type worldStatus struct {
++	Paused         bool   `json:"paused"`
++	ProfileEnabled bool   `json:"profile_enabled"`
++	WipeReady      bool   `json:"wipe_ready"`
++	Action         string `json:"action"`
++	Status         string `json:"status"`
++	Disconnected   int    `json:"disconnected"`
++	revision       int64
++	request        string
++}
++
++func (v worldStatus) refusal(action string) string {
++	if action == "wipe" {
++		if !v.WipeReady {
++			return "stop_unconfirmed"
++		}
++		// 072 independently fences the worker, checks the digest and invalidates
++		// an expired operation only if the transaction commits.
++		return ""
++	}
++	if v.Status == "queued" || v.Status == "saving" || v.Status == "unknown" {
++		return "pending"
++	}
++	if action == "resume" {
++		if !v.Paused {
++			return "not_paused"
++		}
++		if !v.ProfileEnabled {
++			return "profile_disabled"
++		}
++	}
++	return ""
++}
++
++// Like 072 and ListServers, use the supervisor after the first heartbeat.
++// The legacy online flag alone can never prove a stop. A fresh request
++// still fences a wipe even when it belongs to a previous world revision.
++func (a *console) controlStates(ctx context.Context, id int32) (map[int32]worldStatus, error) {
++	rows, err := a.db.QueryContext(ctx, `SELECT g.id,g.command_revision,coalesce(c.request,''),coalesce(c.paused,false),
++ coalesce(p.settings->>'BotPopulation.enabled'='true',false),
++ NOT g.wanted AND g.runtime_state='offline' AND g.command_revision>0
++ AND coalesce(g.reported_at>now()-interval '15 seconds' AND g.reported_at<=now(),false)
++ AND NOT coalesce((c.status='queued' AND c.requested_at>now()-interval '15 seconds')
++ OR (c.status='saving' AND c.requested_at>now()-interval '2 minutes'),false),
++ coalesce(c.action,''),CASE
++ WHEN c.revision<>g.command_revision THEN 'idle'
++ WHEN c.status='queued' AND c.requested_at<=now()-interval '15 seconds' THEN 'expired'
++ WHEN c.status='saving' AND c.requested_at<=now()-interval '2 minutes' THEN 'unknown'
++ ELSE coalesce(c.status,'idle') END,coalesce(c.disconnected,0)
++ FROM public.game_servers g LEFT JOIN public.world_session_control c ON c.server_id=g.id
++ LEFT JOIN public.bot_profile p ON p.server_id=g.id
++ WHERE g.chronicle='interlude' AND ($1::integer=0 OR g.id=$1)`, id)
++	if err != nil {
++		return nil, err
++	}
++	defer rows.Close()
++	statuses := map[int32]worldStatus{}
++	for rows.Next() {
++		var server int32
++		var v worldStatus
++		if err := rows.Scan(&server, &v.revision, &v.request, &v.Paused, &v.ProfileEnabled, &v.WipeReady, &v.Action, &v.Status, &v.Disconnected); err != nil {
++			return nil, err
++		}
++		if v.Status == "idle" {
++			v.Action = ""
++			v.Disconnected = 0
++		}
++		statuses[server] = v
++	}
++	return statuses, rows.Err()
++}
++
++func (a *console) controlPresence(ctx context.Context, servers []storage.ListServersRow) []directoryServer {
++	out := withPresence(ctx, servers)
++	if a.db == nil {
++		return out
++	}
++	statuses, err := a.controlStates(ctx, 0)
++	if err != nil {
++		return out
++	}
++	for i, s := range out {
++		if v, ok := statuses[s.ID]; ok && v.revision == s.CommandRevision {
++			out[i].Control = &v
++		}
++	}
++	return out
++}
++
++type worldActionForm struct {
++	ID                        int32
++	Action, Step, Name, Token string
++}
++type confirmation struct {
++	actor, name, action, fingerprint, previous string
++	id                                         int32
++	revision                                   int64
++	expires                                    time.Time
++}
++type worldConfirmations struct {
++	mu    sync.Mutex
++	items map[string]confirmation
++}
++
++func (c *worldConfirmations) issue(v confirmation) string {
++	c.mu.Lock()
++	defer c.mu.Unlock()
++	now := time.Now()
++	if c.items == nil {
++		c.items = make(map[string]confirmation)
++	}
++	for k, x := range c.items {
++		if !x.expires.After(now) || x.actor == v.actor && x.id == v.id {
++			delete(c.items, k)
++		}
++	}
++	if len(c.items) >= 512 {
++		return ""
++	}
++	token := rand.Text()
++	v.expires = now.Add(90 * time.Second)
++	c.items[token] = v
++	return token
++}
++
++func (c *worldConfirmations) consume(f worldActionForm, actor string) (confirmation, bool) {
++	c.mu.Lock()
++	defer c.mu.Unlock()
++	v, ok := c.items[f.Token]
++	delete(c.items, f.Token)
++	return v, ok && v.expires.After(time.Now()) && v.actor == actor && v.id == f.ID && v.action == f.Action && v.name == f.Name
++}
++
++func canWorldAction(s storage.ListServersRow, action string) bool {
++	if s.Chronicle != "interlude" || s.ID < 1 || s.ID > 255 {
++		return false
++	}
++	switch action {
++	case "wipe":
++		return !s.Wanted && !s.Online && s.State == "offline"
++	case "logout", "resume":
++		return s.Wanted && s.Online && s.State == "online"
++	}
++	return false
++}
++
++func (a *console) worldAction(ctx context.Context, w http.ResponseWriter, r *http.Request, actor string) {
++	w.Header().Set("Cache-Control", "no-store")
++	var f worldActionForm
++	if !decodeForm(w, r, &f) || f.ID < 1 || f.ID > 255 || (f.Step != "preview" && f.Step != "execute") || (f.Action != "wipe" && f.Action != "logout" && f.Action != "resume") {
++		w.WriteHeader(400)
++		return
++	}
++	result := "rejected"
++	defer func() {
++		slog.Info("world administration", "actor", actor, "world", f.ID, "action", f.Action, "step", f.Step, "result", result)
++	}()
++	var v confirmation
++	if f.Step == "execute" {
++		var ok bool
++		v, ok = a.confirmations.consume(f, actor)
++		if !ok {
++			w.WriteHeader(409)
++			return
++		}
++	} else if f.Token != "" || f.Name != "" {
++		w.WriteHeader(400)
++		return
++	}
++	rows, err := a.q.ListServers(ctx)
++	if err != nil {
++		w.WriteHeader(503)
++		return
++	}
++	var s storage.ListServersRow
++	for _, row := range rows {
++		if row.ID == f.ID {
++			s = row
++			break
++		}
++	}
++	if !canWorldAction(s, f.Action) {
++		w.WriteHeader(409)
++		return
++	}
++	states, err := a.controlStates(ctx, s.ID)
++	if err != nil {
++		w.WriteHeader(503)
++		return
++	}
++	state, found := states[s.ID]
++	if !found || state.revision != s.CommandRevision {
++		w.WriteHeader(409)
++		return
++	}
++	if reason := state.refusal(f.Action); reason != "" {
++		result = reason
++		w.WriteHeader(409)
++		_ = json.NewEncoder(w).Encode(map[string]string{"reason": reason})
++		return
++	}
++	backend, ok := any(a).(worldWiper)
++	if f.Action == "wipe" && !ok {
++		w.WriteHeader(503)
++		return
++	}
++	if f.Step == "preview" {
++		v = confirmation{id: s.ID, name: s.Name, actor: actor, action: f.Action, revision: s.CommandRevision}
++		var count int64
++		if f.Action == "wipe" {
++			count, v.fingerprint, err = backend.previewWorldWipe(ctx, s.ID, actor)
++			if err != nil || count < 0 || v.fingerprint == "" {
++				w.WriteHeader(409)
++				return
++			}
++		} else {
++			v.previous = state.request
++		}
++		token := a.confirmations.issue(v)
++		if token == "" {
++			w.WriteHeader(429)
++			return
++		}
++		result = "preview"
++		_ = json.NewEncoder(w).Encode(map[string]any{"token": token, "id": s.ID, "name": s.Name, "count": count})
++		return
++	}
++	if s.Name != v.name || s.CommandRevision != v.revision {
++		w.WriteHeader(409)
++		return
++	}
++	if f.Action == "wipe" {
++		// 072 binds the preview to the prior pause. All writes, including
++		// pausing the population, belong to the backend transaction.
++		q, cancel := context.WithTimeout(r.Context(), 9*time.Second)
++		defer cancel()
++		if !v.applyWipe(q, backend) {
++			result = "unconfirmed"
++			w.WriteHeader(409)
++			return
++		}
++		result = "wiped"
++		w.WriteHeader(204)
++		return
++	}
++	if !a.enqueueWorldAction(ctx, v) {
++		w.WriteHeader(409)
++		return
++	}
++	result = "queued"
++	w.WriteHeader(202)
++}
++
++func (a *console) enqueueWorldAction(ctx context.Context, v confirmation) bool {
++	res, err := a.db.ExecContext(ctx, `INSERT INTO public.world_session_control AS c(server_id,action,request,status,revision)
++ SELECT id,$2,$3,'queued',command_revision FROM public.game_servers AS g
++ WHERE id=$1 AND command_revision=$4 AND wanted AND runtime_state='online'
++ AND reported_at>now()-interval '15 seconds' AND chronicle='interlude'
++ AND ($2='logout' OR EXISTS(SELECT FROM public.bot_profile WHERE server_id=$1 AND settings->>'BotPopulation.enabled'='true'))
++ AND ($2='logout' AND $5='' OR EXISTS(SELECT FROM public.world_session_control WHERE server_id=$1 AND request=$5))
++ FOR SHARE OF g
++ ON CONFLICT(server_id) DO UPDATE SET request=excluded.request,action=excluded.action,
++ status='queued',revision=excluded.revision,requested_at=now(),disconnected=0
++ WHERE c.request=$5 AND (excluded.action='logout' OR c.paused)
++ AND (c.revision<>excluded.revision OR c.status NOT IN ('queued','saving') OR c.status='queued' AND c.requested_at<=now()-interval '15 seconds')`, v.id, v.action, rand.Text(), v.revision, v.previous)
++	if err != nil {
++		return false
++	}
++	n, err := res.RowsAffected()
++	return err == nil && n == 1
++}
++
++// Recheck expiry after the directory lookup. No independent control write
++// may survive a rejected or rolled-back wipe.
++func (v confirmation) applyWipe(ctx context.Context, backend worldWiper) bool {
++	return v.action == "wipe" && v.fingerprint != "" && v.expires.After(time.Now()) &&
++		backend.executeWorldWipe(ctx, v.id, v.actor, v.fingerprint) == nil
++}
+diff --git a/cmd/l2solo/world_action_test.go b/cmd/l2solo/world_action_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..c1fef942c5d0ae7483fb8deb2c642c35720151d0
+--- /dev/null
++++ b/cmd/l2solo/world_action_test.go
+@@ -0,0 +1,156 @@
++package main
++
++import (
++	"context"
++	"errors"
++	"net/http"
++	"net/http/httptest"
++	"strings"
++	"testing"
++	"time"
++
++	"l2solo/internal/storage"
++)
++
++func TestWorldConfirmationScope(t *testing.T) {
++	var c worldConfirmations
++	v := confirmation{id: 1, actor: "alice", name: "Мир", action: "wipe", fingerprint: "one"}
++	f := worldActionForm{ID: 1, Name: "Мир", Action: "wipe"}
++	for _, change := range []string{"actor", "world", "name", "action", "expired", "replaced", "valid"} {
++		body := f
++		body.Token = c.issue(v)
++		actor := v.actor
++		switch change {
++		case "actor":
++			actor = "bob"
++		case "world":
++			body.ID = 2
++		case "name":
++			body.Name += " "
++		case "action":
++			body.Action = "logout"
++		case "expired":
++			c.items[body.Token] = v
++		case "replaced":
++			c.issue(v)
++		}
++		got, ok := c.consume(body, actor)
++		if ok != (change == "valid") || ok && got.fingerprint != "one" {
++			t.Fatal(change)
++		}
++		if _, ok = c.consume(worldActionForm{ID: 1, Action: "wipe", Name: "Мир", Token: body.Token}, v.actor); ok {
++			t.Fatal("replay", change)
++		}
++	}
++}
++
++func TestWorldActionGate(t *testing.T) {
++	s := storage.ListServersRow{ID: 1, Chronicle: "interlude", State: "offline"}
++	if !canWorldAction(s, "wipe") || canWorldAction(s, "logout") {
++		t.Fatal("offline")
++	}
++	s.Wanted = true
++	if canWorldAction(s, "wipe") || canWorldAction(s, "resume") {
++		t.Fatal("starting")
++	}
++	s.State = "online"
++	s.Online = true
++	if canWorldAction(s, "wipe") || !canWorldAction(s, "logout") || !canWorldAction(s, "resume") {
++		t.Fatal("online")
++	}
++	s.Chronicle = "hf5"
++	if canWorldAction(s, "logout") {
++		t.Fatal("unsupported")
++	}
++}
++
++func TestWorldActionRoute(t *testing.T) {
++	a := testAuth()
++	a.sessions["owner"] = ticket{admin: true, subject: "owner", expires: time.Now().Add(time.Minute)}
++	a.sessions["reader"] = ticket{subject: "reader", expires: time.Now().Add(time.Minute)}
++	h := new(console).handler(a)
++	for _, tc := range []struct {
++		user, origin, body string
++		code               int
++	}{
++		{"reader", a.origin, "{}", 403}, {"owner", "https://invalid.example", "{}", 403},
++		{"owner", a.origin, `{"id":1,"action":"wipe","step":"execute","token":"invalid"}`, 409},
++		{"owner", a.origin, `{"id":1,"action":"logout","step":"preview","extra":1}`, 400},
++	} {
++		r := httptest.NewRequest(http.MethodPost, a.origin+"/api/directory/world-action", strings.NewReader(tc.body))
++		r.Header.Set("Content-Type", "application/json")
++		r.Header.Set("Origin", tc.origin)
++		r.AddCookie(&http.Cookie{Name: sessionName, Value: tc.user})
++		w := httptest.NewRecorder()
++		h.ServeHTTP(w, r)
++		if w.Code != tc.code {
++			t.Fatal(tc, w.Code)
++		}
++	}
++}
++
++type refusingWorldWipe struct{ calls int }
++
++func (*refusingWorldWipe) previewWorldWipe(context.Context, int32, string) (int64, string, error) {
++	panic("unexpected second preview")
++}
++
++func (b *refusingWorldWipe) executeWorldWipe(_ context.Context, id int32, actor, expected string) error {
++	if id != 1 || actor != "owner" || expected != "original" {
++		panic("changed preview")
++	}
++	b.calls++
++	return errors.New("stale world")
++}
++
++func TestWipeRefusalAndExpiry(t *testing.T) {
++	var c worldConfirmations
++	b := new(refusingWorldWipe)
++	form := worldActionForm{ID: 1, Name: "One", Action: "wipe", Step: "execute"}
++	for _, expired := range []bool{true, false} {
++		form.Token = c.issue(confirmation{id: 1, name: "One", actor: "owner", action: "wipe", fingerprint: "original"})
++		v, ok := c.consume(form, "owner")
++		if !ok {
++			t.Fatal("missing confirmation")
++		}
++		if expired {
++			v.expires = time.Now().Add(-time.Second)
++		}
++		if v.applyWipe(t.Context(), b) {
++			t.Fatal("unexpected success")
++		}
++		if expired && b.calls != 0 {
++			t.Fatal("expired preview reached backend")
++		}
++		if _, ok = c.consume(form, "owner"); ok {
++			t.Fatal("replay after refusal")
++		}
++	}
++	if b.calls != 1 {
++		t.Fatal("expected one refused request", b.calls)
++	}
++}
++
++func TestSessionActionRefusals(t *testing.T) {
++	for _, tc := range []struct {
++		state          worldStatus
++		action, reason string
++	}{
++		{worldStatus{Paused: true}, "resume", "profile_disabled"},
++		{worldStatus{ProfileEnabled: true}, "resume", "not_paused"},
++		{worldStatus{Paused: true, ProfileEnabled: true, Status: "blocked"}, "resume", ""},
++		{worldStatus{Paused: true, ProfileEnabled: true, Status: "unknown"}, "resume", "pending"},
++		{worldStatus{Status: "saving"}, "logout", "pending"},
++		{worldStatus{Status: "queued"}, "logout", "pending"},
++		{worldStatus{Status: "expired"}, "logout", ""},
++		{worldStatus{Status: "expired"}, "wipe", "stop_unconfirmed"},
++		{worldStatus{WipeReady: true}, "wipe", ""},
++		{worldStatus{Status: "unknown", WipeReady: true}, "wipe", ""},
++		{worldStatus{Status: "unknown"}, "wipe", "stop_unconfirmed"},
++		{worldStatus{Paused: true}, "logout", ""},
++	} {
++		if reason := tc.state.refusal(tc.action); reason != tc.reason {
++			t.Errorf("%+v: %q", tc, reason)
++		}
++	}
++}
+diff --git a/cmd/l2solo/world_process.go b/cmd/l2solo/world_process.go
+index da795b2c7d6cdffba319a368ce8e96dbeceee01e..ad61cc59f57c4a8388ddba782bc1569fb30bafe5 100644
+--- a/cmd/l2solo/world_process.go
++++ b/cmd/l2solo/world_process.go
+@@ -100,6 +100,7 @@ func runWorker(id string) error {
+ 	if ctx.Err() != nil {
+ 		return nil
+ 	}
++	game.SetSessionControl(accounts)
+ 	game.WatchRates(ctx, accounts)
+ 	if target, ok := workerTarget(config.Row.ID, config.Row.Port); ok {
+ 		stop := startWorldSource(game, db, target)
+diff --git a/cmd/l2solo/world_wipe.go b/cmd/l2solo/world_wipe.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..88ada1f439a900175dfb58d0d8c9e9e148da09f6
+--- /dev/null
++++ b/cmd/l2solo/world_wipe.go
+@@ -0,0 +1,63 @@
++package main
++
++import (
++	"context"
++	"database/sql"
++	"encoding/hex"
++	"strings"
++	"time"
++)
++
++func (a *console) previewWorldWipe(ctx context.Context, id int32, actor string) (int64, string, error) {
++	return a.worldWipe(ctx, id, actor, "", 0)
++}
++
++func (a *console) executeWorldWipe(ctx context.Context, id int32, actor, fingerprint string) error {
++	if len(fingerprint) != 64 {
++		return errUnsafeWipe
++	}
++	if _, err := hex.DecodeString(fingerprint); err != nil {
++		return errUnsafeWipe
++	}
++	_, _, err := a.worldWipe(ctx, id, actor, fingerprint, 0)
++	return err
++}
++
++// Owner-only recovery path. No HTTP registration. Both the explicit archive
++// number and the original digest must agree before the transaction can commit.
++func (a *console) restoreWorldWipe(ctx context.Context, id int32, actor string, backupID int64, fingerprint string) error {
++	if backupID <= 0 || len(fingerprint) != 64 {
++		return errUnsafeWipe
++	}
++	_, _, err := a.worldWipe(ctx, id, actor, fingerprint, backupID)
++	return err
++}
++
++// Only the API authorizes the operator and consumes a one-time challenge.
++// The DB binds the content digest to the actor, world and command revision.
++func (a *console) worldWipe(ctx context.Context, id int32, actor, expected string, backupID int64) (int64, string, error) {
++	if a == nil || a.db == nil || id < 1 || id > 255 || strings.TrimSpace(actor) == "" || len(actor) > 256 {
++		return 0, "", errUnsafeWipe
++	}
++	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
++	defer cancel()
++	var port int
++	var database, role string
++	err := a.db.QueryRowContext(ctx, `SELECT port,current_database(),current_user FROM public.game_servers WHERE id=$1 AND chronicle='interlude'
++ AND NOT wanted AND runtime_state='offline'`, id).Scan(&port, &database, &role)
++	if err != nil {
++		return 0, "", err
++	}
++	// Hold the worker fence through COMMIT and through any attempted rollback.
++	release, check, err := fenceWipeWorker(id, port, database, role, backupID > 0)
++	if err != nil {
++		return 0, "", err
++	}
++	defer release()
++	tx, err := a.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
++	if err != nil {
++		return 0, "", err
++	}
++	defer func() { _ = tx.Rollback() }()
++	return runWorldWipe(ctx, wipeDB{Tx: tx, backupID: backupID}, check, id, port, actor, expected)
++}
+diff --git a/cmd/l2solo/world_wipe_linux.go b/cmd/l2solo/world_wipe_linux.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..f167e7c9dab3ccf22161d3ef66905f4614493791
+--- /dev/null
++++ b/cmd/l2solo/world_wipe_linux.go
+@@ -0,0 +1,40 @@
++package main
++
++import (
++	"encoding/json"
++	"os"
++	"syscall"
++)
++
++const wipeProofPath = "/run/l2solo-world-wipe.json"
++
++// No RPC, directory ACL or access to the game user's credentials. Reinstall
++// the attestation after a reboot or login-worker replacement.
++func wipeProbe(id int32, database, role string, recovery bool) func() bool {
++	var first wipeAttestation
++	return func() bool {
++		info, err := os.Lstat(wipeProofPath)
++		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0022 != 0 || info.Size() > 4096 {
++			return false
++		}
++		st, ok := info.Sys().(*syscall.Stat_t)
++		if !ok || st.Uid != 0 {
++			return false
++		}
++		data, err := os.ReadFile(wipeProofPath)
++		var a wipeAttestation
++		if err != nil || json.Unmarshal(data, &a) != nil || a.Database != database || role == "" || (recovery && role != a.Owner) || (!recovery && role != a.Role) {
++			return false
++		}
++		if first.Inode != "" && first != a {
++			return false
++		}
++		first = a
++		f, err := os.Open("/proc/net/unix")
++		if err != nil {
++			return false
++		}
++		defer f.Close()
++		return a.absent(f, id)
++	}
++}
+diff --git a/cmd/l2solo/world_wipe_other.go b/cmd/l2solo/world_wipe_other.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..26377f563e1cf69c5570b8a20e52c39b2ac42386
+--- /dev/null
++++ b/cmd/l2solo/world_wipe_other.go
+@@ -0,0 +1,7 @@
++//go:build !unix
++
++package main
++
++func fenceWipeWorker(int32, int, string, string, bool) (func(), func() bool, error) {
++	return nil, nil, errUnsafeWipe
++}
+diff --git a/cmd/l2solo/world_wipe_probe.go b/cmd/l2solo/world_wipe_probe.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..bc6ee4b0feaa032219dee2b6a5e96333ca6002e0
+--- /dev/null
++++ b/cmd/l2solo/world_wipe_probe.go
+@@ -0,0 +1,59 @@
++package main
++
++import (
++	"bufio"
++	"io"
++	"path/filepath"
++	"strconv"
++	"strings"
++)
++
++// /proc/net/unix is scoped to the reader's network namespace. The root
++// installer pinned the login worker's listening inode, not just its name.
++// Worker sockets exist before data loading and until the process shuts down.
++type wipeAttestation struct {
++	Database  string
++	Role      string
++	Owner     string
++	Directory string
++	Inode     string
++}
++
++func (a wipeAttestation) absent(r io.Reader, id int32) bool {
++	if id < 1 || id > 255 || !filepath.IsAbs(a.Directory) || filepath.Clean(a.Directory) != a.Directory {
++		return false
++	}
++	inode, err := strconv.ParseUint(a.Inode, 10, 64)
++	if err != nil || inode == 0 {
++		return false
++	}
++	login := filepath.Join(a.Directory, "0.sock")
++	world := "/" + strconv.Itoa(int(id)) + ".sock"
++	scan := bufio.NewScanner(r)
++	if !scan.Scan() || !strings.HasPrefix(scan.Text(), "Num") {
++		return false
++	}
++	seen := false
++	for scan.Scan() {
++		f := strings.Fields(scan.Text())
++		if len(f) < 7 {
++			return false
++		}
++		if len(f) == 7 {
++			continue
++		}
++		path := strings.Join(f[7:], " ")
++		// Reject even an orphan from an older runtime directory.
++		if strings.HasSuffix(path, world) && (strings.HasPrefix(filepath.Base(filepath.Dir(path)), "l2-") || path == filepath.Join(a.Directory, world)) {
++			return false
++		}
++		if path != login || f[3] != "00010000" {
++			continue
++		}
++		if seen || f[4] != "0001" || f[5] != "01" || f[6] != a.Inode {
++			return false
++		}
++		seen = true
++	}
++	return seen && scan.Err() == nil
++}
+diff --git a/cmd/l2solo/world_wipe_probe_test.go b/cmd/l2solo/world_wipe_probe_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..5b8c69925449f2054de8fed0e7e92acd2768a79b
+--- /dev/null
++++ b/cmd/l2solo/world_wipe_probe_test.go
+@@ -0,0 +1,43 @@
++package main
++
++import (
++	"errors"
++	"io"
++	"strings"
++	"testing"
++)
++
++func TestWorldWipeKernelProof(t *testing.T) {
++	const dir = "/tmp/l2-101-1234567890abcdef"
++	const header = "Num RefCount Protocol Flags Type St Inode Path\n"
++	const listener = "0: 00000002 00000000 00010000 0001 01 103 " + dir + "/0.sock\n"
++	const pending = "0: 00000002 00000000 00010000 0001 01 211 " + dir + "/2.sock\n"
++	proof := wipeAttestation{Directory: dir, Inode: "103"}
++	for _, tc := range []struct {
++		name, body string
++		ok         bool
++	}{
++		{"only login", listener, true},
++		{"other world", listener + strings.Replace(pending, "/2.sock", "/1.sock", 1), true},
++		{"login replaced", strings.Replace(listener, "103 ", "104 ", 1), false},
++		{"no login", pending, false},
++		{"worker starting", listener + pending, false},
++		{"orphan", listener + strings.Replace(pending, dir, "/run/l2-112-abcdefabcdef1234", 1), false},
++		{"ambiguous listener", listener + listener, false},
++		{"not listening", strings.Replace(listener, "00010000", "00000000", 1), false},
++		{"corrupt", listener + "incomplete", false},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			if proof.absent(strings.NewReader(header+tc.body), 2) != tc.ok {
++				t.Fatal(tc.name)
++			}
++		})
++	}
++	if proof.absent(io.MultiReader(strings.NewReader(header+listener), wipeReadError{}), 2) {
++		t.Fatal("accepted incomplete kernel read")
++	}
++}
++
++type wipeReadError struct{}
++
++func (wipeReadError) Read([]byte) (int, error) { return 0, errors.New("short read") }
+diff --git a/cmd/l2solo/world_wipe_sameuid.go b/cmd/l2solo/world_wipe_sameuid.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..8a22f8026be8b1725be2fa85731c074379235168
+--- /dev/null
++++ b/cmd/l2solo/world_wipe_sameuid.go
+@@ -0,0 +1,44 @@
++//go:build unix && !linux
++
++package main
++
++import (
++	"crypto/sha256"
++	"errors"
++	"fmt"
++	"os"
++	"path/filepath"
++
++	"github.com/jackc/pgx/v5"
++)
++
++func wipeProbe(id int32, _, _ string, _ bool) func() bool {
++	deny := func() bool { return false }
++	cfg, err := pgx.ParseConfig(os.Getenv("DATABASE_URL"))
++	if err != nil || os.Getenv("DATABASE_URL") == "" {
++		return deny
++	}
++	root := os.Getenv("L2_RUNTIME_DIR")
++	if root == "" {
++		root = os.TempDir()
++	}
++	hash := sha256.Sum256([]byte(fmt.Sprintf("%s:%d/%s", cfg.Host, cfg.Port, cfg.Database)))
++	d := workerDir(filepath.Join(root, fmt.Sprintf("l2-%d-%x", os.Getuid(), hash[:8])))
++	info, err := os.Lstat(string(d))
++	if err != nil || !info.IsDir() || !privateDir(info) {
++		return deny
++	}
++	login, err := d.inspect(0)
++	if err != nil || !login.Ready || !wipeWorkerAbsent(d, id) {
++		return deny
++	}
++	return func() bool {
++		current, e := d.inspect(0)
++		return e == nil && current.Ready && current.Instance == login.Instance && wipeWorkerAbsent(d, id)
++	}
++}
++
++func wipeWorkerAbsent(d workerDir, id int32) bool {
++	_, err := os.Lstat(d.socket(id))
++	return errors.Is(err, os.ErrNotExist)
++}
+diff --git a/cmd/l2solo/world_wipe_tx.go b/cmd/l2solo/world_wipe_tx.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..87786163a4c93b31c3667ea34c1adfc6a62a7121
+--- /dev/null
++++ b/cmd/l2solo/world_wipe_tx.go
+@@ -0,0 +1,59 @@
++package main
++
++import (
++	"context"
++	"database/sql"
++	"errors"
++)
++
++var errUnsafeWipe = errors.New("world wipe unavailable or preview expired")
++
++type wipeTransaction interface {
++	apply(context.Context, int32, int, string, string) (int64, string, error)
++	Commit() error
++	Rollback() error
++}
++type wipeDB struct {
++	*sql.Tx
++	backupID int64
++}
++
++func (tx wipeDB) apply(ctx context.Context, id int32, port int, actor, expected string) (int64, string, error) {
++	if _, err := tx.ExecContext(ctx, "SET LOCAL statement_timeout='2500ms'"); err != nil {
++		return 0, "", err
++	}
++	var count int64
++	var digest string
++	if tx.backupID > 0 {
++		if expected == "" {
++			return 0, "", errUnsafeWipe
++		}
++		err := tx.QueryRowContext(ctx, `SELECT characters,fingerprint FROM public.world_wipe_locked($1,$2,$3,NULL,$4)`, id, port, actor, tx.backupID).Scan(&count, &digest)
++		return count, digest, err
++	}
++	err := tx.QueryRowContext(ctx, `SELECT characters,fingerprint FROM public.world_wipe($1,$2,$3,NULLIF($4::text,''))`, id, port, actor, expected).Scan(&count, &digest)
++	return count, digest, err
++}
++
++func runWorldWipe(ctx context.Context, tx wipeTransaction, check func() bool, id int32, port int, actor, expected string) (int64, string, error) {
++	count, digest, err := tx.apply(ctx, id, port, actor, expected)
++	if err == nil && (count < 0 || len(digest) != 64 || expected != "" && digest != expected || !check()) {
++		err = errUnsafeWipe
++	}
++	if err == nil {
++		err = ctx.Err()
++	}
++	if err != nil {
++		return 0, "", errors.Join(err, tx.Rollback())
++	}
++	if expected == "" {
++		err = tx.Rollback()
++	} else {
++		err = tx.Commit()
++	}
++	// A network failure during COMMIT has an unknown outcome. Never retry.
++	if err != nil {
++		return 0, "", err
++	}
++	return count, digest, nil
++}
+diff --git a/cmd/l2solo/world_wipe_tx_test.go b/cmd/l2solo/world_wipe_tx_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..806b96f0cd7965dd9d5321dc95f75be2760b1122
+--- /dev/null
++++ b/cmd/l2solo/world_wipe_tx_test.go
+@@ -0,0 +1,149 @@
++package main
++
++import (
++	"context"
++	"errors"
++	"os"
++	"path/filepath"
++	"regexp"
++	"strings"
++	"testing"
++)
++
++type fakeWipeTx struct {
++	digest                           string
++	applyErr, commitErr, rollbackErr error
++	calls, commits, rollbacks        int
++}
++
++func (tx *fakeWipeTx) apply(_ context.Context, id int32, port int, actor, expected string) (int64, string, error) {
++	tx.calls++
++	if id != 2 || port != 7778 || actor != "operator" {
++		return 0, "", errUnsafeWipe
++	}
++	return 500, tx.digest, tx.applyErr
++}
++func (tx *fakeWipeTx) Commit() error   { tx.commits++; return tx.commitErr }
++func (tx *fakeWipeTx) Rollback() error { tx.rollbacks++; return tx.rollbackErr }
++
++func TestWipeTransaction(t *testing.T) {
++	digest := strings.Repeat("a", 64)
++	failure := errors.New("failure")
++	for _, tc := range []struct {
++		name, expected                  string
++		tx                              fakeWipeTx
++		lost, canceled, success, commit bool
++	}{
++		{name: "preview", tx: fakeWipeTx{digest: digest}, success: true},
++		{name: "rollback failure", tx: fakeWipeTx{digest: digest, rollbackErr: failure}},
++		{name: "execute", expected: digest, tx: fakeWipeTx{digest: digest}, success: true, commit: true},
++		{name: "changed", expected: digest, tx: fakeWipeTx{digest: strings.Repeat("b", 64)}},
++		{name: "worker appeared", expected: digest, tx: fakeWipeTx{digest: digest}, lost: true},
++		{name: "verification failure", expected: digest, tx: fakeWipeTx{applyErr: failure}},
++		{name: "canceled", expected: digest, tx: fakeWipeTx{digest: digest}, canceled: true},
++		{name: "unknown commit", expected: digest, tx: fakeWipeTx{digest: digest, commitErr: failure}, commit: true},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			ctx, cancel := context.WithCancel(context.Background())
++			defer cancel()
++			if tc.canceled {
++				cancel()
++			}
++			n, fp, err := runWorldWipe(ctx, &tc.tx, func() bool { return !tc.lost }, 2, 7778, "operator", tc.expected)
++			if tc.tx.calls != 1 || tc.tx.commits+tc.tx.rollbacks != 1 || (tc.tx.commits == 1) != tc.commit {
++				t.Fatal(tc.tx)
++			}
++			if (err == nil) != tc.success || tc.success && (n != 500 || fp != digest) || !tc.success && (n != 0 || fp != "") {
++				t.Fatalf("count=%d digest=%q err=%v", n, fp, err)
++			}
++		})
++	}
++}
++
++// Catch schema drift without loading a world or connecting to PostgreSQL.
++func TestWorldWipeManifest(t *testing.T) {
++	files, err := filepath.Glob("../../migrations/*.sql")
++	if err != nil {
++		t.Fatal(err)
++	}
++	read := func(p string) string {
++		b, e := os.ReadFile(p)
++		if e != nil {
++			t.Fatal(e)
++		}
++		return strings.Split(string(b), "-- +goose Down")[0]
++	}
++	wipe := read("../../migrations/072_world_wipe.sql")
++	names := regexp.MustCompile("(?s)names text\\[\\]:=ARRAY\\[(.*?)\\];").FindString(wipe)
++	if strings.Contains(names, "gm_events") || strings.Contains(wipe, "TRUNCATE ") || strings.Contains(wipe, "RESTART IDENTITY") {
++		t.Fatal("unsafe wipe scope")
++	}
++	create := regexp.MustCompile(`(?is)CREATE TABLE (?:IF NOT EXISTS )?(?:public\.)?interlude_([a-z_]+)\s*\((.*?)\n\);`)
++	fk := regexp.MustCompile(`(?i)REFERENCES (?:public\.)?interlude_([a-z_]+)`)
++	for _, file := range files {
++		if filepath.Base(file) > "067_bot_olympiad.sql" {
++			continue
++		}
++		for _, m := range create.FindAllStringSubmatch(read(file), -1) {
++			if m[1] == "gm_events" {
++				continue
++			}
++			child := strings.Index(names, "'"+m[1]+"'")
++			if child < 0 {
++				t.Fatalf("missing %s", m[1])
++			}
++			for _, ref := range fk.FindAllStringSubmatch(m[2], -1) {
++				parent := strings.Index(names, "'"+ref[1]+"'")
++				if parent < 0 || parent >= child {
++					t.Fatalf("restore %s before %s", ref[1], m[1])
++				}
++			}
++		}
++	}
++	if strings.Count(names, "'") != 50 {
++		t.Fatal("unexpected manifest", names)
++	}
++}
++
++func TestWipeRegistryBoundaries(t *testing.T) {
++	b, err := os.ReadFile("../../migrations/072_world_wipe.sql")
++	if err != nil {
++		t.Fatal(err)
++	}
++	up, _, _ := strings.Cut(string(b), "-- +goose Down")
++	_, resume, found := strings.Cut(up, "CREATE FUNCTION public.world_wipe_resume_bots(")
++	if !found || strings.Contains(resume, "world_one_qa") || strings.Contains(resume, "world_wipe_rows") || strings.Contains(resume, "INSERT INTO public.player_accounts") {
++		t.Fatal("resume crossed identity or backup boundary")
++	}
++	for _, required := range []string{"WHERE actor IS NULL ORDER BY slot", "IF NOT paused_now THEN CONTINUE", "WHERE slot=$2 AND actor IS NULL", "IF NOT FOUND THEN RAISE EXCEPTION 'Missing population profile'", "OLD.paused AND NOT NEW.paused", "OLD.action=''resume'' AND NEW.action=''resume''"} {
++		if !strings.Contains(up, required) {
++			t.Errorf("missing resume guard %q", required)
++		}
++	}
++	for _, required := range []string{"IF src='public.world_one_qa' THEN\n    CONTINUE", "k.confdeltype='n'", "IF n<>5 OR trusted<>5", "profile_revision,prior_pause,control_state,p_actor,summary", "ON CONFLICT(server_id) DO UPDATE SET paused=true", "REVOKE ALL ON FUNCTION public.world_wipe(integer,integer,text,text) FROM PUBLIC"} {
++		if !strings.Contains(up, required) {
++			t.Errorf("missing wipe guard %q", required)
++		}
++	}
++}
++
++func TestWipeControlGuards(t *testing.T) {
++	b, err := os.ReadFile("../../migrations/072_world_wipe.sql")
++	if err != nil {
++		t.Fatal(err)
++	}
++	sql := string(b)
++	if strings.Contains(sql, "AND NOT online") {
++		t.Fatal("legacy online overrides current heartbeat")
++	}
++	for _, required := range []string{"AND NOT wanted AND runtime_state='offline'", "reported_at>clock_timestamp()-interval '15 seconds'", "reported_at<=clock_timestamp()", "c.status=''queued'' AND c.requested_at>clock_timestamp()-interval ''15 seconds''", "c.status=''saving'' AND c.requested_at>clock_timestamp()-interval ''2 minutes''", "WHERE c.server_id=$1 FOR UPDATE NOWAIT", "IF bad THEN RAISE EXCEPTION 'World control pending'", "THEN ''failed'' ELSE c.status END", "control_state,p_actor,summary"} {
++		if !strings.Contains(sql, required) {
++			t.Errorf("missing control guard %q", required)
++		}
++	}
++	_, resume, _ := strings.Cut(sql, "CREATE FUNCTION public.world_wipe_resume_bots(")
++	if strings.Contains(resume, "settings->>") || strings.Contains(resume, "UPDATE public.bot_profile") ||
++		!strings.Contains(resume, "INSERT INTO %I.interlude_characters") {
++		t.Fatal("resume must bind empty slots without reading or changing the enabled setting")
++	}
++}
+diff --git a/cmd/l2solo/world_wipe_unix.go b/cmd/l2solo/world_wipe_unix.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..267a28acf70cda4560ceb9d68bc5ffcef0f982f4
+--- /dev/null
++++ b/cmd/l2solo/world_wipe_unix.go
+@@ -0,0 +1,28 @@
++//go:build unix
++
++package main
++
++import "syscall"
++
++// Never listen or accept connections. Keep the port unavailable to any
++// worker during the whole transaction, including recovery and commit.
++func fenceWipeWorker(id int32, port int, database, role string, recovery bool) (func(), func() bool, error) {
++	if id < 1 || id > 255 || port < 7777 || port > 7781 {
++		return nil, nil, errUnsafeWipe
++	}
++	check := wipeProbe(id, database, role, recovery)
++	if !check() {
++		return nil, nil, errUnsafeWipe
++	}
++	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, 0)
++	if err != nil {
++		return nil, nil, err
++	}
++	syscall.CloseOnExec(fd)
++	release := func() { _ = syscall.Close(fd) }
++	if err = syscall.Bind(fd, &syscall.SockaddrInet4{Port: port}); err != nil {
++		release()
++		return nil, nil, errUnsafeWipe
++	}
++	return release, check, nil
++}
+diff --git a/internal/interlude/game.go b/internal/interlude/game.go
+index 5ce7f3e1dac7c4a8efb0bf15bf421d710881d60a..a42f57e6862bb8716e712447fd7e67de8a79a860 100644
+--- a/internal/interlude/game.go
++++ b/internal/interlude/game.go
+@@ -12,6 +12,7 @@ import (
+ 	"os"
+ 	"strings"
+ 	"sync"
++	"sync/atomic"
+ 	"time"
+ 
+ 	"golang.org/x/time/rate"
+@@ -49,13 +50,16 @@ type Game struct {
+ 	ground            lootStore
+ 	db                *sql.DB
+ 	gamePack
+-	reference time.Time
+-	ln        net.Listener
+-	q         *storage.Queries
+-	server    storage.InterludeServersRow
+-	mu        sync.Mutex
+-	pending   map[string]pass
+-	active    map[string]bool
++	reference     time.Time
++	ln            net.Listener
++	q             *storage.Queries
++	server        storage.InterludeServersRow
++	mu            sync.Mutex
++	botSaveFailed atomic.Bool
++	controls      *sql.DB
++	connections   map[*worldConnection]struct{}
++	pending       map[string]pass
++	active        map[string]bool
+ }
+ 
+ func ListenGame(ctx context.Context, bind string, db *sql.DB, row storage.InterludeServersRow, geoDir, root string) (*Game, error) {
+@@ -195,6 +199,9 @@ func (g *Game) Issue(user string, d *login.Directory, loginKey []byte) []byte {
+ }
+ 
+ func (g *Game) take(user string, key []byte) *login.Directory {
++	return g.redeem(user, key, nil)
++}
++func (g *Game) redeem(user string, key []byte, client *worldConnection) *login.Directory {
+ 	g.mu.Lock()
+ 	defer g.mu.Unlock()
+ 	v, ok := g.pending[user]
+@@ -203,6 +210,12 @@ func (g *Game) take(user string, key []byte) *login.Directory {
+ 	}
+ 	delete(g.pending, user)
+ 	g.active[user] = true
++	if client != nil {
++		if g.connections == nil {
++			g.connections = make(map[*worldConnection]struct{})
++		}
++		g.connections[client] = struct{}{}
++	}
+ 	return v.dir
+ }
+ 
+@@ -311,19 +324,23 @@ func (g *Game) handle(ctx context.Context, c net.Conn, trace *connectionTrace) e
+ 		return errPacket
+ 	}
+ 	trace.stage = "ticket"
+-	dir := g.take(user, key[:16])
++	client := &worldConnection{conn: c, done: make(chan struct{})}
++	dir := g.redeem(user, key[:16], client)
+ 	if dir == nil {
+ 		return errPacket
+ 	}
+-	defer func() { g.mu.Lock(); delete(g.active, user); g.mu.Unlock() }()
++	defer g.releaseClient(user, client)
+ 	trace.stage = "characters"
+ 	session := play{ctx: ctx, stream: s, game: g, dir: dir, user: user, id: int32(le.Uint32(key[4:]))}
+ 	defer func() {
+ 		if err := session.saveSkillState(ctx, time.Now()); err != nil {
++			client.failed = true
+ 			slog.Warn("skill state save failed", "object_id", session.selected.ObjectID)
+ 		}
+ 		session.leave()
+-		_ = session.savePosition(ctx)
++		if session.savePosition(ctx) != nil {
++			client.failed = true
++		}
+ 	}()
+ 	if err = session.check(ctx); err != nil {
+ 		return err
+diff --git a/internal/interlude/movement.go b/internal/interlude/movement.go
+index 443e156116d2262f17a49563c3c3824a33588fa4..b2d9a580c7a6bfd29255b1a2001842bbd04e8550 100644
+--- a/internal/interlude/movement.go
++++ b/internal/interlude/movement.go
+@@ -106,7 +106,14 @@ func (s *play) movement(b []byte, now time.Time) []packet {
+ }
+ 
+ // Flush before releasing the account lock, including on socket close.
+-func (s *play) savePosition(ctx context.Context) error {
++func (s *play) savePosition(ctx context.Context) (saveErr error) {
++	if s.worldBot {
++		defer func() {
++			if saveErr != nil {
++				s.game.botSaveFailed.Store(true)
++			}
++		}()
++	}
+ 	if !s.move.dirty {
+ 		return nil
+ 	}
+diff --git a/internal/interlude/server.go b/internal/interlude/server.go
+index 7370ec61ba77122fa24a2e3afbde8573cf7edce0..f1c837df9cfbae5554399c5fd64de6360915e5f8 100644
+--- a/internal/interlude/server.go
++++ b/internal/interlude/server.go
+@@ -146,8 +146,10 @@ func (g *Game) Host(parent context.Context, loginAddr net.Addr, ready func()) er
+ 		stopped := make(chan struct{})
+ 		go func() { defer close(stopped); g.serveDialogue(ctx) }()
+ 		defer func() { cancel(); <-stopped }()
++	}
++	if groups == nil && (g.controls != nil || g.populationEnabled()) {
+ 		done := make(chan struct{})
+-		go func() { defer close(done); g.runTrio(ctx) }()
++		go func() { defer close(done); g.manageSessions(ctx) }()
+ 		defer func() { cancel(); <-done }()
+ 	}
+ 	ready()
+diff --git a/internal/interlude/session_control.go b/internal/interlude/session_control.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..fa7bb7e62761df91d4373f5338f105a862351306
+--- /dev/null
++++ b/internal/interlude/session_control.go
+@@ -0,0 +1,189 @@
++package interlude
++
++import (
++	"context"
++	"database/sql"
++	"log/slog"
++	"net"
++	"time"
++)
++
++// SetSessionControl is called once before Host, with the shared login pool.
++func (g *Game) SetSessionControl(db *sql.DB) { g.controls = db }
++
++type worldConnection struct {
++	conn   net.Conn
++	done   chan struct{}
++	failed bool // owned by handle until done closes
++}
++
++func (g *Game) releaseClient(user string, c *worldConnection) {
++	g.mu.Lock()
++	defer g.mu.Unlock()
++	delete(g.active, user)
++	delete(g.connections, c)
++	close(c.done)
++}
++
++// Issue, redeem and this snapshot share one boundary. Later logins are allowed.
++// Closing the socket wakes reads without cancelling in-flight persistence.
++func (g *Game) disconnectClients() []*worldConnection {
++	g.mu.Lock()
++	clear(g.pending)
++	clients := make([]*worldConnection, 0, len(g.connections))
++	for c := range g.connections {
++		clients = append(clients, c)
++	}
++	g.mu.Unlock()
++	for _, c := range clients {
++		_ = c.conn.Close()
++	}
++	return clients
++}
++
++func savedClients(ctx context.Context, clients []*worldConnection) bool {
++	ok := true
++	for _, c := range clients {
++		select {
++		case <-c.done:
++			ok = ok && !c.failed
++		case <-ctx.Done():
++			return false
++		}
++	}
++	return ok
++}
++
++type sessionCommand struct {
++	paused          bool
++	action, request string
++}
++
++func (g *Game) nextSessionCommand(ctx context.Context) (sessionCommand, error) {
++	q, cancel := context.WithTimeout(ctx, 2*time.Second)
++	defer cancel()
++	var c sessionCommand
++	var status, action string
++	err := g.controls.QueryRowContext(q, `SELECT paused,CASE WHEN requested_at>now()-interval '15 seconds' THEN status ELSE 'expired' END,request,action FROM public.world_session_control WHERE server_id=$1`, g.server.ID).Scan(&c.paused, &status, &c.request, &action)
++	if err == sql.ErrNoRows {
++		return sessionCommand{}, nil
++	}
++	if err != nil || status != "queued" {
++		return c, err
++	}
++	// A command cannot follow a stop/start, or be replayed after an uncertain commit.
++	claim := q
++	if action == "resume" {
++		// 072 may initialize the configured service roster inside this update.
++		var end context.CancelFunc
++		claim, end = context.WithTimeout(ctx, 10*time.Second)
++		defer end()
++	}
++	err = g.controls.QueryRowContext(claim, `UPDATE public.world_session_control c SET
++ status=CASE WHEN c.action='resume' AND NOT $3::boolean THEN 'unavailable' ELSE 'saving' END,
++ paused=(c.action='logout' OR NOT $3::boolean)
++ FROM (SELECT id,command_revision FROM public.game_servers
++  WHERE id=$1 AND wanted AND runtime_state='online' AND chronicle='interlude'
++  AND reported_at>now()-interval '15 seconds' FOR SHARE NOWAIT) g
++ WHERE c.server_id=$1 AND c.request=$2 AND c.status='queued'
++ AND c.requested_at>now()-interval '15 seconds' AND g.id=c.server_id
++ AND g.command_revision=c.revision RETURNING c.paused,c.action,c.status`, g.server.ID, c.request, g.populationEnabled()).Scan(&c.paused, &c.action, &status)
++	if err == sql.ErrNoRows {
++		return c, nil
++	}
++	if err == nil && status != "saving" {
++		slog.Warn("world session command refused", "world", g.server.ID, "action", c.action, "reason", status)
++		c.action = ""
++	}
++	return c, err
++}
++
++// A single owner serializes stops and restarts. Additional populations must
++// run under the same child context and join before the runner returns.
++type populationControl struct {
++	cancel context.CancelFunc
++	done   chan struct{}
++}
++
++func (p *populationControl) stop() {
++	if p.cancel == nil {
++		return
++	}
++	p.cancel()
++	<-p.done
++	p.cancel = nil
++}
++
++func (p *populationControl) reconcile(ctx context.Context, paused, enabled bool, run func(context.Context)) {
++	if paused || !enabled {
++		p.stop()
++		return
++	}
++	if p.cancel != nil || ctx.Err() != nil {
++		return
++	}
++	child, cancel := context.WithCancel(ctx)
++	p.cancel = cancel
++	done := make(chan struct{})
++	p.done = done
++	go func() { defer close(done); run(child) }()
++}
++
++// The optional QA pilot shares runTrio and its cancellation barrier, but
++// has an independent opt-in. Builds without the pilot have no qaEnabled.
++func (g *Game) populationEnabled() bool {
++	qa, hasQA := any(g).(interface{ qaEnabled() bool })
++	return g.trioEnabled() || hasQA && qa.qaEnabled()
++}
++
++func (g *Game) manageSessions(ctx context.Context) {
++	if g.controls == nil {
++		g.runTrio(ctx)
++		return
++	}
++	var population populationControl
++	defer population.stop()
++	poll := time.NewTicker(time.Second)
++	defer poll.Stop()
++	failed := false
++	for ctx.Err() == nil {
++		c, err := g.nextSessionCommand(ctx)
++		if err != nil {
++			if !failed && ctx.Err() == nil {
++				slog.Warn("world session control unavailable", "world", g.server.ID)
++			}
++			failed = true
++		} else {
++			failed = false
++			var clients []*worldConnection
++			if c.action == "logout" {
++				clients = g.disconnectClients()
++			}
++			population.reconcile(ctx, c.paused, g.populationEnabled(), g.runTrio)
++			if c.action != "" {
++				status := "done"
++				wait, cancel := context.WithTimeout(ctx, 45*time.Second)
++				botError := c.action == "logout" && g.botSaveFailed.Swap(false)
++				if !savedClients(wait, clients) || botError {
++					status = "failed"
++				}
++				cancel()
++				q, end := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
++				result, e := g.controls.ExecContext(q, `UPDATE public.world_session_control SET status=$1,disconnected=$2 WHERE server_id=$3 AND request=$4 AND status='saving'
++ AND revision=(SELECT command_revision FROM public.game_servers WHERE id=$3)`, status, len(clients), g.server.ID, c.request)
++				end()
++				if e != nil {
++					status = "unknown"
++				} else if n, e := result.RowsAffected(); e != nil || n != 1 {
++					status = "unknown"
++				}
++				slog.Info("world sessions", "world", g.server.ID, "action", c.action, "result", status, "clients", len(clients))
++			}
++		}
++		select {
++		case <-ctx.Done():
++			return
++		case <-poll.C:
++		}
++	}
++}
+diff --git a/internal/interlude/session_control_test.go b/internal/interlude/session_control_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..0a31630015f474e1f88ea47b9180720a9797f0f2
+--- /dev/null
++++ b/internal/interlude/session_control_test.go
+@@ -0,0 +1,100 @@
++package interlude
++
++import (
++	"context"
++	"net"
++	"testing"
++
++	"l2solo/internal/login"
++)
++
++func TestWorldDisconnectBoundary(t *testing.T) {
++	g := &Game{active: map[string]bool{"bot": true}, pending: map[string]pass{}}
++	other := &Game{active: map[string]bool{}, pending: map[string]pass{}}
++	dir := new(login.Directory)
++	issue := func(game *Game, user string) []byte {
++		key := make([]byte, 8)
++		p := game.Issue(user, dir, key)
++		if len(p) != 9 {
++			t.Fatal("cannot issue", user)
++		}
++		return packet{}.bytes(p[5:]...).bytes(p[1:5]...).bytes(key...)
++	}
++	server, peer := net.Pipe()
++	defer peer.Close()
++	defer server.Close()
++	c := &worldConnection{conn: server, done: make(chan struct{})}
++	if g.redeem("alice", issue(g, "alice"), c) != dir {
++		t.Fatal("redeem")
++	}
++	old := issue(g, "bob")
++	intact := issue(other, "bob")
++	clients := g.disconnectClients()
++	if len(clients) != 1 || clients[0] != c || !g.active["bot"] || !g.active["alice"] {
++		t.Fatal("snapshot")
++	}
++	if g.take("bob", old) != nil || other.take("bob", intact) != dir {
++		t.Fatal("ticket scope")
++	}
++	ctx, cancel := context.WithCancel(context.Background())
++	cancel()
++	if savedClients(ctx, clients) {
++		t.Fatal("reported before saving")
++	}
++	g.releaseClient("alice", c)
++	if !savedClients(context.Background(), clients) || g.take("alice", issue(g, "alice")) != dir {
++		t.Fatal("login after save")
++	}
++	if len(g.connections) != 0 {
++		t.Fatal("leaked client")
++	}
++}
++
++func TestWorldSaveFailure(t *testing.T) {
++	c := &worldConnection{done: make(chan struct{}), failed: true}
++	close(c.done)
++	if savedClients(context.Background(), []*worldConnection{c}) {
++		t.Fatal("failed save reported as successful")
++	}
++}
++
++func TestPopulationPauseAndExplicitResume(t *testing.T) {
++	var p populationControl
++	defer p.stop()
++	// No game or bots. A fake runner records whether cleanup finished.
++	runs := 0
++	run := func(ctx context.Context) { <-ctx.Done(); runs++ }
++	ctx := t.Context()
++	p.reconcile(ctx, true, true, run)
++	p.reconcile(ctx, false, false, run)
++	if p.cancel != nil {
++		t.Fatal("started paused or disabled population")
++	}
++	p.reconcile(ctx, false, true, run)
++	p.reconcile(ctx, false, true, run)
++	p.reconcile(ctx, true, true, run)
++	if runs != 1 || p.cancel != nil {
++		t.Fatal("pause did not join the only runner")
++	}
++	p.reconcile(ctx, true, true, run)
++	p.reconcile(ctx, false, true, run)
++	p.stop()
++	if runs != 2 {
++		t.Fatal("resume")
++	}
++}
++
++func TestSessionSaveWaitIsBounded(t *testing.T) {
++	finished := &worldConnection{done: make(chan struct{})}
++	close(finished.done)
++	stalled := &worldConnection{done: make(chan struct{})}
++	ctx, cancel := context.WithCancel(t.Context())
++	cancel()
++	if savedClients(ctx, []*worldConnection{finished, stalled}) {
++		t.Fatal("unconfirmed save counted as successful")
++	}
++	close(stalled.done)
++	if !savedClients(t.Context(), []*worldConnection{finished, stalled}) {
++		t.Fatal("timeout prevented later cleanup")
++	}
++}
+diff --git a/internal/interlude/skill_state.go b/internal/interlude/skill_state.go
+index 6ae86b73daafc8cdd95bbb15e9b0d9d051f8f42c..ddcb86413ff8561fabaf1c52ccabedb3fe01ef43 100644
+--- a/internal/interlude/skill_state.go
++++ b/internal/interlude/skill_state.go
+@@ -88,7 +88,14 @@ func (s *play) snapshotSkills(now time.Time) ([]savedSkill, savedSkill) {
+ 	return rows, fishing
+ }
+ 
+-func (s *play) saveSkillState(parent context.Context, now time.Time) error {
++func (s *play) saveSkillState(parent context.Context, now time.Time) (saveErr error) {
++	if s.worldBot {
++		defer func() {
++			if saveErr != nil {
++				s.game.botSaveFailed.Store(true)
++			}
++		}()
++	}
+ 	if s.selected == nil || s.actor == nil {
+ 		return nil
+ 	}
+diff --git a/migrations/072_world_wipe.sql b/migrations/072_world_wipe.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..d8bb7358ed377971971684ab75933bc2d3624dc4
+--- /dev/null
++++ b/migrations/072_world_wipe.sql
+@@ -0,0 +1,514 @@
++-- +goose Up
++SET LOCAL lock_timeout='3s';
++
++-- Operator-only recovery data. Never restart character/item sequences: existing
++-- GM history, caches and audit references must not identify a future player.
++CREATE TABLE public.world_wipe_history (
++ backup_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
++ world_id integer NOT NULL,
++ revision bigint NOT NULL,
++ operator_name text NOT NULL,
++ created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
++ characters bigint NOT NULL,
++ fingerprint text NOT NULL,
++ manifest jsonb NOT NULL,
++ previous_pause boolean,
++ restored_at timestamptz,
++ restored_by text,
++ UNIQUE(world_id,revision)
++);
++CREATE TABLE public.world_wipe_rows (
++ backup_id bigint NOT NULL REFERENCES public.world_wipe_history,
++ source_name text NOT NULL,
++ payload jsonb NOT NULL
++);
++CREATE INDEX world_wipe_source ON public.world_wipe_rows(backup_id,source_name);
++REVOKE ALL ON public.world_wipe_rows,public.world_wipe_history FROM PUBLIC;
++
++-- Fence only writers for the selected world. A relation lock on the shared
++-- ground tables would stall unrelated worlds. Existing writers finish first
++-- or cause an immediate refusal. Updates moving a row must fence both sides.
++-- +goose StatementBegin
++CREATE FUNCTION public.world_wipe_guard() RETURNS trigger
++LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
++DECLARE ns text;
++BEGIN
++ IF TG_OP<>'INSERT' THEN
++  ns:=OLD.world_name;
++  IF NOT pg_try_advisory_xact_lock_shared(751072,hashtext(ns)) THEN
++   RAISE EXCEPTION 'World under maintenance';
++  END IF;
++ END IF;
++ IF TG_OP='DELETE' THEN RETURN OLD; END IF;
++ IF NOT pg_try_advisory_xact_lock_shared(751072,hashtext(NEW.world_name::text)) THEN
++  RAISE EXCEPTION 'World under maintenance';
++ END IF;
++ RETURN NEW;
++END $$;
++-- +goose StatementEnd
++REVOKE ALL ON FUNCTION public.world_wipe_guard() FROM PUBLIC;
++CREATE TRIGGER wipe_guard BEFORE INSERT OR UPDATE OR DELETE ON public.visible_loot
++ FOR EACH ROW EXECUTE FUNCTION public.world_wipe_guard();
++CREATE TRIGGER wipe_guard BEFORE INSERT OR UPDATE OR DELETE ON public.solo_pickups
++ FOR EACH ROW EXECUTE FUNCTION public.world_wipe_guard();
++CREATE TRIGGER wipe_guard BEFORE INSERT OR UPDATE OR DELETE ON public.spoil_corpses
++ FOR EACH ROW EXECUTE FUNCTION public.world_wipe_guard();
++
++-- Keep service-account slots reserved across a wipe. Their existing actor
++-- FKs remain in force. QA already has a nullable ON DELETE SET NULL FK.
++ALTER TABLE IF EXISTS public.world_one_trio ALTER COLUMN actor DROP NOT NULL;
++ALTER TABLE IF EXISTS public.world_one_starters ALTER COLUMN actor DROP NOT NULL;
++ALTER TABLE IF EXISTS public.world_two_starters ALTER COLUMN actor DROP NOT NULL;
++
++-- Only fixed registry names supplied by the private maintenance functions.
++-- +goose StatementBegin
++CREATE FUNCTION public.world_wipe_registry(src text,ns text,unbound boolean) RETURNS void
++LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
++DECLARE
++ n bigint; bound bigint; trusted bigint; marker text; prefix text;
++BEGIN
++ CASE src
++ WHEN 'public.world_one_qa' THEN marker:='!qa-world-one-v1!'; prefix:='';
++ WHEN 'public.world_one_trio' THEN marker:='!disabled-world-one-trio!'; prefix:='world1_trio_';
++ WHEN 'public.world_one_starters' THEN marker:='!disabled-world-one-starter!'; prefix:='w1_starter_';
++ WHEN 'public.world_two_starters' THEN marker:='!disabled-world-two-starter!'; prefix:='w2_starter_';
++ ELSE RAISE EXCEPTION 'Unsupported registry';
++ END CASE;
++ IF ns IS DISTINCT FROM (CASE WHEN src='public.world_two_starters' THEN 'world_2' ELSE 'public' END)
++  OR NOT EXISTS(SELECT FROM pg_constraint k JOIN pg_attribute a ON a.attrelid=k.conrelid
++   AND k.conkey=ARRAY[a.attnum] AND a.attname='actor' AND NOT a.attnotnull
++   WHERE k.contype='f' AND k.conrelid=src::regclass AND k.confrelid=(ns||'.interlude_characters')::regclass
++    AND (src<>'public.world_one_qa' OR k.confdeltype='n')) THEN
++  RAISE EXCEPTION 'Invalid registry schema';
++ END IF;
++ EXECUTE format('SELECT count(*),count(r.actor),count(*) FILTER(WHERE a.disabled AND
++  CASE WHEN $1='''' THEN a.password_hash=$2||r.username ELSE r.username=$1||r.slot AND a.password_hash=$2 END
++  AND NOT EXISTS(SELECT FROM public.player_sessions s WHERE s.username=r.username)
++  AND NOT EXISTS(SELECT FROM public.player_identities u WHERE u.username=r.username)
++  AND NOT EXISTS(SELECT FROM %I.interlude_characters c WHERE c.owner_name=r.username AND c.object_id IS DISTINCT FROM r.actor)
++  AND (r.actor IS NULL OR EXISTS(SELECT FROM %I.interlude_characters c WHERE c.object_id=r.actor
++   AND c.owner_name=r.username AND c.name=r.name AND c.slot=0)))
++  FROM %s r LEFT JOIN public.player_accounts a USING(username)',ns,ns,src)
++  INTO n,bound,trusted USING prefix,marker;
++ IF trusted<>n OR bound NOT IN (0,n) OR (unbound AND bound<>0)
++    OR (src='public.world_one_trio' AND n<>3) THEN RAISE EXCEPTION 'Inconsistent service identities'; END IF;
++ IF src='public.world_one_qa' THEN
++  EXECUTE 'SELECT count(*) FROM public.world_one_qa JOIN (VALUES
++   (1,''qa_human_1'',''QAHuman1'',0),(2,''qa_elf_1'',''QAElf1'',18),
++   (3,''qa_darkelf_1'',''QADarkElf1'',31),(4,''qa_orc_1'',''QAOrc1'',44),
++   (5,''qa_dwarf_1'',''QADwarf1'',53)) AS expected(slot,username,name,starter)
++   USING(slot,username,name,starter)' INTO trusted;
++  IF n<>5 OR trusted<>5 THEN RAISE EXCEPTION 'Invalid QA roster'; END IF;
++ END IF;
++END $$;
++-- +goose StatementEnd
++REVOKE ALL ON FUNCTION public.world_wipe_registry(text,text,boolean) FROM PUBLIC;
++
++-- Private implementation. Restore is deliberately unavailable to the panel.
++-- p_restore is a backup_id, usable once, before the next start or command.
++-- +goose StatementBegin
++CREATE FUNCTION public.world_wipe_locked(p_id integer,p_port integer,p_actor text,p_expected text,p_restore bigint)
++RETURNS TABLE(characters bigint,fingerprint text)
++LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp
++ SET TimeZone='UTC' SET DateStyle='ISO, YMD' SET bytea_output='hex' SET row_security=off AS $$
++DECLARE
++ ns text := CASE WHEN p_id=1 THEN 'public' ELSE 'world_'||p_id END;
++ srv public.game_servers%ROWTYPE;
++ hist public.world_wipe_history%ROWTYPE;
++ names text[]:=ARRAY['characters','bags','items','quests','profession_vars','classes',
++  'tutorial','training','recipes','fishing_championship','fishing_potion','skill_state',
++  'raid_timers','dragons','adventure','sin_eaters','clans','members','castles','attackers',
++  'cabal','profession_pets','profession_pet_items','profession_pet_skills','shortcuts'];
++ sources text[]:='{}';
++ rels oid[]:='{}';
++ shared_names text[]:=ARRAY['public.solo_pickups','public.visible_loot','public.spoil_corpses'];
++ extra text[]:='{}';
++ registries text[]:=ARRAY['public.world_one_trio','public.world_one_starters','public.world_two_starters','public.world_one_qa'];
++ src text; tab text; pred text; q text;
++ rid oid; owner_id oid; n bigint; changed bigint; profile_revision bigint; prior_pause boolean; control_state jsonb;
++ digest text; part jsonb; summary jsonb:='{}'; bad boolean;
++ i integer; archive bigint; manager_pid integer;
++BEGIN
++ IF p_id IS NULL OR p_id NOT BETWEEN 1 AND 255 OR p_port IS NULL OR p_port NOT BETWEEN 7777 AND 7781
++    OR p_actor IS NULL OR btrim(p_actor)='' OR octet_length(p_actor)>256
++    OR pg_is_in_recovery() OR current_setting('transaction_isolation')<>'read committed'
++    OR current_setting('session_replication_role')<>'origin'
++    OR (p_restore IS NOT NULL AND p_expected IS NOT NULL) THEN
++  RAISE EXCEPTION 'Invalid maintenance request';
++ END IF;
++ -- Lock the same row used by RequestWorld and BootstrapWorld. Require an
++ -- explicit stop and a fresh report by an elected supervisor.
++ SELECT * INTO STRICT srv FROM public.game_servers WHERE id=p_id AND port=p_port
++  -- ListServers uses the legacy online flag only before the first
++  -- heartbeat. A missing, future or stale report cannot authorize a wipe.
++  AND chronicle='interlude' AND NOT wanted AND runtime_state='offline'
++  AND command_revision>0 AND reported_at>clock_timestamp()-interval '15 seconds'
++  AND reported_at<=clock_timestamp()
++  FOR UPDATE NOWAIT;
++ SELECT pid INTO STRICT manager_pid FROM pg_locks WHERE locktype='advisory' AND granted
++  AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
++  AND classid=751006 AND objid=2106 AND objsubid=2 AND mode='ExclusiveLock' AND pid<>pg_backend_pid();
++ IF NOT pg_try_advisory_xact_lock(127836,7776+p_id)
++  OR (p_id=1 AND NOT pg_try_advisory_xact_lock(127837,1))
++  OR NOT pg_try_advisory_xact_lock(751072,hashtext(ns)) THEN
++  RAISE EXCEPTION 'Cannot confirm exclusive world ownership';
++ END IF;
++ -- FK to game_servers blocks a new assignment, including an in-flight
++ -- login. Lock expired rows too, to prevent concurrent renewal.
++ PERFORM 1 FROM public.player_sessions WHERE server_id=p_id FOR UPDATE NOWAIT;
++ IF EXISTS(SELECT FROM public.player_sessions WHERE server_id=p_id AND expires_at>clock_timestamp()) THEN
++  RAISE EXCEPTION 'World sessions remain';
++ END IF;
++ SELECT revision INTO STRICT profile_revision FROM public.bot_profile WHERE server_id=p_id
++  FOR UPDATE NOWAIT;
++ -- 073 is installed after this function. Do not silently run without it.
++ IF NOT EXISTS(SELECT FROM pg_class WHERE oid=to_regclass('public.world_session_control')
++    AND relowner=(SELECT relowner FROM pg_class WHERE oid='public.game_servers'::regclass)
++    AND relkind='r' AND NOT relhasrules AND NOT relrowsecurity) THEN
++  RAISE EXCEPTION 'Session control unavailable';
++ END IF;
++ -- Match enqueueWorldAction. Expiry alone is not proof of shutdown:
++ -- the worker fence, manager lease, bot locks and exclusive world write
++ -- locks are required on both calls. A late completion changes the digest.
++ EXECUTE 'SELECT c.paused,to_jsonb(c),
++   (c.status=''queued'' AND c.requested_at>clock_timestamp()-interval ''15 seconds'') OR
++   (c.status=''saving'' AND c.requested_at>clock_timestamp()-interval ''2 minutes'')
++   FROM public.world_session_control c WHERE c.server_id=$1 FOR UPDATE NOWAIT'
++  INTO prior_pause,control_state,bad USING p_id;
++ IF bad THEN RAISE EXCEPTION 'World control pending'; END IF;
++ IF to_regclass('public.local_bot_runtime') IS NOT NULL THEN
++  EXECUTE 'SELECT EXISTS(SELECT FROM public.local_bot_runtime WHERE world=$1 AND (active<>0 OR state<>''off''))'
++   INTO bad USING p_id;
++  IF bad THEN RAISE EXCEPTION 'Bots not stopped'; END IF;
++ END IF;
++ IF to_regclass('public.local_loot_journal') IS NOT NULL THEN
++  IF NOT pg_try_advisory_xact_lock(127836,6101) THEN RAISE EXCEPTION 'Loot replay active'; END IF;
++  EXECUTE 'SELECT EXISTS(SELECT FROM public.local_loot_journal WHERE delivered_at IS NULL)' INTO bad;
++  IF bad THEN RAISE EXCEPTION 'Unscoped loot replay pending'; END IF;
++ END IF;
++ IF p_restore IS NOT NULL THEN
++  SELECT * INTO STRICT hist FROM public.world_wipe_history WHERE backup_id=p_restore AND world_id=p_id
++   AND revision+1=srv.command_revision AND restored_at IS NULL FOR UPDATE NOWAIT;
++ END IF;
++
++ -- Explicit parent-first order. Unknown tables, unexpected cascades,
++ -- partitions, rewrite rules and untrusted owners must never be adopted.
++ SELECT relowner INTO STRICT owner_id FROM pg_class WHERE oid='public.interlude_characters'::regclass;
++ FOREACH tab IN ARRAY ARRAY['alliances','ally_penalties','ally_crests'] LOOP
++  IF to_regclass(format('%I.interlude_%s',ns,tab)) IS NOT NULL THEN names:=array_append(names,tab); END IF;
++ END LOOP;
++ FOREACH tab IN ARRAY names LOOP
++  sources:=array_append(sources,format('%I.interlude_%s',ns,tab));
++ END LOOP;
++ IF p_id=1 THEN
++  sources:=sources||ARRAY['public.bot_market_prices','public.bot_olympiad'];
++  extra:=ARRAY['local_bot_relations','world_one_trio','world_one_starters','world_one_qa'];
++ ELSIF p_id=2 THEN
++  extra:=ARRAY['world_two_starters'];
++ END IF;
++ FOREACH tab IN ARRAY extra LOOP
++  IF to_regclass('public.'||tab) IS NOT NULL THEN sources:=array_append(sources,'public.'||tab); END IF;
++ END LOOP;
++ sources:=sources||shared_names;
++ FOREACH src IN ARRAY sources LOOP
++  rid:=src::regclass;
++  IF NOT EXISTS(SELECT FROM pg_class WHERE oid=rid AND relkind='r' AND relowner=owner_id
++    AND NOT relispartition AND NOT relhasrules AND NOT relrowsecurity AND relpersistence='p') THEN
++   RAISE EXCEPTION 'Unsupported world relation %',src;
++  END IF;
++  IF src=ANY(shared_names) THEN
++   EXECUTE format('LOCK TABLE ONLY %s IN ROW EXCLUSIVE MODE NOWAIT',src);
++   IF NOT EXISTS(SELECT FROM pg_trigger WHERE tgrelid=rid AND tgname='wipe_guard'
++    AND tgfoid='public.world_wipe_guard()'::regprocedure AND tgenabled='O') THEN
++    RAISE EXCEPTION 'Missing world guard';
++   END IF;
++  ELSE
++   EXECUTE format('LOCK TABLE ONLY %s IN SHARE ROW EXCLUSIVE MODE NOWAIT',src);
++  END IF;
++  IF src::regclass::oid<>rid THEN RAISE EXCEPTION 'World relation changed'; END IF;
++  rels:=array_append(rels,rid);
++ END LOOP;
++ IF EXISTS(SELECT FROM pg_class WHERE relnamespace=ns::regnamespace
++   AND relkind IN ('r','p','f') AND starts_with(relname,'interlude_')
++   AND relname<>'interlude_gm_events' AND NOT oid=ANY(rels))
++  OR EXISTS(SELECT FROM pg_inherits WHERE inhparent=ANY(rels) OR inhrelid=ANY(rels))
++  OR EXISTS(SELECT FROM pg_trigger WHERE tgrelid=ANY(rels) AND NOT tgisinternal
++    AND tgfoid<>'public.world_wipe_guard()'::regprocedure)
++  OR EXISTS(SELECT FROM pg_constraint WHERE contype='f' AND (
++    (confrelid=ANY(rels) AND (NOT conrelid=ANY(rels) OR conrelid=ANY(ARRAY[
++     'public.solo_pickups'::regclass::oid,'public.spoil_corpses'::regclass::oid,'public.visible_loot'::regclass::oid])))
++    OR (conrelid=ANY(rels) AND (NOT convalidated OR
++      (NOT confrelid=ANY(rels) AND confrelid<>'public.player_accounts'::regclass))))) THEN
++  RAISE EXCEPTION 'Unrecognized world dependency';
++ END IF;
++
++ -- Compute the multiset digest in PostgreSQL. Only the count and aggregate
++ -- hash leave the database. Per-row hashes preserve duplicate rows.
++ characters:=0;
++ FOREACH src IN ARRAY sources LOOP
++  pred:=CASE WHEN src=ANY(shared_names) THEN format('world_name=%L',ns) ELSE 'true' END;
++  q:=format('SELECT count(*),encode(sha256(coalesce(string_agg(h,''''::bytea ORDER BY h),''''::bytea)),''hex'')
++    FROM (SELECT sha256(convert_to(to_jsonb(t)::text,''UTF8'')) h FROM ONLY %s t WHERE %s) z',src,pred);
++  EXECUTE q INTO n,digest;
++  IF src=sources[1] THEN characters:=n; END IF;
++  IF src=ANY(registries) THEN
++   PERFORM public.world_wipe_registry(src,ns,p_restore IS NOT NULL);
++   IF p_restore IS NOT NULL AND n IS DISTINCT FROM (hist.manifest->src->>'count')::bigint THEN
++    RAISE EXCEPTION 'Registry size changed';
++   END IF;
++  ELSIF src=ns||'.interlude_fishing_championship' THEN
++   IF n<>1 THEN RAISE EXCEPTION 'Missing championship singleton'; END IF;
++   IF p_restore IS NOT NULL THEN
++    EXECUTE format('SELECT standings<>''{}''::jsonb FROM %s',src) INTO bad;
++    IF bad THEN RAISE EXCEPTION 'New championship results'; END IF;
++   END IF;
++  ELSIF p_restore IS NOT NULL AND n<>0 THEN
++   RAISE EXCEPTION 'Cannot replace new world data';
++  END IF;
++  part:=jsonb_build_object('count',n,'digest',digest,'oid',src::regclass::oid::bigint);
++  summary:=summary||jsonb_build_object(src,part);
++ END LOOP;
++ fingerprint:=encode(sha256(convert_to(jsonb_build_array(current_database(),p_id,srv.name,p_port,
++  srv.address,srv.command_revision,profile_revision,prior_pause,control_state,p_actor,summary)::text,'UTF8')),'hex');
++ IF p_expected IS NULL AND p_restore IS NULL THEN
++  RETURN NEXT;
++  RETURN;
++ END IF;
++ IF p_restore IS NULL THEN
++  IF p_expected IS DISTINCT FROM fingerprint THEN RAISE EXCEPTION 'World preview expired'; END IF;
++  IF EXISTS(SELECT FROM public.world_wipe_history WHERE world_id=p_id AND revision=srv.command_revision-1
++     AND restored_at IS NULL) THEN RAISE EXCEPTION 'Previous wipe still recoverable'; END IF;
++  INSERT INTO public.world_wipe_history(world_id,revision,operator_name,characters,fingerprint,manifest,previous_pause)
++   VALUES(p_id,srv.command_revision,p_actor,characters,fingerprint,summary,prior_pause)
++   RETURNING backup_id INTO archive;
++ ELSE
++  archive:=hist.backup_id;
++  IF (SELECT count(*) FROM jsonb_object_keys(hist.manifest))<>cardinality(sources) THEN
++   RAISE EXCEPTION 'Backup layout changed';
++  END IF;
++ END IF;
++
++ -- Verify exact round-trip through each actual composite type, both when
++ -- making the backup and again before recovery. Never trust a row count alone.
++ FOREACH src IN ARRAY sources LOOP
++  pred:=CASE WHEN src=ANY(shared_names) THEN format('world_name=%L',ns) ELSE 'true' END;
++  IF p_restore IS NULL THEN
++   EXECUTE format('INSERT INTO public.world_wipe_rows(backup_id,source_name,payload)
++    SELECT $1,$2,to_jsonb(t) FROM ONLY %s t WHERE %s',src,pred) USING archive,src;
++   part:=summary->src;
++  ELSE
++   part:=hist.manifest->src;
++  END IF;
++  EXECUTE format('SELECT count(*),encode(sha256(coalesce(string_agg(h,''''::bytea ORDER BY h),''''::bytea)),''hex'')
++   FROM (SELECT sha256(convert_to(to_jsonb(t)::text,''UTF8'')) h FROM public.world_wipe_rows b
++    CROSS JOIN LATERAL jsonb_populate_record(NULL::%s,b.payload) t
++    WHERE b.backup_id=$1 AND b.source_name=$2 AND %s) z',src,pred)
++   INTO n,digest USING archive,src;
++  IF part IS DISTINCT FROM jsonb_build_object('count',n,'digest',digest,'oid',src::regclass::oid::bigint)
++    OR n<>(SELECT count(*) FROM public.world_wipe_rows WHERE backup_id=archive AND source_name=src) THEN
++   RAISE EXCEPTION 'Backup verification failed for %',src;
++  END IF;
++ END LOOP;
++
++ IF p_restore IS NULL THEN
++  FOR i IN REVERSE cardinality(sources)..1 LOOP
++   src:=sources[i];
++   pred:=CASE WHEN src=ANY(shared_names) THEN format('world_name=%L',ns) ELSE 'true' END;
++   IF src='public.world_one_qa' THEN
++    CONTINUE; -- ON DELETE SET NULL, followed by verification below.
++   ELSIF src=ANY(registries) THEN
++    EXECUTE format('UPDATE ONLY %s SET actor=NULL',src);
++   ELSE
++    EXECUTE format('DELETE FROM ONLY %s WHERE %s',src,pred);
++   END IF;
++   GET DIAGNOSTICS changed=ROW_COUNT;
++   IF changed<>(summary->src->>'count')::bigint THEN RAISE EXCEPTION 'Unexpected cascade'; END IF;
++  END LOOP;
++  EXECUTE format('INSERT INTO %I.interlude_fishing_championship(singleton,standings) VALUES(true,''{}'')',ns);
++ ELSE
++  EXECUTE format('DELETE FROM ONLY %I.interlude_fishing_championship',ns);
++  FOREACH src IN ARRAY sources LOOP
++   IF src=ANY(registries) THEN
++    EXECUTE format('UPDATE ONLY %s r SET actor=(b.payload->>''actor'')::integer
++     FROM public.world_wipe_rows b WHERE b.backup_id=$1 AND b.source_name=$2
++     AND (to_jsonb(r)-''actor'')=(b.payload-''actor'')',src) USING archive,src;
++   ELSE
++    EXECUTE format('INSERT INTO %s OVERRIDING SYSTEM VALUE SELECT t.* FROM public.world_wipe_rows b
++    CROSS JOIN LATERAL jsonb_populate_record(NULL::%s,b.payload) t WHERE b.backup_id=$1 AND b.source_name=$2',src,src)
++    USING archive,src;
++   END IF;
++   GET DIAGNOSTICS changed=ROW_COUNT;
++   IF changed<>(hist.manifest->src->>'count')::bigint THEN RAISE EXCEPTION 'Incomplete restore'; END IF;
++  END LOOP;
++  UPDATE public.world_wipe_history SET restored_at=clock_timestamp(),restored_by=p_actor WHERE backup_id=archive;
++  characters:=hist.characters;
++  fingerprint:=hist.fingerprint;
++ END IF;
++ FOREACH src IN ARRAY sources LOOP
++  IF src=ANY(registries) THEN
++   PERFORM public.world_wipe_registry(src,ns,p_restore IS NULL);
++  END IF;
++ END LOOP;
++ -- Verify actual persisted rows before recording success, including all
++ -- service bindings. Fail closed if a newer schema transforms a value.
++ IF p_restore IS NOT NULL THEN
++  FOREACH src IN ARRAY sources LOOP
++   pred:=CASE WHEN src=ANY(shared_names) THEN format('world_name=%L',ns) ELSE 'true' END;
++   EXECUTE format('SELECT encode(sha256(coalesce(string_agg(h,''''::bytea ORDER BY h),''''::bytea)),''hex'')
++    FROM (SELECT sha256(convert_to(to_jsonb(t)::text,''UTF8'')) h FROM ONLY %s t WHERE %s) z',src,pred)
++    INTO digest;
++   IF digest IS DISTINCT FROM (hist.manifest->src->>'digest') THEN
++    RAISE EXCEPTION 'Restored world mismatch';
++   END IF;
++  END LOOP;
++ END IF;
++ -- 073 is installed after 072. Attach the resume hook transactionally
++ -- on the first confirmed operation only, never on a preview. An absent
++ -- control table or conflicting hook aborts the whole operation.
++ IF NOT EXISTS(SELECT FROM pg_trigger WHERE tgrelid=to_regclass('public.world_session_control')
++    AND tgname='wipe_resume_bots' AND tgenabled='O'
++    AND tgfoid='public.world_wipe_resume_hook()'::regprocedure) THEN
++  EXECUTE 'LOCK TABLE public.world_session_control IN SHARE ROW EXCLUSIVE MODE NOWAIT';
++  EXECUTE 'CREATE TRIGGER wipe_resume_bots BEFORE UPDATE OF status ON public.world_session_control
++    FOR EACH ROW WHEN (OLD.paused AND NOT NEW.paused AND OLD.status=''queued'' AND NEW.status=''saving''
++     AND OLD.action=''resume'' AND NEW.action=''resume'')
++    EXECUTE FUNCTION public.world_wipe_resume_hook()';
++ END IF;
++ -- Recovery also remains paused. Resuming bots is a separate operator action.
++ -- Invalidate an expired request only at commit. A late worker uses
++ -- request + status='saving' and can no longer publish success.
++ EXECUTE 'INSERT INTO public.world_session_control AS c(server_id,paused) VALUES($1,true)
++  ON CONFLICT(server_id) DO UPDATE SET paused=true,
++   status=CASE WHEN c.status IN (''queued'',''saving'') THEN ''failed'' ELSE c.status END' USING p_id;
++ UPDATE public.game_servers SET command_revision=command_revision+1
++  WHERE id=p_id AND command_revision=srv.command_revision AND NOT wanted AND runtime_state='offline';
++ IF NOT FOUND THEN RAISE EXCEPTION 'World command changed'; END IF;
++ IF NOT EXISTS(SELECT FROM pg_locks WHERE locktype='advisory' AND granted
++  AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
++  AND classid=751006 AND objid=2106 AND objsubid=2 AND mode='ExclusiveLock' AND pid=manager_pid) THEN
++  RAISE EXCEPTION 'Supervisor ownership changed';
++ END IF;
++ RETURN NEXT;
++END $$;
++-- +goose StatementEnd
++REVOKE ALL ON FUNCTION public.world_wipe_locked(integer,integer,text,text,bigint) FROM PUBLIC;
++
++-- +goose StatementBegin
++CREATE FUNCTION public.world_wipe(p_id integer,p_port integer,p_actor text,p_expected text)
++RETURNS TABLE(characters bigint,fingerprint text)
++LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
++ SELECT * FROM public.world_wipe_locked(p_id,p_port,p_actor,p_expected,NULL)
++$$;
++-- +goose StatementEnd
++REVOKE ALL ON FUNCTION public.world_wipe(integer,integer,text,text) FROM PUBLIC;
++-- Operator opt-in after 072 and 073: scripts/world_wipe_install.py.
++-- Use --revoke to remove access. No direct helper or archive grant.
++-- Recovery is an explicit owner operation using world_wipe_locked with
++-- (world_id, port, operator_name, NULL, backup_id), under the same worker
++-- fence, before the next start or command. Inspect history after a lost
++-- commit acknowledgement. Retain the schema when reverting the application.
++
++-- Call only from the explicit resume transaction in 073, while still
++-- paused. Reuse trusted, disabled service identities, never an old character.
++-- No login hook, startup job, QA provisioning or read of archived progression.
++-- +goose StatementBegin
++CREATE FUNCTION public.world_wipe_resume_bots(p_id integer) RETURNS integer
++LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
++DECLARE
++ ns text; registries text[]; src text; r record; fresh integer; created integer:=0;
++ paused_now boolean; x integer; y integer; z integer; gender integer; hair integer;
++BEGIN
++ IF p_id IS NULL OR p_id NOT IN (1,2) THEN RETURN 0; END IF;
++ IF NOT EXISTS(SELECT FROM public.world_wipe_history WHERE world_id=p_id AND restored_at IS NULL)
++  THEN RETURN 0; END IF;
++ SELECT CASE WHEN p_id=1 THEN 'public' ELSE 'world_2' END INTO STRICT ns
++  FROM public.game_servers WHERE id=p_id AND chronicle='interlude' FOR UPDATE NOWAIT;
++ EXECUTE 'SELECT paused FROM public.world_session_control WHERE server_id=$1 FOR UPDATE NOWAIT'
++  INTO paused_now USING p_id;
++ IF paused_now IS DISTINCT FROM true THEN RAISE EXCEPTION 'Pause required'; END IF;
++ -- Rebind empty slots on *explicit* resume even when BotPopulation.enabled
++ -- is false. The saved profile still controls whether the game runs bots.
++ -- Otherwise a later enable hits existing slot/account names forever.
++ PERFORM 1 FROM public.bot_profile WHERE server_id=p_id FOR UPDATE NOWAIT;
++ IF NOT FOUND THEN RAISE EXCEPTION 'Missing population profile'; END IF;
++ registries:=CASE WHEN p_id=1 THEN ARRAY['public.world_one_trio','public.world_one_starters']
++  ELSE ARRAY['public.world_two_starters'] END;
++ FOREACH src IN ARRAY registries LOOP
++  IF to_regclass(src) IS NULL THEN CONTINUE; END IF;
++  EXECUTE format('LOCK TABLE ONLY %s IN SHARE ROW EXCLUSIVE MODE NOWAIT',src);
++  IF EXISTS(SELECT FROM pg_class WHERE oid IN (src::regclass,(ns||'.interlude_characters')::regclass)
++    AND (relowner<>(SELECT relowner FROM pg_class WHERE oid='public.interlude_characters'::regclass)
++    OR relkind<>'r' OR relhasrules OR relrowsecurity)) THEN RAISE EXCEPTION 'Unsafe bot tables'; END IF;
++  EXECUTE format('SELECT EXISTS(SELECT FROM ONLY %s WHERE actor IS NULL)',src) INTO paused_now;
++  IF NOT paused_now THEN CONTINUE; END IF;
++  PERFORM public.world_wipe_registry(src,ns,true);
++  FOR r IN EXECUTE format('SELECT slot,username,name,%s AS starter FROM ONLY %s WHERE actor IS NULL ORDER BY slot',
++    CASE WHEN src='public.world_one_trio' THEN 'CASE WHEN mixed THEN 10 ELSE 0 END' ELSE 'starter' END,src)
++  LOOP
++   IF src='public.world_one_trio' THEN
++    x:=(ARRAY[-71322,-71354,-71386])[r.slot]; y:=(ARRAY[258267,258299,258267])[r.slot]; z:=-3104;
++    gender:=r.slot%2; hair:=r.slot;
++   ELSE
++    SELECT v.x,v.y,v.z INTO STRICT x,y,z FROM (VALUES
++     (0,-71338,258271,-3104),(10,-90875,248162,-3570),(18,46045,41251,-3440),
++     (31,28295,11063,-4224),(44,-56733,-113459,-690),(53,108644,-173947,-400)
++    ) AS v(starter,x,y,z) WHERE v.starter=r.starter;
++    gender:=(r.slot/3)%2; hair:=r.slot%4;
++   END IF;
++   EXECUTE format('INSERT INTO %I.interlude_characters(owner_name,slot,name,class_id,sex,hair,color,face,pos_x,pos_y,pos_z)
++    VALUES($1,0,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING object_id',ns)
++    INTO STRICT fresh USING r.username,r.name,r.starter,gender,hair,
++     CASE WHEN src='public.world_one_trio' THEN 0 ELSE (r.slot/4)%4 END,
++     CASE WHEN src='public.world_one_trio' THEN 0 ELSE r.slot%3 END,x,y,z;
++   EXECUTE format('UPDATE ONLY %s SET actor=$1 WHERE slot=$2 AND actor IS NULL RETURNING actor',src)
++    INTO STRICT fresh USING fresh,r.slot;
++   created:=created+1;
++  END LOOP;
++  PERFORM public.world_wipe_registry(src,ns,false);
++ END LOOP;
++ RETURN created;
++END $$;
++-- +goose StatementEnd
++REVOKE ALL ON FUNCTION public.world_wipe_resume_bots(integer) FROM PUBLIC;
++
++-- +goose StatementBegin
++CREATE FUNCTION public.world_wipe_resume_hook() RETURNS trigger
++LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
++BEGIN
++ IF TG_RELID<>'public.world_session_control'::regclass OR NEW.server_id<>OLD.server_id
++    OR NEW.request IS DISTINCT FROM OLD.request OR NEW.revision IS DISTINCT FROM OLD.revision
++    OR NOT EXISTS(SELECT FROM public.game_servers WHERE id=NEW.server_id AND wanted
++     AND runtime_state='online' AND command_revision=NEW.revision AND chronicle='interlude') THEN
++  RAISE EXCEPTION 'Unconfirmed resume';
++ END IF;
++ PERFORM public.world_wipe_resume_bots(NEW.server_id);
++ RETURN NEW;
++END $$;
++-- +goose StatementEnd
++REVOKE ALL ON FUNCTION public.world_wipe_resume_hook() FROM PUBLIC;
++
++-- +goose Down
++SET LOCAL lock_timeout='3s';
++-- +goose StatementBegin
++DO $$
++BEGIN
++ LOCK TABLE public.world_wipe_history IN ACCESS EXCLUSIVE MODE;
++ IF EXISTS(SELECT FROM public.world_wipe_history) THEN
++  RAISE EXCEPTION 'Preserve world recovery data and operator history';
++ END IF;
++END $$;
++-- +goose StatementEnd
++DROP FUNCTION public.world_wipe(integer,integer,text,text);
++DROP FUNCTION public.world_wipe_locked(integer,integer,text,text,bigint);
++DROP FUNCTION public.world_wipe_resume_hook();
++DROP FUNCTION public.world_wipe_resume_bots(integer);
++DROP FUNCTION public.world_wipe_registry(text,text,boolean);
++ALTER TABLE IF EXISTS public.world_one_trio ALTER COLUMN actor SET NOT NULL;
++ALTER TABLE IF EXISTS public.world_one_starters ALTER COLUMN actor SET NOT NULL;
++ALTER TABLE IF EXISTS public.world_two_starters ALTER COLUMN actor SET NOT NULL;
++DROP TRIGGER wipe_guard ON public.visible_loot;
++DROP TRIGGER wipe_guard ON public.solo_pickups;
++DROP TRIGGER wipe_guard ON public.spoil_corpses;
++DROP FUNCTION public.world_wipe_guard();
++DROP TABLE public.world_wipe_rows;
++DROP TABLE public.world_wipe_history;
+diff --git a/migrations/073_world_session_control.sql b/migrations/073_world_session_control.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..092075ad80d2b278185cbf686be39ec48c33748b
+--- /dev/null
++++ b/migrations/073_world_session_control.sql
+@@ -0,0 +1,76 @@
++-- +goose Up
++SET LOCAL lock_timeout='3s';
++-- Administrative state survives a world wipe. No game data or login secrets.
++CREATE TABLE public.world_session_control (
++ server_id integer PRIMARY KEY REFERENCES public.game_servers(id),
++ paused boolean NOT NULL DEFAULT false,
++ request text NOT NULL DEFAULT '',
++ action text NOT NULL DEFAULT '' CHECK(action IN ('','logout','resume')),
++ status text NOT NULL DEFAULT 'idle' CHECK(status IN ('idle','queued','saving','done','failed','blocked','unavailable')),
++ revision bigint NOT NULL DEFAULT 0,
++ requested_at timestamptz NOT NULL DEFAULT now(),
++ disconnected integer NOT NULL DEFAULT 0
++);
++-- +goose StatementBegin
++DO $$
++DECLARE r text;
++BEGIN
++ FOR r IN SELECT rolname FROM pg_roles WHERE rolname IN ('soloapp','l2solo_web') LOOP
++  EXECUTE format('GRANT SELECT, INSERT(server_id,action,request,status,revision), UPDATE(action,request,status,revision,requested_at,disconnected) ON public.world_session_control TO %I',r);
++ END LOOP;
++ FOR r IN SELECT rolname FROM pg_roles WHERE rolname IN ('sologin','l2solo_game') LOOP
++  EXECUTE format('GRANT SELECT, UPDATE(paused,status,disconnected) ON public.world_session_control TO %I',r);
++ END LOOP;
++END $$;
++-- +goose StatementEnd
++
++-- +goose StatementBegin
++CREATE FUNCTION public.expire_world_tickets() RETURNS trigger
++ LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
++BEGIN
++ DELETE FROM public.player_sessions WHERE server_id=NEW.server_id;
++ RETURN NEW;
++END $$;
++-- +goose StatementEnd
++REVOKE ALL ON FUNCTION public.expire_world_tickets() FROM PUBLIC;
++CREATE TRIGGER expire_world_tickets AFTER UPDATE OF status ON public.world_session_control
++ FOR EACH ROW WHEN (OLD.status='queued' AND NEW.status='saving' AND NEW.action='logout')
++ EXECUTE FUNCTION public.expire_world_tickets();
++
++-- Runs before 072's wipe_resume_bots (alphabetical trigger order).
++-- Hold the profile through initialization. A disabled or missing profile
++-- cannot silently unpause empty service slots, even after a valid preview.
++-- +goose StatementBegin
++CREATE FUNCTION public.guard_world_resume() RETURNS trigger
++ LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
++BEGIN
++ IF NOT OLD.paused OR OLD.action<>'resume' OR OLD.request<>NEW.request
++    OR OLD.revision<>NEW.revision OR NEW.paused THEN
++  RAISE EXCEPTION 'Invalid resume transition';
++ END IF;
++ PERFORM 1 FROM public.bot_profile WHERE server_id=NEW.server_id
++  AND settings->>'BotPopulation.enabled'='true' FOR SHARE NOWAIT;
++ IF NOT FOUND THEN
++  NEW.status:='blocked';
++  NEW.paused:=true;
++ END IF;
++ RETURN NEW;
++END $$;
++-- +goose StatementEnd
++REVOKE ALL ON FUNCTION public.guard_world_resume() FROM PUBLIC;
++CREATE TRIGGER guard_world_resume BEFORE UPDATE OF status ON public.world_session_control
++ FOR EACH ROW WHEN (OLD.status='queued' AND NEW.status='saving' AND NEW.action='resume')
++ EXECUTE FUNCTION public.guard_world_resume();
++
++-- +goose Down
++-- +goose StatementBegin
++DO $$
++BEGIN
++ IF EXISTS (SELECT FROM public.world_session_control WHERE paused OR status IN ('queued','saving')) THEN
++  RAISE EXCEPTION 'resolve active world controls before rollback';
++ END IF;
++END $$;
++-- +goose StatementEnd
++DROP TABLE public.world_session_control;
++DROP FUNCTION public.guard_world_resume();
++DROP FUNCTION public.expire_world_tickets();
+diff --git a/scripts/world_wipe_install.py b/scripts/world_wipe_install.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..c984704a016642fc94384ddec1611fcbce37b60c
+--- /dev/null
++++ b/scripts/world_wipe_install.py
+@@ -0,0 +1,309 @@
++#!/usr/bin/python3 -I
++"""Owner opt-in on the Debian application host after migrations 072 and 073.
++
++Run as root, using an existing, trusted libpq PGSERVICE for the migration
++owner. Never put credentials on argv. Example for a dedicated panel role:
++  PGSERVICE=solo_owner python3 -I scripts/world_wipe_install.py --role l2solo_web --check
++  PGSERVICE=solo_owner python3 -I scripts/world_wipe_install.py --role l2solo_web --enable
++  PGSERVICE=solo_owner python3 -I scripts/world_wipe_install.py --role l2solo_web --revoke
++Use soloapp for a dedicated Debian panel with that database role. Separate
++the observer DB identity first if it shares the panel's account. Re-run
++checks and enable after login-worker replacement or host reboot. No world
++command, role creation, password change or socket permission change.
++"""
++
++import argparse
++import ctypes as C
++import json
++import os
++from pathlib import Path
++import re
++import subprocess
++import sys
++import tempfile
++
++PROOF = Path("/run/l2solo-world-wipe.json")
++SYSTEMCTL = "/usr/bin/systemctl"
++PSQL = "/usr/bin/psql"
++
++
++def require(condition, reason):
++    if not condition:
++        raise RuntimeError(reason)
++
++
++def output(*args):
++    return subprocess.check_output(args, text=True, timeout=5).strip()
++
++
++def unit(name, field):
++    return output(SYSTEMCTL, "show", "--property=" + field, "--value", name)
++
++
++def process(name, commands):
++    pid = int(unit(name, "MainPID"))
++    require(pid > 1, "service not running: " + name)
++    proc = Path("/proc") / str(pid)
++    require(proc.stat().st_uid != 0, "root service not supported")
++    require(
++        os.path.samefile(proc / "ns/net", "/proc/self/ns/net"),
++        "network namespaces differ",
++    )
++    args = (proc / "cmdline").read_bytes().split(b"\0")
++    require(len(args) > 1 and args[1] in commands, "unexpected service command")
++    return proc
++
++
++def conninfo(proc):
++    # Parse only. No shell, no DSN on argv and no connection as the service.
++    env = dict(
++        x.split(b"=", 1)
++        for x in (proc / "environ").read_bytes().split(b"\0")
++        if b"=" in x
++    )
++    require(env.get(b"DATABASE_URL"), "missing service database configuration")
++
++    class Option(C.Structure):
++        _fields_ = [
++            (k, C.c_char_p)
++            for k in ("keyword", "envvar", "compiled", "val", "label", "dispchar")
++        ] + [("dispsize", C.c_int)]
++
++    lib = C.CDLL("libpq.so.5")
++    lib.PQconninfoParse.restype = C.POINTER(Option)
++    lib.PQconninfoParse.argtypes = [C.c_char_p, C.POINTER(C.c_char_p)]
++    lib.PQconninfoFree.argtypes = [C.POINTER(Option)]
++    lib.PQconninfoFree.restype = None
++    opts = lib.PQconninfoParse(env[b"DATABASE_URL"], None)
++    require(opts, "cannot parse service database configuration")
++    try:
++        values = {}
++        for opt in opts:
++            if not opt.keyword:
++                break
++            if opt.val and opt.keyword in (
++                b"user",
++                b"host",
++                b"port",
++                b"dbname",
++                b"service",
++            ):
++                values[opt.keyword] = opt.val.decode()
++        require(
++            b"service" not in values and not env.get(b"PGSERVICE"),
++            "ambiguous DB service",
++        )
++        return values[b"user"], (
++            values[b"host"],
++            values.get(b"port", "5432"),
++            values[b"dbname"],
++        )
++    finally:
++        lib.PQconninfoFree(opts)
++
++
++def login_socket(supervisor):
++    group = unit("l2login.service", "ControlGroup")
++    require(
++        group.startswith("/") and not group.startswith("//") and ".." not in group,
++        "unexpected cgroup",
++    )
++    pids = (Path("/sys/fs/cgroup") / group[1:] / "cgroup.procs").read_text().split()
++    sockets = set()
++    for pid in pids:
++        child = Path("/proc") / pid
++        if (child / "cmdline").read_bytes().split(b"\0")[1:2] != [b"login-worker"]:
++            continue
++        require(
++            child.stat().st_uid == supervisor.stat().st_uid
++            and os.path.samefile(child / "ns/net", supervisor / "ns/net"),
++            "unexpected login identity",
++        )
++        for fd in (child / "fd").iterdir():
++            link = os.readlink(fd)
++            if link.startswith("socket:["):
++                sockets.add(link[8:-1])
++    matches = []
++    for line in Path("/proc/net/unix").read_text().splitlines()[1:]:
++        f = line.split()
++        if len(f) != 8 or f[6] not in sockets or f[3:6] != ["00010000", "0001", "01"]:
++            continue
++        path = Path(f[7])
++        if path.name != "0.sock":
++            continue
++        uid = supervisor.stat().st_uid
++        require(
++            path.is_absolute()
++            and re.fullmatch(r"l2-%d-[0-9a-f]{16}" % uid, path.parent.name),
++            "unexpected login socket",
++        )
++        folder = supervisor / "root" / str(path.parent)[1:]
++        info = folder.lstat()
++        require(
++            folder.is_dir()
++            and not folder.is_symlink()
++            and info.st_uid == uid
++            and info.st_mode & 0o777 == 0o700
++            and (folder / "0.sock").is_socket(),
++            "unsafe worker directory",
++        )
++        matches.append((str(path.parent), f[6]))
++    require(len(matches) == 1, "cannot uniquely identify login worker")
++    return matches[0]
++
++
++def inspect(role):
++    panel = process("l2panel-web.service", (b"admin", b"all"))
++    supervisor = process(
++        "l2login.service", (b"supervisor", b"supervisor-standby", b"login-server")
++    )
++    actual, target = conninfo(panel)
++    game, game_target = conninfo(supervisor)
++    require(
++        actual == role and game != role and target == game_target,
++        "wrong panel or game DB identity",
++    )
++    for unit_name, command in (
++        ("l2world.service", b"observer"),
++        ("l2portal.service", b"portal"),
++    ):
++        if unit(unit_name, "LoadState") == "not-found":
++            continue
++        other, _ = conninfo(process(unit_name, (command,)))
++        require(other != role, "panel DB role must be exclusive")
++    folder, inode = login_socket(supervisor)
++    return dict(Role=actual, Database=target[2], Directory=folder, Inode=inode), target
++
++
++PREFLIGHT = """
++BEGIN;
++SET LOCAL search_path=pg_catalog,pg_temp;
++SET LOCAL lock_timeout='2s';
++SET LOCAL statement_timeout='5s';
++SELECT set_config('l2solo.install_role', :'panel',true) AS role_setting,
++       set_config('l2solo.install_endpoint', (:'HOST'=:'expected_host' AND :'PORT'=:'expected_port')::text,true) AS endpoint_setting,
++       set_config('l2solo.install_database', :'database',true) AS db_setting \\gset
++DO $$
++DECLARE
++ r oid:=current_setting('l2solo.install_role')::regrole;
++ f oid:='public.world_wipe(integer,integer,text,text)'::regprocedure;
++BEGIN
++ IF pg_is_in_recovery() OR current_setting('l2solo.install_endpoint') IS DISTINCT FROM 'true'
++  OR current_database()<>current_setting('l2solo.install_database')
++  OR current_user<>(SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE oid=f)
++  OR NOT EXISTS(SELECT FROM pg_roles WHERE oid=r AND rolcanlogin AND NOT rolsuper
++     AND NOT rolcreaterole AND NOT rolcreatedb AND NOT rolbypassrls AND NOT rolreplication)
++  OR pg_has_role(r,(SELECT proowner FROM pg_proc WHERE oid=f),'MEMBER')
++  OR NOT has_column_privilege(r,'public.game_servers','command_revision','UPDATE')
++  -- 073 grants the panel column writes. The panel cannot write paused directly.
++  OR EXISTS(
++     SELECT FROM (VALUES
++       ('SELECT','server_id,paused,request,action,status,revision,requested_at,disconnected'),
++       ('INSERT','server_id,action,request,status,revision'),
++       ('UPDATE','action,request,status,revision,requested_at,disconnected')
++     ) AS required(op,names)
++     CROSS JOIN LATERAL unnest(string_to_array(names,',')) AS cols(col)
++     WHERE has_column_privilege(r,'public.world_session_control',col,op) IS NOT TRUE)
++  OR has_schema_privilege(r,'public','CREATE')
++  OR EXISTS(SELECT FROM pg_proc p WHERE p.pronamespace='public'::regnamespace
++     AND starts_with(p.proname,'world_wipe') AND p.oid<>f AND has_function_privilege(r,p.oid,'EXECUTE'))
++  OR EXISTS(SELECT FROM pg_class c WHERE c.oid IN ('public.world_wipe_rows'::regclass,
++     'public.world_wipe_history'::regclass) AND (has_table_privilege(r,c.oid,'DELETE,TRUNCATE')
++     OR has_any_column_privilege(r,c.oid,'SELECT,INSERT,UPDATE')))
++  OR EXISTS(SELECT FROM pg_proc p,LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) x
++     WHERE p.oid=f AND (x.grantee NOT IN (p.proowner,r) OR (x.grantee=r AND x.is_grantable)))
++  OR EXISTS(SELECT FROM pg_roles WHERE oid<>r AND NOT rolsuper AND rolcanlogin AND pg_has_role(oid,r,'MEMBER'))
++  OR NOT EXISTS(SELECT FROM pg_locks WHERE locktype='advisory' AND granted
++     AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
++     AND classid=751006 AND objid=2106 AND objsubid=2 AND mode='ExclusiveLock')
++ THEN RAISE EXCEPTION 'Invalid migration owner, privileges, target database or manager'; END IF;
++END $$;
++SELECT current_user;
++"""
++GRANT = """
++GRANT EXECUTE ON FUNCTION public.world_wipe(integer,integer,text,text) TO :"panel";
++SELECT 1 / has_function_privilege(:'panel','public.world_wipe(integer,integer,text,text)','EXECUTE')::int;
++COMMIT;
++"""
++REVOKE = """
++BEGIN;
++SET LOCAL search_path=pg_catalog,pg_temp;
++REVOKE EXECUTE ON FUNCTION public.world_wipe(integer,integer,text,text) FROM :"panel";
++COMMIT;
++"""
++
++
++def sql(role, target, text):
++    require(os.environ.get("PGSERVICE"), "set PGSERVICE for the migration owner")
++    return subprocess.check_output(
++        [
++            PSQL,
++            "-XqAt",
++            "-v",
++            "ON_ERROR_STOP=1",
++            "-v",
++            "panel=" + role,
++            "-v",
++            "database=" + target[2],
++            "-v",
++            "expected_host=" + target[0],
++            "-v",
++            "expected_port=" + target[1],
++        ],
++        input=text,
++        text=True,
++        timeout=12,
++    ).strip()
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--role", choices=("soloapp", "l2solo_web"), required=True)
++    modes = parser.add_mutually_exclusive_group(required=True)
++    for mode in ("enable", "check", "revoke"):
++        modes.add_argument("--" + mode, action="store_true")
++    args = parser.parse_args()
++    require(os.geteuid() == 0, "root required to verify systemd process ownership")
++    if args.revoke:
++        sql(args.role, ("", "", ""), REVOKE)
++        PROOF.unlink(missing_ok=True)
++        return
++    proof, target = inspect(args.role)
++    owner = sql(args.role, target, PREFLIGHT + "ROLLBACK;")
++    require(owner and "\n" not in owner, "unexpected migration owner")
++    if args.check:
++        print("World wipe prerequisites verified. No changes.")
++        return
++    require(
++        (proof, target) == inspect(args.role),
++        "service identity changed during preflight",
++    )
++    proof["Owner"] = owner
++    with tempfile.NamedTemporaryFile(mode="w", dir="/run", delete=False) as f:
++        try:
++            json.dump(proof, f)
++            f.flush()
++            os.fchmod(f.fileno(), 0o644)
++            # Install the non-secret attestation first. Permission is the
++            # final atomic step. A failed grant never leaves a new grant
++            # waiting for a file that could not be installed.
++            os.replace(f.name, PROOF)
++            try:
++                sql(args.role, target, PREFLIGHT + GRANT)
++            except BaseException:
++                # A lost COMMIT acknowledgement also invalidates local use.
++                PROOF.unlink(missing_ok=True)
++                raise
++        finally:
++            Path(f.name).unlink(missing_ok=True)
++
++
++if __name__ == "__main__":
++    try:
++        main()
++    except RuntimeError as err:
++        sys.exit(str(err))
++    except Exception:
++        sys.exit(
++            "Cannot confirm world wipe installation. Check the owner grant and service configuration."
++        )
+diff --git a/scripts/world_wipe_install_test.py b/scripts/world_wipe_install_test.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..b38ea54b760e36e330a6a548930bf789852dd355
+--- /dev/null
++++ b/scripts/world_wipe_install_test.py
+@@ -0,0 +1,106 @@
++"""Offline checks. No systemd, socket access, grants or connections."""
++
++import re
++import runpy
++import sys
++import unittest
++from pathlib import Path
++from unittest.mock import patch, Mock
++
++install = runpy.run_path(str(Path(__file__).with_name("world_wipe_install.py")))
++functions = install["main"].__globals__
++
++
++class WorldWipeInstallation(unittest.TestCase):
++    def test_shared_role(self):
++        target = ("db", "5432", "solo")
++        with patch.dict(
++            functions,
++            process=Mock(),
++            unit=Mock(return_value="loaded"),
++            conninfo=Mock(
++                side_effect=[
++                    ("soloapp", target),
++                    ("sologin", target),
++                    ("soloapp", target),
++                ]
++            ),
++        ):
++            with self.assertRaisesRegex(RuntimeError, "exclusive"):
++                install["inspect"]("soloapp")
++
++    def test_wrong_role_or_database(self):
++        target = ("db", "5432", "solo")
++        for role, endpoint in [
++            ("sologin", target),
++            ("soloapp", ("other", "5432", "solo")),
++        ]:
++            with patch.dict(
++                functions,
++                process=Mock(),
++                conninfo=Mock(side_effect=[(role, target), ("sologin", endpoint)]),
++            ):
++                with self.assertRaisesRegex(RuntimeError, "identity"):
++                    install["inspect"]("soloapp")
++
++    def test_preflight_has_no_grant(self):
++        sql = Mock(return_value="migration_owner")
++        observed = ({"Role": "soloapp", "Inode": "123"}, ("db", "5432", "solo"))
++        with patch.dict(functions, sql=sql, inspect=Mock(return_value=observed)), patch(
++            "os.geteuid", return_value=0
++        ), patch.object(sys, "argv", ["test", "--check", "--role", "soloapp"]):
++            install["main"]()
++        sql.assert_called_once()
++        statement = sql.call_args.args[2]
++        self.assertNotIn("GRANT ", statement)
++        self.assertTrue(statement.endswith("ROLLBACK;"))
++
++    def test_changed_worker_aborts_before_grant(self):
++        sql = Mock(return_value="migration_owner")
++        before = ({"Inode": "123"}, ("db", "5432", "solo"))
++        after = ({"Inode": "124"}, ("db", "5432", "solo"))
++        with patch.dict(
++            functions, sql=sql, inspect=Mock(side_effect=[before, after])
++        ), patch("os.geteuid", return_value=0), patch.object(
++            sys, "argv", ["test", "--enable", "--role", "soloapp"]
++        ):
++            with self.assertRaisesRegex(RuntimeError, "changed"):
++                install["main"]()
++        sql.assert_called_once()
++        self.assertNotIn("GRANT ", sql.call_args.args[2])
++
++    def test_panel_column_privileges_073(self):
++        sql = install["PREFLIGHT"]
++        required = {
++            op: columns.split(",")
++            for op, columns in re.findall(r"\('(SELECT|INSERT|UPDATE)','([a-z_,]+)'\)", sql)
++        }
++        self.assertEqual(
++            required,
++            {
++                "SELECT": "server_id,paused,request,action,status,revision,requested_at,disconnected".split(","),
++                "INSERT": "server_id,action,request,status,revision".split(","),
++                "UPDATE": "action,request,status,revision,requested_at,disconnected".split(","),
++            },
++        )
++        self.assertIn(
++            "has_column_privilege(r,'public.world_session_control',col,op) IS NOT TRUE",
++            sql,
++        )
++        self.assertIn("has_any_column_privilege(r,c.oid,'SELECT,INSERT,UPDATE')", sql)
++        self.assertNotIn("has_table_privilege(r,'public.world_session_control'", sql)
++
++    def test_grant_scope(self):
++        statements = [
++            s for s in install["GRANT"].splitlines() if s.startswith("GRANT ")
++        ]
++        self.assertEqual(
++            statements,
++            [
++                'GRANT EXECUTE ON FUNCTION public.world_wipe(integer,integer,text,text) TO :"panel";'
++            ],
++        )
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/web/Directory.svelte b/web/Directory.svelte
+index 4f2fe0bc8dc0ef98487957c1194005da7b08c8e4..acf0ba5ce96e7cfd891238c63576afa9922200ba 100644
+--- a/web/Directory.svelte
++++ b/web/Directory.svelte
+@@ -5,7 +5,7 @@
+  type Directory={
+    players:Player[], next:string,
+    characters?:Record<string,{server_id:number,id:number,name:string,gm:boolean}[]>,unavailable?:number[],
+-   servers:{id:number,name:string,address:string,port:number,present?:number[]|null,online:boolean,chronicle:string,wanted:boolean,command_revision:number,state:string}[],
++   servers:{id:number,name:string,address:string,port:number,control?:{profile_enabled:boolean,wipe_ready:boolean,paused:boolean,action:string,status:string,disconnected:number},present?:number[]|null,online:boolean,chronicle:string,wanted:boolean,command_revision:number,state:string}[],
+    events:{action:string,target:string,created_at:string}[]
+  }
+  let {admin,en,manage}:{admin:boolean,en:boolean,manage:(name:string,server:number,id:number)=>void}=$props()
+@@ -170,6 +170,51 @@
+    if(!validQuery)return
+    void run('',undefined,undefined,{q:query,status})
+  }
++ type Operation='logout'|'resume'|'wipe'
++ const labels={logout:'Разлогинить всех',resume:'Возобновить ботов',wipe:'Вайп мира'}
++ type Preview={id:number,name:string,count:number,token:string,action:Operation}
++ let preview=$state<Preview>(),typed=$state('')
++ async function worldAction(id:number,action:Operation,decision?:Preview){
++   if(busy||!admin||stale||decision&&(decision.action!==action||decision.id!==id||action==='wipe'&&typed!==decision.name))return
++   generation++
++   busy=true
++   error=0
++   created=notice=''
++   const target=data?.servers.find(s=>s.id===id)
++   const title='#'+id+' · '+target?.name+' — '
++   try{
++    const body=decision?{id,action,step:'execute',name:action==='wipe'?typed:decision.name,token:decision.token}:{id,action,step:'preview'}
++    const response=await fetch('/api/directory/world-action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:controller.signal})
++    if(!response.ok){
++     const refusal:Record<string,string>={
++      profile_disabled:'Профиль ботов выключен. Включите популяцию в настройках мира и подтвердите возобновление заново.',
++      not_paused:'Пауза уже снята.',
++      stop_unconfirmed:'Остановка мира не подтверждена. Проверьте состояние сервера и незавершённые команды.',
++      pending:'Предыдущая команда ещё не завершена. Проверьте состояние мира.'
++     }
++     if(response.status===409){
++      const reason=(await response.json().catch(()=>null))?.reason
++      if(Object.hasOwn(refusal,reason)){notice=title+refusal[reason];return}
++     }
++     notice=title+(response.status===401||response.status===403?'Нужны права администратора.':decision?'Результат не подтверждён. Проверьте состояние мира и ботов. Для повтора откройте новый предпросмотр.':'Действие недоступно. Проверьте состояние мира и обновите список.')
++     return
++    }
++    if(!decision){
++     const result:Preview=await response.json()
++     if(result.id!==id||result.name!==target?.name||!result.token)throw new Error()
++     typed=''
++     preview={...result,action}
++    }else{
++     notice=title+(action==='wipe'?'Вайп завершён. Боты на паузе.':'Команда принята. Следите за результатом в карточке мира.')
++     await load(cursor)
++    }
++   }catch{
++    notice=title+'Нет подтверждения от сервера. Проверьте состояние мира перед новой попыткой.'
++   }finally{
++    if(decision){preview=undefined;typed=''}
++    busy=false
++   }
++ }
+  onMount(()=>{void run('');const timer=setInterval(poll,3000);return ()=>{clearInterval(timer);controller.abort()}})
+ </script>
+ {#snippet icon(id:string)}
+@@ -274,6 +319,30 @@
+       {#if s.wanted}
+        <button disabled={busy||stale} onclick={()=>control(s,false)}>{t('Остановить','Stop')}</button>
+       {/if}
++      {@const pending=s.control?.status==='saving'||s.control?.status==='queued'||s.control?.status==='unknown'}
++      <button disabled={busy||stale||pending||!s.control||!s.wanted||!s.online||s.state!=='online'} onclick={()=>worldAction(s.id,'logout')}>Разлогинить всех</button>
++      {#if s.control?.paused}
++       <button disabled={busy||stale||pending||!s.control.profile_enabled||!s.wanted||!s.online||s.state!=='online'} onclick={()=>worldAction(s.id,'resume')}>Возобновить ботов</button>
++      {/if}
++      <button class="bad" disabled={busy||stale||!s.control?.wipe_ready||s.wanted||s.online||s.state!=='offline'} onclick={()=>worldAction(s.id,'wipe')}>Вайп мира</button>
++      <small class="control-status" role="status">
++       {#if !s.control}Управление сессиями недоступно.
++       {:else}
++        Профиль ботов {s.control.profile_enabled?'включён':'выключен'}.
++        {#if s.control.paused}Боты на паузе. {/if}
++        {#if s.control.paused&&!s.control.profile_enabled}Для возобновления включите популяцию в настройках мира. {/if}
++        {#if !s.wanted&&s.state==='offline'&&!s.control.wipe_ready}Для вайпа требуется подтверждённая остановка мира и завершение команд. {/if}
++        {#if s.control.status==='unknown'}<span class="bad">Сохранение не подтверждено. Проверьте журнал перед дальнейшими действиями.</span>
++        {:else if pending}Команда выполняется…
++        {:else if s.control.status==='done'&&!(s.control.paused&&s.control.action==='resume')}
++         {s.control.action==='logout'?'Отключено сессий — '+s.control.disconnected+'.':'Пауза снята. Действуют настройки ботов.'}
++        {:else if s.control.status==='blocked'}<span class="bad">Возобновление отклонено. При обработке команды профиль был выключен.</span>
++        {:else if s.control.status==='unavailable'}<span class="bad">Запуск ботов не разрешён в процессе мира. Пауза сохранена.</span>
++        {:else if s.control.status==='failed'}<span class="bad">Команда не завершена или сохранение не подтверждено. Проверьте журнал.</span>
++        {:else if s.control.status==='expired'}<span class="bad">Нет подтверждения выполнения. Проверьте мир.</span>
++        {/if}
++       {/if}
++      </small>
+      {/if}
+     </div></div>
+    {:else}<p>{t('Каталог пуст','No servers yet')}</p>{/each}
+@@ -325,7 +394,30 @@
+    </article>
+   </div>
+  </div>
+- {#if creating==='player'&&admin}
++ {#if preview&&admin}
++  {@const d=preview}
++  <dialog use:modal aria-labelledby="operation-title" oncancel={e=>{e.preventDefault();if(!busy)preview=undefined}}>
++   <h2 id="operation-title">{labels[d.action]} · #{d.id} · {d.name}</h2>
++   {#if d.action==='wipe'}
++    <p class="bad">Будут удалены все персонажи мира, включая ботов ({d.count}), и весь игровой прогресс этого мира. Отменить удаление нельзя.</p>
++    <p>Аккаунты и доступы сохранятся. Мир останется остановленным. После успешного вайпа боты останутся на паузе.</p>
++    <label>Введите имя мира точно как показано — <strong>{d.name}</strong>
++     <input bind:value={typed} autocomplete="off" spellcheck="false" disabled={busy}/>
++    </label>
++   {:else if d.action==='logout'}
++    <p>Игроки будут отключены с сохранением прогресса. Старые билеты входа в этот мир перестанут действовать. Игроки смогут войти снова.</p>
++    <p>Боты будут приостановлены до отдельного возобновления. Настройки сохранятся.</p>
++   {:else}
++    <p>После вайпа обычные боты получат новых стартовых персонажей без прежнего прогресса. Пять тестовых персонажей QA запускаются только вручную.</p>
++    <p>Снять паузу в этом мире? Боты будут запускаться согласно настройкам. Отключённые останутся выключенными.</p>
++   {/if}
++   <small>Подтверждение действует 90 секунд.</small>
++   <footer>
++    <button disabled={busy} onclick={()=>preview=undefined}>Отмена</button>
++    <button class:bad={d.action==='wipe'} disabled={busy||stale||d.action==='wipe'&&typed!==d.name} onclick={()=>worldAction(d.id,d.action,d)}>{busy?'Ожидание…':labels[d.action]}</button>
++   </footer>
++  </dialog>
++ {:else if creating==='player'&&admin}
+   <dialog use:modal aria-labelledby="new-title" oncancel={e=>{e.preventDefault();closeForm()}}>
+    <div class="heading">
+     <h2 id="new-title">{@render icon('users')}{t('Новый аккаунт','New account')}</h2>
+@@ -443,6 +535,7 @@
+  .realm small{font:12px ui-monospace,monospace;text-transform:none;color:var(--muted);letter-spacing:0}
+  .state{color:var(--muted);margin-right:auto}
+  .state.live{color:var(--green)}
++ .control-status{flex-basis:100%}
+  .world-actions{margin-top:8px}
+  .world-actions button,.realms .heading button{min-height:29px;font-size:11px;padding:5px 9px}
+  .realms details{margin-top:13px}

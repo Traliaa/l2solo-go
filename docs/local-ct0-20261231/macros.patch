@@ -1,0 +1,782 @@
+diff --git a/internal/interlude/career_world_test.go b/internal/interlude/career_world_test.go
+index 3ab9a6453602be9f12f24a6e4ef3c038cd15ec70..a376d110547c3b12d53299bdcd48a2a7ffd327e7 100644
+--- a/internal/interlude/career_world_test.go
++++ b/internal/interlude/career_world_test.go
+@@ -25,6 +25,7 @@ func TestCareerWorld(t *testing.T) {
+ 	t.Setenv("CT0_QUEST402_DIR", os.Getenv("TEST_QUEST402_PAGES"))
+ 	p := professionListenerPack(t)
+ 	t.Run("training", func(t *testing.T) { checkProfessionTraining(t, p) })
++	t.Run("macros", func(t *testing.T) { checkMacroWorld(t, p) })
+ 	t.Run("partyWorld", func(t *testing.T) { checkPartyWorld(t, p) })
+ 	t.Run("petBattle", func(t *testing.T) { checkPetBattle(t, p) })
+ 	t.Run("petCare", func(t *testing.T) { checkPetCare(t, p) })
+diff --git a/internal/interlude/game.go b/internal/interlude/game.go
+index cbc672d232af043acda7dba04535c174f698865b..a582ae5e4d4bd2a7253f660e75d55e90f867dd52 100644
+--- a/internal/interlude/game.go
++++ b/internal/interlude/game.go
+@@ -630,6 +630,8 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
+ 				return s.send(packet{37})
+ 			}
+ 			return s.community("_bbshome")
++		case 0xc1, 0xc2:
++			return s.macroRequest(ctx, b)
+ 		case 0x33, 0x35:
+ 			return s.shortcutRequest(ctx, b)
+ 		case 0x3c:
+@@ -901,13 +903,19 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
+ 		if err != nil {
+ 			return err
+ 		}
++		macros, err := s.macroInit(ctx)
++		if err != nil {
++			slog.Warn("macro load failed", "character", s.selected.ObjectID, "server", s.game.server.ID)
++		}
+ 		shortcuts, err := s.shortcutInit(ctx)
+ 		if err != nil {
+ 			slog.Warn("shortcut load failed", "character", s.selected.ObjectID, "server", s.game.server.ID)
+ 			shortcuts = packet{0x45}.ints(0)
+ 		}
+ 		slog.Info("Interlude EnterWorld", "object_id", s.selected.ObjectID)
+-		out := []packet{s.info(), s.bag().list(0), shortcuts, s.base().skillList(), s.journal.list(), location(*s.selected)}
++		out := []packet{s.info(), s.bag().list(0)}
++		out = append(out, macros...)
++		out = append(out, shortcuts, s.base().skillList(), s.journal.list(), location(*s.selected))
+ 		if s.actor.clan.id != 0 {
+ 			roster, e := s.rosterPacket()
+ 			if e != nil {
+diff --git a/internal/interlude/life.go b/internal/interlude/life.go
+index 46f633d4c57cefc0de2b7a2ce5b7cdc2ea8ceab8..3087e04f2678d8165c00580bcddaa25aa116bd62 100644
+--- a/internal/interlude/life.go
++++ b/internal/interlude/life.go
+@@ -10,14 +10,15 @@ import (
+ const regenPeriod = 3 * time.Second
+ 
+ type life struct {
+-	gmPending   *gmProposal
+-	reviveOffer bool
+-	partyOffer  *partyRaise
+-	visualLevel int32
+-	paceWalk    bool
+-	huntWatch   huntWatch
+-	hero        bool
+-	arenaStatus string
++	macroRevision int32
++	gmPending     *gmProposal
++	reviveOffer   bool
++	partyOffer    *partyRaise
++	visualLevel   int32
++	paceWalk      bool
++	huntWatch     huntWatch
++	hero          bool
++	arenaStatus   string
+ 	retailState
+ 	seeds                 seedWindows
+ 	sparePeers            map[int32]knownPeer
+diff --git a/internal/interlude/macros.go b/internal/interlude/macros.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..ccf3a33debe784a1614d56b1e52d3968b7b2e21a
+--- /dev/null
++++ b/internal/interlude/macros.go
+@@ -0,0 +1,293 @@
++package interlude
++
++import (
++	"context"
++	"database/sql"
++	"encoding/json"
++	"errors"
++	"log/slog"
++	"math"
++	"slices"
++	"strings"
++	"time"
++	"unicode"
++	"unicode/utf16"
++	"unicode/utf8"
++
++	"l2solo/internal/storage"
++)
++
++const (
++	firstMacroID = 1000
++	maxMacros    = 24
++	invalidMacro = 810
++)
++
++// Commands are client data. In particular, text commands never enter the
++// chat, GM, bypass or skill dispatchers on the server.
++type clientMacro struct {
++	ID                         int32
++	Name, Description, Acronym string
++	Icon                       byte
++	Commands                   []macroCommand
++}
++
++type macroCommand struct {
++	Kind     byte
++	Argument int32
++	Detail   byte
++	Text     string
++}
++
++// RequestMakeMacro counts UTF-16 code units, including spaces but not NULs.
++func parseMacro(b packet) (clientMacro, int32) {
++	var m clientMacro
++	if len(b) < 5 || b[0] != 0xc1 {
++		return m, invalidMacro
++	}
++	m.ID = int32(le.Uint32(b[1:]))
++	if m.ID != 0 && m.ID < firstMacroID {
++		return m, invalidMacro
++	}
++	m.Name, b = readText(b[5:], 40)
++	if b == nil {
++		return m, invalidMacro
++	}
++	if strings.TrimSpace(m.Name) == "" {
++		return m, 838
++	}
++	before := len(b)
++	m.Description, b = readText(b, 80)
++	if b == nil {
++		return m, invalidMacro
++	}
++	if before-len(b) > 2*33 {
++		return m, 837
++	}
++	m.Acronym, b = readText(b, 4)
++	if len(b) < 2 || b[1] > 12 {
++		return m, invalidMacro
++	}
++	m.Icon = b[0]
++	count := int(b[1])
++	b = b[2:]
++	remaining := 255
++	for range count {
++		if len(b) < 7 || b[1] > 6 {
++			return m, invalidMacro
++		}
++		// The client entry byte is advisory. SendMacroList renumbers from one.
++		cmd := macroCommand{Kind: b[1], Argument: int32(le.Uint32(b[2:])), Detail: b[6]}
++		before = len(b) - 7
++		cmd.Text, b = readText(b[7:], remaining)
++		if b == nil {
++			return m, invalidMacro
++		}
++		remaining -= (before-len(b))/2 - 1
++		m.Commands = append(m.Commands, cmd)
++	}
++	if len(b) != 0 {
++		return m, invalidMacro
++	}
++	return m, 0
++}
++
++type macroBook struct {
++	next    int32
++	entries []clientMacro
++}
++
++func (book macroBook) index(id int32) int {
++	return slices.IndexFunc(book.entries, func(m clientMacro) bool { return m.ID == id })
++}
++
++func (book *macroBook) put(m clientMacro) int32 {
++	for _, other := range book.entries {
++		if other.ID != m.ID && strings.EqualFold(other.Name, m.Name) {
++			return 839
++		}
++	}
++	if m.ID == 0 {
++		if len(book.entries) >= maxMacros || book.next == math.MaxInt32 {
++			return 797
++		}
++		m.ID = book.next
++		book.next++
++		book.entries = append(book.entries, m)
++	} else {
++		i := book.index(m.ID)
++		if i < 0 {
++			return invalidMacro
++		}
++		book.entries[i] = m
++	}
++	return 0
++}
++
++func (s *play) macroList(book macroBook) []packet {
++	s.macroRevision = max(1, s.macroRevision) + 1
++	header := func(present byte) packet {
++		return packet{0xe7}.ints(s.macroRevision).bytes(0, byte(len(book.entries)), present)
++	}
++	if len(book.entries) == 0 {
++		return []packet{header(0)}
++	}
++	out := make([]packet, 0, len(book.entries))
++	for _, m := range book.entries {
++		p := header(1).ints(m.ID).text(m.Name).text(m.Description).text(m.Acronym).bytes(m.Icon, byte(len(m.Commands)))
++		for i, c := range m.Commands {
++			p = p.bytes(byte(i+1), c.Kind).ints(c.Argument).bytes(c.Detail).text(c.Text)
++		}
++		out = append(out, p)
++	}
++	return out
++}
++
++// A partially imported record must never invalidate a network frame or
++// turn a malformed identifier into a different shortcut target.
++func (book macroBook) valid() bool {
++	if len(book.entries) > maxMacros || book.next < firstMacroID {
++		return false
++	}
++	validText := func(text string, limit int) bool {
++		return len(text) <= 4*limit && len(utf16.Encode([]rune(text))) <= limit && strings.IndexFunc(text, func(r rune) bool { return r == utf8.RuneError || unicode.IsControl(r) }) < 0
++	}
++	for i, m := range book.entries {
++		if m.ID < firstMacroID || m.ID >= book.next || book.index(m.ID) != i || len(m.Commands) > 12 || strings.TrimSpace(m.Name) == "" || !validText(m.Name, 40) || !validText(m.Description, 32) || !validText(m.Acronym, 4) {
++			return false
++		}
++		remaining := 255
++		for _, cmd := range m.Commands {
++			if cmd.Kind > 6 || !validText(cmd.Text, remaining) {
++				return false
++			}
++			remaining -= len(utf16.Encode([]rune(cmd.Text)))
++		}
++	}
++	return true
++}
++
++func (s *play) readMacros(ctx context.Context, q *storage.Queries) (macroBook, error) {
++	row, err := q.ReadMacros(ctx, storage.ReadMacrosParams{CharacterID: s.selected.ObjectID, OwnerName: s.user})
++	if errors.Is(err, sql.ErrNoRows) {
++		return macroBook{next: firstMacroID}, nil
++	}
++	if err != nil {
++		return macroBook{}, err
++	}
++	book := macroBook{next: row.NextID}
++	if err = json.Unmarshal(row.Entries, &book.entries); err != nil {
++		return macroBook{}, err
++	}
++	if !book.valid() {
++		return macroBook{}, errors.New("invalid saved macros")
++	}
++	return book, nil
++}
++
++// Lock the character before reading even an empty book. All macro edits,
++// deletes and shortcut bindings take this lock in the same order.
++func (s *play) changeMacros(ctx context.Context, change func(*storage.Queries, *macroBook) error) (macroBook, error) {
++	if !s.ownsCharacter() || s.worldBot || s.localMapBot || s.game.db == nil || s.game.q == nil {
++		return macroBook{}, errRefused
++	}
++	tx, err := s.game.db.BeginTx(ctx, nil)
++	if err != nil {
++		return macroBook{}, err
++	}
++	defer func() { _ = tx.Rollback() }()
++	q := s.game.q.WithTx(tx)
++	if _, err = q.LockQuestActor(ctx, storage.LockQuestActorParams{OwnerName: s.user, ObjectID: s.selected.ObjectID}); err != nil {
++		return macroBook{}, err
++	}
++	book, err := s.readMacros(ctx, q)
++	if err != nil {
++		return macroBook{}, err
++	}
++	if err = change(q, &book); err != nil {
++		return macroBook{}, err
++	}
++	return book, tx.Commit()
++}
++
++func (s *play) macroRequest(parent context.Context, b packet) error {
++	fail := func(id int32) error { return s.send(packet{0x64}.ints(id, 0)) }
++	var m clientMacro
++	var msg int32
++	if len(b) == 0 {
++		return fail(invalidMacro)
++	}
++	remove := b[0] == 0xc2
++	if remove {
++		if len(b) != 5 {
++			return fail(invalidMacro)
++		}
++		m.ID = int32(le.Uint32(b[1:]))
++		if m.ID < firstMacroID {
++			return fail(invalidMacro)
++		}
++	} else {
++		m, msg = parseMacro(b)
++		if msg != 0 {
++			return fail(msg)
++		}
++	}
++	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
++	defer cancel()
++	book, err := s.changeMacros(ctx, func(q *storage.Queries, book *macroBook) error {
++		id := s.selected.ObjectID
++		if remove {
++			i := book.index(m.ID)
++			if i < 0 {
++				return nil
++			}
++			book.entries = slices.Delete(book.entries, i, i+1)
++			if err := q.DeleteMacroShortcuts(ctx, storage.DeleteMacroShortcutsParams{CharacterID: id, OwnerName: s.user, TargetID: m.ID}); err != nil {
++				return err
++			}
++		} else if msg = book.put(m); msg != 0 {
++			return errRefused
++		}
++		data, err := json.Marshal(book.entries)
++		if err != nil {
++			return err
++		}
++		n, err := q.SaveMacros(ctx, storage.SaveMacrosParams{CharacterID: id, OwnerName: s.user, NextID: book.next, Entries: data})
++		if err == nil && n != 1 {
++			return errRefused
++		}
++		return err
++	})
++	if msg != 0 {
++		return fail(msg)
++	}
++	if err != nil {
++		if !errors.Is(err, errRefused) {
++			slog.Warn("macro update failed", "server", s.game.server.ID)
++		}
++		return s.send(packet{37})
++	}
++	out := s.macroList(book)
++	if remove {
++		bar, err := s.shortcutInit(parent)
++		if err != nil {
++			slog.Warn("macro shortcut refresh failed", "character", s.selected.ObjectID, "server", s.game.server.ID)
++		} else {
++			out = append(out, bar)
++		}
++	}
++	return s.send(out...)
++}
++
++func (s *play) macroInit(parent context.Context) ([]packet, error) {
++	if s.game.q == nil || s.worldBot || s.localMapBot {
++		return nil, nil
++	}
++	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
++	defer cancel()
++	book, err := s.readMacros(ctx, s.game.q)
++	if err != nil {
++		return nil, err
++	}
++	return s.macroList(book), nil
++}
+diff --git a/internal/interlude/macros_test.go b/internal/interlude/macros_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..673e035eb1882001049937873f9de93d28eaebf7
+--- /dev/null
++++ b/internal/interlude/macros_test.go
+@@ -0,0 +1,189 @@
++package interlude
++
++import (
++	"bytes"
++	"fmt"
++	"strings"
++	"sync"
++	"testing"
++	"time"
++
++	"l2solo/internal/storage"
++)
++
++func macroPacket(id int32, name string) packet {
++	return packet{0xc1}.ints(id).text(name).text("desc").text("AB").bytes(7, 2, 0, 3).ints(0).bytes(0).text("//admin").bytes(1, 4).ints(5).bytes(9).text("")
++}
++
++func TestMacroWire(t *testing.T) {
++	b := macroPacket(1000, "Тест")
++	for i := range len(b) {
++		if _, msg := parseMacro(b[:i]); msg == 0 {
++			t.Fatal("truncated", i)
++		}
++	}
++	m, msg := parseMacro(b)
++	if msg != 0 || m.Name != "Тест" || len(m.Commands) != 2 || m.Commands[0].Text != "//admin" {
++		t.Fatal(m, msg)
++	}
++	s := &play{}
++	if got := s.macroList(macroBook{}); len(got) != 1 || !bytes.Equal(got[0], packet{0xe7}.ints(2).bytes(0, 0, 0)) {
++		t.Fatal(got)
++	}
++	got := s.macroList(macroBook{entries: []clientMacro{m, m}})
++	want := packet{0xe7}.ints(3).bytes(0, 2, 1).ints(1000).text("Тест").text("desc").text("AB").bytes(7, 2, 1, 3).ints(0).bytes(0).text("//admin").bytes(2, 4).ints(5).bytes(9).text("")
++	if len(got) != 2 || !bytes.Equal(got[0], want) || !bytes.Equal(got[1], want) {
++		t.Fatalf("wire %x", got)
++	}
++	base := func(desc, abbr string, n byte) packet {
++		return packet{0xc1}.ints(0).text("A").text(desc).text(abbr).bytes(1, n)
++	}
++	commands := func(text string) packet {
++		return base("", "", 2).bytes(0, 1).ints(12).bytes(0).text(strings.Repeat("x", 253)).bytes(1, 6).ints(1).bytes(0).text(text)
++	}
++	full := base(strings.Repeat("a", 32), "1234", 12)
++	for i := range byte(12) {
++		full = full.bytes(i, 3).ints(0).bytes(0).text("")
++	}
++	for _, tc := range []struct {
++		b   packet
++		msg int32
++	}{
++		{full, 0}, {base("", "", 13), 810}, {base("", "12345", 0), 810}, {base(strings.Repeat("a", 33), "", 0), 837},
++		{macroPacket(0, ""), 838}, {macroPacket(-1, "x"), 810}, {macroPacket(0, strings.Repeat("a", 41)), 810},
++		{packet{0xc1}.ints(0).short(0xd800).short(0), 810}, {base("", "", 1).bytes(0, 7).ints(0).bytes(0).text(""), 810},
++		{commands("🙂"), 0}, {commands("🙂x"), 810}, {b.bytes(1), 810},
++	} {
++		if _, msg := parseMacro(tc.b); msg != tc.msg {
++			t.Fatal("validation", msg, tc.msg)
++		}
++	}
++}
++
++func checkMacroWorld(t *testing.T, p gamePack) {
++	ctx, open, db, c := quest404Database(t)
++	must := func(err error) {
++		t.Helper()
++		if err != nil {
++			t.Fatal(err)
++		}
++	}
++	pos := p.classes[0].points[0]
++	_, err := db.ExecContext(ctx, "UPDATE interlude_characters SET pos_x=$2,pos_y=$3,pos_z=$4 WHERE object_id=$1", c.id, pos.x, pos.y, pos.z)
++	must(err)
++	login := func() *play {
++		conn := open()
++		s := &play{ctx: ctx, user: c.owner, game: &Game{db: conn, q: storage.New(conn), gamePack: p, reference: time.Now()}, stream: &stream{Conn: &packetSink{}}}
++		must(s.list(ctx))
++		must(s.process(ctx, packet{13}.ints(0)))
++		s.Conn.(*packetSink).buf.Reset()
++		must(s.process(ctx, packet{3}))
++		t.Cleanup(s.leave)
++		return s
++	}
++	frame := func(p packet) packet { return append(packet{}.short(uint16(len(p)+2)), p...) }
++	s := login()
++	if !bytes.Contains(s.Conn.(*packetSink).buf.Bytes(), frame(packet{0xe7}.ints(2).bytes(0, 0, 0))) {
++		t.Fatal("no empty list")
++	}
++	send := func(b packet) packet {
++		t.Helper()
++		buf := &s.Conn.(*packetSink).buf
++		buf.Reset()
++		must(s.process(ctx, b))
++		if buf.Len() < 3 {
++			t.Fatal("no response")
++		}
++		return buf.Bytes()[2:]
++	}
++	check := func(req, want packet) {
++		t.Helper()
++		if got := send(req); !bytes.Equal(got, want) {
++			t.Fatalf("%x got %x want %x", req, got, want)
++		}
++	}
++	bind := func(slot, id int32) packet { return packet{0x33}.ints(4, slot, id, -1) }
++	remove := packet{0xc2}.ints(1000)
++	check(bind(2, 1000), packet{37})
++	check(remove.bytes(0), packet{0x64}.ints(810, 0))
++	if got := send(macroPacket(0, "One")); got[0] != 0xe7 || le.Uint32(got[8:]) != 1000 {
++		t.Fatalf("create %x", got)
++	}
++	check(macroPacket(0, "ONE"), packet{0x64}.ints(839, 0))
++	check(macroPacket(1001, "unknown"), packet{0x64}.ints(810, 0))
++	for _, slot := range []int32{0, 1} {
++		s.activeSlot = slot
++		check(bind(131, 1000), packet{0x44}.ints(4, 131, 1000, 1))
++	}
++	s.activeSlot = 0
++	for range 2 {
++		if got := send(macroPacket(1000, "Edited")); got[0] != 0xe7 || got[6] != 1 {
++			t.Fatalf("edit %x", got)
++		}
++	}
++	must(s.process(ctx, packet{0x46}))
++	s = login()
++	buf := s.Conn.(*packetSink).buf.Bytes()
++	m, _ := parseMacro(macroPacket(1000, "Edited"))
++	want := (&play{}).macroList(macroBook{entries: []clientMacro{m}})[0]
++	if !bytes.Contains(buf, frame(want)) || !bytes.Contains(buf, frame(packet{0x45}.ints(1, 4, 131, 1000, 1))) {
++		t.Fatal("missing macro or binding after login")
++	}
++	// Independent connections to the same character must serialize even when
++	// racing a removal against creation of a shortcut in a different slot.
++	other := login()
++	other.user = "wrong"
++	other.selected.OwnerName = other.user
++	other.actor.owner = other.user
++	must(other.process(ctx, remove))
++	other.user = c.owner
++	other.selected.OwnerName = c.owner
++	other.actor.owner = c.owner
++	read := func() macroBook { t.Helper(); book, e := s.readMacros(ctx, s.game.q); must(e); return book }
++	if len(read().entries) != 1 {
++		t.Fatal("foreign delete")
++	}
++	race := func(a, b packet) {
++		t.Helper()
++		var wg sync.WaitGroup
++		var first, second error
++		wg.Go(func() { first = s.process(ctx, a) })
++		wg.Go(func() { second = other.process(ctx, b) })
++		wg.Wait()
++		must(first)
++		must(second)
++	}
++	// Fail the book write after shortcut deletion. Both class slots must survive.
++	_, err = db.ExecContext(ctx, "ALTER TABLE interlude_macros ADD CONSTRAINT test_macro_write CHECK (entries <> '[]'::jsonb) NOT VALID")
++	must(err)
++	check(remove, packet{37})
++	_, err = db.ExecContext(ctx, "ALTER TABLE interlude_macros DROP CONSTRAINT test_macro_write")
++	must(err)
++	var before int
++	must(db.QueryRowContext(ctx, "SELECT count(*) FROM interlude_shortcuts WHERE character_id=$1 AND kind=4", c.id).Scan(&before))
++	if before != 2 || len(read().entries) != 1 {
++		t.Fatal("partial delete", before)
++	}
++	race(remove, bind(3, 1000))
++	send(remove)
++	var count int
++	must(db.QueryRowContext(ctx, "SELECT count(*) FROM interlude_shortcuts WHERE character_id=$1 AND kind=4", c.id).Scan(&count))
++	if count != 0 || len(read().entries) != 0 {
++		t.Fatal("orphaned binding", count)
++	}
++	race(macroPacket(0, "abc"), macroPacket(0, "ABC"))
++	if book := read(); len(book.entries) != 1 || book.entries[0].ID != 1001 {
++		t.Fatal("duplicate or reused ID", book)
++	}
++	for i := 1; i < 23; i++ {
++		send(macroPacket(0, fmt.Sprint(i)))
++	}
++	race(macroPacket(0, "last"), macroPacket(0, "extra"))
++	if book := read(); len(book.entries) != 24 || book.next != 1025 {
++		t.Fatal("capacity", book.next)
++	}
++	check(macroPacket(0, "overflow"), packet{0x64}.ints(797, 0))
++	if got := send(macroPacket(1001, "updated")); got[0] != 0xe7 || got[6] != 24 {
++		t.Fatal("edit at capacity")
++	}
++}
+diff --git a/internal/interlude/shortcuts.go b/internal/interlude/shortcuts.go
+index 09dc551fefdfe5a86e961c34d41cdff5e89d5a4e..7626b28f2851bed42ae87c8715f059bd3b66e24c 100644
+--- a/internal/interlude/shortcuts.go
++++ b/internal/interlude/shortcuts.go
+@@ -64,6 +64,10 @@ func (s *play) shortcutEntry(kind, slot, id int32, init bool, skills []skillDefi
+ 		if rank > 0 {
+ 			return p.ints(rank).bytes(0).ints(1)
+ 		}
++	case 4:
++		if id >= firstMacroID {
++			return p.ints(1)
++		}
+ 	case 3:
+ 		// Action zero is sit/stand.
+ 		if id <= 65535 {
+@@ -132,7 +136,24 @@ func (s *play) shortcutRequest(parent context.Context, b packet) error {
+ 		if entry == nil {
+ 			return fail()
+ 		}
+-		n, err := s.game.q.SetShortcut(ctx, storage.SetShortcutParams{CharacterID: s.selected.ObjectID, OwnerName: s.user, ClassSlot: s.activeSlot, PositionID: slot, Kind: kind, TargetID: id})
++		args := storage.SetShortcutParams{CharacterID: s.selected.ObjectID, OwnerName: s.user, ClassSlot: s.activeSlot, PositionID: slot, Kind: kind, TargetID: id}
++		if kind == 4 {
++			_, err := s.changeMacros(ctx, func(q *storage.Queries, book *macroBook) error {
++				if book.index(id) < 0 {
++					return errRefused
++				}
++				n, err := q.SetShortcut(ctx, args)
++				if err == nil && n != 1 {
++					return errRefused
++				}
++				return err
++			})
++			if err != nil {
++				return fail()
++			}
++			return s.send(append(packet{0x44}, entry...))
++		}
++		n, err := s.game.q.SetShortcut(ctx, args)
+ 		if err == nil && n == 1 {
+ 			return s.send(append(packet{0x44}, entry...))
+ 		}
+diff --git a/internal/storage/models.go b/internal/storage/models.go
+index 7371bee4a22734c80da3a180e913dc5ee3b35619..52c9087a07dc77122e770100d35978adb6806d84 100644
+--- a/internal/storage/models.go
++++ b/internal/storage/models.go
+@@ -213,6 +213,12 @@ type InterludeItem struct {
+ 	EnchantLevel int32 `json:"enchant_level"`
+ }
+ 
++type InterludeMacro struct {
++	CharacterID int32           `json:"character_id"`
++	NextID      int32           `json:"next_id"`
++	Entries     json.RawMessage `json:"entries"`
++}
++
+ type InterludeMember struct {
+ 	Member int32 `json:"member"`
+ 	Clan   int32 `json:"clan"`
+diff --git a/internal/storage/query.sql b/internal/storage/query.sql
+index 60f39cf03908a3203100d33623fc78d9d4c5f48c..72fd1fe1b14658dca80b928f1eb26df390050531 100644
+--- a/internal/storage/query.sql
++++ b/internal/storage/query.sql
+@@ -984,3 +984,17 @@ SELECT object_id,sqlc.arg(skill)::integer,sqlc.arg(rank)::integer FROM interlude
+ WHERE owner_name=$1 AND object_id=$2 AND class_id=$3
+ ON CONFLICT(character_id,skill_id) DO UPDATE SET skill_level=excluded.skill_level
+ WHERE interlude_training.skill_level<excluded.skill_level;
++
++-- name: ReadMacros :one
++SELECT m.next_id,m.entries FROM interlude_macros m JOIN interlude_characters c ON c.object_id=m.character_id
++ WHERE m.character_id=$1 AND c.owner_name=$2;
++
++-- name: SaveMacros :execrows
++INSERT INTO interlude_macros(character_id,next_id,entries)
++ SELECT c.object_id,sqlc.arg(next_id)::integer,sqlc.arg(entries)::jsonb FROM interlude_characters c
++ WHERE c.object_id=sqlc.arg(character_id) AND c.owner_name=sqlc.arg(owner_name)
++ ON CONFLICT(character_id) DO UPDATE SET next_id=excluded.next_id,entries=excluded.entries;
++
++-- name: DeleteMacroShortcuts :exec
++DELETE FROM interlude_shortcuts s USING interlude_characters c
++ WHERE s.character_id=c.object_id AND s.character_id=$1 AND c.owner_name=$2 AND s.kind=4 AND s.target_id=$3;
+diff --git a/internal/storage/query.sql.go b/internal/storage/query.sql.go
+index 59bcac3a4f2410bf54a307f478ef3dc7685d967a..0f01e137e645778946ca4fd7f77f0cb93a897052 100644
+--- a/internal/storage/query.sql.go
++++ b/internal/storage/query.sql.go
+@@ -1136,6 +1136,22 @@ func (q *Queries) DecayPet(ctx context.Context, arg DecayPetParams) (int64, erro
+ 	return column_1, err
+ }
+ 
++const deleteMacroShortcuts = `-- name: DeleteMacroShortcuts :exec
++DELETE FROM interlude_shortcuts s USING interlude_characters c
++ WHERE s.character_id=c.object_id AND s.character_id=$1 AND c.owner_name=$2 AND s.kind=4 AND s.target_id=$3
++`
++
++type DeleteMacroShortcutsParams struct {
++	CharacterID int32  `json:"character_id"`
++	OwnerName   string `json:"owner_name"`
++	TargetID    int32  `json:"target_id"`
++}
++
++func (q *Queries) DeleteMacroShortcuts(ctx context.Context, arg DeleteMacroShortcutsParams) error {
++	_, err := q.db.ExecContext(ctx, deleteMacroShortcuts, arg.CharacterID, arg.OwnerName, arg.TargetID)
++	return err
++}
++
+ const deleteShortcut = `-- name: DeleteShortcut :exec
+ DELETE FROM interlude_shortcuts s USING interlude_characters c
+  WHERE s.character_id=c.object_id AND s.character_id=$1 AND c.owner_name=$2 AND s.class_slot=$3 AND s.position_id=$4
+@@ -3383,6 +3399,28 @@ func (q *Queries) RaiseClan(ctx context.Context, arg RaiseClanParams) (int32, er
+ 	return rank, err
+ }
+ 
++const readMacros = `-- name: ReadMacros :one
++SELECT m.next_id,m.entries FROM interlude_macros m JOIN interlude_characters c ON c.object_id=m.character_id
++ WHERE m.character_id=$1 AND c.owner_name=$2
++`
++
++type ReadMacrosParams struct {
++	CharacterID int32  `json:"character_id"`
++	OwnerName   string `json:"owner_name"`
++}
++
++type ReadMacrosRow struct {
++	NextID  int32           `json:"next_id"`
++	Entries json.RawMessage `json:"entries"`
++}
++
++func (q *Queries) ReadMacros(ctx context.Context, arg ReadMacrosParams) (ReadMacrosRow, error) {
++	row := q.db.QueryRowContext(ctx, readMacros, arg.CharacterID, arg.OwnerName)
++	var i ReadMacrosRow
++	err := row.Scan(&i.NextID, &i.Entries)
++	return i, err
++}
++
+ const readTutorial = `-- name: ReadTutorial :one
+ SELECT t.character_id, t.stage, t.guide_reward FROM interlude_tutorial t JOIN interlude_characters c ON c.object_id=t.character_id
+ WHERE c.object_id=$1 AND c.owner_name=$2
+@@ -3835,6 +3873,33 @@ func (q *Queries) SaveInterludePosition(ctx context.Context, arg SaveInterludePo
+ 	return result.RowsAffected()
+ }
+ 
++const saveMacros = `-- name: SaveMacros :execrows
++INSERT INTO interlude_macros(character_id,next_id,entries)
++ SELECT c.object_id,$1::integer,$2::jsonb FROM interlude_characters c
++ WHERE c.object_id=$3 AND c.owner_name=$4
++ ON CONFLICT(character_id) DO UPDATE SET next_id=excluded.next_id,entries=excluded.entries
++`
++
++type SaveMacrosParams struct {
++	NextID      int32           `json:"next_id"`
++	Entries     json.RawMessage `json:"entries"`
++	CharacterID int32           `json:"character_id"`
++	OwnerName   string          `json:"owner_name"`
++}
++
++func (q *Queries) SaveMacros(ctx context.Context, arg SaveMacrosParams) (int64, error) {
++	result, err := q.db.ExecContext(ctx, saveMacros,
++		arg.NextID,
++		arg.Entries,
++		arg.CharacterID,
++		arg.OwnerName,
++	)
++	if err != nil {
++		return 0, err
++	}
++	return result.RowsAffected()
++}
++
+ const saveSkillState = `-- name: SaveSkillState :execrows
+ INSERT INTO interlude_skill_state (character_id, skills)
+ SELECT c.object_id, $1::jsonb
+diff --git a/migrations/068_interlude_macros.sql b/migrations/068_interlude_macros.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..c135c722313bd91544aafb3c8003b6879a8784d3
+--- /dev/null
++++ b/migrations/068_interlude_macros.sql
+@@ -0,0 +1,38 @@
++-- +goose Up
++SET LOCAL lock_timeout='3s';
++CREATE TABLE public.interlude_macros (
++ character_id integer PRIMARY KEY REFERENCES public.interlude_characters(object_id) ON DELETE CASCADE,
++ next_id integer NOT NULL CHECK(next_id>=1000),
++ entries jsonb NOT NULL CHECK(jsonb_typeof(entries)='array' AND jsonb_array_length(entries)<=24)
++);
++-- +goose StatementBegin
++DO $$
++DECLARE ns text; role_name text;
++BEGIN
++ FOR ns IN SELECT 'public' UNION ALL SELECT 'world_'||id FROM public.game_servers WHERE chronicle='interlude' AND id<>1 LOOP
++  IF ns<>'public' THEN
++   EXECUTE format('CREATE TABLE %I.interlude_macros (LIKE public.interlude_macros INCLUDING ALL, FOREIGN KEY(character_id) REFERENCES %I.interlude_characters(object_id) ON DELETE CASCADE)',ns,ns);
++  END IF;
++  EXECUTE format('ALTER TABLE %I.interlude_shortcuts DROP CONSTRAINT interlude_shortcuts_kind_check, ADD CONSTRAINT interlude_shortcuts_kind_check CHECK(kind BETWEEN 1 AND 4)',ns);
++  FOR role_name IN SELECT rolname FROM pg_roles WHERE rolname IN ('sologin','l2solo_game') LOOP
++   EXECUTE format('GRANT SELECT,INSERT,UPDATE,DELETE ON %I.interlude_macros TO %I',ns,role_name);
++  END LOOP;
++ END LOOP;
++END $$;
++-- +goose StatementEnd
++
++-- +goose Down
++SET LOCAL lock_timeout='3s';
++-- +goose StatementBegin
++DO $$
++DECLARE ns text; used boolean;
++BEGIN
++ FOR ns IN SELECT 'public' UNION ALL SELECT 'world_'||id FROM public.game_servers WHERE chronicle='interlude' AND id<>1 LOOP
++  EXECUTE format('LOCK TABLE %I.interlude_macros IN ACCESS EXCLUSIVE MODE',ns);
++  EXECUTE format('SELECT EXISTS(SELECT FROM %I.interlude_macros WHERE entries<>''[]''::jsonb)',ns) INTO used;
++  IF used THEN RAISE EXCEPTION 'Archive and clear macros before downgrade'; END IF;
++  EXECUTE format('ALTER TABLE %I.interlude_shortcuts DROP CONSTRAINT interlude_shortcuts_kind_check, ADD CONSTRAINT interlude_shortcuts_kind_check CHECK(kind BETWEEN 1 AND 3)',ns);
++  EXECUTE format('DROP TABLE %I.interlude_macros',ns);
++ END LOOP;
++END $$;
++-- +goose StatementEnd

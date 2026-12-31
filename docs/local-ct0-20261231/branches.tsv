@@ -1,0 +1,226 @@
+branch	sha	last commit
+archive/local-main-60fc697	60fc697eca8f152d588dc3da678d65533adb678e	Port CT0 physical skills, over-hit, Elemental Heal, passives and quest scripts 1 and 2
+codex/l2solo-mcp	fb3e97a82a86400bf52eefcba28329ef5667636b	Add read-only local MCP checks for game login and panel readiness
+codex/persistent-sessions	de3f758d0d68a238537f5be5c7328a115669db17	Restore encrypted OIDC sessions after restart and revalidate with Keycloak
+codex/session-idle-24h	eaaab768b71cca441c1abcdc0d381a135b203b08	Renew active OIDC sessions with bounded idle and absolute lifetimes
+codex/session-prod	d74ca563c1b6a8e2b0311cabf69f32a8e836a243	Record successful session refresh without identifiers
+drafts/l2solo-go	deb7cad4aae4d0c4f29fc0e862d03be95287d5f2	Local draft l2solo-go for review only
+drafts/l2solo-launcher	64234905872778ae01f726ecfabccfc92a3e8d2f	Local draft l2solo-launcher for review only
+drafts/l2solo-ru	5888db8e1af7fba53c290e07d8d2e58803a6560d	Local draft l2solo-ru for review only
+feat/admin-player-portal	095974ae6b35244e1be51fb06bd2071fd78fbae3	Link the player portal from server administration and retire admin downloads
+feat/auto-adena	9931d160e18d208c75f103a417247b59d43fcc0b	Collect Interlude monster drops automatically and leave overflow on the ground
+feat/bot-speech-ru	4403d725c16e9886850c9201359e6b52cc423e20	Offer Russian in bot speech settings and supply scripted replies and rest dialogue
+feat/chronicle-worlds	e7473c9af9c8f94614eaec72bd2e685208b5fca0	Add isolated Keycloak player portal, public live world summaries and two Windows installers
+feat/client-launchers	ead004ec5390670272bcb8b98a02f36d260c54ae	Include stock controls and additional client resources only on fresh installs
+feat/ct0-105-106	bc4b50d7b5d12b2c6d6b82e8289ac58882a9db13	Load village quests independently of both dwarf second professions
+feat/ct0-107-111	0cce52bb524e8bde669694739986d9bbbe967481	Connect CT0 111 Elrokian Hunter’s Proof with staged party collections and trap rewards
+feat/ct0-115-116	69be2fe5dba5f067b561a014d8b4d1e3785c7936	Port CT0 116 with durable Filaur payment, shared Obi menu and exclusive rewards
+feat/ct0-117-118	253f7d9cd432a0488ab497798b0ef509b5bfb34f	Reuse CT0 rank five promotion for academy access and guard pupil admission and world grants
+feat/ct0-advanced-quests	86ec2bd21afa154213acf38ad4ce4d9e95fa26a4	Connect Interlude party matching, command channels and raid area impacts for players and pets
+feat/ct0-ally-crest	177566f21375762bc2e9a1edc3a35dbd57047417	Support CT0 alliance crest uploads, retrieval and live character updates
+feat/ct0-ally-departure	896e68cca0a660e150d84affa7904bf47942e791	Implement CT0 alliance withdrawal, expulsion and dissolution with persistent Java penalties
+feat/ct0-ally-live	a1656dd8e1de48cd189608f10dbf2abd875a630e	Load full CT0 combat stats for all three striders during sieges
+feat/ct0-boon-enchant	2f16d817c40791eb1abc9674830258cb1464dc4a	Support CT0 Time and Cost enchant routes for Focus, Acumen and Haste
+feat/ct0-buff-persistence-servitor	8c18be038f967549416c2d1c2b0faf1451d4723a	Allow eight CT0 single-target buffs on the selected live servitor of the caster
+feat/ct0-career-support	93714f27100e387b4dd268310446bc5e22164d58	Simplify clan eligibility guard
+feat/ct0-clan-proofs	1a8e2ab04e5a0344803285d975194074e8f822f5	Backfill legacy clan prerequisites and protect academy rollback
+feat/ct0-counter-traits	e0d18fee7eb1da9724189ed048517485cb999bfa	Document CT0 protection lessons and counter damage checks
+feat/ct0-counterattack	d9e5f9df2853ef95a6fb4c7e1ff461c1181540de	Train CT0 Dodge, Counterattack and Shield of Revenge and apply physical skill reactions
+feat/ct0-dagger-focus	84ccc76b1fead827d88eda2932d9edd6fe482ae2	Merge remote-tracking branch 'origin/main' into feat/ct0-dagger-focus
+feat/ct0-dark-repeat	31e4a79185b3d4d8a64f1334686cbad053298969	Port seven CT0 Dark Elf repeatable quests with killer credit and durable novice reward
+feat/ct0-dark-village	a1553e550ca6895f92fd6a8a28ecb2c208d2ab02	Broadcast CT0 Merkenis NpcSay to known players after the crystal grant succeeds
+feat/ct0-deflect-stun	70c704ba89d26cca4e1940093725cc9fd05a4b13	Teach Deflect Arrow and Stun Attack with CT0 bow traits and shield rules
+feat/ct0-detect-weakness	5ced8579700b0d5982cce0f9815dd2506fac33e3	Merge remote-tracking branch 'origin/main' into feat/ct0-detect-weakness
+feat/ct0-elemental-resists	6d4f14c8eb2ee8aec0f3908d6c93b93161dcb660	Teach CT0 Resist Aqua, Resist Wind and Resist Fire and apply elemental defence to players and servitors
+feat/ct0-enemy-summon	0b9df713bd2c2e4d58209ca209ab2c4754e91e0e	Simplify party pet effect selection and Wind Strike rank guard
+feat/ct0-farm-beast	f8908d1f277fbcb2b8c6a04c9ca824a527986d92	Follow and support the Beast Farm owner with CT0 trained beasts and XML skills
+feat/ct0-flare-link	b1ab8d3db097530820ef6dcf2ab41dc883478b9c	Distinguish offense registrations and reviewed combat gaps in CT0 tree audit
+feat/ct0-gameplay-next	cb5fc54687bfbf16307e4cad0e53afd11f5ba289	Earn third-class supplies through Ice Crystal, alliance quests, fishing and Beast Farm
+feat/ct0-knight-mirrors	0179e612b97e19c1a3be8faaa5bb4f77f873e6a7	Train CT0 knight mirrors and resolve shield-dependent debuff reflection
+feat/ct0-lethal	1855669b8725c5ccd5c8abe117ab1579a74aa7e7	Track six CT0 lethal lessons and document actor-specific outcomes
+feat/ct0-macro-protocol	db6d8026c0ddd672a84563a6544c5316329254f1	Persist CT0 player macros and serialize their shortcut bindings per character
+feat/ct0-mpcc-rights	b6ac8bb6ed0cd8b121e078f641829ed944d390fa	Learn Clan Imperium with a clan crystal and authorize MPCC by active membership
+feat/ct0-pk-credit	f2874f20353b99b6335d46864af561f70730bd8c	Stage CT0 PK credit for resolved player deaths and verify quest 422 entry
+feat/ct0-player-knight-quest402-live	f6e6e634efd7a2fccbecee346708385a022aef51	Connect quest 402 to the game and exercise promotion through live handlers
+feat/ct0-player-trial-duty-live	32d0da1c605dc50b0973c23326421aff09178672	Integrate Trial of Duty with game sessions and PostgreSQL
+feat/ct0-qa-hunt-recovery	a32fa883a2e9b0a520a6e2dcf7dc99dad24273c3	Track QA restock outcomes and defer repeated empty shopping runs
+feat/ct0-qa-pilot	e562e49052e78bd49a17f49ec479871ce6896a61	Defer unavailable QA professions until needed and bound missing NPC command retries
+feat/ct0-quests-112-114	e2a62c7591fd34bc785aab74b59f2d4ca22bdc59	Port Old Manager (114) with durable dialogue choices, owner-bound guardian and Pavel prerequisite
+feat/ct0-quests-119-121	f523f1888e737012751b1938b892772f2b9a2739	Connect Four Goblets party credit and Nameless Spirit exchange to quest 119
+feat/ct0-second-buffs	72ff73da4b27977d5015ffca5a42d5a8853b5910	Train and cast Focus, Acumen and Haste for CT0 second professions
+feat/ct0-second-combat-buffs	9b649cd99f8cbb54d848299e4d5405f8b8ec9988	Teach CT0 Agility, Guidance and Death Whisper and verify modifier ranks after career binding
+feat/ct0-second-magic-buffs	39b06a12010b66f90b39da726354ea2737cf11ab	Bind first-profession buff lessons and verify NPC purchases across class transfers
+feat/ct0-second-squad	482f5a8ab2c4c0aa8cc3a4e515b52846c51c6b11	Verify eight second-class skill lines across trainers, reloads and CT0 weapon data
+feat/ct0-second-support	43d06c8ccdb80bf9366f73e404c5783bcabff619	Verify inherited CT0 support and dagger lessons across second classes
+feat/ct0-second-training	8d3d5de7372272e2bcac167afb99c61058ffab0b	Train 30 CT0 second-class skill lines and resolve control, archery and stat effects
+feat/ct0-sepulchers-entry	5073060781ea24ed2b4a41a8f03a8c5298d0429f	Validate Four Sepulchers party entry and guard atomic pass payment
+feat/ct0-sepulchers-first-room	e6e4d2dc50cf13646aac8001feb38e087a9a2174	Stage durable Four Sepulchers visits, group transfer and first wave behind scenario guard
+feat/ct0-sepulchers-second-room	4da4b3d033fefd47ffb7034f1299262d3c0e5915	Checkpoint disabled second sepulcher room and gate work before pilot review
+feat/ct0-servitor-range	b46754045904dc0675047b8ca85ba250135531eb	Match CT0 servitor buff approach and launch range to Living Worlds 0.1.27
+feat/ct0-servitor-save	f9d647036599b08573e822149c2e49d9491e64a3	Persist CT0 servitor effects and active summon through the owner skill-state transaction
+feat/ct0-servitor-support	280a98f618b126ff789601ebb6671fb00d4f321b	Keep parallel hunting fixes in CT0 training branch
+feat/ct0-shield-control	2655f640e6546a108b4b55e4fffd51055a86dd88	Document 11 CT0 control lessons and remaining third class coverage
+feat/ct0-skill-mastery	ae04282ca30cd664da776d66b58946a76989b110	Verify independent party effects after session initialization and document CT0 mastery rules
+feat/ct0-starter-supplies	2cd8fda51d9855912fdc7bd4c4cb4978d6f41762	Integrate quest paths with fishing, monster effects and raid storage, preserving pet and shot handling
+feat/ct0-third-lessons	1f7bcb5ebc90dfb8247354125fa20415ec5b7855	Record trainer coverage and outstanding third class combinations
+feat/ct0-wizard-integration	dea4049779cf92d838d381b8c81ff9dfef1b6e0b	Combine Wizard preview, schema and quest transfer tests on 1497868
+feat/ct0-wizard-transfer	9108d95399fe4c92243dc7d7e880e9c46af588e8	Exercise isolated Wizard promotion with Levian, saved progress and rollback checks
+feat/ct0-world-wipe	d957dd2bb1119a7bcb2f76118aa8ab28931f7772	Validate panel column privileges against migration 073 and reject partial archive access
+feat/gm-full-buffs	c30c672c0d33c2ba79d46a1b36b6d213cac662a4	Apply 30 compatible max-rank Interlude buffs, songs and dances from the GM console
+feat/gm-progression	6cbce00dae8e0f7e070d0955e98e2a5dc04434bf	Add confirmed Interlude GM item, level and skill grants for self and selected players
+feat/gm-tools	b55583031c5e8ed1f867fd503b3942ff1d0c1928	Merge remote-tracking branch 'origin/main' into feat/gm-tools
+feat/high-five-installer	3c7349b999b0e1da163e5554ad87e90a4494f9ec	Recognize original High Five installations with system/L2.bin
+feat/ingame-gm	7d0278571402b51c8439ac524eb47cc92fa014fe	Connect CT0 companion powers, summon enchantment and persistent pet gear to Gludio
+feat/interlude-market	c40ad1950753d79e5d073bbd720eb020ec655a40	Publish committed drops before refreshing inventory and document market checks
+feat/interlude-shortcuts	b42c7ac4f3b52a1cfeedfddc69142afa9bb46cef	Persist Interlude skill, action and item shortcuts per character and class
+feat/learned-shortcuts	b503025fbf687cef4d8ca71d5a76dbdac641abc9	Refresh existing Interlude shortcuts when skill ranks change without adding bindings
+feat/live-bot-scenes	03616b04851036682cea66da631311f393be08e3	Let nearby players hear short ambient conversations between world hunters
+feat/live-combat-sectors	d6deca51867c58e1f6c61444e65a124d2038ae62	Route CT0 player and monster Attack animations through sector logs in network sessions
+feat/local-bot-behavior	465c9ec565d7cd1cf4350e753509680022f7cf8c	Apply C4 bot profiles between local managed pulses and test live admission and speech
+feat/local-bot-console	86855151cf958919799ff636ee04b39803284056	Integrate per-world Interlude profiles into the local bot console and verify managed sessions
+feat/local-world-bot	29f4cfa22cecc0122485898d815b0e3077c9ddc1	Rebuild retired PostgreSQL primaries as cascading replicas and restart stopped standbys locally
+feat/observer-redirect	f1530f198a63481cb35ea5fdf6a5d07690d69ffb	Merge remote-tracking branch 'origin/main' into feat/observer-redirect
+feat/observer-shared-data	55c84e3dbb1d0a826cb11bb2eb2c38a82cd836db	Merge remote-tracking branch 'origin/main' into feat/observer-shared-data
+feat/profession-spellbooks	38d1b1ef8125db22d2cac01b2279fc98a2eaa000	Use Majesty in standard Knight bot sessions and verify combat and balances after promotion
+feat/public-observer	60e5783ca544e12c7a74d8942df75e1f9116c73c	Open a read-only World Observer and distinguish live bots on the map
+feat/quest-implementation	906ddff702f72abddf326a1cc6b9a35ed3bfdce5	Merge remote-tracking branch 'origin/main' into feat/quest-implementation
+feat/quest421	a81ebec6a4d6c3d176a7e726e293eca3a0084aba	Connect Little Wing’s Big Adventure 421 and persistent dragon evolution to CT0 sessions
+feat/quest422	6cd86150ea17311cc0149a3af3383a6ea76f1f52	Merge remote-tracking branch 'origin/main' into feat/quest422
+feat/quest426	83370e30474b8147e61740feaf8e1ec561cad182	Connect CT0 quest 426 and transactional Fishing Shot exchanges to player sessions
+feat/quest431-432	44d39628c50458fc92160c0e87af44298b1d659a	Checkpoint local hunt quest work for 431, 432, 601 and 602
+feat/racial-training	c1e67d301d9e7c8a3575fb0112d3fc518f7ae6f9	Coordinate Knight pulls and caster recovery and exercise Wizard hunts with 18 bots
+feat/ru-player-text	15df72350da67bdeef1820aa293796903cc16beb	Revert "Localize GM console, player notifications and quest speech in Russian"
+feat/solo-two-bots	e62c014a477a96d77551d2d17f0b40be610f34cb	Enable independent protected hunting parties on Solo 2
+feat/starter-bar	37d2645fbea16b17b0d8d47d7c4548293248690e	Seed class-specific Interlude shortcuts atomically on character creation
+feat/starter-mentor	b4b0beab5d334fcbc64ec245a819e13fe7d3f0f0	Train starter bot parties through CT0 mentors and rotate dwarf Spoil
+feat/starter-spellbooks	595a77d48cea9042bb9adb269d838293d0183d27	Integrate 303167c Cedric career routes with starter book errands and hunting
+feat/world-dialogue	13142e2a70262c8ea617b9f04d672fb1e297f561	Route addressed hunter and party chat to local Ollama without blocking combat
+feat/world-one-trio	229f8abad3442ffc9d78208842e61857e00889d8	Gate one reserved Interlude trio on world one and accept a nearby party guest
+feat/world-party-dialogue	d84460a688c0a1940bf4e3397fcba71103fa3025	Resize live world-one parties across the six Interlude starting areas
+feat/world-session-controls	819ec7c099322071953b30815f31754966e7159a	Scope logout, persistent bot pause and confirmed wipe controls to an Interlude world
+feat/world-start-population	d84460a688c0a1940bf4e3397fcba71103fa3025	Resize live world-one parties across the six Interlude starting areas
+fix/adenamove	f0467cf97f8e814a8daf61f1b1c5af5902a7d50f	Merge remote-tracking branch 'origin/main' into fix/adenamove
+fix/continuous-starter-hunts	a5a231314ccaf7952f06c0af2058e7135adf2081	Retry blocked starter hunts and resume combat around rest and loot
+fix/ct0-aggro-switch	af3803d06115aa01a39e2c5f104526bb3c98344b	Resolve CT0 action and attack targets before ending summon spawn protection
+fix/ct0-ally-midvictory	edda295ff30e0f5196d18a0ab0b27e7565b7f4b5	Recalculate Gludio victory from current clan alliances at capture
+fix/ct0-ally-siege	5191f123094fd8445c66a1fd1e72223ba47ad9b5	Check live CT0 siege zone for alliance dissolution across login and phase changes
+fix/ct0-area-visual	2dbb044d3a81379aad098a032ed67f9de14058c0	Announce CT0 area spell targets at cast start and filter each observer snapshot
+fix/ct0-cast-gauge	a3925b30408aca2ea24c9e2e6f3bdc3a63edd27c	Pair CT0 single-target cast packets before the owner gauge and relay cancellation
+fix/ct0-ci-52767283082	3c770aa3df8848e3010ba6b914b44a7ebabd3712	Handle QA roster close errors and simplify four quest branches
+fix/ct0-dark-stairs	c6a459d845bc57bd664affc46add4376a914bf66	Keep local map bots on the original movement route
+fix/ct0-dark-starter-relogin	f0f18203fed4cf69469d730a40c164dd011a63ae	Restore tutorial guide radar on re-entry and answer Dark Elf starter Script links
+fix/ct0-destroy-item	32586f881af802f38a76291beae40762c769d42f	Fix CT0 inventory trash eligibility, stale bag recovery and destroy updates
+fix/ct0-empty-aura	f7c1bbbe52ed8aa064e74be9ae4d4066d7830dc8	Complete initially empty CT0 magic auras and charge impact MP
+fix/ct0-farm-attacker	d57b366fbfb9e418c6e8d959f8c622a17c65c32f	Target the attacking Beast Farm pet and restore its debuffs across logins
+fix/ct0-fighter-routes	4cfb8881ea6dbdc38a967605ac9fcf43d542a95a	Enable CT0 Aggression ranks 1–12 at first knight trainers
+fix/ct0-first-careers-f2d3c84	5d7592bab0e23ee628253c4780e014a6ed3a446d	Set embedded life.actor after constructing play in seven quest test fixtures
+fix/ct0-formal-disabled	c847711962b240ea76ce36b525406918142a3f99	Disable active CT0 skills in Formal Wear and refresh SkillList on gear changes
+fix/ct0-formal-message	a1088a22a014f6b44d8b6e0e45406c783e0a2e5e	Send CT0 message 1604 for valid skill attempts blocked by Formal Wear
+fix/ct0-guard-launch	f78d851f60b2b2ad4624833aa1e6627a731bc2c7	Send siege guard flame launch before wolf HP and cover stale CT0 summons
+fix/ct0-guard-wolf	68ac6cb2adc6382abec97f376ca1312604b306ee	Track siege guard hate and resolve hits against the active CT0 pet model
+fix/ct0-harne-repeat	e0969178a79def32af7b0fe6c46b741e811364b1	Keep Thifiell trial entry and offer Forgotten Truth before hand-in; scope visibility to Merkenis
+fix/ct0-meat-rollback	d29f1520c4a1b7b8881fbaaad51e945c1dd2fb5f	Keep CT0 party meat delivery connected after confirmed statement rollback
+fix/ct0-meat-tail	71cbf8bd768faa01d1ce34687f67ce44b2f9c6a6	Preserve unattempted Q631 party kills in order after a session tick error
+fix/ct0-npc-port-112879b	a8b1dff4c1927365cd79d342b7b43807ea0088b1	Defer NPC snapshots until Appearing on 112879b and test returns through travelNear
+fix/ct0-party-meat	4dd0af1c00c3968281a7c77dd67212f7ba98e5f6	Route CT0 quest 631 farm kills to one weighted in-range party session
+fix/ct0-pickup-removal	4fc28ce355624c9baa4669a2416cb77783a8269e	Remove collected ground items on CT0 clients and serialize combat deadline updates
+fix/ct0-pilot-1-50	9f188a2e7e8e71e7f0320e50224f739cc47366d4	Cover CT0 landing offsets for Gludio trainers and interrupted Bilia returns
+fix/ct0-qa-errand-integration	b7c3c4abd3bd2e3c6df74d358678b85ca0e1f725	Integrate solo QA routes with persisted town errands and ordered departures
+fix/ct0-qa-route-stalls	e90f0c719b984256bca1f9c0968c0206f03b5eb0	Resume solo QA hunting after town services and bound stalled approaches
+fix/ct0-sepulchers	5911d2571cb2271c89d59cced2f4e114f78f6c53	Port Relics of the Old Empire and award Sepulcher passes through quest 619
+fix/ct0-staticcheck-52774665820	299f1079cf4ed4a3b68fcea06c7c84c4488ea858	Resolve seven staticcheck QF1001 and QF1003 findings for CT0 release
+fix/ct0-staticcheck-52775411971	2226c287041820b6f3dc6d479abc2c246990d771	Clarify skill 248 eligibility and switch on the Rafforty quest stage
+fix/ct0-town-walkers	144547ec0d71831c90bbd7c6abd2f0f200ad80d2	Move CT0 town pets and Schuttgart runners from their shared spawns
+fix/ct0-watch-guard-flame	7279813f7999090041f0bb622ce42eaaf4b576d6	Relay siege guard flame casts to observers of the same visible summon
+fix/ct0-wolf-reconnect	205349f30aa0956b89f54e8679b291cd6536ac7f	Exercise CT0 pet HP, MP and paused debuff time across disconnect and recall
+fix/hunt-no-xp	c213da3a38ab46f4bc340dbaf72cd21c76cf4196	Release refused bot targets while distant teammates regroup and record 500-bot runs
+fix/hunt-wait-observation	75ba06d05c495cb9444857a1638155f81d84abe2	Return separated camp guards to combat and follow allies after failed approaches
+fix/interlude-buttons	46dc41f322c7cbeba6259bd478178fbb98b215b3	Finish keyboard rotation safely on combat transitions and document tested buttons
+fix/interlude-gm-entry	5e727b4867616f90f878ef3ab299e764dc1cf006	Add Interlude GM entry via community and .admin with live authorization
+fix/interlude-map	95991fd1ea04b21981aac4b4ce73859ea7a7f94f	Respond to the Interlude in-game map button after EnterWorld
+fix/remaining-town-visibility	7014b86ab452f86e9eb391968ad866cb8c11f9d5	Ignore old-map motion until Appearing and cover town and starter NPC visibility
+fix/starter-magic-adena	5467a7b6eb1a7985ecd07a57f565e1731de4fca5	Coordinate starter Mystic casts and healing and auto-collect owned monster adena
+fix/world-hunt-recovery	c33472dffea69ae611a6e522e30534113b51dc35	Rejoin hunting parties after training, route around obstacles and replan empty fields
+fix/world-session-atomic	8f324fe42fb269a63edcb150f2a615b76f68e554	Fence session commands by world revision and profile, align wipe readiness and QA lifecycle
+integration/ct0-alliances-mpcc	06803f75f7acf060374fe62351062d4c1dcc97fa	Merge clan Imperium and MPCC rights with CT0 alliances, reputation and world-local crests
+integration/ct0-bartz-dark-local	c85021283500a2030053154b06680b16e65d2682	Merge CT0 Dark Elven Village and QA pilot with Bartz and persisted bot errands
+integration/ct0-complete-wave	c2b3ce13e92cdf0f329f9b89b0d5794b4c25ec93	Review completed CT0 skills through Wrath and quests through Ocean of Distant Stars
+integration/ct0-dark-release	e92c433caca29fb64cc7fb23778e541715f52bc4	Merge CT0 errands 165–170 and verify Kristin offers both delivery and shackle quests
+integration/ct0-dec30-ready	73f6c823b3e7b3e46ab5f018c6569cb7fbd8c847	Integrate CT0 quests and recovery skills for local static review
+integration/ct0-github-four	a66a72cfdb6ce5a8bd7fd2953f0857b57c7a5d7f	Merge Bartz tactics and three CT0 training branches using the consolidated second profession implementation
+integration/ct0-github-four-starter-qa	f34196e6a49c3919d8a4c05211ae82d383ed5c1c	Integrate verified CT0 fixes b7c3c4a
+integration/ct0-pet-slot-access	da59ae8a140782cde328c99af349e10139fe3b59	Check actual pet slot permission at startup and test grant and revocation
+integration/ct0-pickup-skills	66fa4012691f7fc3b5c1ed76cbad1bb7df56e092	Reconcile Gate Chant and pickup cleanup with GM travel, bot timers and five-minute drops
+integration/ct0-quest-candidate-2	14d722e0e9d9313f915220c49d617b83258b6b4c	Integrate CT0 quests and skills with village routing, QA and NPC visibility
+integration/ct0-quest-release-stage	a1faf7b654063fc92d1260aac209b4705771207a	Preserve Bartz memory error handling alongside CT0 quests
+integration/ct0-release-064	e8142582c0385028f701667e4afcce1d1174d6c1	Merge gameplay and world profiles with latest player portal
+integration/ct0-sagas-bots	e8f7935b2f3332205e33dccdc69b0e7e5a1e03a3	Document shared loot and per-world schema ordering
+integration/ct0-trio-064	5bf7a9fa9477495209ecb60818be527074630d94	Merge commit '229f8ab' into integration/ct0-trio-064
+integration/ct0-unified	17133c0fd4b889051f37115aa6383b29512f1fee	Complete four hunts, route overlapping Noblesse and party events, verify unified CT0 release
+integration/world-dialogue-2	c6153330c2c7e0f7eafc88a7fc4c9b71c5b0a23f	Connect local hunter dialogue with isolated per-world profiles and party chat
+local/baby-reconnect	5602746cddc38e8ea7af783a775c32f7f34c66d9	Restore active baby pets on profession session reconnect
+local/compact-entry	d1db85a1871f828a91eac66a9b1725806d85c75e	Scope onboarding reads to relevant sections and map common Go test entry points
+local/ct0-admin-review	46f8118e47c82cccb9e89490f672b79ffe970f4c	Align installer checks with scoped grants in migration 073
+local/ct0-ally-review	92e2c1595bc687d35298099b3363f3a2a82d17c3	Review CT0 alliances on local NPC integration
+local/ct0-dark-release-review	69585c2898f0da93028c1ca69653146497cd9bdd	Review CT0 dark village quests with Merkenis completion dialogue
+local/ct0-dark-starter-review	2b1a279b71e8d3eff3a3631fd0accb684d9fc15c	Integrate c6a459d for local verification
+local/ct0-level50-review	c4b3fd6b35d41a2568faa2f0dcafbb83db6464ab	Review skills through 5fbb7f6
+local/ct0-merge-review-71e0b8f	ad858dcab9dbdf746c30f07f94d99f0322b8808d	Record combined CT0 checks and isolated Wizard fixtures
+local/ct0-next-mastery	54aea264b5dc859d8b4210a85a1af42699ac2888	Train CT0 Backstab with positional blows, direct HP and separate Lethal
+local/ct0-next-threat	543cd80c90aff902d002c5ab796748ab37e1eb41	Resolve CT0 Confusion, Trick, Switch and Peace against NPC threat tables
+local/ct0-pilot-relief-review	72e2e8b72868f02516a94b99fddba39cad93680f	Review QA routing through 9f188a2
+local/ct0-quests-107-121	41f5f614cb406efb32a15031de9cca85ccf1f36d	Integrate CT0 quests 107–121 for local static review
+local/ct0-quests-620-review	4b5e129c78b49b281c9a03fdedb51dd7b021d5cf	Integrate CT0 quests 107–121 and 620 for local static review
+local/ct0-quests-academy-review	20638f5915014ffd6a1ad2a99d3bad750a4ff59f	Restore Tunatun only when the profession loader provided quest pages
+local/ct0-second-mastery	712be3f0664d72644d081ba98519249cd37586dc	Resolve Quick Recovery and CT0 polearm mastery with secondary PvE impacts
+local/ct0-second-threat	4fe9147650a73ecd3494538aa4f0d8537261a78e	Apply CT0 single-target Charm and Aggression against NPCs without physical damage
+local/ct0-skills-quest-review	03d57f662e0bb3dc164ecf3b2b325e8dac355d09	Review local CT0 integration with 15cbf42
+local/ct0-social-quest-review	4372614807f27bb3963bf49a6c9925fcf774962d	Review local CT0 integration with f5db42a
+local/ct0-verified-2b08341	2b083415525d8d265288b7122ad979b6f875cfc5	Convert the entire private Living Worlds XML set for game and Observer
+local/inventory-trash-only	11a48150b0aefac3494aa77b0edd5db176ec8f98	Fix CT0 inventory trash updates and remove unrelated movement restrictions
+local/port-review	27264b354ed2f16bfb6faf2427dd7f2a5e4e4085	Integrate gated NPC snapshots after Appearing for local verification
+local/q003-seal	8533978d8d9eed84a1d6c7a73c350010c7586041	Port CT0 quest 3 with party material rolls and transactional completion
+local/q004-q005	34eb7ea9457013f89d289e13fad008161ca13543	Route Paagrio gifts at shared NPCs and port CT0 Miner's Favor with atomic quest rewards
+local/q005-221-q008-q009	226b7f1f613aebe1a9960c1d33420e8ba6fb290b	Implement CT0 travel quests 8 and 9 and reject incomplete NPC sets
+local/q006-q007	4b1b8a740a8824caa8daa6a4eaa7f8d8f72c4f6e	Connect CT0 travel quests 6 and 7 to Interlude sessions and atomic story rewards
+local/q007-duty-q010	ae24b1c1275225cc9bdc3983b30cd924d25920f3	Connect CT0 Into the World to dwarf sessions and shared NPCs
+local/q011-q012	2874d9103bfe3901f859a1856baf695ed919f488	Implement CT0 secret meetings 11 and 12 with independent deliveries and atomic XP
+local/q013-q014	da59e7c6b291b404c2301deeee6a836f8efe0321	Implement Whereabouts of the Archaeologist (14) and verify independent Goddard deliveries
+local/q015-q016	978667045c11174dcaea39f5159743dd87b49e85	Implement Sweet Whispers and The Coming Darkness with ordered altar interactions and independent turn-ins
+local/q017-q018	0eccb95c8b099ef19bc32a94524e4bfdfaa152de	Port CT0 Light and Darkness and Meeting with the Golden Ram to game sessions
+local/q019-q020	76f16b8783e4f86dc0ec4123beec46cc2cc4670c	Port CT0 quests 19 and 20 with final Beast Farm growth and transactional jewel award
+local/q021-q022	69569fe6c7e9944c6c9d8e99ef5f23c9dd8fa142	Port Tragedy in von Hellmann Forest with timed encounters and transactional progression
+local/q023-q024	83d9a349a19f7981a034677749703123480e77e7	Port CT0 quests 23 and 24 with Lidia's hairpin, timed dig and night Dorian encounter
+local/q025-q026	8def651f39a4a5e6dc3425eb6687c16904e096f0	Port CT0 quest 25 with repeatable endings and transactional jewellery rewards
+local/q027-q028	86aa9589bd97a48ecc2d580558fd4f09d63bd6b8	Port CT0 fishing quests 27 and 28 with special bait prerequisites and party collection
+local/q029-q030	307c9d0c7e395ee70ac7b2c1791ab54214bac713	Port CT0 Earth and Fire fishing quests 29–30 and special bait quests 52–53
+local/q031-q032	9c61179a3a9a591894388120cb46fc1ca74ae09e	Port Living Worlds quests 31 and 32 with weighted party herbs and transactional rewards
+local/q033-q037	6254bd2d47a4c49ac85e3446899c5a288c434cd1	Complete Formal Wear with jewelry, sewing kit, shared NPCs and alldress equipment
+local/q038-q039	b31bd19c22676d9667ef750e0a85c065f111a073	Port Dragon Fangs and Red Eyed Invaders with shared NPC menus and weighted party drops
+local/q042-q043	8c172bacdf1c5724c0093f0a33cd0662f62da213	Port Help the Uncle and Help the Sister with pet tickets, exchange and baby summons
+local/q044-q049	1ef5228357dfb59cd54724379c1b1c6a0a8c60f8	Port return journeys 45–49 and preserve Trial of Duty at Dustin
+local/quest101-102	1dcfdafa747db3f1c4bebbf750310358d44d0eab	Include CT0 quests 101 and 102 in imports and persist each sentinel delivery
+local/quest103-104	f5db42ab5fabfcf2046a78ae585a300e6feecacd	Port CT0 quests 103 and 104 with party credit and individual equipped mirror wands
+local/return-scrolls	e2da057c1916fcfddc2c86a9d8f31d749c4467e8	Cast CT0 home scrolls 7554–7558 through UseItem and skill 2214
+local/solo746-direct-f69dfc8	f69dfc8ddd4e5a95f916599cd20aa6a4435ceaad	Connect Solo746 directly to the dacha game endpoint independent of web DNS
+local/teleport-appearing	6067e3a5b8370fa1a30d8ccdedd330e9792f19bf	Defer NPC snapshots until CT0 Appearing and rebuild overlapping views
+local/town-npc-z	0f6cd7084312c93158afa1b998ee6ca4480e01a5	Align sunken fixed town NPCs only on verified walkable floors
+perf/combatview-integrated	8280ef5b97b2f3bb58070807b99f3fdd3a2db6c6	Merge combat animation batching alongside the shared NPC visibility index
+perf/combatview-release	eed1d37bd44127ac92947145834251c0a2ce95ec	Add sector batching for mass battle animations and verify recipient coverage
+perf/connection-limits	9f367d5402b195a0a9e76548731b06271c235cd7	Group mass battle animations by attacker and target neighborhoods on isolated arena
+points/0868a91c	0868a91cc241787dda44645d3c3444d801dd7c33	Review local CT0 integration with edda295
+points/144547ec	144547ec0d71831c90bbd7c6abd2f0f200ad80d2	Move CT0 town pets and Schuttgart runners from their shared spawns
+points/1a8e2ab0	1a8e2ab04e5a0344803285d975194074e8f822f5	Backfill legacy clan prerequisites and protect academy rollback
+points/20638f59	20638f5915014ffd6a1ad2a99d3bad750a4ff59f	Restore Tunatun only when the profession loader provided quest pages
+points/46f8118e	46f8118e47c82cccb9e89490f672b79ffe970f4c	Align installer checks with scoped grants in migration 073
+points/4da4b3d0	4da4b3d033fefd47ffb7034f1299262d3c0e5915	Checkpoint disabled second sepulcher room and gate work before pilot review
+points/5435fb87	5435fb879f2aa6c5f5d5e1adb5169eb277b4b6cf	Port CT0 combat skills, over-hit and two quest handlers with reference tests
+points/d1db85a1	d1db85a1871f828a91eac66a9b1725806d85c75e	Scope onboarding reads to relevant sections and map common Go test entry points
+points/db6d8026	db6d8026c0ddd672a84563a6544c5316329254f1	Persist CT0 player macros and serialize their shortcut bindings per character
+release/default-bot-russian	aea1afd65340a091e6c44c5e670d0b6d9d6c63af	Default bot speech to Russian and expose localized language choices
+release/portal-login	9f55d5659ddcc3efe823d4b45bdb25d2dcd2e387	Use player usernames without email collection or recovery
+release/portal059	a715b8ba5f847e15ffb741d3d83df21783013417	Add isolated Keycloak player portal, public live world summaries and two Windows installers
+review/ct0-death-xp-9f13bf5	9f13bf51cdd13e8728b296a81e5b83b7fbf9d7ca	Guard against unearned Resurrection XP without a player death debit
+review/npc-floors-27264b3	29355915a728e293306ab2d605c1a8951763070d	Accept pending Appearing after death and cover sampled town floors and tower returns
+test/ct0-farm-debuff-reach	258064969734b3adcd1f42e1eb04ac08b6b4e649	Use CT0 Beast Farm debuffs against verified attackers and guard in-flight effects
+test/ct0-wind-strike	5d929f1dcf76085a56ff852114a9f03dc1182061	Keep NPC counterattacks out of the Wind Strike cast gauge test

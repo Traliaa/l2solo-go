@@ -1,0 +1,318 @@
+diff --git a/docs/FEATURE_PARITY.md b/docs/FEATURE_PARITY.md
+index 93fed6e3bb8bd54ee9c30e32a4e868a01fd758f5..1d8f9d265282f24c23ba042a38c9903d25501ea8 100644
+--- a/docs/FEATURE_PARITY.md
++++ b/docs/FEATURE_PARITY.md
+@@ -3,7 +3,7 @@
+ |Область|L2Solo по исходникам и README|Go 0.4|
+ |---|---|---|
+ |Панель быстрого доступа Interlude|Ярлыки персонажа|11 страниц по 12 ячеек. Активные навыки, действия и предметы. Сохранение по миру, персонажу и классу. Макросы и рецепты пока не поддерживаются.|
+-|[Портал игроков](PLAYER_PORTAL.md)|Регистрация и установка|Отдельный realm Keycloak по логину без почты, игровой логин, два Windows-лаунчера и публичная сводка Interlude. Для Windows предусмотрены полный комплект и отдельный лаунчер для существующей установки с подписанным обновлением и резервной копией. В меню консоли есть ссылка на сайт игроков. Загрузки доступны только через портал. Обзор на l2-world.etk3.xyz доступен гостям. Карта каждого мира показывает ботов отдельным цветом и позволяет найти их. Счётчик игроков исключает ботов.|
++|[Портал игроков](PLAYER_PORTAL.md)|Регистрация и установка|Отдельный realm Keycloak по логину без почты, игровой логин, два Windows-лаунчера и публичная сводка Interlude. Для Windows предусмотрены полный комплект и отдельный лаунчер для существующей установки с подписанным обновлением и резервной копией. В меню консоли есть ссылка на сайт игроков. Загрузки доступны только через портал. При недоступном сайте установленную игру можно запустить без проверки файлов и обновления после подтверждения. Обзор на l2-world.etk3.xyz доступен гостям. Карта каждого мира показывает ботов отдельным цветом и позволяет найти их. Счётчик игроков исключает ботов.|
+ |Игровые аккаунты|Стиль лаунчера L2Solo C4|Поиск, фильтры доступа, создание аккаунта, персонажи и онлайн по серверам для администратора, права GM отдельно для каждого мира Interlude и подтверждение общей блокировки. В боковой колонке серверы и десять последних действий.|
+ |High Five|World Observer|[Общая база HF5](HF5_CATALOG.md), поиск по имени и ID, карточки и XML. Живая карта требует игрового модуля HF5.|
+ |Панель миров|Администрирование|[Профили Interlude](BOT_SETTINGS.md) с отдельными множителями, ключами и ревизиями. World Observer открывается в новой вкладке. Для каждого запущенного мира Interlude доступны сводка, живая карта, персонажи и рейтинг. Выбор сохраняется в пределах вкладки. Остановленные миры остаются в списке. Каталог общий для Interlude.|
+diff --git a/docs/PLAYER_PORTAL.md b/docs/PLAYER_PORTAL.md
+index 9084ad888be22948521313af789752f101018119..3c67c4b415690d32a392adaf24f6f3aa2722a548 100644
+--- a/docs/PLAYER_PORTAL.md
++++ b/docs/PLAYER_PORTAL.md
+@@ -50,3 +50,9 @@ OPENSSL=/opt/homebrew/bin/openssl python3 package_client.py Interlude /work/clea
+ Проверить оба варианта на Windows, затем подготовить согласованный набор ZIP, JSON и переменных SHA-256. Сохранить предыдущий релиз и конфигурацию для возврата. При ошибке замены лаунчер пытается вернуть исходные файлы. Для ручного отката закрыть игру, удалить только добавленные файлы по списку added.txt из соответствующей L2Solo-backup-* и восстановить сохранённые каталоги оттуда. После аварийного выключения проверить состояние файлов и резервную копию до удаления оставшейся .l2solo-update. Автоматического восстановления после потери питания нет.
+ 
+ При сборке из каталогов клиента имена верхних папок приводятся к нижнему регистру. Для чистой установки можно указать `--full --default-user /work/stock/user.ini` с проверенным заводским файлом управления. Этот файл не входит в патч. В состав ресурсов входят также BMP, UIX и UGX. Данные прежней установки пользователя, резервные копии, журналы и сторонние загрузчики не должны попадать в раздачу. При потоковой сборке в закрытом каталоге проверять итоговый ZIP по SHA-256, CRC каждого файла и манифесту патча до смены каталога портала.
++
++### Запуск при недоступном сайте
++
++Для уже установленной игры лаунчер предлагает запуск без обновления при сетевой ошибке или HTTP 5xx. Запрос списка файлов ограничен 8 секундами. Игровой сервер по-прежнему должен быть доступен. Для новой установки нужен сайт.
++
++При таком запуске лаунчер не читает локальные списки и не сверяет файлы клиента. Он находит system/L2.exe и спрашивает подтверждение, по умолчанию выбран отказ. Игра может не запуститься, если отсутствует необходимая DLL или повреждены данные. При доступном сайте сохраняются штатная проверка клиента и проверка подписи. Ошибки сертификата, подписи, контрольной суммы и установки не разрешают запуск без проверки.
+diff --git a/docs/PROGRESS.md b/docs/PROGRESS.md
+index 638cdc4ee31aed7805eb04f50d9b39e711021194..a45b7ce9732999cd1d268bf91d757772c27e61c1 100644
+--- a/docs/PROGRESS.md
++++ b/docs/PROGRESS.md
+@@ -1690,3 +1690,11 @@ GET и HEAD на /observer и /observer/ перенаправляются на 
+ 
+ Сервер принимает назначение и удаление ярлыков, при входе загружает сохранённые позиции для персонажа и активного класса. Уровень навыка берётся из серверного списка. Пассивные навыки, отсутствующие в сумке предметы и неверные позиции отклоняются. Ярлык действия сам по себе не добавляет поддержку выполнения этого действия.
+ На временной PostgreSQL проверены замена, повторное удаление, восстановление из новой сессии, разделение классов и пакеты тестового клиента. Миграция 065 добавляет таблицы в существующие миры Interlude. Проверены внешний ключ каждого мира, права записи и откат пустых таблиц. Для отката сборки таблицы можно оставить. Down запрещён при наличии сохранённых раскладок. Графический клиент не проверялся.
++
++### Запуск без сайта обновлений
++
++Windows x64, Interlude и High Five. Добавлены подтверждение запуска и локальная проверка по подписанной версии при недоступности сайта. При проверке на временной копии Interlude выявлены изменяемые координаты окон в WindowsInfo.ini. Этот файл исключён из локального сравнения. Проверены отказы соединения, таймаут, HTTP 5xx, отказ при изменении EXE, повреждении кэша и незавершённом обновлении. Пройдены сборка web и сервера, тесты с race, vet и отдельный запуск линтера CI с Go 1.26.10, сборка и проверка обоих ZIP. Запуск на Windows и вход в игровой мир не проверялись. Публикации не было.
++
++### Запуск без проверки файлов при сетевом сбое
++
++Убраны локальные списки и проверка целостности при недоступности сайта. Перед запуском требуется подтверждение. При штатном ответе проверяются подпись и файлы клиента. Сборка для Windows x64, go vet, race и линтер bootstrap прошли. В тесте с имитацией сети и Windows проверены обе хроники, отсутствие Fire.dll, повреждённый старый кэш, согласие и отказ, таймаут, HTTP 503, 403, 404 и повреждённый ответ. Запуск игры на Windows не проверялся.
+diff --git a/windows746/bootstrap/install.go b/windows746/bootstrap/install.go
+index 89b0c81acd99dec308fa0b0abcb0600664cc6633..71c556e8a97afd562964d5a80ff66e44af821f60 100644
+--- a/windows746/bootstrap/install.go
++++ b/windows746/bootstrap/install.go
+@@ -70,9 +70,12 @@ func install(client *http.Client, link, dest string) error {
+ func downloadLimited(client *http.Client, link, path, sum string, maxSize int64) error {
+ 	res, err := client.Get(link)
+ 	if err != nil {
+-		return err
++		return transferError(err)
+ 	}
+ 	defer res.Body.Close()
++	if res.StatusCode >= 500 && res.StatusCode < 600 {
++		return fmt.Errorf("%w: %s", ErrUnavailable, res.Status)
++	}
+ 	if res.StatusCode != 200 || res.ContentLength < 1 || res.ContentLength > maxSize {
+ 		return errors.New("неверный ответ сервера загрузки")
+ 	}
+@@ -86,7 +89,7 @@ func downloadLimited(client *http.Client, link, path, sum string, maxSize int64)
+ 		n, e := io.CopyN(io.MultiWriter(hash, f), res.Body, min(32<<20, res.ContentLength-total))
+ 		if e != nil {
+ 			_ = f.Close()
+-			return e
++			return transferError(e)
+ 		}
+ 		total += n
+ 		fmt.Printf("\rЗагрузка %d / %d МБ", total>>20, res.ContentLength>>20)
+diff --git a/windows746/bootstrap/offline.go b/windows746/bootstrap/offline.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..046a9bed9415fc85af2cc179b156769942173acb
+--- /dev/null
++++ b/windows746/bootstrap/offline.go
+@@ -0,0 +1,20 @@
++package bootstrap
++
++import (
++	"errors"
++	"fmt"
++	"io"
++	"net"
++	"os"
++)
++
++var ErrUnavailable = errors.New("сервер обновлений недоступен")
++
++func transferError(err error) error {
++	var op *net.OpError
++	if os.IsTimeout(err) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) ||
++		(errors.As(err, &op) && (op.Op == "dial" || op.Op == "read" || op.Op == "write")) {
++		return fmt.Errorf("%w: %w", ErrUnavailable, err)
++	}
++	return err
++}
+diff --git a/windows746/bootstrap/offline_test.go b/windows746/bootstrap/offline_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..84eb49a77ea04c927b8e761f1fb85717f0dd6d33
+--- /dev/null
++++ b/windows746/bootstrap/offline_test.go
+@@ -0,0 +1,45 @@
++package bootstrap
++
++import (
++	"crypto/x509"
++	"errors"
++	"net/http"
++	"net/http/httptest"
++	"net/url"
++	"testing"
++	"time"
++)
++
++func TestUnavailable(t *testing.T) {
++	for _, status := range []int{200, 403, 404, 503, 504, 0} {
++		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++			if status == 0 {
++				<-r.Context().Done()
++				return
++			}
++			w.WriteHeader(status)
++		}))
++		client := srv.Client()
++		if status == 0 {
++			client.Timeout = 100 * time.Millisecond
++		}
++		_, err := check(client, srv.URL+"/patch", t.TempDir(), "Interlude", nil)
++		srv.Close()
++		if err == nil || errors.Is(err, ErrUnavailable) != (status == 0 || status >= 500) {
++			t.Errorf("status %d: %v", status, err)
++		}
++	}
++	srv := httptest.NewServer(http.NotFoundHandler())
++	srv.Close()
++	_, err := check(srv.Client(), srv.URL+"/patch", t.TempDir(), "Interlude", nil)
++	if !errors.Is(err, ErrUnavailable) {
++		t.Fatal(err)
++	}
++}
++
++func TestCertificateFailureIsNotOffline(t *testing.T) {
++	err := &url.Error{Op: "Get", URL: "https://example.invalid", Err: x509.UnknownAuthorityError{}}
++	if errors.Is(transferError(err), ErrUnavailable) {
++		t.Fatal("certificate failure classified as outage")
++	}
++}
+diff --git a/windows746/bootstrap/texts_darwin.go b/windows746/bootstrap/texts_darwin.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..d4f259ee4183eb8f5bd855ed2c70ac146f093221
+--- /dev/null
++++ b/windows746/bootstrap/texts_darwin.go
+@@ -0,0 +1,59 @@
++package bootstrap
++
++import (
++	"errors"
++	"os"
++	"path/filepath"
++	"slices"
++)
++
++// The Windows distribution also ships a different executable. Only the
++// language resources are shared with the CrossOver installation.
++var textFiles = []string{
++	"system/itemname-e.dat", "system/skillname-e.dat", "system/questname-e.dat",
++	"system/LargeFont-r.gly", "system/SmallFont-r.gly", "system/largefont-e.gly",
++	"system/smallfont-e.gly", "system/TTFontInfo.ini",
++	"systextures/L2Font-e.utx", "systextures/L2Font-r.utx",
++}
++
++func (p *Plan) ApplyTexts() (string, error) {
++	if p.spec.Edition != "Interlude" {
++		return "", errors.New("ожидался Interlude")
++	}
++	local := *p
++	local.changes = nil
++	local.spec.Files = make(map[string]string)
++	for _, name := range textFiles {
++		sum, ok := p.spec.Files[name]
++		if !ok {
++			return "", errors.New("неполный набор текстов и шрифтов: " + name)
++		}
++		local.spec.Files[name] = sum
++	}
++	if err := local.inspect(); err != nil || local.Count() == 0 {
++		return "", err
++	}
++	lock := filepath.Join(p.root, ".l2solo-update")
++	if err := os.Mkdir(lock, 0700); err != nil {
++		return "", err
++	}
++	defer os.RemoveAll(lock)
++	path := filepath.Join(lock, "update.zip")
++	if err := downloadLimited(p.client, p.url, path, p.spec.Archive, 512<<20); err != nil {
++		return "", err
++	}
++	// Verify the complete signed archive, extracting only selected changes.
++	full := *p
++	full.changes = local.changes
++	if err := full.stage(path, lock); err != nil {
++		return "", err
++	}
++	old := slices.Clone(local.changes)
++	if err := local.inspect(); err != nil {
++		return "", err
++	}
++	if !slices.Equal(old, local.changes) {
++		return "", errors.New("состав файлов изменился")
++	}
++	return local.commit(lock, os.Rename)
++}
+diff --git a/windows746/bootstrap/update.go b/windows746/bootstrap/update.go
+index 0ce3e95fa8e66bc9bf5c73322753b640de813e19..41a68f76deafc7e85f4cf92177b349f802ebc9cc 100644
+--- a/windows746/bootstrap/update.go
++++ b/windows746/bootstrap/update.go
+@@ -2,6 +2,7 @@ package bootstrap
+ 
+ import (
+ 	"archive/zip"
++	"context"
+ 	"crypto/ed25519"
+ 	"crypto/sha256"
+ 	"encoding/hex"
+@@ -135,11 +136,20 @@ func Check(root, edition string) (*Plan, error) {
+ 	return check(client, origin+"Patch-"+edition, root, edition, key)
+ }
+ func check(client *http.Client, url, root, edition string, key ed25519.PublicKey) (*Plan, error) {
+-	res, err := client.Get(url + ".json")
++	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
++	defer cancel()
++	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url+".json", nil)
+ 	if err != nil {
+ 		return nil, err
+ 	}
++	res, err := client.Do(req)
++	if err != nil {
++		return nil, transferError(err)
++	}
+ 	defer res.Body.Close()
++	if res.StatusCode >= 500 && res.StatusCode < 600 {
++		return nil, fmt.Errorf("%w: %s", ErrUnavailable, res.Status)
++	}
+ 	if res.StatusCode == 404 {
+ 		return nil, fmt.Errorf("патч %s ещё не опубликован. Файлы не изменены", edition)
+ 	}
+@@ -148,7 +158,7 @@ func check(client *http.Client, url, root, edition string, key ed25519.PublicKey
+ 	}
+ 	raw, err := io.ReadAll(io.LimitReader(res.Body, 2<<20))
+ 	if err != nil {
+-		return nil, err
++		return nil, transferError(err)
+ 	}
+ 	m, err := parse(raw, edition, key)
+ 	if err != nil {
+diff --git a/windows746/build_portal.py b/windows746/build_portal.py
+index 1242c48c36c407f500cdf51f1b7506786a81124d..b8a55923694a8241174350c2dfebd9b1a2ec0bdb 100644
+--- a/windows746/build_portal.py
++++ b/windows746/build_portal.py
+@@ -20,5 +20,5 @@ for edition in ("Interlude", "HighFive"):
+                        env=dict(os.environ, GOOS="windows", GOARCH="amd64", CGO_ENABLED="0"), check=True)
+         with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
+             z.write(exe, exe.name)
+-            z.writestr("README.txt", "L2Solo · " + edition + "\r\nЕсли клиент установлен, распакуйте лаунчер рядом с папкой system или выберите " + select + " при запуске. Для загрузки новой игры запустите лаунчер в пустой папке и выберите «Нет». Закройте игру перед обновлением. Лаунчер проверит хроники, подпись и SHA-256. Исходные файлы сохраняются в L2Solo-backup-*. Для ручного отката закройте игру, удалите только файлы из списка added.txt относительно корня игры, затем верните содержимое system и systextures из резервной копии. Для входа используйте игровой пароль.\r\n")
++            z.writestr("README.txt", "L2Solo · " + edition + "\r\nЕсли клиент установлен, распакуйте лаунчер рядом с папкой system или выберите " + select + " при запуске. Для загрузки новой игры запустите лаунчер в пустой папке и выберите «Нет». Закройте игру перед обновлением. Лаунчер проверит хроники, подпись и SHA-256. Исходные файлы сохраняются в L2Solo-backup-*. Для ручного отката закройте игру, удалите только файлы из списка added.txt относительно корня игры, затем верните содержимое system и systextures из резервной копии. Если сайт недоступен, можно запустить установленную игру без проверки файлов и обновления. Подтверждайте запуск только для доверенного клиента. Для входа используйте игровой пароль.\r\n")
+     print(hashlib.sha256(target.read_bytes()).hexdigest(), target)
+diff --git a/windows746/portal_windows.go b/windows746/portal_windows.go
+index d85541bed35f8f4335062e3d4fce2e37e5345970..170a8a2657e19545f51c2d8691e0fa49d6c35935 100644
+--- a/windows746/portal_windows.go
++++ b/windows746/portal_windows.go
+@@ -3,6 +3,7 @@
+ package main
+ 
+ import (
++	"errors"
+ 	"fmt"
+ 	"net"
+ 	"os"
+@@ -128,18 +129,22 @@ func runPortalLauncher() error {
+ 	defer listener.Close()
+ 	fmt.Println("L2Solo ·", edition, "— проверка клиента", dest)
+ 	plan, err := bootstrap.Check(dest, edition)
+-	if err != nil {
+-		return err
+-	}
+-	if plan.Count() > 0 {
++	if err == nil && plan.Count() > 0 {
+ 		if message(fmt.Sprintf("Обновить файлы (%d) в папке %s?\n\nЗакройте игру. Оригиналы будут сохранены в L2Solo-backup рядом с папкой system.", plan.Count(), dest), 0x124) != 6 {
+ 			return nil
+ 		}
+-		backup, e := plan.Apply()
+-		if e != nil {
+-			return e
++		var backup string
++		backup, err = plan.Apply()
++		if err == nil {
++			fmt.Println("Резервная копия:", backup)
+ 		}
+-		fmt.Println("Резервная копия:", backup)
++	}
++	prompt := "Запустить игру?\n"
++	if errors.Is(err, bootstrap.ErrUnavailable) {
++		fmt.Println(err)
++		prompt = "Сайт обновлений недоступен. Запускать игру стоит только из доверенной папки.\n\nЗапустить игру без проверки файлов и обновления?\n"
++	} else if err != nil {
++		return err
+ 	}
+ 	dir := filepath.Join(dest, "system")
+ 	exe := filepath.Join(dir, "L2.exe")
+@@ -150,7 +155,7 @@ func runPortalLauncher() error {
+ 	if !info.Mode().IsRegular() || info.Size() == 0 {
+ 		return fmt.Errorf("неверный файл L2.exe")
+ 	}
+-	if message("Запустить "+exe+"?\nИгровой сервер L2Solo · "+gameIP+":2106\nНе вводите в игре пароль от сайта.", 0x124) != 6 {
++	if message(prompt+exe+"\nИгровой сервер L2Solo · "+gameIP+":2106\nНе вводите в игре пароль от сайта.", 0x124) != 6 {
+ 		return nil
+ 	}
+ 	go serve(listener)

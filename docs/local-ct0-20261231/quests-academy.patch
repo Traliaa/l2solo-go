@@ -1,0 +1,5500 @@
+diff --git a/internal/interlude/academy_access_test.go b/internal/interlude/academy_access_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..dbc2621762a330f9bdcf69ee8219fa775bc4868f
+--- /dev/null
++++ b/internal/interlude/academy_access_test.go
+@@ -0,0 +1,195 @@
++package interlude
++
++import (
++	"context"
++	"fmt"
++	"os"
++	"testing"
++	"time"
++
++	"l2solo/internal/storage"
++)
++
++func TestAcademyClanMenuAndInvitation(t *testing.T) {
++	g := &Game{}
++	g.dwarves = &dwarfPack{academyLink: `<a action="bypass Script ClanMaster 9000-12a.htm">`, pages: map[int32]map[string]string{118: {}}}
++	leader := &participant{id: 1, clan: clanRecord{id: 1, leader: true, rank: 4, name: "Dawn"}}
++	pupil := &participant{id: 2}
++	g.chat = map[*participant]chan packet{pupil: make(chan packet, 1)}
++	s := &play{game: g}
++	s.actor = leader
++	menu := func() string { return s.clanMenu("<body></body>") }
++	invite := func() bool { return g.socialLocked(leader, packet{0x24}.ints(pupil.id, -1), time.Unix(1, 0)) }
++	pupil.view.Store(&peerView{level: 40, peerLook: peerLook{class: 15}})
++	if !hasBypass(menu(), "ClanRaise 4") || hasBypass(menu(), academyOpen) || invite() {
++		t.Fatal("rank 4")
++	}
++	leader.clan.rank = 5
++	if hasBypass(menu(), "ClanRaise 5") || !hasBypass(menu(), academyOpen) {
++		t.Fatal("rank 5")
++	}
++	leader.clan.leader = false
++	if hasBypass(menu(), academyOpen) || invite() {
++		t.Fatal("non-leader")
++	}
++	leader.clan.leader = true
++	for _, v := range []*peerView{nil, {level: 41, peerLook: peerLook{class: 15}}, {level: 40, peerLook: peerLook{class: 16}}} {
++		pupil.view.Store(v)
++		if invite() {
++			t.Fatal("invalid invitation", v)
++		}
++	}
++	pupil.view.Store(&peerView{level: 40, peerLook: peerLook{class: 15}})
++	if !invite() || !pupil.clanInvite.academy || invite() {
++		t.Fatal("academy invitation")
++	}
++}
++
++// Requires a disposable quest database with 074 and the private CT0 pack.
++func TestAcademyPromotionAndSponsor(t *testing.T) {
++	root := os.Getenv("TEST_DESTINY")
++	if root == "" || os.Getenv("TEST_QUEST404_DB") == "" {
++		t.Skip("requires private pack and disposable PostgreSQL")
++	}
++	must := func(err error) {
++		t.Helper()
++		if err != nil {
++			t.Fatal(err)
++		}
++	}
++	pack, err := loadGamePack(root, "")
++	must(err)
++	if pack.dwarves == nil || pack.dwarves.pages[118] == nil {
++		t.Fatal("missing academy quest")
++	}
++	found := false
++	for _, cell := range pack.npcs {
++		for _, mob := range cell {
++			if mob.data.ID != 18001 {
++				continue
++			}
++			for _, drop := range mob.data.roll(60, func() float64 { return 0 }) {
++				if drop.ID == 1419 {
++					found = true
++				}
++			}
++		}
++	}
++	if !found {
++		t.Fatal("missing Blood Queen or Blood Mark")
++	}
++	pack.geo, err = parseRegion(flatMap(0))
++	must(err)
++	ctx, _, db, leader := quest404Database(t)
++	_, _, _, pupil := quest404Database(t)
++	g := &Game{gamePack: pack, db: db, q: storage.New(db), olympiadLimit: -1}
++	exec := func(query string, args ...any) { t.Helper(); _, err := db.ExecContext(ctx, query, args...); must(err) }
++	t.Cleanup(func() {
++		for _, stmt := range []string{"DELETE FROM interlude_members WHERE clan=$1", "DELETE FROM interlude_clans WHERE leader=$1"} {
++			if _, err := db.ExecContext(context.Background(), stmt, leader.id); err != nil {
++				t.Error(err)
++			}
++		}
++	})
++	exec("UPDATE interlude_characters SET xp=$1,pos_x=$2,pos_y=$3,pos_z=0,sp=0 WHERE object_id IN ($4,$5)", pack.experience.ToLevel[20], regionX+8, regionY+8, leader.id, pupil.id)
++	login := func(k characterKey) *play {
++		s := &play{game: g, ctx: ctx, user: k.owner, stream: &stream{Conn: &packetSink{}}, visible: map[int32]*npc{}}
++		must(s.list(ctx))
++		must(s.process(ctx, packet{13}.ints(0)))
++		must(s.process(ctx, packet{3}))
++		t.Cleanup(func() {
++			if s.actor != nil {
++				s.leave()
++			}
++		})
++		s.publishPeer()
++		return s
++	}
++	a := login(leader)
++	n := &npc{id: 99999, data: &npcData{Type: "VillageMasterFighter", pages: map[int]string{0: "<html><body></body></html>"}}, point: position(a.selected)}
++	a.visible[n.id] = n
++	a.target = n.id
++	open := func() { must(a.talk(n, 0)) }
++	click := func(cmd string) { must(a.process(ctx, packet{0x21}.text(cmd))) }
++	open()
++	click(fmt.Sprintf("ClanCreate C%d", leader.id))
++	check := func(rank, sp, item, amount int32) {
++		t.Helper()
++		var r, v, count int32
++		must(db.QueryRowContext(ctx, `SELECT c.rank,p.sp,(SELECT coalesce(sum(quantity),0) FROM interlude_items WHERE character_id=c.leader AND item_id=$2)
++ FROM interlude_clans c JOIN interlude_characters p ON p.object_id=c.leader WHERE c.leader=$1`, leader.id, item).Scan(&r, &v, &count))
++		if r != rank || v != sp || count != amount || a.actor.clan.rank != rank || a.selected.Sp != sp || a.count(item) != amount {
++			t.Fatal(r, v, count, a.actor.clan.rank, a.selected.Sp, a.count(item))
++		}
++	}
++	// The private patch's Clan.levelUpClan hardcodes these player costs.
++	for i, c := range []struct{ sp, item, amount int32 }{
++		{20000, 57, 650000}, {100000, 57, 2500000}, {350000, 1419, 1}, {1000000, 3874, 1}, {2500000, 3870, 1},
++	} {
++		rank := int32(i)
++		command := fmt.Sprintf("ClanRaise %d", rank)
++		give := func() {
++			exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,$2,$3)", leader.id, c.item, c.amount)
++			must(a.loadBags(ctx))
++		}
++		remove := func() {
++			exec("DELETE FROM interlude_items WHERE character_id=$1 AND item_id=$2", leader.id, c.item)
++			must(a.loadBags(ctx))
++		}
++		setSP := func(v int32) {
++			exec("UPDATE interlude_characters SET sp=$2 WHERE object_id=$1", leader.id, v)
++			a.selected.Sp = v
++		}
++		remove()
++		give()
++		setSP(c.sp - 1)
++		open()
++		if !hasBypass(a.page, command) {
++			t.Fatal(command)
++		}
++		click(command)
++		check(rank, c.sp-1, c.item, c.amount)
++		setSP(c.sp)
++		remove()
++		open()
++		click(command)
++		check(rank, c.sp, c.item, 0)
++		give()
++		open()
++		click(command)
++		click(command)
++		check(rank+1, 0, c.item, 0)
++	}
++	open()
++	click(academyOpen)
++	create := fmt.Sprintf("npc_%d_create_academy A%d", n.id, leader.id)
++	click(create)
++	click(create)
++	b := login(pupil)
++	must(a.process(ctx, packet{0x24}.ints(pupil.id, -1)))
++	must(b.process(ctx, packet{0x25}.ints(1)))
++	must(b.process(ctx, packet{0x25}.ints(1)))
++	if b.actor.clan.id != leader.id {
++		t.Fatal("not admitted")
++	}
++	set := func(s *play, flag int32) {
++		must(s.process(ctx, packet{0xd0}.short(0x19).ints(flag).text(b.selected.Name).text(a.selected.Name)))
++	}
++	partner := func(want int32) {
++		id, err := b.oathPartner(ctx, db, false, false)
++		must(err)
++		if id != want {
++			t.Fatal("sponsor", id, want)
++		}
++	}
++	set(b, 1)
++	partner(0)
++	set(a, 1)
++	set(a, 1)
++	partner(leader.id)
++	b.leave()
++	b = login(pupil)
++	partner(leader.id)
++	set(a, 0)
++	partner(0)
++}
+diff --git a/internal/interlude/academy_clan.go b/internal/interlude/academy_clan.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..4cee2636d86e89907822d875b753a18cc5e4b032
+--- /dev/null
++++ b/internal/interlude/academy_clan.go
+@@ -0,0 +1,133 @@
++// Adapted from CT0 VillageMaster.createSubPledge and Clan.checkClanJoinCondition.
++package interlude
++
++import (
++	"context"
++	"database/sql"
++	"fmt"
++	"strings"
++	"time"
++
++	"l2solo/internal/storage"
++)
++
++const academyOpen = "Script ClanMaster 9000-12a.htm"
++const academyCancel = "Script ClanMaster 9000-01.htm"
++
++func (s *play) academyMaster(cmd string) error {
++	n := s.serviceNPC()
++	d := s.game.dwarves
++	fail := func() error { return s.send(packet{37}) }
++	if n == nil || s.pageSource != n || !s.ownsCharacter() || subclassTeacher(n) == 0 || d == nil || d.academyForm == "" || !s.actor.clan.leader || s.actor.clan.rank < 5 || s.managing {
++		return fail()
++	}
++	if cmd == academyOpen && hasBypass(s.page, cmd) {
++		return s.showPage(n, d.academyForm)
++	}
++	if cmd == academyCancel && hasBypass(s.page, cmd) {
++		return s.talk(n, 0)
++	}
++	prefix := fmt.Sprintf("npc_%d_create_academy ", n.id)
++	name, ok := strings.CutPrefix(cmd, prefix)
++	if !ok || !hasBypass(s.page, prefix+"$name") || !clanName.MatchString(name) {
++		return fail()
++	}
++	s.page = ""
++	err := s.exchangeTx(func(ctx context.Context, q *storage.Queries, tx *sql.Tx) error {
++		c, err := q.LockClan(ctx, s.actor.id)
++		if err != nil {
++			return err
++		}
++		if c.Rank < 5 {
++			return errRefused
++		}
++		var id int32
++		return tx.QueryRowContext(ctx, "INSERT INTO interlude_academies(clan,name) VALUES($1,$2) ON CONFLICT DO NOTHING RETURNING clan", c.Leader, name).Scan(&id)
++	})
++	if err != nil {
++		return s.exchangeResult(err)
++	}
++	if err := s.sendRoster(); err != nil {
++		return err
++	}
++	return s.talk(n, 0)
++}
++
++func academyEligible(class, level int32) bool {
++	if level < 1 || level > 40 {
++		return false
++	}
++	switch class {
++	case 0, 1, 4, 7, 10, 11, 15, 18, 19, 22, 25, 26, 29, 31, 32, 35, 38, 39, 42, 44, 45, 47, 49, 50, 53, 54, 56:
++		return true
++	}
++	return false
++}
++
++func (s *play) academyExists() (bool, error) {
++	if !s.actor.clan.leader || s.actor.clan.rank < 5 || s.game.dwarves == nil || s.game.dwarves.pages[118] == nil {
++		return false, nil
++	}
++	ctx, cancel := context.WithTimeout(s.ctx, 2*time.Second)
++	defer cancel()
++	var found bool
++	err := s.game.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM interlude_academies WHERE clan=$1)", s.actor.id).Scan(&found)
++	return found, err
++}
++
++// Called with the clan row locked. Academy seats are separate from the
++// 40 ordinary seats. Recheck both admission and capacity on acceptance.
++func (s *play) enlistWithAcademy(ctx context.Context, q *storage.Queries, tx *sql.Tx, c storage.InterludeClan, academy bool) error {
++	if c.Rank < 5 {
++		return errRefused
++	}
++	capacity := int32(40)
++	if academy {
++		actor, err := q.LockQuestActor(ctx, storage.LockQuestActorParams{ObjectID: s.actor.id, OwnerName: s.user})
++		if err != nil {
++			return err
++		}
++		class, ok := s.game.classes[actor.ClassID]
++		if !ok || class.curve == nil || s.activeSlot != 0 || actor.ClassID != s.selected.ClassID {
++			return errRefused
++		}
++		// An incomplete class growth table must not turn a veteran into a novice.
++		if class.curve.Max > 41 && actor.Xp >= class.curve.ToLevel[41] || !academyEligible(actor.ClassID, class.atXP(actor.Xp).level) {
++			return errRefused
++		}
++		capacity = 20
++	}
++	var member int32
++	err := tx.QueryRowContext(ctx, `INSERT INTO interlude_members(member,clan)
++ SELECT $1,$2 WHERE (NOT $3::boolean OR EXISTS(SELECT FROM interlude_academies WHERE clan=$2))
++ AND (SELECT count(*) FROM interlude_members m LEFT JOIN interlude_academy a ON a.apprentice=m.member
++ WHERE m.clan=$2 AND (a.apprentice IS NOT NULL)=$3)<$4
++ ON CONFLICT DO NOTHING RETURNING member`, s.actor.id, c.Leader, academy, capacity).Scan(&member)
++	if err != nil || !academy {
++		return err
++	}
++	_, err = tx.ExecContext(ctx, "INSERT INTO interlude_academy(apprentice) VALUES($1)", member)
++	return err
++}
++
++func (s *play) academyRoster(ctx context.Context, clan int32) (string, map[int32]bool, error) {
++	rows, err := s.game.db.QueryContext(ctx, `SELECT unit.name,coalesce(a.apprentice,0)
++ FROM interlude_academies unit LEFT JOIN interlude_members m ON m.clan=unit.clan
++ LEFT JOIN interlude_academy a ON a.apprentice=m.member WHERE unit.clan=$1`, clan)
++	if err != nil {
++		return "", nil, err
++	}
++	defer rows.Close()
++	pupils := map[int32]bool{}
++	var name string
++	for rows.Next() {
++		var id int32
++		if err := rows.Scan(&name, &id); err != nil {
++			return "", nil, err
++		}
++		if id != 0 {
++			pupils[id] = true
++		}
++	}
++	return name, pupils, rows.Err()
++}
+diff --git a/internal/interlude/academy_quest.go b/internal/interlude/academy_quest.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..a9f037b359f6e3e8990699e6a6ada4f19b77b3be
+--- /dev/null
++++ b/internal/interlude/academy_quest.go
+@@ -0,0 +1,104 @@
++// Adapted from CT0 0.1.27 Q00118_ToLeadAndBeLed. See NOTICE.
++package interlude
++
++type oathContext struct {
++	sponsor, near bool
++	other         int32 // Q00123
++}
++
++func oathCondition(stage int32) int32 {
++	if stage >= 106 && stage <= 308 && stage%100 >= 6 && stage%100 <= 8 {
++		return stage % 100
++	}
++	if stage >= 6 {
++		return 9
++	} // invalid: missing saved armor choice
++	return stage
++}
++
++func oathCrystals(stage int32) int32 {
++	switch stage {
++	case 3:
++		return 922
++	case 4, 5:
++		return 771
++	}
++	return 0
++}
++
++func (x *dwarfStep) leadAndBeLed() {
++	if x.action == "kill" {
++		// CT0 passes 7 as a fractional probability, not 7 percent.
++		switch x.n {
++		case 20919, 20920, 20921:
++			if (x.stage == 1 || x.stage == 2) && x.count(8062) < 10 {
++				x.swap(8062)
++				if x.count(8062) == 10 {
++					x.stage = 2
++				}
++			}
++		case 20927:
++			if (oathCondition(x.stage) == 7 || oathCondition(x.stage) == 8) && x.oath.sponsor && x.oath.near && x.count(8063) < 8 {
++				x.swap(8063)
++				if x.count(8063) == 8 && oathCondition(x.stage) == 7 {
++					x.stage++
++				}
++			}
++		}
++		return
++	}
++	if x.n != 30298 || x.stage < 0 {
++		return
++	}
++	switch oathCondition(x.stage) {
++	case 0:
++		switch {
++		case x.oath.other > 0:
++			x.page = "30298-02b.html"
++		case x.oath.other < 0:
++			x.page = "30298-02a.htm"
++		case x.level < 19 || !x.oath.sponsor:
++			x.page = "30298-02.htm"
++		case x.action == "30298-03.htm":
++			x.stage = 1
++		default:
++			x.page = "30298-01.htm"
++		}
++	case 1, 2:
++		if x.count(8062) < 10 {
++			x.page = "30298-04.html"
++			return
++		}
++		switch x.action {
++		case "talk":
++			x.page = "30298-05.html"
++		case "30298-05d.html", "30298-05e.html", "30298-05f.html":
++			x.stage = map[string]int32{"30298-05d.html": 3, "30298-05e.html": 4, "30298-05f.html": 5}[x.action]
++			x.clear(8062)
++		}
++	case 3, 4, 5:
++		if !x.oath.sponsor {
++			x.page = [...]string{"30298-06a.html", "30298-06b.html", "30298-06c.html"}[x.stage-3]
++		} else if x.oath.near {
++			x.page = "30298-07.html"
++		} else {
++			x.page = [...]string{"30298-06.html", "30298-06d.html", "30298-06e.html"}[x.stage-3]
++		}
++	case 6:
++		if x.action == "talk" {
++			x.stage++
++			x.page = "30298-15.html"
++		}
++	case 7, 8:
++		if x.action != "talk" {
++			return
++		}
++		if x.count(8063) < 8 {
++			x.page = "30298-16.html"
++			return
++		}
++		first := 7851 + (x.stage/100-1)*3
++		x.swap(7850, first, first+1, first+2)
++		x.stage, x.page = -1, "30298-17.html"
++	}
++}
+diff --git a/internal/interlude/academy_quest_test.go b/internal/interlude/academy_quest_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..7b76db03728def53150aa9be69735fc448bf8939
+--- /dev/null
++++ b/internal/interlude/academy_quest_test.go
+@@ -0,0 +1,136 @@
++package interlude
++
++import "testing"
++
++func TestLeadAccess(t *testing.T) {
++	for _, c := range []struct {
++		level, other int32
++		sponsor      bool
++		page         string
++	}{{18, 0, true, "30298-02.htm"}, {19, 0, false, "30298-02.htm"}, {19, 0, true, "30298-01.htm"}, {19, 1, true, "30298-02b.html"}, {19, -1, true, "30298-02a.htm"}} {
++		x := dwarfStep{q: 118, n: 30298, level: c.level, oath: oathContext{sponsor: c.sponsor, other: c.other}, action: "talk"}
++		x.resolve()
++		if x.page != c.page {
++			t.Fatal(x.page, c)
++		}
++		x.action = "30298-03.htm"
++		x.resolve()
++		if (x.stage == 1) != (c.page == "30298-01.htm") {
++			t.Fatal(c, x.stage)
++		}
++	}
++}
++
++func TestLeadArmor(t *testing.T) {
++	for i, choice := range []string{"30298-05d.html", "30298-05e.html", "30298-05f.html"} {
++		items := map[int32]int32{}
++		stage := int32(0)
++		step := func(id int32, action string, sponsor, near bool, want int32) string {
++			t.Helper()
++			x := dwarfStep{q: 118, n: id, action: action, stage: stage, level: 19, oath: oathContext{sponsor: sponsor, near: near}, items: items, delta: map[int32]int32{}}
++			x.resolve()
++			if x.stage != want {
++				t.Fatalf("%d %s: %d want %d", id, action, x.stage, want)
++			}
++			stage = x.stage
++			if stage <= 0 {
++				x.cleanup()
++			}
++			for item, d := range x.delta {
++				items[item] += d
++			}
++			return x.page
++		}
++		step(30298, "30298-03.htm", true, false, 1)
++		for j := range 9 {
++			step(20919+int32(j%3), "kill", true, false, 1)
++		}
++		step(30298, choice, true, false, 1)
++		step(20920, "kill", true, false, 2)
++		stageWanted := int32(i + 3)
++		step(30298, choice, true, false, stageWanted)
++		if items[8062] != 0 || oathCrystals(stage) != []int32{922, 771, 771}[i] {
++			t.Fatal(stage, items)
++		}
++		if step(30298, "talk", false, false, stageWanted) != []string{"30298-06a.html", "30298-06b.html", "30298-06c.html"}[i] {
++			t.Fatal("absent mentor")
++		}
++		if step(30298, "talk", true, true, stageWanted) != "30298-07.html" {
++			t.Fatal("present mentor")
++		}
++		// Restore the stage committed by the sponsor's transaction.
++		stage = (stage-2)*100 + 6
++		if dwarfCond(118, stage) != 6 || oathCrystals(stage) != 0 {
++			t.Fatal(stage)
++		}
++		step(30298, "talk", true, true, stage+1)
++		step(20927, "kill", true, false, stage)
++		step(20927, "kill", false, true, stage)
++		if items[8063] != 0 {
++			t.Fatal(items)
++		}
++		for range 7 {
++			step(20927, "kill", true, true, stage)
++		}
++		step(20927, "kill", true, true, stage+1)
++		if dwarfCond(118, stage) != 8 {
++			t.Fatal(stage)
++		}
++		step(30298, "talk", true, false, -1)
++		step(30298, "talk", true, false, -1)
++		if items[8063] != 0 || items[7850] != 1 {
++			t.Fatal(items)
++		}
++		for j := range 9 {
++			want := int32(0)
++			if j/3 == i {
++				want = 1
++			}
++			if items[7851+int32(j)] != want {
++				t.Fatal(items)
++			}
++		}
++	}
++}
++func TestLeadOfferIdentity(t *testing.T) {
++	p := &participant{}
++	p.rememberCollection(118, 3)
++	prev := p.oath.Load()
++	p.rememberCollection(118, 0)
++	if prev == nil || p.oath.Load() != nil {
++		t.Fatal("cancel")
++	}
++	p.rememberCollection(118, 3)
++	if p.oath.Load() == prev {
++		t.Fatal("stale sponsor page")
++	}
++	for _, bad := range []int32{6, 7, 8, 105, 109, 406} {
++		if dwarfCond(118, bad) <= 8 {
++			t.Fatal(bad)
++		}
++	}
++}
++
++func TestAcademyAdmission(t *testing.T) {
++	for _, c := range []int32{0, 15, 19, 32, 45, 53, 54, 56} {
++		if !academyEligible(c, 40) || academyEligible(c, 41) {
++			t.Fatal(c)
++		}
++	}
++	for _, c := range []int32{-1, 2, 5, 16, 20, 33, 46, 55, 57, 88, 118} {
++		if academyEligible(c, 39) {
++			t.Fatal(c)
++		}
++	}
++}
++
++func TestOathRecollect(t *testing.T) {
++	for _, c := range []struct{ stage, mob, item, limit int32 }{{2, 20921, 8062, 10}, {208, 20927, 8063, 8}} {
++		x := dwarfStep{q: 118, n: c.mob, stage: c.stage, action: "kill", items: map[int32]int32{c.item: c.limit - 1}, delta: map[int32]int32{}, oath: oathContext{sponsor: true, near: true}}
++		x.resolve()
++		x.resolve()
++		if x.stage != c.stage || x.count(c.item) != c.limit {
++			t.Fatal(x)
++		}
++	}
++}
+diff --git a/internal/interlude/academy_session.go b/internal/interlude/academy_session.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..f30587cf2cd7ddbf2ddb7ed07b7ab8515ba9db7e
+--- /dev/null
++++ b/internal/interlude/academy_session.go
+@@ -0,0 +1,213 @@
++package interlude
++
++import (
++	"context"
++	"database/sql"
++	"errors"
++	"time"
++
++	"l2solo/internal/storage"
++)
++
++// Enforce the persisted academy roster, never infer an apprentice from level,
++// party membership or an ordinary clan invitation.
++const oathPairSQL = `SELECT a.apprentice,a.sponsor FROM interlude_academy a
++JOIN interlude_members pupil ON pupil.member=a.apprentice
++JOIN interlude_members tutor ON tutor.member=a.sponsor AND tutor.clan=pupil.clan
++JOIN interlude_academies unit ON unit.clan=pupil.clan
++JOIN interlude_clans c ON c.leader=unit.clan AND c.rank>=5
++WHERE pupil.member<>pupil.clan AND pupil.clan=$1 AND NOT EXISTS(SELECT FROM interlude_academy other WHERE other.apprentice=a.sponsor) AND `
++
++func (s *play) oathPartner(ctx context.Context, db storage.DBTX, asTutor, lock bool) (int32, error) {
++	if s.actor.clan.id == 0 {
++		return 0, nil
++	}
++	stmt := oathPairSQL + "a.apprentice=$2"
++	if asTutor {
++		stmt = oathPairSQL + "a.sponsor=$2"
++	}
++	if lock {
++		stmt += " FOR SHARE OF a"
++	}
++	var pupil, tutor int32
++	err := db.QueryRowContext(ctx, stmt, s.actor.clan.id, s.actor.id).Scan(&pupil, &tutor)
++	if errors.Is(err, sql.ErrNoRows) {
++		return 0, nil
++	}
++	if asTutor {
++		return pupil, err
++	}
++	return tutor, err
++}
++
++func (g *Game) oathOnline(id int32) *participant {
++	if id == 0 {
++		return nil
++	}
++	g.mu.Lock()
++	defer g.mu.Unlock()
++	for p := range g.chat {
++		if p.id == id && p.here.Load() != nil {
++			return p
++		}
++	}
++	return nil
++}
++
++func (s *play) oathStep(x *dwarfStep, n *npc) error {
++	return s.runDwarfWith(x, func(fn func(context.Context, *storage.Queries) error) error {
++		return s.exchangeTx(func(ctx context.Context, q *storage.Queries, tx *sql.Tx) error {
++			if _, err := q.LockQuestActor(ctx, storage.LockQuestActorParams{ObjectID: s.actor.id, OwnerName: s.user}); err != nil {
++				return err
++			}
++			id, err := s.oathPartner(ctx, tx, false, true)
++			if err != nil {
++				return err
++			}
++			x.oath.sponsor = id != 0
++			if p := s.game.oathOnline(id); p != nil {
++				x.oath.near = questInRange(p, n)
++			}
++			return fn(ctx, q)
++		})
++	})
++}
++
++func (s *play) oathTalk(n *npc, action string) error {
++	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
++	defer cancel()
++	id, err := s.oathPartner(ctx, s.game.db, true, false)
++	if err != nil {
++		return err
++	}
++	p := s.game.oathOnline(id)
++	offer := s.oathOffer
++	s.oathOffer = nil
++	if p == nil {
++		return s.send(packet{37})
++	}
++	show := func(file string) error { return s.showPage(n, s.game.dwarves.pages[118][file]) }
++	if !questInRange(p, n) {
++		return show("30298-09.html")
++	}
++	run := p.oath.Load()
++	if run == nil {
++		return show("30298-14.html")
++	}
++	if run.ready.Load() || oathCondition(run.stage) == 6 {
++		return show("30298-12.html")
++	}
++	cost := oathCrystals(run.stage)
++	if cost == 0 {
++		return show("30298-14.html")
++	}
++	if action == "sponsor" {
++		s.oathOffer = run
++		return show("30298-08.html")
++	}
++	if action != "30298-10.html" || offer != run {
++		return s.send(packet{37})
++	}
++	page := "30298-10.html"
++	err = s.commitExchange(ctx, func(ctx context.Context, q *storage.Queries, tx *sql.Tx) error {
++		if err := lockQuestPair(ctx, q, s.actor, p); err != nil {
++			return err
++		}
++		pupil, err := s.oathPartner(ctx, tx, true, true)
++		if err != nil {
++			return err
++		}
++		if pupil != p.id || p.oath.Load() != run || run.ready.Load() || !questInRange(p, n) {
++			return errRefused
++		}
++		bag, err := q.LockMarketBag(ctx, s.actor.id)
++		if err != nil {
++			return err
++		}
++		var available int64
++		for _, v := range bag {
++			if v.ItemID == 1458 && v.EquippedSlot < 0 {
++				available += int64(v.Quantity)
++			}
++		}
++		if available < int64(cost) {
++			page = "30298-11.html"
++			if cost == 771 {
++				page = "30298-11a.html"
++			}
++			return nil
++		}
++		changed, err := q.AdvanceCharacterQuest(ctx, storage.AdvanceCharacterQuestParams{ObjectID: p.id, OwnerName: p.owner, QuestID: 118, PreviousStage: run.stage, NextStage: (run.stage-2)*100 + 6})
++		if err != nil {
++			return err
++		}
++		if changed != 1 {
++			return errRefused
++		}
++		left := cost
++		for _, v := range bag {
++			if v.ItemID == 1458 && v.EquippedSlot < 0 && left > 0 {
++				take := min(left, v.Quantity)
++				if err := s.spend(ctx, q, &held{InterludeItem: v}, take); err != nil {
++					return err
++				}
++				left -= take
++			}
++		}
++		if left != 0 {
++			return errRefused
++		}
++		return nil
++	})
++	if err != nil {
++		return s.exchangeResult(err)
++	}
++	if page == "30298-10.html" {
++		run.ready.Store(true)
++		run.dirty.Store(true)
++		p.lootDirty.Store(true)
++		s.actor.lootDirty.Store(true)
++		if err := s.syncPartyLoot(); err != nil {
++			return err
++		}
++	}
++	return show(page)
++}
++
++// CT0 RequestPledgeSetAcademyMaster. Only the leader has clan-management
++// privileges in this branch. Either name order is valid.
++func (s *play) setAcademyMaster(b []byte) error {
++	fail := func() error { return s.send(packet{37}) }
++	if !s.ownsCharacter() || !s.actor.clan.leader || s.actor.clan.id != s.actor.id || len(b) < 8 || le.Uint32(b) > 1 {
++		return fail()
++	}
++	one, rest := readText(b[4:], 16)
++	two, rest := readText(rest, 16)
++	if one == "" || two == "" || one == two || len(rest) != 0 {
++		return fail()
++	}
++	assign := le.Uint32(b) == 1
++	err := s.exchangeTx(func(ctx context.Context, q *storage.Queries, tx *sql.Tx) error {
++		c, err := q.LockClan(ctx, s.actor.id)
++		if err != nil {
++			return err
++		}
++		if c.Rank < 5 {
++			return errRefused
++		}
++		var id int32
++		return tx.QueryRowContext(ctx, `UPDATE interlude_academy a SET sponsor=CASE WHEN $4::boolean THEN t.member ELSE NULL END
++ FROM interlude_members m JOIN interlude_characters mc ON mc.object_id=m.member
++ JOIN interlude_members t ON t.clan=m.clan AND t.member<>m.member
++ JOIN interlude_characters tc ON tc.object_id=t.member
++ WHERE m.clan=$1 AND EXISTS(SELECT FROM interlude_academies WHERE clan=m.clan) AND m.member=a.apprentice AND m.member<>m.clan
++ AND ((mc.name=$2 AND tc.name=$3) OR (mc.name=$3 AND tc.name=$2))
++ AND NOT EXISTS (SELECT FROM interlude_academy z WHERE z.apprentice=t.member)
++ AND (($4 AND a.sponsor IS NULL AND NOT EXISTS(SELECT FROM interlude_academy z WHERE z.sponsor=t.member)) OR (NOT $4 AND a.sponsor=t.member))
++ RETURNING a.apprentice`, s.actor.id, one, two, assign).Scan(&id)
++	})
++	if err != nil {
++		return s.exchangeResult(err)
++	}
++	return s.send(s.info())
++}
+diff --git a/internal/interlude/artisan_test.go b/internal/interlude/artisan_test.go
+index 680ba560dccf067cee8d284e23cc28f8881b9a0d..141fcffbf8c8a3768104ece9566509f61e44140c 100644
+--- a/internal/interlude/artisan_test.go
++++ b/internal/interlude/artisan_test.go
+@@ -92,6 +92,9 @@ func TestArtisanWorld(t *testing.T) {
+ 					t.Helper()
+ 					visit(id)
+ 					click("Script")
++					if hasBypass(s.page, artisanScript+"talk") {
++						click(artisanScript + "talk")
++					}
+ 					for _, page := range strings.Fields(pages) {
+ 						cmd := artisanScript + artisanFile(id, page)
+ 						if !hasBypass(s.page, cmd) {
+diff --git a/internal/interlude/bait_quests.go b/internal/interlude/bait_quests.go
+index 4c6e3e2db166a767815c71d99d504f9ac8045dfc..716178fa1201a9e9acf86b289d33aafe1f50b6f9 100644
+--- a/internal/interlude/bait_quests.go
++++ b/internal/interlude/bait_quests.go
+@@ -145,12 +145,32 @@ func (x *dwarfStep) baitQuest(r *baitRoute) {
+ // Publish a fresh identity for each collection so an in-flight party kill
+ // cannot credit a later run after cancellation.
+ func (a *participant) rememberCollection(q, stage int32) {
+-	if q == 103 {
++	if q == 118 {
++		var run *sealRun
++		if oathCrystals(stage) > 0 || oathCondition(stage) == 6 {
++			run = &sealRun{stage: stage}
++		}
++		a.oath.Store(run)
++		return
++	}
++	if q == 117 {
++		var run *sealRun
++		if stage == 7 {
++			run = &sealRun{stage: stage}
++		}
++		a.ocean.Store(run)
++		return
++	}
++	if q == 103 || q == 111 {
+ 		var run *sealRun
+ 		if stage > 0 {
+ 			run = &sealRun{stage: stage}
+ 		}
+-		a.craftsman.Store(run)
++		if q == 111 {
++			a.elrokian.Store(run)
++		} else {
++			a.craftsman.Store(run)
++		}
+ 		return
+ 	}
+ 	if q >= 34 && q <= 36 {
+@@ -216,7 +236,14 @@ func (s *play) collectQuest(c sealCandidate, qid, material, from, limit int32) e
+ 			return err
+ 		}
+ 		current := a.herbs.Load()
+-		if qid >= 34 && qid <= 36 {
++		if qid == 111 {
++			current = a.elrokian.Load()
++			if a != s.actor {
++				if r := a.roster(); r == nil || r != s.actor.roster() {
++					return errRefused
++				}
++			}
++		} else if qid >= 34 && qid <= 36 {
+ 			current = a.formal[qid-34].Load()
+ 		} else if qid == 38 {
+ 			current = a.fangs.Load()
+@@ -230,7 +257,7 @@ func (s *play) collectQuest(c sealCandidate, qid, material, from, limit int32) e
+ 		}
+ 		var stock []storage.InterludeItem
+ 		var err error
+-		if qid == 38 || qid == 39 || qid == 32 || qid >= 34 && qid <= 36 {
++		if qid == 111 || qid == 38 || qid == 39 || qid == 32 || qid >= 34 && qid <= 36 {
+ 			stock, err = q.LockMarketBag(ctx, a.id)
+ 		} else {
+ 			stock, err = q.LockDwarfStock(ctx, a.id)
+@@ -239,7 +266,11 @@ func (s *play) collectQuest(c sealCandidate, qid, material, from, limit int32) e
+ 			return err
+ 		}
+ 		var count, object, other int32
++		var parts [3]int32
+ 		for _, v := range stock {
++			if qid == 111 && from == 10 && v.ItemID >= 8770 && v.ItemID <= 8772 {
++				parts[v.ItemID-8770] += v.Quantity
++			}
+ 			// Each invader objective pairs an even item ID with its successor.
+ 			if qid == 39 && v.ItemID == material^1 {
+ 				other += v.Quantity
+@@ -249,7 +280,7 @@ func (s *play) collectQuest(c sealCandidate, qid, material, from, limit int32) e
+ 				object = v.ObjectID
+ 			}
+ 		}
+-		if qid == 38 || qid == 39 || qid == 32 {
++		if qid == 111 || qid == 38 || qid == 39 || qid == 32 {
+ 			slots := len(stock)
+ 			if count == 0 {
+ 				slots++
+@@ -262,6 +293,13 @@ func (s *play) collectQuest(c sealCandidate, qid, material, from, limit int32) e
+ 			return errRefused
+ 		}
+ 		ready = count == limit-1 && (qid != 39 || other == limit)
++		if qid == 111 && from == 10 {
++			if material < 8770 || material > 8772 {
++				return errRefused
++			}
++			parts[material-8770]++
++			ready = partsComplete(parts)
++		}
+ 		stage := from
+ 		if ready {
+ 			stage++
+diff --git a/internal/interlude/clans_live.go b/internal/interlude/clans_live.go
+index 67e3773816b3ef40b0a9da2b33012caaf9a83ab9..08d0cf237572535e70b0ba1a0ae55dbdd096772d 100644
+--- a/internal/interlude/clans_live.go
++++ b/internal/interlude/clans_live.go
+@@ -39,7 +39,9 @@ func (s *play) clanMenu(html string) string {
+ 	link := "<br>Clan " + c.name
+ 	if c.id == 0 {
+ 		link = `<br><edit var="cl" width=120><a action="bypass -h ClanCreate $cl">Create clan</a>`
+-	} else if c.leader && c.rank < 4 {
++	} else if c.leader && c.rank >= 5 && s.game.dwarves != nil {
++		link += "<br>" + s.game.dwarves.academyLink
++	} else if c.leader && c.rank < 5 {
+ 		link = fmt.Sprintf(`<br>%s lv.%d <a action="bypass -h ClanRaise %d">Raise level</a>`, c.name, c.rank, c.rank)
+ 	}
+ 	return strings.Replace(html, "</body>", link+"</body>", 1)
+@@ -57,7 +59,7 @@ func (s *play) clanMaster(cmd string) error {
+ 		if c.id != 0 || !clanName.MatchString(name) || !strings.Contains(s.page, "ClanCreate $cl") {
+ 			return s.send(packet{37})
+ 		}
+-	} else if !c.leader || c.rank >= 4 || cmd != fmt.Sprintf("ClanRaise %d", c.rank) || !hasBypass(s.page, cmd) {
++	} else if !c.leader || c.rank >= 5 || cmd != fmt.Sprintf("ClanRaise %d", c.rank) || !hasBypass(s.page, cmd) {
+ 		return s.send(packet{37})
+ 	}
+ 	s.page = ""
+@@ -69,7 +71,7 @@ func (s *play) clanMaster(cmd string) error {
+ 			_, e := q.Enlist(ctx, storage.EnlistParams{Member: id, Clan: id, Capacity: 10})
+ 			return e
+ 		}
+-		cost := [...]struct{ sp, item, count int32 }{{20000, 57, 650000}, {100000, 57, 2500000}, {350000, 1419, 1}, {1000000, 3874, 1}}[c.rank]
++		cost := [...]struct{ sp, item, count int32 }{{20000, 57, 650000}, {100000, 57, 2500000}, {350000, 1419, 1}, {1000000, 3874, 1}, {2500000, 3870, 1}}[c.rank]
+ 		if _, e := q.RaiseClan(ctx, storage.RaiseClanParams{Leader: id, Rank: c.rank}); e != nil {
+ 			return e
+ 		}
+@@ -122,11 +124,14 @@ func (s *play) clanRequest(b []byte) error {
+ 		if !valid || le.Uint32(b[1:]) == 0 {
+ 			return fail()
+ 		}
+-		err = s.exchange(func(ctx context.Context, q *storage.Queries) error {
++		err = s.exchangeTx(func(ctx context.Context, q *storage.Queries, tx *sql.Tx) error {
+ 			c, e := q.LockClan(ctx, i.from.id)
+ 			if e != nil {
+ 				return e
+ 			}
++			if i.academy || c.Rank >= 5 && s.game.dwarves != nil && s.game.dwarves.pages[118] != nil {
++				return s.enlistWithAcademy(ctx, q, tx, c, i.academy)
++			}
+ 			_, e = q.Enlist(ctx, storage.EnlistParams{Member: a.id, Clan: c.Leader, Capacity: [...]int32{10, 15, 20, 30, 40}[min(4, c.Rank)]})
+ 			return e
+ 		})
+@@ -175,7 +180,7 @@ func (s *play) clanRequest(b []byte) error {
+ 	return s.send(s.info())
+ }
+ 
+-func (s *play) rosterPacket() (packet, error) {
++func (s *play) rosterPackets() ([]packet, error) {
+ 	g := s.game
+ 	ctx, cancel := context.WithTimeout(s.ctx, 2*time.Second)
+ 	defer cancel()
+@@ -184,10 +189,24 @@ func (s *play) rosterPacket() (packet, error) {
+ 		return nil, e
+ 	}
+ 	if len(rows) == 0 {
+-		return packet{0x82}, nil
++		return []packet{{0x82}}, nil
+ 	}
+ 	c := rows[0]
+-	p := packet{0x53}.ints(0, c.Leader, 0).text(c.ClanName).text(c.Name).ints(0, c.Rank, 0, 0, 0, 0, 0, 0, 0).text("").ints(0, 0, int32(len(rows)))
++	var academy string
++	var pupils map[int32]bool
++	count := int32(len(rows))
++	if c.Rank >= 5 && g.dwarves != nil && g.dwarves.pages[118] != nil {
++		academy, pupils, e = s.academyRoster(ctx, c.Leader)
++		if e != nil {
++			return nil, e
++		}
++		for _, m := range rows {
++			if pupils[m.ObjectID] {
++				count--
++			}
++		}
++	}
++	p := packet{0x53}.ints(0, c.Leader, 0).text(c.ClanName).text(c.Name).ints(0, c.Rank, 0, 0, 0, 0, 0, 0, 0).text("").ints(0, 0, count)
+ 	online := map[int32]int32{}
+ 	g.mu.Lock()
+ 	for a := range g.chat {
+@@ -196,19 +215,28 @@ func (s *play) rosterPacket() (packet, error) {
+ 		}
+ 	}
+ 	g.mu.Unlock()
++	out := []packet{nil}
++	if academy != "" {
++		out = append(out, extended(0x3f).ints(1, -1).text(academy).text(""))
++	}
+ 	for _, m := range rows {
+ 		t := g.classes[m.ClassID].atXP(m.Xp)
++		if pupils[m.ObjectID] {
++			out = append(out, packet{0x55}.text(m.Name).ints(t.level, m.ClassID, 0, 1, online[m.ObjectID], -1))
++			continue
++		}
+ 		p = p.text(m.Name).ints(t.level, m.ClassID, m.Sex, t.race, online[m.ObjectID], 0)
+ 	}
+-	return p, nil
++	out[0] = p
++	return out, nil
+ }
+ func (s *play) sendRoster() error {
+ 	if s.actor.clan.id == 0 {
+ 		return s.send(packet{0x82})
+ 	}
+-	p, e := s.rosterPacket()
++	p, e := s.rosterPackets()
+ 	if e != nil {
+ 		return e
+ 	}
+-	return s.send(p)
++	return s.send(p...)
+ }
+diff --git a/internal/interlude/destiny_pack.go b/internal/interlude/destiny_pack.go
+index d506d2c2371afca3de10b3a07dface67e946d7c8..288f07a6f7b8ab743883e8feac25c5effe5a13e6 100644
+--- a/internal/interlude/destiny_pack.go
++++ b/internal/interlude/destiny_pack.go
+@@ -86,7 +86,7 @@ func (p *gamePack) loadDestiny(root string, d *dwarfPack) error {
+ 		def.pages = map[int]string{0: destinyMenu("")}
+ 		d.summons[id] = def
+ 	}
+-	for _, r := range [][2]int32{{1419, 1419}, {3874, 3874}, {8594, 8599}, {2131, 2131}, {5806, 5806}, {1785, 1785}, {3031, 3031}, {5592, 5592}, {1061, 1061}, {1831, 1831}, {4287, 4295}, {4397, 4399}, {1460, 1460}, {4665, 4673}, {5011, 5011}, {5904, 5905}, {6007, 6034}, {6317, 6322}, {7587, 7599}, {7677, 7679}, {7694, 7694}, {729, 729}} {
++	for _, r := range [][2]int32{{1419, 1419}, {3870, 3870}, {3874, 3874}, {8594, 8599}, {2131, 2131}, {5806, 5806}, {1785, 1785}, {3031, 3031}, {5592, 5592}, {1061, 1061}, {1831, 1831}, {4287, 4295}, {4397, 4399}, {1460, 1460}, {4665, 4673}, {5011, 5011}, {5904, 5905}, {6007, 6034}, {6317, 6322}, {7587, 7599}, {7677, 7679}, {7694, 7694}, {729, 729}} {
+ 		for id := r[0]; id <= r[1]; id++ {
+ 			if _, ok := p.defs[id]; !ok {
+ 				item, e := p.readItem(root, id)
+diff --git a/internal/interlude/dwarf_pack.go b/internal/interlude/dwarf_pack.go
+index cf7c8aaa63a519ae2286b82ed011b613570a15db..bfb3fa7d98d1f38cdd2dbe1f09204473a61e89b5 100644
+--- a/internal/interlude/dwarf_pack.go
++++ b/internal/interlude/dwarf_pack.go
+@@ -22,6 +22,22 @@ var dwarfQuests = []dwarfQuest{
+ 	{104, 30017, "Q00104_SpiritOfMirrors"},
+ 	{105, 30218, "Q00105_SkirmishWithOrcs"},
+ 	{106, 30358, "Q00106_ForgottenTruth"},
++	{107, 30568, "Q00107_MercilessPunishment"},
++	{108, 30523, "Q00108_JumbleTumbleDiamondFuss"},
++	{109, 31553, "Q00109_InSearchOfTheNest"},
++	{110, 31338, "Q00110_ToThePrimevalIsle"},
++	{111, 32113, "Q00111_ElrokianHuntersProof"},
++	{112, 30572, "Q00112_WalkOfFate"},
++	{113, 31979, "Q00113_StatusOfTheBeaconTower"},
++	{114, 32041, "Q00114_ResurrectionOfAnOldManager"},
++	{115, 32020, "Q00115_TheOtherSideOfTruth"},
++	{116, 30535, "Q00116_BeyondTheHillsOfWinter"},
++	{117, 32053, "Q00117_TheOceanOfDistantStars"},
++	{118, 30298, "Q00118_ToLeadAndBeLed"},
++	{620, 31453, "Q00620_FourGoblets"},
++	{119, 31453, "Q00119_LastImperialPrince"},
++	{120, managerStone, "Q00120_PavelsLastResearch"},
++	{121, managerNewyear, "Q00121_PavelTheGiant"},
+ 	{348, 30864, "Q00348_AnArrogantSearch"}, {234, 31002, "Q00234_FatesWhisper"},
+ 	{235, 30721, "Q00235_MimirsElixir"},
+ 	{373, 30166, "Q00373_SupplierOfReagents"},
+@@ -81,17 +97,19 @@ var dwarfQuests = []dwarfQuest{
+ }
+ 
+ type dwarfPack struct {
+-	hellmann    *raidParty
+-	babies      map[int32]*petTemplate
+-	petManagers map[int32]bool
+-	ticketList  packet
+-	forestLines map[int32][]string
+-	destiny     bool
+-	abercrombie [3]string
+-	alliance    map[int32][3]string
+-	pages       map[int32]map[string]string
+-	talks       map[int32]map[int32]bool
+-	summons     map[int32]*npcData
++	sepulchers               [4]territory
++	academyLink, academyForm string
++	hellmann                 *raidParty
++	babies                   map[int32]*petTemplate
++	petManagers              map[int32]bool
++	ticketList               packet
++	forestLines              map[int32][]string
++	destiny                  bool
++	abercrombie              [3]string
++	alliance                 map[int32][3]string
++	pages                    map[int32]map[string]string
++	talks                    map[int32]map[int32]bool
++	summons                  map[int32]*npcData
+ }
+ 
+ func dwarfHunt(id int32) bool {
+@@ -108,35 +126,40 @@ func dwarfField(id int32) bool {
+ 	}
+ 	return dwarfHunt(id)
+ }
++func (p *gamePack) fullDwarfPack() bool { return p.report.Warsmith && p.report.BountyHunter }
++
+ func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
+-	if !p.report.Warsmith || !p.report.BountyHunter {
+-		return nil
+-	}
+-	d := &dwarfPack{forestLines: map[int32][]string{}, destiny: hasDestiny(root), alliance: map[int32][3]string{}, pages: map[int32]map[string]string{}, talks: map[int32]map[int32]bool{}, summons: map[int32]*npcData{}}
++	full := p.fullDwarfPack()
++	d := &dwarfPack{forestLines: map[int32][]string{}, destiny: full && hasDestiny(root), alliance: map[int32][3]string{}, pages: map[int32]map[string]string{}, talks: map[int32]map[int32]bool{}, summons: map[int32]*npcData{}}
+ 	dir := filepath.Join(root, "data")
+-	for id, folder := range map[int32]string{31371: "KetraOrcOutpust/KetraOrcSupport", 31378: "VarkaSilenosBarracks/VarkaSilenosSupport"} {
+-		for offset, names := range [2][3]string{{"no", "friend", "friend"}, {"03", "01", "04"}} {
+-			npcID := id + int32(offset)
+-			var pages [3]string
+-			for k, name := range names {
+-				h, err := pathHTML(filepath.Join(dir, "scripts/ai/areas", folder, fmt.Sprintf("%d-%s.html", npcID, name)))
+-				if err != nil {
+-					return err
++	if full {
++		for id, folder := range map[int32]string{31371: "KetraOrcOutpust/KetraOrcSupport", 31378: "VarkaSilenosBarracks/VarkaSilenosSupport"} {
++			for offset, names := range [2][3]string{{"no", "friend", "friend"}, {"03", "01", "04"}} {
++				npcID := id + int32(offset)
++				var pages [3]string
++				for k, name := range names {
++					h, err := pathHTML(filepath.Join(dir, "scripts/ai/areas", folder, fmt.Sprintf("%d-%s.html", npcID, name)))
++					if err != nil {
++						return err
++					}
++					pages[k] = h
+ 				}
+-				pages[k] = h
++				d.alliance[npcID] = pages
+ 			}
+-			d.alliance[npcID] = pages
+ 		}
+ 	}
+ 	var tunatunMenu string
+ 	extraNPCs := map[int32]bool{}
+ 	for _, q := range dwarfQuests {
++		if !full && !villageOrIsland(q.id) && !northernQuest(q.id) {
++			continue
++		}
+ 		if q.id == 631 || q.id == 20 && !farm || destinyQuest(q.id) && !d.destiny {
+ 			continue
+ 		}
+ 		route, meeting := meetings[q.id]
+ 		delivery, isDelivery := deliveries[q.id]
+-		if q.id >= 11 && q.id <= 25 || q.id >= 31 && q.id <= 39 || familyRoutes[q.id] != nil || homeQuest(q.id) || villageWeapon(q.id) || baitFor(q.id) != nil {
++		if q.id >= 11 && q.id <= 25 || q.id >= 31 && q.id <= 39 || familyRoutes[q.id] != nil || homeQuest(q.id) || northernQuest(q.id) || villageOrIsland(q.id) || baitFor(q.id) != nil {
+ 			if _, err := os.Stat(filepath.Join(dir, "scripts/quests", q.name)); os.IsNotExist(err) {
+ 				continue
+ 			} else if err != nil {
+@@ -149,18 +172,18 @@ func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
+ 		if err != nil {
+ 			return err
+ 		}
+-		if len(files) != map[int32]int{11: 9, 12: 9, 13: 5, 14: 5, 15: 9, 16: 23, 17: 23, 18: 9, 19: 7, 20: 12, 21: 44, 22: 77, 23: 55, 24: 69, 25: 80, 27: 12, 28: 12, 29: 12, 30: 12, 31: 25, 32: 25, 33: 19, 34: 20, 35: 13, 36: 10, 37: 24, 38: 22, 39: 12, 42: 15, 43: 15, 44: 15, 45: 22, 46: 22, 47: 22, 48: 22, 49: 22, 50: 7, 51: 7, 52: 7, 53: 7, 101: 18, 102: 18, 103: 17, 104: 9, 105: 9, 106: 11, 348: 98, 234: 58, 235: 34, 241: 59, 242: 37, 246: 15, 247: 12, 373: 57, 216: 52, 221: 109, 225: 54, 231: 40, 99: 72, 100: 72, 605: 28, 611: 28, 609: 13, 615: 13, 624: 7}[q.id] {
++		if len(files) != map[int32]int{11: 9, 12: 9, 13: 5, 14: 5, 15: 9, 16: 23, 17: 23, 18: 9, 19: 7, 20: 12, 21: 44, 22: 77, 23: 55, 24: 69, 25: 80, 27: 12, 28: 12, 29: 12, 30: 12, 31: 25, 32: 25, 33: 19, 34: 20, 35: 13, 36: 10, 37: 24, 38: 22, 39: 12, 42: 15, 43: 15, 44: 15, 45: 22, 46: 22, 47: 22, 48: 22, 49: 22, 50: 7, 51: 7, 52: 7, 53: 7, 101: 18, 102: 18, 103: 17, 104: 9, 105: 9, 106: 11, 108: 34, 107: 12, 109: 10, 110: 10, 111: 38, 115: 39, 116: 9, 117: 24, 118: 31, 112: 6, 113: 6, 114: 106, 119: 16, 120: 177, 121: 6, 620: 29, 348: 98, 234: 58, 235: 34, 241: 59, 242: 37, 246: 15, 247: 12, 373: 57, 216: 52, 221: 109, 225: 54, 231: 40, 99: 72, 100: 72, 605: 28, 611: 28, 609: 13, 615: 13, 624: 7}[q.id] {
+ 			return fmt.Errorf("incomplete dwarf pages %d: %d", q.id, len(files))
+ 		}
+ 		for _, f := range files {
+ 			name := filepath.Base(f)
+-			if q.id != 16 || name != "altar_nocrystal.htm" {
++			if (q.id != 16 || name != "altar_nocrystal.htm") && !(q.id == 115 && strings.HasPrefix(name, "Sculpture-")) {
+ 				prefix, _, _ := strings.Cut(name, "-")
+ 				id, err := strconv.Atoi(prefix)
+ 				if err != nil {
+ 					return err
+ 				}
+-				if q.id >= 200 || q.id >= 11 && q.id <= 25 || q.id >= 31 && q.id <= 39 || familyRoutes[q.id] != nil || homeQuest(q.id) || villageWeapon(q.id) || baitFor(q.id) != nil {
++				if q.id >= 200 || q.id >= 11 && q.id <= 25 || q.id >= 31 && q.id <= 39 || familyRoutes[q.id] != nil || homeQuest(q.id) || northernQuest(q.id) || villageOrIsland(q.id) || baitFor(q.id) != nil {
+ 					talk[int32(id)] = true
+ 				}
+ 			}
+@@ -173,7 +196,51 @@ func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
+ 			}
+ 			pages[name] = h
+ 		}
+-		if villageWeapon(q.id) {
++		if q.id == 118 {
++			folder := filepath.Join(dir, "scripts/village_master/ClanMaster")
++			menu, err := pathHTML(filepath.Join(folder, "9000-12.htm"))
++			if err != nil {
++				return err
++			}
++			d.academyForm, err = pathHTML(filepath.Join(folder, "9000-12a.htm"))
++			if err != nil {
++				return err
++			}
++			for _, line := range strings.Split(menu, "\n") {
++				if hasBypass(line, academyOpen) {
++					d.academyLink = strings.TrimSpace(line)
++					break
++				}
++			}
++			if d.academyLink == "" || !hasBypass(d.academyForm, "npc_%objectId%_create_academy $name") {
++				return fmt.Errorf("incomplete academy form")
++			}
++		}
++		if q.id == 115 {
++			for id := range iceSculptures {
++				talk[id] = true
++			}
++			raw, err := os.ReadFile(filepath.Join(dir, "scripts/quests", q.name, "speech.json"))
++			if err != nil {
++				return err
++			}
++			var lines []string
++			if json.Unmarshal(raw, &lines) != nil || len(lines) != 4 {
++				return fmt.Errorf("invalid Rafforty speech")
++			}
++			d.forestLines[115] = lines
++		}
++		if q.id == 620 {
++			extraNPCs[31453] = true
++			if err := p.loadGoblets(root, d, pages, q.name); err != nil {
++				return err
++			}
++		} else if northernQuest(q.id) {
++			if err := p.loadNorthern(root, q, pages, extraNPCs); err != nil {
++				return err
++			}
++		}
++		if villageOrIsland(q.id) {
+ 			if err := p.loadVillageWeapon(root, q, pages, extraNPCs); err != nil {
+ 				return err
+ 			}
+@@ -388,19 +455,26 @@ func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
+ 		d.pages[q.id] = pages
+ 		d.talks[q.id] = talk
+ 	}
+-	for _, pair := range [][2]int32{{1661, 1661}, {7202, 7205}, {7211, 7216}, {7221, 7226}, {7237, 7238}, {7242, 7243}, {2784, 2809}, {2864, 2878}, {2916, 2916}, {3023, 3025}, {3030, 3030}, {3119, 3139}, {3238, 3275}, {3428, 3428}, {7562, 7562}, {1867, 1867}, {6622, 6622}, {7080, 7081}, {7108, 7109}, {7297, 7298}, {7328, 7329}, {7359, 7360}, {7390, 7391}, {7421, 7422}, {7452, 7453}, {7514, 7515}, {7607, 7608}} {
+-		for id := pair[0]; id <= pair[1]; id++ {
+-			if _, ok := p.defs[id]; ok {
+-				continue
+-			}
+-			item, err := p.readItem(root, id)
+-			if err != nil {
+-				return err
++	if len(d.pages) == 0 {
++		return nil
++	}
++	if full {
++		for _, pair := range [][2]int32{{1661, 1661}, {7202, 7205}, {7211, 7216}, {7221, 7226}, {7237, 7238}, {7242, 7243}, {2784, 2809}, {2864, 2878}, {2916, 2916}, {3023, 3025}, {3030, 3030}, {3119, 3139}, {3238, 3275}, {3428, 3428}, {7562, 7562}, {1867, 1867}, {6622, 6622}, {7080, 7081}, {7108, 7109}, {7297, 7298}, {7328, 7329}, {7359, 7360}, {7390, 7391}, {7421, 7422}, {7452, 7453}, {7514, 7515}, {7607, 7608}} {
++			for id := pair[0]; id <= pair[1]; id++ {
++				if _, ok := p.defs[id]; ok {
++					continue
++				}
++				item, err := p.readItem(root, id)
++				if err != nil {
++					return err
++				}
++				p.defs[id] = item
+ 			}
+-			p.defs[id] = item
+ 		}
+ 	}
+ 	if d.destiny {
++		// Blood Queen drops the Blood Mark needed to reach clan level 3.
++		extraNPCs[18001] = true
+ 		if err := p.loadDestiny(root, d); err != nil {
+ 			return err
+ 		}
+@@ -426,6 +500,20 @@ func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
+ 				if !talk[id] || hasBypass(n.data.pages[0], "Script") {
+ 					continue
+ 				}
++				if id == 32020 && d.pages[115] != nil {
++					h, err := pathHTML(filepath.Join(dir, "scripts/ai/areas/FrozenLabyrinth/Rafforty/32020.html"))
++					if err != nil {
++						return err
++					}
++					n.data.pages = map[int]string{0: h}
++				}
++				if id == 31453 && (d.pages[119] != nil || d.pages[620] != nil) {
++					h, err := pathHTML(filepath.Join(dir, "scripts/ai/areas/ImperialTomb/FourSepulchers/31453.html"))
++					if err != nil {
++						return err
++					}
++					n.data.pages = map[int]string{0: h}
++				}
+ 				if id == 30144 && d.pages[103] != nil {
+ 					h, err := pathHTML(filepath.Join(dir, "scripts/ai/others/HealerTrainer/30144.html"))
+ 					if err != nil {
+@@ -463,16 +551,25 @@ func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
+ 			}
+ 		}
+ 	}
+-	summons := []int32{20150, 27092, 30628, 27259, 27248, 27309, 27260, 27249, 27308, 31601, 31596}
++	var summons []int32
++	if full {
++		summons = []int32{20150, 27092, 30628, 27259, 27248, 27309, 27260, 27249, 27308, 31601, 31596}
++	}
+ 	if d.pages[21] != nil {
+ 		summons = append(summons, 31524, 31525)
+ 	}
+ 	if d.pages[22] != nil {
+ 		summons = append(summons, 31528, 27217)
+ 	}
++	if d.pages[114] != nil {
++		summons = append(summons, managerGolem)
++	}
+ 	if d.pages[25] != nil {
+ 		summons = append(summons, 31536, 27218)
+ 	}
++	if d.pages[115] != nil {
++		summons = append(summons, 32019)
++	}
+ 	for _, id := range summons {
+ 		lo := id / 100 * 100
+ 		rows, err := readXMLNPCBatch(filepath.Join(dir, "stats/npcs", fmt.Sprintf("%05d-%05d.xml", lo, lo+99)))
+@@ -484,7 +581,7 @@ func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
+ 				continue
+ 			}
+ 			if id < 30000 {
+-				if def.Type != "Monster" || !def.validateCombat(id == 27217 || id == 27218) {
++				if def.Type != "Monster" || !def.validateCombat(id == 27217 || id == 27218 || id == managerGolem) {
+ 					return fmt.Errorf("invalid dwarf summon %d %s", id, def.Type)
+ 				}
+ 				def.armed, err = p.monsterArmed(root, def.Equipment.RightHand)
+@@ -513,7 +610,7 @@ func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
+ 		}
+ 	}
+ 	for id := int32(20000); id < 30000; id++ {
+-		if dwarfHunt(id) && !seen[id] {
++		if full && dwarfHunt(id) && !seen[id] {
+ 			missing[id] = true
+ 		}
+ 	}
+@@ -529,6 +626,33 @@ func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
+ 			return fmt.Errorf("missing forest skull monsters: day=%t night=%t", day, night)
+ 		}
+ 	}
++	if d.pages[117] != nil {
++		for _, id := range []int32{22023, 22024} {
++			if !seen[id] {
++				missing[id] = true
++			}
++		}
++	}
++	if d.pages[118] != nil {
++		for _, id := range []int32{20919, 20920, 20921, 20927} {
++			if !seen[id] {
++				missing[id] = true
++			}
++		}
++	}
++	if d.pages[111] != nil {
++		sources := map[int32]bool{}
++		for mob, drop := range elrokianDrops {
++			if seen[mob] {
++				sources[drop.item] = true
++			}
++		}
++		for _, item := range []int32{8768, 8770, 8771, 8772} {
++			if !sources[item] {
++				return fmt.Errorf("quest 111 missing monster for %d", item)
++			}
++		}
++	}
+ 	for mob, q := range villageKills {
+ 		if d.pages[q] != nil && !seen[mob] {
+ 			missing[mob] = true
+diff --git a/internal/interlude/dwarf_session.go b/internal/interlude/dwarf_session.go
+index 8e13ed134f796aeb7d4124584d03b81f3b1c9f9d..5b513b0c92a79ac027ca02b9e61b9d8dbf7d0b0e 100644
+--- a/internal/interlude/dwarf_session.go
++++ b/internal/interlude/dwarf_session.go
+@@ -12,12 +12,14 @@ import (
+ )
+ 
+ type dwarfStep struct {
++	oath                      oathContext
+ 	forest                    forestStatus
+ 	choice                    destinyChoice
+ 	sub                       bool
+ 	bit                       int32
+ 	q, n, stage, class, level int32
+ 	race                      int32
++	pavelDone                 bool
+ 	baitCompleted             bool
+ 	formalStage               int32
+ 	noviceAwards              int
+@@ -69,6 +71,21 @@ func (x *dwarfStep) start(page string, diamonds int32) {
+ 	}
+ }
+ func dwarfCond(q, stage int32) int32 {
++	if q == 118 {
++		return oathCondition(stage)
++	}
++	if q == 116 && stage == winterPaid {
++		return 1
++	}
++	if q == 115 && stage > 700 && stage <= 731 {
++		return 7
++	}
++	if q == 120 {
++		return researchCondition(stage)
++	}
++	if q == 114 {
++		return managerCondition(stage)
++	}
+ 	if q == 102 && stage > medicineBase && stage < medicineBase+allMedicines {
+ 		return 5
+ 	}
+@@ -115,11 +132,11 @@ func dwarfCond(q, stage int32) int32 {
+ 	return stage
+ }
+ func dwarfClass(q, c int32) bool {
+-	if destinyQuest(q) {
++	if northernQuest(q) || destinyQuest(q) {
+ 		return true
+ 	}
+ 	switch q {
+-	case 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 101, 102, 103, 104, 105, 106, 605, 609, 611, 615, 624, 631:
++	case 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 115, 116, 117, 118, 605, 609, 611, 615, 624, 631:
+ 		// These quests check level and alliance marks, never the player class.
+ 		return true
+ 	case 216, 221:
+@@ -152,8 +169,19 @@ func (s *play) dwarfDialog(cmd string) (bool, error) {
+ 			return true, s.send(packet{37})
+ 		}
+ 	}
++	sharedArtisan := (n.data.ID == 32052 || n.data.ID == 30298) && s.game.report.OrcPaths && s.game.report.Artisan && artisanTalk[n.data.ID][s.journal[418]] != ""
++	if sharedArtisan && cmd == artisanScript+"talk" {
++		return true, s.fighterEvent(418, pathEvent{npc: n.data.ID, cmd: "Script"}, n)
++	}
+ 	var matches []dwarfQuest
+ 	for _, q := range dwarfQuests {
++		if q.id == 114 && n.data.ID == managerNewyear && s.journal[114] != 21 && s.journal[114] != 22 {
++			continue
++		}
++		// Moira must still accept the final novice profession hand-ins.
++		if q.id == 113 && n.data.ID == 31979 && s.moiraProfession() {
++			continue
++		}
+ 		// Do not hide either mandatory Testimony of Trust hand-in at Thifiell.
+ 		if q.id == 106 && n.data.ID == 30358 && (s.journal[217] == 4 || s.journal[217] == 8) {
+ 			continue
+@@ -183,6 +211,14 @@ func (s *play) dwarfDialog(cmd string) (bool, error) {
+ 	}
+ 	// Both quests can change inventory on a plain talk. Require an explicit
+ 	// choice while both are available at Bolter.
++	if n.data.ID == brunon && s.journal[5] > 0 && s.game.stories["30526-01"] != "" {
++		if cmd == "Script "+minersFavor+" talk" {
++			return true, s.applyStoryStep(n, 5, s.minersTalk(brunon, s.base().level, ""))
++		}
++		if len(matches) > 0 {
++			matches = append(matches, dwarfQuest{id: 5, name: minersFavor, start: bolter})
++		}
++	}
+ 	if n.data.ID == bolter && s.game.stories["30554-02"] != "" && s.journal[5] >= 0 {
+ 		if cmd == "Script "+minersFavor+" talk" {
+ 			return true, s.applyStoryStep(n, 5, s.minersTalk(bolter, s.base().level, ""))
+@@ -201,6 +237,9 @@ func (s *play) dwarfDialog(cmd string) (bool, error) {
+ 		matches = append(matches, dwarfQuest{id: 426, name: shotQuestName, start: n.data.ID})
+ 	}
+ 	if len(matches) > 0 && cmd == "Script" {
++		if sharedArtisan {
++			matches = append(matches, dwarfQuest{id: 418, name: artisanName})
++		}
+ 		if n.data.ID == 30116 && s.duty != nil && s.journal[212] > 0 {
+ 			matches = append(matches, dwarfQuest{id: 212, name: strings.TrimSpace(strings.TrimPrefix(dutyScript, "Script "))})
+ 		}
+@@ -227,7 +266,26 @@ func (s *play) dwarfDialog(cmd string) (bool, error) {
+ 	return false, nil
+ }
+ func (s *play) dwarfTalk(n *npc, q dwarfQuest, a string) error {
++	if q.id == 118 && n.data.ID == 30298 {
++		if a == "30298-10.html" || a == "sponsor" {
++			return s.oathTalk(n, a)
++		}
++		if a == "talk" && s.actor.clan.id != 0 {
++			ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
++			defer cancel()
++			id, err := s.oathPartner(ctx, s.game.db, true, false)
++			if err != nil {
++				return err
++			}
++			if id != 0 {
++				return s.oathTalk(n, "sponsor")
++			}
++		}
++	}
+ 	if s.journal[q.id] < 0 {
++		if q.id == 119 {
++			return s.showPage(n, s.game.dwarves.pages[119]["31453-00b.htm"])
++		}
+ 		if q.id == 23 && n.data.ID == 31386 {
+ 			return s.showPage(n, s.game.dwarves.pages[23]["31386-04.htm"])
+ 		}
+@@ -246,6 +304,8 @@ func (s *play) dwarfTalk(n *npc, q dwarfQuest, a string) error {
+ 	var err error
+ 	if q.id == 23 && (x.n == 31523 || x.n == 31524) || q.id == 22 && (x.n == 31334 || x.n == 31527 || x.n == 31528) {
+ 		err = s.forestDialog(n, &x)
++	} else if q.id == 118 {
++		err = s.oathStep(&x, n)
+ 	} else {
+ 		err = s.runDwarf(&x)
+ 	}
+@@ -258,6 +318,16 @@ func (s *play) dwarfTalk(n *npc, q dwarfQuest, a string) error {
+ 	if x.teleport {
+ 		return nil
+ 	}
++	// The detector changes hands on plain talk. Java returns no HTML here.
++	if q.id == 114 && x.n == managerStone && x.action == "talk" && dwarfCond(114, x.stage) == 18 && x.page == "" {
++		s.page = ""
++		return nil
++	}
++	if q.id == 120 {
++		if err := s.researchEffect(n, x.page); err != nil {
++			return err
++		}
++	}
+ 	if q.id == 32 && x.page == "30094-13.htm" {
+ 		if err := s.send(packet{0x98}.ints(0).text("ItemSound.quest_middle").zero(24)); err != nil {
+ 			return err
+@@ -294,11 +364,31 @@ func (s *play) dwarfKill(n *npc, spoiled bool) error {
+ 			return nil
+ 		}
+ 	}
++	if s.game.dwarves != nil && s.game.dwarves.pages[118] != nil && ((s.journal[118] == 1 || s.journal[118] == 2 && s.count(8062) < 10) && n.data.ID >= 20919 && n.data.ID <= 20921 || (s.journal[118] == 7 || s.journal[118] == 8 && s.count(8063) < 8) && n.data.ID == 20927) {
++		if err := s.oathStep(&dwarfStep{q: 118, n: n.data.ID, action: "kill"}, n); err != nil && !errors.Is(err, errRefused) {
++			return err
++		}
++	}
++	if (n.data.ID == 22023 || n.data.ID == 22024) && s.game.dwarves != nil && s.game.dwarves.pages[117] != nil {
++		if err := s.oceanKill(n); err != nil {
++			return err
++		}
++	}
++	if drop, ok := elrokianDrops[n.data.ID]; ok && s.game.dwarves != nil && s.game.dwarves.pages[111] != nil {
++		if err := s.elrokianKill(n, drop); err != nil {
++			return err
++		}
++	}
++	if item := sepulcherGoblet(n.data.ID); item != 0 && s.game.dwarves != nil && s.game.dwarves.pages[620] != nil {
++		return s.awardGoblets(item)
++	}
+ 	if q := villageKills[n.data.ID]; q == 103 && s.game.dwarves != nil && s.game.dwarves.pages[103] != nil {
+ 		if err := s.craftsmanKill(n); err != nil {
+ 			return err
+ 		}
+-	} else if q == 105 && (s.journal[q] == 1 || s.journal[q] == 3) ||
++	} else if q == 107 && (s.journal[q] == 2 || s.journal[q] == 4 || s.journal[q] == 6) ||
++		q == 108 && (s.journal[q] == 5 || s.journal[q] == 11) && distance3(position(s.selected), n.location()) <= float64(1500+s.actor.questRadius+int(n.data.Radius.Value)) ||
++		q == 105 && (s.journal[q] == 1 || s.journal[q] == 3) ||
+ 		q == 106 && s.journal[q] == 2 && distance3(position(s.selected), n.location()) <= float64(1500+s.actor.questRadius+int(n.data.Radius.Value)) ||
+ 		q == 104 && s.journal[q] > 0 || (q == 101 || q == 102) && s.journal[q] == 2 {
+ 		if err := s.runDwarf(&dwarfStep{q: q, n: n.data.ID, action: "kill"}); err != nil && !errors.Is(err, errRefused) {
+@@ -330,6 +420,12 @@ func (s *play) dwarfKill(n *npc, spoiled bool) error {
+ 			return s.baitKill(r)
+ 		}
+ 	}
++	if n.data.ID == managerGolem {
++		if n.dwarfOwner == s.actor.id && s.journal[114] == 10 {
++			return s.runDwarf(&dwarfStep{q: 114, n: managerGolem, action: "kill"})
++		}
++		return nil
++	}
+ 	if n.data.ID == 27218 {
+ 		if n != s.hidingNPC || s.journal[25] != 7 {
+ 			return nil
+@@ -366,7 +462,7 @@ func (s *play) dwarfKill(n *npc, spoiled bool) error {
+ 		return nil
+ 	}
+ 	for _, q := range dwarfQuests {
+-		if q.id >= 11 && q.id <= 25 || q.id >= 31 && q.id <= 39 || familyRoutes[q.id] != nil || homeQuest(q.id) || villageWeapon(q.id) || baitFor(q.id) != nil {
++		if q.id >= 11 && q.id <= 25 || q.id >= 31 && q.id <= 39 || familyRoutes[q.id] != nil || homeQuest(q.id) || northernQuest(q.id) || villageOrIsland(q.id) || baitFor(q.id) != nil {
+ 			continue
+ 		}
+ 		if destinyQuest(q.id) || s.journal[q.id] <= 0 || !dwarfClass(q.id, s.selected.ClassID) {
+@@ -391,7 +487,7 @@ func (s *play) dwarfKill(n *npc, spoiled bool) error {
+ 	return nil
+ }
+ func (x *dwarfStep) fullBag() bool {
+-	return formalSteps[x.q] != nil || x.q == 38 || x.q == 39 || familyRoutes[x.q] != nil || homeQuest(x.q) || villageWeapon(x.q)
++	return formalSteps[x.q] != nil || x.q == 38 || x.q == 39 || familyRoutes[x.q] != nil || homeQuest(x.q) || northernQuest(x.q) || villageOrIsland(x.q)
+ }
+ func (x *dwarfStep) resolve() {
+ 	if x.action == "abort" {
+@@ -411,6 +507,18 @@ func (x *dwarfStep) resolve() {
+ 		x.page = x.action
+ 	}
+ 	switch x.q {
++	case 620:
++		x.fourGoblets()
++	case 119:
++		x.lastPrince()
++	case 120:
++		x.pavelResearch()
++	case 121:
++		x.pavelGiant()
++	case 114:
++		x.oldManager()
++	case 112, 113:
++		x.northernDelivery()
+ 	case 101:
+ 		x.solidarity()
+ 	case 102:
+@@ -419,6 +527,24 @@ func (x *dwarfStep) resolve() {
+ 		x.craftsman()
+ 	case 104:
+ 		x.mirrors()
++	case 107:
++		x.merciless()
++	case 108:
++		x.diamondFuss()
++	case 109:
++		x.searchNest()
++	case 110:
++		x.primevalIsle()
++	case 115:
++		x.otherTruth()
++	case 116:
++		x.winterGoods()
++	case 117:
++		x.oceanStars()
++	case 118:
++		x.leadAndBeLed()
++	case 111:
++		x.huntersProof()
+ 	case 105:
+ 		x.skirmish()
+ 	case 106:
+@@ -492,6 +618,34 @@ func (x *dwarfStep) cleanup() {
+ 	for id := range x.items {
+ 		var remove bool
+ 		switch x.q {
++		case 108:
++			remove = id >= 1559 && id <= 1571
++		case 107:
++			remove = id >= 1553 && id <= 1558
++		case 109:
++			remove = id == 8083
++		case 110:
++			remove = id == 8777
++		case 115:
++			remove = id >= 8079 && id <= 8082
++		case 116:
++			remove = id == 8098
++		case 117:
++			remove = id == 8495 || id == 8488
++		case 118:
++			remove = id == 8062 || id == 8063
++		case 111:
++			remove = id >= 8768 && id <= 8773
++		case 620:
++			remove = id >= 7255 && id <= 7259 || id == 7261
++		case 119:
++			remove = id == 7262
++		case 120:
++			remove = id >= 8058 && id <= 8060 || id >= 8290 && id <= 8292
++		case 114:
++			remove = id == 8090 || id == 8091 || id >= 8287 && id <= 8289
++		case 113:
++			remove = id == 8086
+ 		case 103:
+ 			remove = id >= 968 && id <= 974 || id == 1107
+ 		case 105:
+@@ -631,6 +785,12 @@ func (s *play) runDwarfWith(x *dwarfStep, exchange func(func(context.Context, *s
+ 			if villageWeapon(x.q) && row.Stage < 0 && noviceShotQuest(row.QuestID) {
+ 				x.noviceAwards++
+ 			}
++			if x.q == 118 && row.QuestID == 123 {
++				x.oath.other = row.Stage
++			}
++			if (x.q == 114 && row.QuestID == 121) || (x.q == 120 && row.QuestID == 114) {
++				x.pavelDone = row.Stage == -1
++			}
+ 			if row.QuestID == 37 {
+ 				x.formalStage = row.Stage
+ 			}
+@@ -811,7 +971,12 @@ func (s *play) runDwarfWith(x *dwarfStep, exchange func(func(context.Context, *s
+ 	if err != nil {
+ 		return err
+ 	}
+-	if x.q == 25 && x.spawn != 0 {
++	if x.q == 115 && changed && x.spawn == 32019 {
++		s.game.suspiciousMan(x.stage, time.Now())
++	}
++	if x.q == 114 && (x.spawn == managerGolem || x.action == "abort") {
++		s.managerGuardian(x)
++	} else if x.q == 25 && x.spawn != 0 {
+ 		s.spawnHiding(x.spawn)
+ 	} else if x.q == 348 && x.spawn != 0 {
+ 		s.spawnArk(x.spawn)
+@@ -874,6 +1039,9 @@ func (s *play) runDwarfWith(x *dwarfStep, exchange func(func(context.Context, *s
+ 		s.publishPeer()
+ 	}
+ 	out := []packet{s.bag().list(0), s.journal.list(), s.info()}
++	if x.q == 111 && x.stage == 7 && x.action == "32116-003.htm" {
++		out = append(out, packet{0x98}.ints(0).text("EtcSound.elcroki_song_full").zero(24))
++	}
+ 	if villageWeapon(x.q) && x.stage < 0 {
+ 		if x.delta[5789] > 0 || x.delta[5790] > 0 {
+ 			shots := int32(5789)
+@@ -886,9 +1054,16 @@ func (s *play) runDwarfWith(x *dwarfStep, exchange func(func(context.Context, *s
+ 		s.game.broadcast(s.actor, position(s.selected), msg)
+ 		out = append(out, msg)
+ 	}
+-	if (familyRoutes[x.q] != nil || villageWeapon(x.q)) && x.action == "kill" {
++	if x.q == 118 && x.action == "kill" {
++		sound := "ItemSound.quest_itemget"
++		if x.stage == 2 || oathCondition(x.stage) == 8 {
++			sound = "ItemSound.quest_middle"
++		}
++		out = append(out, packet{0x98}.ints(0).text(sound).zero(24))
++	}
++	if (familyRoutes[x.q] != nil || villageWeapon(x.q)) && x.action == "kill" && !(x.q == 108 && x.stage == 5 && x.count(1564) < 10 && x.count(1565) < 10) {
+ 		sound := "ItemSound.quest_itemget"
+-		if x.stage == 3 || x.q == 105 || x.q == 106 {
++		if x.stage == 3 || x.q == 105 || x.q == 106 || x.q == 107 || x.q == 108 && (x.stage == 6 || x.stage == 12) {
+ 			sound = "ItemSound.quest_middle"
+ 		}
+ 		out = append(out, packet{0x98}.ints(0).text(sound).zero(24))
+diff --git a/internal/interlude/elrokian.go b/internal/interlude/elrokian.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..0e4bbf4c4e48ef950b88d32373736cc733e07785
+--- /dev/null
++++ b/internal/interlude/elrokian.go
+@@ -0,0 +1,133 @@
++// Adapted from CT0 0.1.27 Q00111_ElrokianHuntersProof. See NOTICE.
++package interlude
++
++type elrokianDrop struct {
++	item    int32
++	percent int
++}
++
++var elrokianDrops = map[int32]elrokianDrop{
++	22196: {8768, 51}, 22197: {8768, 51}, 22198: {8768, 51}, 22218: {8768, 25},
++	22200: {8770, 66}, 22201: {8770, 33}, 22202: {8770, 66}, 22219: {8770, 33},
++	22203: {8771, 65}, 22204: {8771, 32}, 22205: {8771, 66}, 22220: {8771, 32},
++	22208: {8772, 50}, 22209: {8772, 50}, 22210: {8772, 50}, 22221: {8772, 49},
++}
++
++// The script never writes memoState. Use its explicit isCond checks
++// and distinguish the diary from the three parts by item ID.
++func (d elrokianDrop) limit(stage int32) int32 {
++	if stage == 4 && d.item == 8768 {
++		return 50
++	}
++	if stage == 10 && d.item >= 8770 && d.item <= 8772 {
++		return 10
++	}
++	return 0
++}
++
++func (s *play) elrokianKill(n *npc, d elrokianDrop) error {
++	c := s.weightedRecipient(n, func(a *participant) *sealRun { return a.elrokian.Load() })
++	if c.run == nil {
++		return nil
++	}
++	limit := d.limit(c.run.stage)
++	if limit == 0 || s.pathRoll(100) >= d.percent {
++		return nil
++	}
++	return s.collectQuest(c, 111, d.item, c.run.stage, limit)
++}
++
++func partsComplete(parts [3]int32) bool {
++	return parts[0] >= 10 && parts[1] >= 10 && parts[2] >= 10
++}
++
++func (x *dwarfStep) huntersProof() {
++	if x.stage < 0 {
++		return
++	}
++	if x.stage == 0 {
++		if x.n != 32113 {
++			return
++		}
++		switch {
++		case x.level < 75:
++			x.page = "32113-000.htm"
++		case x.action == "talk":
++			x.page = "32113-001.htm"
++		case x.action == "32113-002.htm":
++			x.stage = 1
++		}
++		return
++	}
++	switch x.n {
++	case 32113:
++		if x.action == "talk" {
++			x.page = map[int32]string{1: "32113-002.htm", 2: "32113-002.htm", 3: "32113-003.htm", 4: "32113-009.htm", 5: "32113-010.htm"}[x.stage]
++		} else if x.stage == 3 && x.action == "32113-009.htm" {
++			x.stage = 4
++		} else if x.stage == 5 && x.action == "32113-018.htm" {
++			x.clear(8768)
++			x.swap(8769)
++			x.stage = 6
++		}
++	case 32114:
++		if x.action == "talk" {
++			if x.stage == 1 {
++				x.stage = 2
++			}
++			x.page = "32114-001.htm"
++		}
++	case 32115:
++		switch x.action {
++		case "talk":
++			x.page = map[int32]string{2: "32115-001.htm", 3: "32115-002.htm", 8: "32115-003.htm", 9: "32115-004.htm", 10: "32115-006.htm", 11: "32115-007.htm"}[x.stage]
++			if x.stage == 11 {
++				x.clear(8770, 8771, 8772)
++				x.swap(8773)
++				x.stage = 12
++			}
++		case "32115-002.htm":
++			if x.stage == 2 {
++				x.stage = 3
++			}
++		case "32115-004.htm":
++			if x.stage == 8 {
++				x.stage = 9
++			}
++		case "32115-006.htm":
++			if x.stage == 9 {
++				x.stage = 10
++			}
++		}
++	case 32116:
++		switch x.action {
++		case "talk":
++			switch {
++			case x.stage < 6:
++				x.page = "32116-008.htm"
++			case x.stage == 6:
++				x.page = "32116-001.htm"
++				if x.has(8769) {
++					x.swap(-8769)
++				}
++			case x.stage == 7:
++				x.page = "32116-004.htm"
++			case x.stage == 12:
++				x.page = "32116-006.htm"
++			}
++		case "32116-003.htm":
++			if x.stage == 6 {
++				x.stage = 7
++			}
++		case "32116-005.htm":
++			if x.stage == 7 {
++				x.stage = 8
++			}
++		case "32116-007.htm":
++			if x.stage == 12 && x.has(8773) {
++				x.stage = -1
++				x.delta[8763], x.delta[8764], x.delta[57] = 1, 100, 1022636
++			}
++		}
++	}
++}
+diff --git a/internal/interlude/elrokian_test.go b/internal/interlude/elrokian_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..2d21949480008186343d23a47a7ed28385361c71
+--- /dev/null
++++ b/internal/interlude/elrokian_test.go
+@@ -0,0 +1,107 @@
++package interlude
++
++import "testing"
++
++func TestElrokianProgress(t *testing.T) {
++	x := dwarfStep{q: 111, level: 74, items: map[int32]int32{}}
++	step := func(n int32, action string, stage int32) { t.Helper(); x = orcEvent(t, x, n, action, -1, stage) }
++	step(32113, "32113-002.htm", 0)
++	if x.page != "32113-000.htm" {
++		t.Fatal(x.page)
++	}
++	x.level = 75
++	step(32113, "32113-002.htm", 1)
++	step(32115, "32115-006.htm", 1)
++	step(32114, "talk", 2)
++	step(32115, "32115-002.htm", 3)
++	step(32113, "32113-009.htm", 4)
++	step(32113, "32113-018.htm", 4)
++	// Reopen from the completed collection stored by collectQuest.
++	x.stage, x.items[8768] = 5, 50
++	step(32113, "32113-018.htm", 6)
++	if x.items[8768] != 0 || x.items[8769] != 1 {
++		t.Fatal(x.items)
++	}
++	step(32116, "talk", 6)
++	step(32116, "talk", 6)
++	if x.items[8769] != 0 || x.page != "32116-001.htm" {
++		t.Fatal(x.items, x.page)
++	}
++	step(32116, "32116-003.htm", 7)
++	step(32116, "32116-005.htm", 8)
++	step(32115, "32115-004.htm", 9)
++	step(32115, "32115-006.htm", 10)
++	step(32115, "talk", 10)
++	x.stage = 11
++	for i := int32(8770); i <= 8772; i++ {
++		x.items[i] = 10
++	}
++	step(32115, "talk", 12)
++	step(32115, "talk", 12)
++	if x.items[8773] != 1 || x.items[8770]+x.items[8771]+x.items[8772] != 0 {
++		t.Fatal(x.items)
++	}
++	step(32116, "32116-007.htm", -1)
++	step(32116, "32116-007.htm", -1)
++	if x.items[8763] != 1 || x.items[8764] != 100 || x.items[57] != 1022636 || x.items[8773] != 0 {
++		t.Fatal(x.items)
++	}
++	x.stage, x.items[8773] = 12, 1
++	step(32116, "abort", 0)
++	if x.items[8773] != 0 || x.items[8763] != 1 {
++		t.Fatal(x.items)
++	}
++}
++
++func TestElrokianCollections(t *testing.T) {
++	if len(elrokianDrops) != 16 {
++		t.Fatal(len(elrokianDrops))
++	}
++	for id, d := range elrokianDrops {
++		if d.limit(11) != 0 || d.item == 8768 && (d.limit(4) != 50 || d.limit(10) != 0) || d.item != 8768 && (d.limit(4) != 0 || d.limit(10) != 10) {
++			t.Fatal(id, d)
++		}
++	}
++	for i := range 3 {
++		p := [3]int32{10, 10, 10}
++		p[i]--
++		if partsComplete(p) {
++			t.Fatal(p)
++		}
++		p[i]++
++		if !partsComplete(p) {
++			t.Fatal(p)
++		}
++	}
++	a, b := &participant{}, &participant{}
++	r := &partyRoster{members: []*participant{a, b}}
++	for _, m := range r.members {
++		m.party.Store(r)
++		m.here.Store(&presence{})
++		m.rememberCollection(111, 4)
++	}
++	s := &play{}
++	s.actor = a
++	n := &npc{data: &npcData{ID: 22196}}
++	for i, want := range []*participant{a, a, a, b} {
++		s.pathDraw = func(limit int) int {
++			if limit != 4 {
++				t.Fatal(limit)
++			}
++			return i
++		}
++		c := s.weightedRecipient(n, func(p *participant) *sealRun { return p.elrokian.Load() })
++		if c.a != want {
++			t.Fatal(i)
++		}
++	}
++	old := b.elrokian.Load()
++	b.rememberCollection(111, 0)
++	if b.elrokian.Load() != nil {
++		t.Fatal("cancelled run still active")
++	}
++	b.rememberCollection(111, 4)
++	if b.elrokian.Load() == old {
++		t.Fatal("stale run reused")
++	}
++}
+diff --git a/internal/interlude/four_goblets.go b/internal/interlude/four_goblets.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..a7a41f641be586ee877ad0e576805d44b1779fff
+--- /dev/null
++++ b/internal/interlude/four_goblets.go
+@@ -0,0 +1,257 @@
++// Adapted from CT0 0.1.27 Q00620_FourGoblets and FourSepulchers.onKill.
++// The encounter itself owns admission, wave progression and boss spawning.
++package interlude
++
++import (
++	"cmp"
++	"context"
++	"database/sql"
++	"errors"
++	"fmt"
++	"path/filepath"
++	"slices"
++	"strings"
++	"time"
++
++	"l2solo/internal/storage"
++)
++
++func (p *gamePack) loadGoblets(root string, d *dwarfPack, pages map[string]string, name string) error {
++	for i := int32(1); i <= 26; i++ {
++		f := wolfFile(31453, i)
++		if pages[f] == "" {
++			return fmt.Errorf("quest 620 missing %s", f)
++		}
++	}
++	for _, link := range [][2]string{{"11", "13"}, {"15", "15a"}, {"15a", "16"}, {"17", "18"}, {"21", "21a"}, {"26", "26a"}} {
++		if !hasBypass(pages["31453-"+link[0]+".htm"], "Script "+name+" 31453-"+link[1]+".htm") {
++			return fmt.Errorf("quest 620 missing link at %s", link[0])
++		}
++	}
++	var doc struct {
++		Zones []struct {
++			ID    int32 `xml:"id,attr"`
++			Min   int32 `xml:"minZ,attr"`
++			Max   int32 `xml:"maxZ,attr"`
++			Nodes []struct {
++				X int32 `xml:"X,attr"`
++				Y int32 `xml:"Y,attr"`
++			} `xml:"node"`
++		} `xml:"zone"`
++	}
++	if err := readDataXML(filepath.Join(root, "data/zones/custom_script.xml"), &doc); err != nil {
++		return err
++	}
++	// Great Sages is 200224, Judges is 200223 in FourSepulchers.java.
++	for i, id := range []int32{200221, 200222, 200224, 200223} {
++		for _, z := range doc.Zones {
++			if z.ID != id {
++				continue
++			}
++			area := territory{Min: z.Min, Max: z.Max}
++			for _, node := range z.Nodes {
++				area.Nodes = append(area.Nodes, xy{node.X, node.Y})
++			}
++			d.sepulchers[i] = area
++		}
++		if len(d.sepulchers[i].Nodes) < 3 || d.sepulchers[i].Min >= d.sepulchers[i].Max {
++			return fmt.Errorf("invalid sepulcher zone %d", id)
++		}
++	}
++	return p.northernItems(root, 7255, 7256, 7257, 7258, 7259, 7261, 7262)
++}
++
++func (x *dwarfStep) fourGoblets() {
++	x.page = ""
++	if x.n != 31453 {
++		return
++	}
++	all := x.has(7256, 7257, 7258, 7259)
++	if x.stage == 0 && x.level < 74 {
++		x.page = "31453-12.htm"
++		return
++	}
++	if x.action == "talk" {
++		switch x.stage {
++		case 0:
++			x.page = "31453-01.htm"
++		case 1:
++			x.page = "31453-14.htm"
++			if all {
++				x.page = "31453-15.htm"
++			}
++		case 2:
++			x.page = "31453-17.htm"
++		}
++		return
++	}
++	// dwarfDialog checked the exact current page, speaker and command.
++	if !strings.HasPrefix(x.action, "31453-") || !strings.HasSuffix(x.action, ".htm") {
++		return
++	}
++	switch x.action {
++	case "31453-13.htm":
++		if x.stage != 0 {
++			return
++		}
++		x.stage = 1
++	case "31453-16.htm":
++		if x.stage != 1 {
++			return
++		}
++		if !all || x.has(7262) {
++			x.page = "31453-14.htm"
++			return
++		}
++		x.clear(7256, 7257, 7258, 7259)
++		x.swap(7262)
++		x.stage = 2
++	case "31453-18.htm":
++		if x.stage != 1 && x.stage != 2 {
++			return
++		}
++		x.stage = 0
++	}
++	x.page = x.action
++}
++
++// These IDs are the wave-seven bosses in FourSepulchers.xml.
++func sepulcherGoblet(boss int32) int32 {
++	switch boss {
++	case 25346:
++		return 7256
++	case 25342:
++		return 7257
++	case 25339:
++		return 7258
++	case 25349:
++		return 7259
++	}
++	return 0
++}
++
++func gobletMember(killer, a *participant, group *partyRoster, from point) bool {
++	if group == nil || killer.roster() != group || a.roster() != group {
++		return false
++	}
++	here := a.here.Load()
++	return here != nil && distance3(from, here.point) <= float64(1500+killer.questRadius+a.questRadius)
++}
++
++func canReceiveGoblet(stage, item int32, stock []storage.InterludeItem) bool {
++	if stage != 1 && stage != 2 {
++		return false
++	}
++	for _, v := range stock {
++		if v.ItemID == 7262 || v.ItemID == item {
++			return false
++		}
++	}
++	return true
++}
++
++func lockTombStage(ctx context.Context, q *storage.Queries, a *participant, id int32) (int32, error) {
++	if _, err := q.LockQuestActor(ctx, storage.LockQuestActorParams{ObjectID: a.id, OwnerName: a.owner}); err != nil {
++		return 0, err
++	}
++	rows, err := q.CharacterQuests(ctx, storage.CharacterQuestsParams{ObjectID: a.id, OwnerName: a.owner})
++	if err != nil {
++		return 0, err
++	}
++	for _, row := range rows {
++		if row.QuestID == id {
++			return row.Stage, nil
++		}
++	}
++	return 0, nil
++}
++
++// The caller owns a single transaction. Order locks independently of party
++// leadership and discard all pending notifications on a failed grant.
++func gobletBatch(ctx context.Context, members []*participant, grant func(*participant) (bool, error)) ([]*participant, error) {
++	ordered := slices.Clone(members)
++	slices.SortFunc(ordered, func(a, b *participant) int { return cmp.Compare(a.id, b.id) })
++	var granted []*participant
++	for i, a := range ordered {
++		if i > 0 && ordered[i-1].id == a.id {
++			continue
++		}
++		if err := ctx.Err(); err != nil {
++			return nil, err
++		}
++		ok, err := grant(a)
++		if err != nil {
++			return nil, err
++		}
++		if ok {
++			granted = append(granted, a)
++		}
++	}
++	if err := ctx.Err(); err != nil {
++		return nil, err
++	}
++	return granted, nil
++}
++
++func (s *play) awardGoblets(item int32) error {
++	group := s.actor.roster()
++	if group == nil || !s.ownsCharacter() || item < 7256 || item > 7259 {
++		return nil
++	}
++	from := position(s.selected)
++	if !s.game.dwarves.sepulchers[item-7256].includes(from) {
++		return nil
++	}
++	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
++	defer cancel()
++	var granted []*participant
++	err := s.commitExchange(ctx, func(ctx context.Context, q *storage.Queries, _ *sql.Tx) error {
++		var err error
++		granted, err = gobletBatch(ctx, group.members, func(a *participant) (bool, error) {
++			if !gobletMember(s.actor, a, group, from) {
++				return false, nil
++			}
++			stage, err := lockTombStage(ctx, q, a, 620)
++			if err != nil || stage != 1 && stage != 2 {
++				return false, err
++			}
++			stock, err := q.LockMarketBag(ctx, a.id)
++			if err != nil {
++				return false, err
++			}
++			if !canReceiveGoblet(stage, item, stock) {
++				return false, nil
++			}
++			if err := a.checkQuestSlots(ctx, q, len(stock)+1); err != nil {
++				if errors.Is(err, errRefused) {
++					return false, nil
++				}
++				return false, err
++			}
++			_, err = q.StoreInterludeLoot(ctx, storage.StoreInterludeLootParams{OwnerName: a.owner, ObjectID: a.id, TemplateID: item, Amount: 1})
++			return err == nil, err
++		})
++		if err != nil {
++			return err
++		}
++		for _, a := range granted {
++			if !gobletMember(s.actor, a, group, from) {
++				return errRefused
++			}
++		}
++		return nil
++	})
++	if errors.Is(err, errRefused) {
++		return nil
++	}
++	if err != nil {
++		return err
++	}
++	for _, a := range granted {
++		a.lootDirty.Store(true)
++		s.game.mu.Lock()
++		s.game.partySend(a, packet{0x98}.ints(0).text("ItemSound.quest_middle").zero(24))
++		s.game.mu.Unlock()
++	}
++	return s.syncPartyLoot()
++}
+diff --git a/internal/interlude/four_goblets_test.go b/internal/interlude/four_goblets_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..b72d4fc55c6979177a1776695fe34a2c6d59c8b5
+--- /dev/null
++++ b/internal/interlude/four_goblets_test.go
+@@ -0,0 +1,152 @@
++package interlude
++
++import (
++	"context"
++	"errors"
++	"testing"
++
++	"l2solo/internal/storage"
++)
++
++func TestGobletsToLastPrince(t *testing.T) {
++	x := dwarfStep{q: 620, n: 31453, level: 73, action: "31453-13.htm", items: map[int32]int32{}, delta: map[int32]int32{}}
++	x.resolve()
++	if x.stage != 0 || x.page != "31453-12.htm" {
++		t.Fatal(x)
++	}
++	x.level = 74
++	x.resolve()
++	if x.stage != 1 {
++		t.Fatal(x)
++	}
++	x.action = "31453-16.htm"
++	for i, boss := range []int32{25346, 25342, 25339, 25349} {
++		x.resolve()
++		if x.page != "31453-14.htm" || x.stage != 1 || len(x.delta) != 0 {
++			t.Fatal(x)
++		}
++		id := sepulcherGoblet(boss)
++		if id != 7256+int32(i) {
++			t.Fatal(boss, id)
++		}
++		x.items[id] = 1
++	}
++	x.action = "talk"
++	x.resolve()
++	if x.page != "31453-15.htm" {
++		t.Fatal(x)
++	}
++	x.action = "31453-16.htm"
++	x.resolve()
++	if x.stage != 2 || x.delta[7262] != 1 {
++		t.Fatal(x)
++	}
++	for id := int32(7256); id <= 7259; id++ {
++		if x.count(id) != 0 {
++			t.Fatal(id, x)
++		}
++	}
++	// Reload only committed state, then replay the previous exchange.
++	y := dwarfStep{q: 620, n: 31453, stage: 2, action: x.action, items: map[int32]int32{7262: x.count(7262), 7261: 1, 7255: 2, 7254: 5}, delta: map[int32]int32{}}
++	y.resolve()
++	if y.stage != 2 || len(y.delta) != 0 {
++		t.Fatal(y)
++	}
++	y.action = "31453-18.htm"
++	y.resolve()
++	y.cleanup()
++	if y.stage != 0 || y.count(7262) != 1 || y.count(7254) != 5 || y.count(7261) != 0 || y.count(7255) != 0 {
++		t.Fatal(y)
++	}
++	prince := dwarfStep{q: 119, n: 31453, level: 74, items: map[int32]int32{7262: y.count(7262)}, action: "31453-04.htm"}
++	prince.resolve()
++	if prince.stage != 1 {
++		t.Fatal(prince)
++	}
++}
++
++func TestGobletEligibilityAndAbort(t *testing.T) {
++	if sepulcherGoblet(18256) != 0 || canReceiveGoblet(0, 7256, nil) || canReceiveGoblet(-1, 7256, nil) {
++		t.Fatal("unqualified grant")
++	}
++	for _, stage := range []int32{1, 2} {
++		if !canReceiveGoblet(stage, 7256, []storage.InterludeItem{{ItemID: 7257}}) {
++			t.Fatal(stage)
++		}
++		for _, id := range []int32{7256, 7262} {
++			if canReceiveGoblet(stage, 7256, []storage.InterludeItem{{ItemID: id}}) {
++				t.Fatal(stage, id)
++			}
++		}
++	}
++	x := dwarfStep{q: 620, n: 31453, stage: 1, action: "abort", items: map[int32]int32{7256: 1, 7259: 1, 7262: 1, 7075: 1}, delta: map[int32]int32{}}
++	x.resolve()
++	x.cleanup()
++	if x.stage != 0 || len(x.delta) != 2 || !x.has(7262, 7075) {
++		t.Fatal(x)
++	}
++}
++
++func TestGobletPartyRange(t *testing.T) {
++	a, b := &participant{id: 1}, &participant{id: 2}
++	g := &partyRoster{members: []*participant{a, b}}
++	a.party.Store(g)
++	b.party.Store(g)
++	b.here.Store(&presence{point: point{z: 1500}})
++	if !gobletMember(a, b, g, point{}) {
++		t.Fatal("edge")
++	}
++	b.here.Store(&presence{point: point{z: 1501}})
++	if gobletMember(a, b, g, point{}) {
++		t.Fatal("different floor")
++	}
++	b.here.Store(&presence{})
++	b.party.Store(nil)
++	if gobletMember(a, b, g, point{}) || gobletMember(a, b, nil, point{}) {
++		t.Fatal("left party")
++	}
++}
++
++func TestNamelessSpiritChoices(t *testing.T) {
++	s, _ := peerPair(t)
++	s.selected.OwnerName = s.user
++	n := &npc{id: 707, data: &npcData{ID: 31453}, point: position(s.selected)}
++	s.visible = map[int32]*npc{n.id: n}
++	s.game.dwarves = &dwarfPack{talks: map[int32]map[int32]bool{119: {31453: true}, 620: {31453: true}}}
++	s.target, s.pageSource, s.page = n.id, n, `<a action="bypass Script">`
++	handled, err := s.dwarfDialog("Script")
++	if err != nil || !handled || !hasBypass(s.page, "Script Q00620_FourGoblets talk") || !hasBypass(s.page, "Script Q00119_LastImperialPrince talk") {
++		t.Fatal(err, s.page)
++	}
++	if handled, _ := s.dwarfDialog("Script Q00620_FourGoblets 31453-16.htm"); handled {
++		t.Fatal("exchange outside dialog")
++	}
++}
++
++func TestGobletBatchAtomicFailure(t *testing.T) {
++	a, b, c := &participant{id: 1}, &participant{id: 2}, &participant{id: 3}
++	members := []*participant{c, b, a, b}
++	for _, fail := range []bool{false, true} {
++		calls := int32(0)
++		got, err := gobletBatch(t.Context(), members, func(p *participant) (bool, error) {
++			calls++
++			if p.id != calls {
++				t.Fatal("lock order", p.id, calls)
++			}
++			if fail && p == c {
++				return false, context.DeadlineExceeded
++			}
++			return p != b, nil
++		})
++		if calls != 3 || members[0] != c {
++			t.Fatal(calls)
++		}
++		if fail {
++			if !errors.Is(err, context.DeadlineExceeded) || len(got) != 0 {
++				t.Fatal(got, err)
++			}
++		} else if err != nil || len(got) != 2 || got[0] != a || got[1] != c {
++			t.Fatal(got, err)
++		}
++	}
++}
+diff --git a/internal/interlude/game.go b/internal/interlude/game.go
+index 34d54c7627c7e8042aca3f1fbbfc4715c3d21a6c..6f68a766ebf0ba76a637e0e338fcfc0fdd5374eb 100644
+--- a/internal/interlude/game.go
++++ b/internal/interlude/game.go
+@@ -402,6 +402,7 @@ type pendingPotion struct {
+ 	at   time.Time
+ }
+ type play struct {
++	oathOffer    *sealRun
+ 	hidingNPC    *npc
+ 	forestActive bool
+ 	digUntil     time.Time
+@@ -669,6 +670,9 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
+ 		case 0x64:
+ 			return s.abortStory(b)
+ 		case 0xd0:
++			if len(b) >= 3 && le.Uint16(b[1:]) == 0x19 && s.game.dwarves != nil && s.game.dwarves.pages[118] != nil {
++				return s.setAcademyMaster(b[3:])
++			}
+ 			if len(b) >= 3 && le.Uint16(b[1:]) == 0x2f {
+ 				if len(b) != 24 {
+ 					return errPacket
+@@ -928,11 +932,11 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
+ 		slog.Info("Interlude EnterWorld", "object_id", s.selected.ObjectID)
+ 		out := []packet{s.info(), s.bag().list(0), shortcuts, s.base().skillList(), s.journal.list(), location(*s.selected)}
+ 		if s.actor.clan.id != 0 {
+-			roster, e := s.rosterPacket()
++			roster, e := s.rosterPackets()
+ 			if e != nil {
+ 				return e
+ 			}
+-			out = append(out, roster)
++			out = append(out, roster...)
+ 		}
+ 		if s.raidPenalty > 0 {
+ 			out = append(out, s.penaltyStatus())
+diff --git a/internal/interlude/island_quests.go b/internal/interlude/island_quests.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..e7e46a37b854bc89eda1094ec2fc85ca8c866a55
+--- /dev/null
++++ b/internal/interlude/island_quests.go
+@@ -0,0 +1,78 @@
++// Adapted from CT0 0.1.27 Q00109 and Q00110. See NOTICE.
++package interlude
++
++func (x *dwarfStep) searchNest() {
++	switch x.n {
++	case 31553:
++		switch x.stage {
++		case 0:
++			if x.level < 66 || !x.has(7246) && !x.has(7247) {
++				x.page = "31553-00a.htm"
++			} else if x.action == "31553-01.htm" {
++				x.stage = 1
++			} else {
++				x.page = "31553-00.htm"
++			}
++		case 1:
++			x.page = "31553-01a.htm"
++		case 2:
++			if x.action == "31553-03.htm" {
++				x.stage = 3
++				x.clear(8083)
++			} else {
++				x.page = "31553-02.htm"
++			}
++		case 3:
++			x.page = "31553-03.htm"
++		}
++	case 32015:
++		if x.stage == 1 {
++			if x.action == "32015-02.htm" {
++				x.stage = 2
++				x.swap(8083)
++			} else {
++				x.page = "32015-01.htm"
++			}
++		} else if x.stage == 2 {
++			x.page = "32015-02.htm"
++		}
++	case 31554:
++		if x.stage == 3 {
++			if x.action == "31554-02.htm" {
++				x.stage = -1
++				x.delta[57] = 5168
++			} else {
++				x.page = "31554-01.htm"
++			}
++		}
++	}
++}
++
++func (x *dwarfStep) primevalIsle() {
++	switch x.n {
++	case 31338:
++		if x.stage == 0 {
++			switch {
++			case x.level < 75:
++				x.page = "31338-00.htm"
++			case x.action == "talk":
++				x.page = "31338-01.htm"
++			case x.action == "31338-02.htm":
++				x.stage = 1
++				x.swap(8777)
++			}
++		} else if x.stage == 1 {
++			x.page = "31338-01c.htm"
++		}
++	case 32113:
++		if x.stage == 1 {
++			if x.action == "talk" {
++				x.page = "32113-01.htm"
++			}
++			if x.action == "32113-03.htm" && x.has(8777) {
++				x.stage = -1
++				x.delta[57] = 169380
++			}
++		}
++	}
++}
+diff --git a/internal/interlude/island_quests_test.go b/internal/interlude/island_quests_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..d07eec3859e62bd72f5ce073b4a9533e2e2d049d
+--- /dev/null
++++ b/internal/interlude/island_quests_test.go
+@@ -0,0 +1,38 @@
++package interlude
++
++import "testing"
++
++func TestScoutMemoAndBook(t *testing.T) {
++	for _, badge := range []int32{7246, 7247} {
++		x := dwarfStep{q: 109, level: 66, items: map[int32]int32{}}
++		x = orcEvent(t, x, 31553, "31553-01.htm", -1, 0)
++		x.items[badge] = 1
++		x = orcEvent(t, x, 31553, "31553-01.htm", -1, 1)
++		x = orcEvent(t, x, 32015, "32015-02.htm", -1, 2)
++		x = orcEvent(t, x, 32015, "32015-02.htm", -1, 2)
++		if x.items[8083] != 1 {
++			t.Fatal(x.items)
++		}
++		x = orcEvent(t, x, 31553, "31553-03.htm", -1, 3)
++		x = orcEvent(t, x, 31554, "31554-02.htm", -1, -1)
++		x = orcEvent(t, x, 31554, "31554-02.htm", -1, -1)
++		if x.items[57] != 5168 || x.items[badge] != 1 || x.items[8083] != 0 {
++			t.Fatal(x.items)
++		}
++	}
++	x := dwarfStep{q: 110, level: 74, items: map[int32]int32{}}
++	x = orcEvent(t, x, 31338, "31338-02.htm", -1, 0)
++	x.level = 75
++	x = orcEvent(t, x, 31338, "31338-02.htm", -1, 1)
++	if x.items[8777] != 1 {
++		t.Fatal(x.items)
++	}
++	delete(x.items, 8777)
++	x = orcEvent(t, x, 32113, "32113-03.htm", -1, 1)
++	x.items[8777] = 1
++	x = orcEvent(t, x, 32113, "32113-03.htm", -1, -1)
++	x = orcEvent(t, x, 32113, "32113-03.htm", -1, -1)
++	if x.items[57] != 169380 || x.items[8777] != 0 {
++		t.Fatal(x.items)
++	}
++}
+diff --git a/internal/interlude/miners_favor_test.go b/internal/interlude/miners_favor_test.go
+index 320f531562ca6ed52de1455d31aa8f75acfceaef..1d4ff69ea646c8725f63aabeac9c37a341daf5f1 100644
+--- a/internal/interlude/miners_favor_test.go
++++ b/internal/interlude/miners_favor_test.go
+@@ -269,6 +269,9 @@ func testProsperity(t *testing.T, class int32) {
+ 		return
+ 	}
+ 	talk(30535)
++	if hasBypass(s.page, trial+"talk") {
++		click(trial + "talk")
++	}
+ 	if s.journal[221] != 1 || s.count(3250) != 0 || s.count(3246) != 1 {
+ 		t.Fatal("trial setup")
+ 	}
+@@ -297,6 +300,9 @@ func testProsperity(t *testing.T, class int32) {
+ 		t.Fatal("trial handoff")
+ 	}
+ 	talk(30535)
++	if hasBypass(s.page, trial+"talk") {
++		click(trial + "talk")
++	}
+ 	if s.count(3261) != 1 {
+ 		t.Fatal("trial receipt")
+ 	}
+diff --git a/internal/interlude/northern_delivery.go b/internal/interlude/northern_delivery.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..5fb6507b99ca15d3f970a9e1cf078697dbcfcf60
+--- /dev/null
++++ b/internal/interlude/northern_delivery.go
+@@ -0,0 +1,96 @@
++// Adapted from CT0 0.1.27 Q00112_WalkOfFate and Q00113_StatusOfTheBeaconTower. See NOTICE.
++package interlude
++
++import "fmt"
++
++type northernRoute struct{ sender, recipient, level, adena, reward, parcel int32 }
++
++var northernRoutes = map[int32]northernRoute{
++	112: {30572, 32017, 20, 4665, 956, 0},
++	113: {31979, 32016, 40, 21578, 0, 8086},
++}
++
++func northernQuest(id int32) bool {
++	_, ok := northernRoutes[id]
++	return ok || id == 114 || id >= 119 && id <= 121 || id == 620
++}
++
++func (p *gamePack) loadNorthern(root string, q dwarfQuest, pages map[string]string, extra map[int32]bool) error {
++	if q.id >= 119 {
++		return p.loadPavelRegion(root, q, pages, extra)
++	}
++	if q.id == 114 {
++		return p.loadManager(root, q, pages, extra)
++	}
++	r := northernRoutes[q.id]
++	for _, id := range []int32{r.sender, r.recipient} {
++		extra[id] = true
++		if !hasBypass(pages[wolfFile(id, 1)], "Script "+q.name+" "+wolfFile(id, 2)) || pages[wolfFile(id, 2)] == "" {
++			return fmt.Errorf("quest %d missing link at %d", q.id, id)
++		}
++	}
++	if pages[wolfFile(r.sender, 0)] == "" || pages[wolfFile(r.sender, 3)] == "" {
++		return fmt.Errorf("quest %d missing sender pages", q.id)
++	}
++	return p.northernItems(root, r.reward, r.parcel)
++}
++func (p *gamePack) northernItems(root string, ids ...int32) error {
++	for _, id := range ids {
++		if _, ok := p.defs[id]; id == 0 || ok {
++			continue
++		}
++		d, err := p.readItem(root, id)
++		if err != nil {
++			return err
++		}
++		p.defs[id] = d
++	}
++	return nil
++}
++
++func (x *dwarfStep) northernDelivery() {
++	r := northernRoutes[x.q]
++	x.page = ""
++	talk := x.action == "talk"
++	event := wolfFile(x.n, 2)
++	switch {
++	case x.stage == 0 && x.n == r.sender:
++		if x.level < r.level {
++			x.page = wolfFile(x.n, 0)
++			return
++		}
++		if talk {
++			x.page = wolfFile(x.n, 1)
++		} else if x.action == event && (r.parcel == 0 || !x.has(r.parcel)) {
++			x.stage, x.page = 1, event
++			if r.parcel != 0 {
++				x.swap(r.parcel)
++			}
++		}
++	case x.stage == 1 && x.n == r.sender && talk:
++		x.page = wolfFile(x.n, 3)
++	case x.stage == 1 && x.n == r.recipient:
++		if talk {
++			x.page = wolfFile(x.n, 1)
++		} else if x.action == event {
++			x.stage, x.page = -1, event
++			x.delta[57] = r.adena
++			if r.reward != 0 {
++				x.swap(r.reward)
++			}
++		}
++	}
++}
++
++func (s *play) moiraProfession() bool {
++	if !s.game.report.OrcPaths {
++		return false
++	}
++	switch s.selected.ClassID {
++	case 44:
++		return s.journal[415] == 20
++	case 49, 50:
++		return s.game.report.ShamanScavenger && s.journal[416] >= 12 && s.journal[416] <= 21
++	}
++	return false
++}
+diff --git a/internal/interlude/northern_delivery_test.go b/internal/interlude/northern_delivery_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..685460ef77c8a66307579413f342b509267e2351
+--- /dev/null
++++ b/internal/interlude/northern_delivery_test.go
+@@ -0,0 +1,67 @@
++package interlude
++
++import "testing"
++
++func TestWalkOfFate(t *testing.T) {
++	x := dwarfStep{q: 112, n: 30572, level: 19, action: "30572-02.htm", delta: map[int32]int32{}}
++	x.resolve()
++	if x.stage != 0 || x.page != "30572-00.htm" {
++		t.Fatal(x)
++	}
++	x.level = 20
++	x.resolve()
++	if x.stage != 1 || len(x.delta) != 0 {
++		t.Fatal(x)
++	}
++	x.action = "32017-02.htm"
++	x.resolve()
++	if x.stage != 1 || len(x.delta) != 0 {
++		t.Fatal(x)
++	}
++	x.n = 32017
++	x.resolve()
++	x.resolve()
++	if x.stage != -1 || x.delta[57] != 4665 || x.delta[956] != 1 || len(x.delta) != 2 {
++		t.Fatal(x)
++	}
++}
++
++func TestBeaconTower(t *testing.T) {
++	x := dwarfStep{q: 113, n: 31979, level: 39, action: "31979-02.htm", delta: map[int32]int32{}}
++	x.resolve()
++	if x.stage != 0 || len(x.delta) > 0 {
++		t.Fatal(x)
++	}
++	x.level = 40
++	x.resolve()
++	x.resolve()
++	if x.stage != 1 || x.delta[8086] != 1 {
++		t.Fatal(x)
++	}
++	for _, a := range []string{"abort", "32016-02.htm"} {
++		y := dwarfStep{q: x.q, stage: x.stage, n: 32016, items: x.delta, action: a, delta: map[int32]int32{}}
++		y.resolve()
++		y.cleanup()
++		if y.count(8086) != 0 || a == "abort" && (y.stage != 0 || y.count(57) != 0) || a != "abort" && (y.stage != -1 || y.count(57) != 21578) {
++			t.Fatal(y)
++		}
++	}
++}
++
++func TestMoiraProfessionPriority(t *testing.T) {
++	s, _ := peerPair(t)
++	s.game.report.OrcPaths = true
++	s.game.report.ShamanScavenger = true
++	for _, v := range []struct {
++		class, q, stage int32
++		want            bool
++	}{{44, 415, 19, false}, {44, 415, 20, true}, {49, 416, 12, true}, {49, 416, 21, true}, {49, 416, 0, false}} {
++		s.selected.ClassID = v.class
++		s.journal = journal{}
++		s.journal[v.q] = v.stage
++		if s.moiraProfession() != v.want {
++			t.Fatal(v)
++		}
++	}
++	s.selected.ClassID = 0
++}
+diff --git a/internal/interlude/northern_filter_test.go b/internal/interlude/northern_filter_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..dddbdaa47958fee8bd334d6e0211fe2e3dee685f
+--- /dev/null
++++ b/internal/interlude/northern_filter_test.go
+@@ -0,0 +1,38 @@
++package interlude
++
++import (
++	"fmt"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++)
++
++func TestNorthernQuestPackModes(t *testing.T) {
++	for _, flags := range [][2]bool{{}, {true, false}, {false, true}, {true, true}} {
++		var p gamePack
++		p.report.Warsmith, p.report.BountyHunter = flags[0], flags[1]
++		if p.fullDwarfPack() != (flags[0] && flags[1]) {
++			t.Fatal(flags)
++		}
++		if p.fullDwarfPack() {
++			if err := p.loadDwarfQuests(t.TempDir(), false); err == nil || !strings.Contains(err.Error(), "31371") && !strings.Contains(err.Error(), "31378") {
++				t.Fatal("missing full pack support", err)
++			}
++			continue
++		}
++		for _, id := range []int32{112, 113, 114, 119, 120, 121, 620} {
++			root := t.TempDir()
++			for _, q := range dwarfQuests {
++				if q.id == id {
++					if err := os.MkdirAll(filepath.Join(root, "data/scripts/quests", q.name), 0700); err != nil {
++						t.Fatal(err)
++					}
++				}
++			}
++			if err := p.loadDwarfQuests(root, false); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("incomplete dwarf pages %d:", id)) {
++				t.Fatal(flags, id, err)
++			}
++		}
++	}
++}
+diff --git a/internal/interlude/npc.go b/internal/interlude/npc.go
+index 897a2840ad744e02099533420f2b8ed0b25350d7..73ad919f7937436ee6ee66d7e3d5fe08e2993c4a 100644
+--- a/internal/interlude/npc.go
++++ b/internal/interlude/npc.go
+@@ -564,7 +564,7 @@ func (p *gamePack) loadSpawnSet(root string, include func(int32) bool, missing m
+ 				}
+ 				trialNPC := p.trials != nil && (row.ID == 30674 || row.ID == 30665)
+ 				additional := extra && !pathZone && !clericZone && include != nil && include(row.ID)
+-				forestSpawn := missing != nil && (skullMob(row.ID) || totemMob(row.ID) || row.ID == 31386 || row.ID == 31389 || row.ID == 31532) && (row.Period == "day" || row.Period == "night")
++				forestSpawn := missing != nil && (row.ID == 32053 || row.ID == 32055 || row.ID == 32018 || skullMob(row.ID) || totemMob(row.ID) || row.ID == 31386 || row.ID == 31389 || row.ID == 31532) && (row.Period == "day" || row.Period == "night")
+ 				if dutyZone && !dutyHunt(row.ID) || row.Period != "" && !forestSpawn || extra && !pathZone && !clericZone && !trialNPC && !quest404Spawn(row.ID) && !additional {
+ 					continue
+ 				}
+@@ -622,13 +622,14 @@ func (p *gamePack) loadSpawnSet(root string, include func(int32) bool, missing m
+ 						return fmt.Errorf("invalid dwarf spawn %d", d.ID)
+ 					}
+ 				} else if missing != nil {
+-					trainer := d.Type == "Trainer" && (row.ID == 30116 || row.ID == 30156 || row.ID == 30144)
+-					sentinel := d.Type == "Guard" && (row.ID == 30218 || row.ID == 30284 || medicineFor[row.ID] != 0 || mirrorGuard(row.ID))
++					trainer := d.Type == "Trainer" && (row.ID == 30298 || row.ID == 30526 || row.ID == 30116 || row.ID == 30156 || row.ID == 30144 || row.ID == 30572 || row.ID == 31979)
++					sentinel := d.Type == "Guard" && (row.ID == 30580 || row.ID == 30218 || row.ID == 30284 || medicineFor[row.ID] != 0 || mirrorGuard(row.ID))
+ 					thifiell := d.Type == "VillageMasterDElf" && row.ID == 30358
++					newyear := d.Type == "VillageMasterDwarf" && row.ID == 31961
+ 					drikus := d.Type == "VillageMasterOrc" && row.ID == 30505
+ 					petVendor := d.Type == "PetManager" && (row.ID >= 30827 && row.ID <= 30829)
+ 					baitVendor := d.Type == "Fisherman" && baitFisherman(row.ID)
+-					if row.Delay <= 0 || d.Type != "FeedableBeast" && d.Type != "Monster" && d.Type != "Folk" && d.Type != "VillageMaster" && d.Type != "Merchant" && !baitVendor && !petVendor && !drikus && !thifiell && !trainer && !sentinel {
++					if row.Delay <= 0 || d.Type != "FeedableBeast" && d.Type != "Monster" && d.Type != "Folk" && d.Type != "VillageMaster" && d.Type != "Merchant" && !(d.Type == "Warehouse" && (row.ID == 30521 || row.ID == 30522)) && !baitVendor && !petVendor && !drikus && !newyear && !thifiell && !trainer && !sentinel {
+ 						continue
+ 					}
+ 				} else if field && !extra && !dutyZone && !trialZone {
+@@ -798,7 +799,7 @@ func (s *play) syncNPCs() error {
+ 		d.hellmann.hellmannCycle(s.game.reference, now, night)
+ 	}
+ 	var ghosts []*npc
+-	if s.game.dwarves != nil && s.game.dwarves.pages[21] != nil || s.game.careers != nil || s.game.wing != nil || s.game.duty != nil || s.game.report.ElvenMystics || s.game.report.OrcPaths {
++	if s.game.dwarves != nil && (s.game.dwarves.pages[21] != nil || s.game.dwarves.pages[115] != nil || s.game.dwarves.pages[114] != nil) || s.game.careers != nil || s.game.wing != nil || s.game.duty != nil || s.game.report.ElvenMystics || s.game.report.OrcPaths {
+ 		ghosts = s.game.temporaryNPCs(time.Now())
+ 	}
+ 	if s.game.fishing != nil {
+diff --git a/internal/interlude/ocean_stars.go b/internal/interlude/ocean_stars.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..d4d73f17f8954b31a07a3b74a2df17ac53e910d1
+--- /dev/null
++++ b/internal/interlude/ocean_stars.go
+@@ -0,0 +1,182 @@
++// Adapted from CT0 0.1.27 Q00117_TheOceanOfDistantStars. See NOTICE.
++package interlude
++
++import (
++	"context"
++	"database/sql"
++	"errors"
++	"fmt"
++	"l2solo/internal/storage"
++	"time"
++)
++
++func checkNorthernPages(q dwarfQuest, pages map[string]string, required []string, links [][2]string) error {
++	for _, file := range required {
++		if pages[file] == "" {
++			return fmt.Errorf("quest %d missing %s", q.id, file)
++		}
++	}
++	for _, edge := range links {
++		if pages[edge[1]] == "" || !hasBypass(pages[edge[0]], "Script "+q.name+" "+edge[1]) {
++			return fmt.Errorf("quest %d missing transition %s to %s", q.id, edge[0], edge[1])
++		}
++	}
++	return nil
++}
++
++func (x *dwarfStep) oceanStars() {
++	if x.stage < 0 || x.stage > 10 {
++		return
++	}
++	if x.stage == 0 {
++		if x.n != 32053 {
++			return
++		}
++		switch {
++		case x.level < 39:
++			x.page = "32053-00.htm"
++		case x.action == "32053-02.htm":
++			x.stage = 1
++		default:
++			x.page = "32053-01.htm"
++		}
++		return
++	}
++	if x.action == "talk" {
++		var page int32
++		switch x.n {
++		case 32053:
++			page = [...]int32{0, 2, 2, 3, 4, 5, 6, 6, 6, 6, 6}[x.stage]
++		case 32055:
++			page = [...]int32{0, 1, 2, 2, 2, 2, 2, 2, 2, 3, 5}[x.stage]
++		case 32052:
++			page = [...]int32{0, 0, 1, 2, 2, 2, 3, 4, 5, 6, 6}[x.stage]
++		case 32076:
++			if x.stage == 4 {
++				page = 1
++			} else if x.stage > 4 {
++				page = 3
++			}
++		case 32054:
++			if x.stage == 10 {
++				page = 1
++			}
++		}
++		if page != 0 {
++			x.page = wolfFile(x.n, page)
++		}
++		return
++	}
++	next := [...]struct{ npc, page int32 }{{}, {32055, 2}, {32052, 2}, {32053, 4}, {32076, 2}, {32053, 6}, {32052, 4}, {}, {32052, 6}, {32055, 4}, {32054, 3}}
++	step := next[x.stage]
++	if step.npc == 0 || x.n != step.npc || x.action != wolfFile(x.n, step.page) {
++		return
++	}
++	switch x.stage {
++	case 4:
++		x.swap(8488)
++	case 8:
++		// The Java killer can be a different player. takeItems is best effort.
++		if x.has(8495) {
++			x.swap(-8495)
++		}
++	case 9:
++		if x.has(8488) {
++			x.swap(-8488)
++		}
++	case 10:
++		x.xp, x.stage = 63591, -1
++		return
++	}
++	x.stage++
++}
++
++func questInRange(a *participant, n *npc) bool {
++	h := a.here.Load()
++	return h != nil && distance3(h.point, n.location()) <= float64(1500+a.questRadius+int(n.data.Radius.Value))
++}
++
++func lockQuestPair(ctx context.Context, q *storage.Queries, a, b *participant) error {
++	if a.id > b.id {
++		a, b = b, a
++	}
++	lock := func(p *participant) error {
++		_, err := q.LockQuestActor(ctx, storage.LockQuestActorParams{ObjectID: p.id, OwnerName: p.owner})
++		return err
++	}
++	if err := lock(a); err != nil {
++		return err
++	}
++	if a != b {
++		return lock(b)
++	}
++	return nil
++}
++
++// Java gives the star to the killer, but advances the selected party member.
++// Keep both effects in a single transaction, locking players in ID order.
++func (s *play) oceanKill(n *npc) error {
++	c := s.weightedRecipient(n, func(a *participant) *sealRun { return a.ocean.Load() })
++	if c.run == nil || !questInRange(s.actor, n) {
++		return nil
++	}
++	if s.count(8495) == 0 && s.pathRoll(100) >= 20 {
++		return nil
++	}
++	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
++	defer cancel()
++	err := s.commitExchange(ctx, func(ctx context.Context, q *storage.Queries, _ *sql.Tx) error {
++		if err := lockQuestPair(ctx, q, s.actor, c.a); err != nil {
++			return err
++		}
++		if c.a.ocean.Load() != c.run || c.run.ready.Load() || !questInRange(c.a, n) || !questInRange(s.actor, n) {
++			return errRefused
++		}
++		if c.a != s.actor {
++			if r := s.actor.roster(); r == nil || r != c.a.roster() {
++				return errRefused
++			}
++		}
++		bag, err := q.LockMarketBag(ctx, s.actor.id)
++		if err != nil {
++			return err
++		}
++		have := false
++		for _, v := range bag {
++			if v.ItemID == 8495 {
++				have = true
++				break
++			}
++		}
++		if !have {
++			if s.count(8495) != 0 {
++				return errRefused
++			}
++			if err := s.actor.checkQuestSlots(ctx, q, len(bag)+1); err != nil {
++				return err
++			}
++			if err := s.give(ctx, q, 8495, 1); err != nil {
++				return err
++			}
++		}
++		updated, err := q.AdvanceCharacterQuest(ctx, storage.AdvanceCharacterQuestParams{ObjectID: c.a.id, OwnerName: c.a.owner, QuestID: 117, PreviousStage: 7, NextStage: 8})
++		if err != nil {
++			return err
++		}
++		if updated != 1 {
++			return errRefused
++		}
++		return nil
++	})
++	if errors.Is(err, errRefused) {
++		return nil
++	}
++	if err != nil {
++		return err
++	}
++	c.run.ready.Store(true)
++	c.run.dirty.Store(true)
++	c.a.lootDirty.Store(true)
++	s.actor.lootDirty.Store(true)
++	return s.syncPartyLoot()
++}
+diff --git a/internal/interlude/ocean_stars_test.go b/internal/interlude/ocean_stars_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..7ff2ad83520fdffcc990a7105e7949f01b55adab
+--- /dev/null
++++ b/internal/interlude/ocean_stars_test.go
+@@ -0,0 +1,75 @@
++package interlude
++
++import "testing"
++
++func TestOceanStars(t *testing.T) {
++	for _, killer := range []bool{false, true} {
++		x := dwarfStep{q: 117, level: 38, items: map[int32]int32{}}
++		step := func(id int32, a string, next int32) { t.Helper(); x = orcEvent(t, x, id, a, -1, next) }
++		step(32053, "32053-02.htm", 0)
++		x.level = 39
++		step(32053, "32053-02.htm", 1)
++		step(32055, "32055-02.htm", 2)
++		step(32052, "32052-02.htm", 3)
++		step(32053, "32053-04.htm", 4)
++		step(32076, "32076-02.htm", 5)
++		step(32076, "32076-02.htm", 5)
++		if x.items[8488] != 1 {
++			t.Fatal(x.items)
++		}
++		step(32053, "32053-06.htm", 6)
++		step(32052, "32052-04.htm", 7)
++		step(32052, "32052-06.htm", 7)
++		x.stage = 8
++		if killer {
++			x.items[8495] = 1
++		}
++		step(32052, "32052-06.htm", 9)
++		step(32055, "32055-04.htm", 10)
++		step(32054, "32054-02.htm", 10)
++		step(32054, "32054-03.htm", -1)
++		if x.xp != 63591 || x.items[8495] != 0 || x.items[8488] != 0 {
++			t.Fatal(x)
++		}
++		step(32054, "32054-03.htm", -1)
++		if x.xp != 0 {
++			t.Fatal("repeat XP")
++		}
++	}
++}
++func TestOceanPartyEligibility(t *testing.T) {
++	a, b := &participant{}, &participant{}
++	r := &partyRoster{members: []*participant{a, b}}
++	for _, p := range r.members {
++		p.party.Store(r)
++		p.here.Store(&presence{})
++		p.rememberCollection(117, 7)
++	}
++	s := &play{}
++	s.actor = a
++	n := &npc{data: &npcData{ID: 22023}}
++	pick := func(i, limit int) *participant {
++		s.pathDraw = func(size int) int {
++			if size != limit {
++				t.Fatalf("pool %d", size)
++			}
++			return i
++		}
++		return s.weightedRecipient(n, func(p *participant) *sealRun { return p.ocean.Load() }).a
++	}
++	if pick(2, 4) != a || pick(3, 4) != b {
++		t.Fatal("wrong weights")
++	}
++	a.rememberCollection(117, 8)
++	if pick(0, 1) != b {
++		t.Fatal("wrong stage")
++	}
++	b.here.Store(&presence{point: point{2000, 0, 0}})
++	if pick(0, 1) != nil {
++		t.Fatal("range")
++	}
++	b.rememberCollection(117, 0)
++	if b.ocean.Load() != nil {
++		t.Fatal("cancel")
++	}
++}
+diff --git a/internal/interlude/old_manager.go b/internal/interlude/old_manager.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..a53d69aceb84e4e0bcc30a3e06e6d27f26e2c563
+--- /dev/null
++++ b/internal/interlude/old_manager.go
+@@ -0,0 +1,412 @@
++// Adapted from CT0 0.1.27 Q00114_ResurrectionOfAnOldManager. See NOTICE.
++package interlude
++
++import (
++	"fmt"
++	"strings"
++	"time"
++)
++
++const (
++	managerYumi    = 32041
++	managerWendy   = 32047
++	managerStone   = 32046
++	managerBox     = 32050
++	managerNewyear = 31961
++	managerGolem   = 27318
++)
++
++// Store the Java choice and talk flags in the existing durable quest stage.
++// Only the low two digits are exposed as the client's condition.
++type managerState struct{ cond, choice, talk int32 }
++
++func managerDecode(stage int32) managerState {
++	return managerState{stage % 100, stage / 100 % 10, stage / 1000}
++}
++func (m managerState) stage() int32     { return m.cond + 100*m.choice + 1000*m.talk }
++func (m *managerState) advance(c int32) { m.cond, m.talk = c, 0 }
++
++func (x *dwarfStep) oldManager() {
++	x.page = ""
++	if managerCondition(x.stage) < 0 {
++		return
++	}
++	m := managerDecode(x.stage)
++	if x.action == "kill" {
++		if x.n == managerGolem && m.cond == 10 {
++			m.advance(11)
++			x.stage = m.stage()
++		}
++		return
++	}
++	if x.stage == 0 {
++		if x.n != managerYumi {
++			return
++		}
++		switch {
++		case x.level < 49 || !x.pavelDone:
++			x.page = "32041-00.htm"
++		case x.action == "talk":
++			x.page = "32041-01.htm"
++		case x.action == "32041-02.htm":
++			x.page = x.action
++			x.stage = 1
++		}
++		return
++	}
++	if x.action == "talk" {
++		x.page = m.dialogue(x)
++	} else if strings.HasPrefix(x.action, fmt.Sprintf("%d-", x.n)) && strings.HasSuffix(x.action, ".htm") {
++		// dwarfDialog already checked the exact link against the live NPC page.
++		x.page = x.action
++		m.event(x)
++	}
++	if m.cond == -1 {
++		x.stage = -1
++	} else {
++		x.stage = m.stage()
++	}
++}
++
++func (m *managerState) dialogue(x *dwarfStep) string {
++	c, t := m.cond, m.talk
++	page := func(i int32) string { return wolfFile(x.n, i) }
++	switch x.n {
++	case managerYumi:
++		switch c {
++		case 1:
++			if t == 1 {
++				return page(6)
++			}
++			return page(2)
++		case 2:
++			return page(8)
++		case 3, 4, 5:
++			return page([]int32{9, 11, 18}[t])
++		case 6:
++			return page(21)
++		case 9, 12, 16:
++			return page(22)
++		case 17:
++			return page(26)
++		case 19:
++			return page(27 + t)
++		case 20:
++			return page(36)
++		case 21:
++			return page(33)
++		case 22, 26:
++			m.advance(27)
++			return page(34)
++		case 27:
++			return page(35)
++		}
++	case managerWendy:
++		switch c {
++		case 2:
++			if t == 3 {
++				return page(4)
++			}
++			return page(1)
++		case 3:
++			return page(9)
++		case 4, 5:
++			return "32047-09a.htm"
++		case 6:
++			switch m.choice {
++			case 1:
++				if t == 1 {
++					return page(20)
++				}
++				return page(10)
++			case 2:
++				return "32047-10a.htm"
++			case 3:
++				return page([]int32{14, 15, 20}[t])
++			}
++		case 7:
++			return page([]int32{14, 15, 20}[t])
++		case 8:
++			return page(30)
++		case 9, 16:
++			return page(27)
++		case 10:
++			return "32047-14a.htm"
++		case 11:
++			return "32047-16a.htm"
++		case 12:
++			return "32047-18a.htm"
++		case 13:
++			return page(23)
++		case 14:
++			return page(24)
++		case 15:
++			m.advance(16)
++			return page(26)
++		case 20:
++			return page(35)
++		case 26:
++			return page(40)
++		}
++	case managerBox:
++		if c == 13 {
++			return page(1 + 2*t)
++		}
++		if c == 14 {
++			return page(5)
++		}
++	case managerStone:
++		switch c {
++		case 17:
++			if x.has(8090) {
++				x.swap(-8090, 8091)
++				m.advance(18)
++			}
++		case 18:
++			return page(1)
++		case 19:
++			return page(2)
++		case 27:
++			return page(3)
++		}
++	case managerNewyear:
++		if c == 21 {
++			return page(1)
++		}
++		if c == 22 {
++			return page(3)
++		}
++	}
++	return ""
++}
++
++func (m *managerState) event(x *dwarfStep) {
++	c := m.cond
++	switch x.action {
++	case "32041-06.htm":
++		if c == 1 {
++			m.talk = 1
++		}
++	case "32041-07.htm":
++		if c == 1 && m.talk == 1 {
++			m.advance(2)
++		}
++	case "32047-01.htm":
++		if c == 2 && m.talk == 3 {
++			x.page = "32047-04.htm"
++		}
++	case "32047-02.htm":
++		if c == 2 {
++			m.talk |= 1
++		}
++	case "32047-03.htm":
++		if c == 2 {
++			m.talk |= 2
++		}
++	case "32047-05.htm", "32047-06.htm", "32047-07.htm":
++		if c == 2 && m.talk == 3 {
++			m.choice = map[string]int32{"32047-05.htm": 1, "32047-06.htm": 2, "32047-07.htm": 3}[x.action]
++			m.advance(m.choice + 2)
++		}
++	case "32041-10.htm":
++		if c >= 3 && c <= 5 {
++			x.page = []string{"32041-10.htm", "32041-10a.htm", "32041-10b.htm"}[c-3]
++		}
++	case "32041-11.htm":
++		if c >= 3 && c <= 5 {
++			m.talk = 1
++		}
++	case "32041-18.htm":
++		if c >= 3 && c <= 5 && m.talk == 1 {
++			m.talk = 2
++		}
++	case "32041-20.htm":
++		if c >= 3 && c <= 5 && m.talk == 2 {
++			m.advance(6)
++		}
++	case "32047-13.htm":
++		if c == 6 && m.choice == 1 {
++			m.advance(7)
++		}
++	case "32047-13a.htm":
++		if c == 6 && m.choice == 2 {
++			m.advance(10)
++		}
++	case "32047-15a.htm":
++		if c == 10 {
++			x.spawn = managerGolem
++		}
++	case "32047-17a.htm":
++		if c == 11 {
++			m.advance(12)
++		}
++	case "32047-15.htm":
++		if (c == 7 || c == 6 && m.choice == 3) && m.talk == 0 {
++			m.talk = 1
++		}
++	case "32047-20.htm", "32047-30.htm":
++		if c == 6 || c == 7 || c == 8 {
++			m.talk = 2
++		}
++	case "32047-23.htm":
++		if (c == 7 || c == 6 && m.choice == 3) && m.talk == 2 {
++			m.advance(13)
++		}
++	case "32047-33.htm":
++		if c == 7 {
++			m.advance(8)
++		} else if c == 8 {
++			m.advance(9)
++			x.page = "32047-34.htm"
++		}
++	case "32047-34.htm":
++		// 11 -> 28 -> 29 -> 30 -> 33 -> 34 can bypass condition 7.
++		// The Java event at 33 leaves condition 6 unchanged on this path.
++		if c == 8 || c == 6 && m.choice == 1 && m.talk == 2 {
++			m.advance(9)
++		}
++	case "32050-02.htm":
++		if c == 13 {
++			m.talk = 1
++		}
++	case "32050-04.htm":
++		if c == 13 && m.talk == 1 {
++			x.swap(8287)
++			m.advance(14)
++		}
++	case "32047-25.htm":
++		if c == 14 && x.has(8287) {
++			x.swap(-8287)
++			m.advance(15)
++		}
++	case "32041-25.htm":
++		if c == 9 || c == 12 || c == 16 {
++			x.swap(8090)
++			m.advance(17)
++		}
++	case "32046-02.htm":
++		if c == 18 {
++			m.advance(19)
++		}
++	case "32041-28.htm":
++		if c == 19 && m.talk == 0 && x.has(8091) {
++			x.swap(-8091)
++			m.talk = 1
++		}
++	case "32041-31.htm":
++		if c == 19 && m.choice > 1 {
++			x.page = "32041-37.htm"
++		}
++	case "32041-36.htm":
++		if c == 19 && m.talk == 1 && m.choice == 1 {
++			m.advance(20)
++		}
++	case "32041-32.htm":
++		if c == 19 && m.talk == 1 {
++			x.swap(8288)
++			m.advance(21)
++		}
++	case "31961-02.htm":
++		if c == 21 && x.has(8288) {
++			x.swap(-8288, 8289)
++			m.advance(22)
++		}
++	case "32047-38.htm":
++		if c == 20 {
++			if x.count(57) < 3000 {
++				x.page = "32047-39.htm"
++				return
++			}
++			x.delta[57] -= 3000
++			x.swap(8289)
++			m.advance(26)
++		}
++	case "32046-06.htm":
++		if c == 27 {
++			m.advance(-1)
++		}
++	}
++}
++
++// Use the existing owner-bound temporary spawn registry as the live flag.
++// A restart removes the guardian, so condition 10 permits summoning it again.
++func (s *play) managerGuardian(x *dwarfStep) {
++	w := &s.game.spirits
++	w.mu.Lock()
++	defer w.mu.Unlock()
++	now := time.Now()
++	for n, end := range w.live {
++		if n.dwarfOwner == s.actor.id && n.data.ID == managerGolem && now.Before(end) {
++			if x.action == "abort" {
++				delete(w.live, n)
++			} else {
++				x.page = "32047-19a.htm"
++			}
++			return
++		}
++	}
++	if x.spawn != managerGolem {
++		return
++	}
++	n := s.game.spawnTemporaryLocked(s.game.dwarves.summons[managerGolem], point{96977, -110625, -3322}, now.Add(15*time.Minute))
++	n.dwarfOwner = s.actor.id
++	n.hate = map[*participant]int64{s.actor: 999}
++}
++
++func managerCondition(stage int32) int32 {
++	if stage <= 0 {
++		return stage
++	}
++	m := managerDecode(stage)
++	valid := false
++	switch m.cond {
++	case 1:
++		valid = m.choice == 0 && m.talk <= 1
++	case 2:
++		valid = m.choice == 0 && m.talk <= 3
++	case 3, 4, 5:
++		valid = m.choice == m.cond-2 && m.talk <= 2
++	case 6:
++		valid = m.choice >= 1 && m.choice <= 3 && m.talk <= 2
++	case 7, 8:
++		valid = m.choice == 1 && m.talk <= 2
++	case 9, 20, 26:
++		valid = m.choice == 1 && m.talk == 0
++	case 10, 11, 12:
++		valid = m.choice == 2 && m.talk == 0
++	case 13:
++		valid = (m.choice == 1 || m.choice == 3) && m.talk <= 1
++	case 14, 15, 16:
++		valid = (m.choice == 1 || m.choice == 3) && m.talk == 0
++	case 17, 18, 21, 22, 27:
++		valid = m.choice >= 1 && m.choice <= 3 && m.talk == 0
++	case 19:
++		valid = m.choice >= 1 && m.choice <= 3 && m.talk <= 1
++	}
++	if !valid {
++		return -2
++	}
++	return m.cond
++}
++
++func (p *gamePack) loadManager(root string, q dwarfQuest, pages map[string]string, extra map[int32]bool) error {
++	for id, last := range map[int32]int32{managerYumi: 37, managerNewyear: 3, managerWendy: 40, managerBox: 5, managerStone: 6} {
++		extra[id] = true
++		for i := int32(1); i <= last; i++ {
++			if pages[wolfFile(id, i)] == "" {
++				return fmt.Errorf("quest 114 missing page %d/%d", id, i)
++			}
++		}
++	}
++	for _, name := range []string{"32041-00", "32041-10a", "32041-10b", "32047-09a", "32047-10a", "32047-11a", "32047-12a", "32047-13a", "32047-14a", "32047-15a", "32047-16a", "32047-17a", "32047-18a", "32047-19a", "32047-20a"} {
++		if pages[name+".htm"] == "" {
++			return fmt.Errorf("quest 114 missing page %s", name)
++		}
++	}
++	for _, link := range [][2]string{{"32041-01", "32041-02"}, {"32047-14a", "32047-15a"}, {"32047-16a", "32047-17a"}, {"32041-24", "32041-25"}, {"32046-05", "32046-06"}} {
++		if !hasBypass(pages[link[0]+".htm"], "Script "+q.name+" "+link[1]+".htm") {
++			return fmt.Errorf("quest 114 missing link %s", link[0])
++		}
++	}
++	return p.northernItems(root, 8090, 8091, 8287, 8288, 8289)
++}
+diff --git a/internal/interlude/old_manager_test.go b/internal/interlude/old_manager_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..263fb2583f008c9c7afa2d4afa8ce9ca8f6c9543
+--- /dev/null
++++ b/internal/interlude/old_manager_test.go
+@@ -0,0 +1,156 @@
++package interlude
++
++import "testing"
++
++func TestManagerAccess(t *testing.T) {
++	for _, v := range []struct {
++		level int32
++		done  bool
++		want  int32
++	}{{48, true, 0}, {49, false, 0}, {49, true, 1}} {
++		x := dwarfStep{q: 114, n: managerYumi, level: v.level, pavelDone: v.done, action: "32041-02.htm"}
++		x.resolve()
++		if x.stage != v.want {
++			t.Fatal(x)
++		}
++	}
++	if managerCondition(9304) != -2 || managerCondition(310) != -2 || managerCondition(210) != 10 {
++		t.Fatal("invalid manager save accepted")
++	}
++}
++
++func TestManagerPaths(t *testing.T) {
++	for _, choice := range []int32{1, 2, 3} {
++		stock := map[int32]int32{57: 2999}
++		stage := int32(1)
++		// Recreate every transaction from persisted stage and inventory only.
++		step := func(n int32, action string, want int32) dwarfStep {
++			t.Helper()
++			x := dwarfStep{q: 114, n: n, stage: stage, action: action, items: stock, delta: map[int32]int32{}}
++			x.resolve()
++			if x.stage <= 0 {
++				x.cleanup()
++			}
++			if got := dwarfCond(114, x.stage); got != want {
++				t.Fatalf("choice=%d saved=%d action=%s got=%d want=%d", choice, stage, action, got, want)
++			}
++			stage = x.stage
++			for id, d := range x.delta {
++				stock[id] += d
++				if stock[id] < 0 {
++					t.Fatal(id, stock)
++				}
++			}
++			return x
++		}
++		step(managerYumi, "32041-06.htm", 1)
++		step(managerYumi, "32041-07.htm", 2)
++		step(managerWendy, "32047-02.htm", 2)
++		step(managerWendy, "32047-05.htm", 2)
++		step(managerWendy, "32047-03.htm", 2)
++		if step(managerWendy, "talk", 2).page != "32047-04.htm" {
++			t.Fatal("lost Wendy flags")
++		}
++		step(managerWendy, wolfFile(managerWendy, 4+choice), 2+choice)
++		step(managerYumi, "32041-11.htm", 2+choice)
++		step(managerYumi, "32041-18.htm", 2+choice)
++		step(managerYumi, "32041-20.htm", 6)
++		switch choice {
++		case 1:
++			step(managerWendy, "32047-30.htm", 6)
++			step(managerWendy, "32047-33.htm", 6)
++			step(managerWendy, "32047-34.htm", 9)
++		case 2:
++			step(managerWendy, "32047-13a.htm", 10)
++			if step(managerWendy, "32047-15a.htm", 10).spawn != managerGolem {
++				t.Fatal("no guardian")
++			}
++			step(managerBox, "kill", 10)
++			step(managerGolem, "kill", 11)
++			step(managerGolem, "kill", 11)
++			step(managerWendy, "32047-17a.htm", 12)
++		case 3:
++			step(managerWendy, "32047-15.htm", 6)
++			step(managerWendy, "32047-20.htm", 6)
++			step(managerWendy, "32047-23.htm", 13)
++			step(managerBox, "32050-02.htm", 13)
++			step(managerBox, "32050-04.htm", 14)
++			step(managerBox, "32050-04.htm", 14)
++			step(managerWendy, "32047-25.htm", 15)
++			step(managerWendy, "talk", 16)
++			if stock[8287] != 0 {
++				t.Fatal(stock)
++			}
++		}
++		step(managerYumi, "32041-25.htm", 17)
++		step(managerStone, "talk", 18)
++		step(managerStone, "32046-02.htm", 19)
++		step(managerYumi, "32041-28.htm", 19)
++		if stock[8090] != 0 || stock[8091] != 0 {
++			t.Fatal(stock)
++		}
++		if choice == 1 {
++			step(managerYumi, "32041-36.htm", 20)
++			if step(managerWendy, "32047-38.htm", 20).page != "32047-39.htm" || stock[57] != 2999 {
++				t.Fatal(stock)
++			}
++			stock[57]++
++			step(managerWendy, "32047-38.htm", 26)
++			step(managerWendy, "32047-38.htm", 26)
++			if stock[57] != 0 {
++				t.Fatal(stock)
++			}
++		} else {
++			step(managerYumi, "32041-36.htm", 19)
++			step(managerYumi, "32041-32.htm", 21)
++			step(managerNewyear, "31961-02.htm", 22)
++			if stock[57] != 2999 || stock[8288] != 0 {
++				t.Fatal(stock)
++			}
++		}
++		if stock[8289] != 1 {
++			t.Fatal(stock)
++		}
++		step(managerYumi, "talk", 27)
++		step(managerStone, "32046-06.htm", -1)
++		if stock[8289] != 0 {
++			t.Fatal(stock)
++		}
++	}
++}
++
++func TestManagerGuardianOwnership(t *testing.T) {
++	a, b := peerPair(t)
++	d := &npcData{ID: managerGolem, Type: "Monster"}
++	d.Stats.HP.Value = 100
++	a.game.dwarves = &dwarfPack{summons: map[int32]*npcData{managerGolem: d}}
++	call := dwarfStep{spawn: managerGolem}
++	a.managerGuardian(&call)
++	a.managerGuardian(&call)
++	if call.page != "32047-19a.htm" || len(a.game.spirits.live) != 1 {
++		t.Fatal("duplicate guardian")
++	}
++	b.managerGuardian(&dwarfStep{spawn: managerGolem})
++	if len(a.game.spirits.live) != 2 {
++		t.Fatal("second owner blocked")
++	}
++	a.managerGuardian(&dwarfStep{action: "abort"})
++	if len(a.game.spirits.live) != 1 {
++		t.Fatal("wrong guardian count")
++	}
++	for n := range a.game.spirits.live {
++		if n.dwarfOwner != b.actor.id || n.hate[b.actor] != 999 {
++			t.Fatal("wrong guardian owner")
++		}
++	}
++	b.managerGuardian(&dwarfStep{action: "abort"})
++}
++
++func TestManagerAbort(t *testing.T) {
++	x := dwarfStep{q: 114, stage: 121, action: "abort", items: map[int32]int32{57: 3000, 8288: 1, 8086: 1}, delta: map[int32]int32{}}
++	x.resolve()
++	x.cleanup()
++	if x.stage != 0 || x.count(57) != 3000 || x.count(8288) != 0 || x.count(8086) != 1 {
++		t.Fatal(x)
++	}
++}
+diff --git a/internal/interlude/party_live.go b/internal/interlude/party_live.go
+index 259190161614aa47c0adfc709d97db9cc4f7a9e2..bde22950e759417eb6732f7351ad523b9e27fb4d 100644
+--- a/internal/interlude/party_live.go
++++ b/internal/interlude/party_live.go
+@@ -7,9 +7,10 @@ import (
+ // Membership and invitations are owned by Game.mu. Delivery always goes
+ // through the recipient's connection, including after a party leader leaves.
+ type clanInvitation struct {
+-	from  *participant
+-	until time.Time
+-	clan  bool
++	academy bool
++	from    *participant
++	until   time.Time
++	clan    bool
+ }
+ 
+ func (g *Game) notifyLocked(a *participant, p packet) bool {
+@@ -25,6 +26,15 @@ func (s *play) socialRequest(b []byte) error {
+ 	if !s.ownsCharacter() || (b[0] == 0x24 || b[0] == 0x29) && (s.flood == nil || !s.flood.Allow()) {
+ 		return s.send(packet{37})
+ 	}
++	if len(b) == 9 && b[0] == 0x24 && int32(le.Uint32(b[5:])) == -1 {
++		found, err := s.academyExists()
++		if err != nil {
++			return err
++		}
++		if !found {
++			return s.send(packet{37})
++		}
++	}
+ 	g.mu.Lock()
+ 	ok := g.socialLocked(a, b, s.commandTime())
+ 	g.mu.Unlock()
+@@ -34,17 +44,29 @@ func (s *play) socialRequest(b []byte) error {
+ 	return nil
+ }
+ func (g *Game) socialLocked(a *participant, b []byte, now time.Time) bool {
+-	if b[0] != 0x24 || len(b) != 9 || le.Uint32(b[5:]) != 0 || !a.clan.leader {
++	if len(b) != 9 || b[0] != 0x24 || !a.clan.leader {
++		return false
++	}
++	unit := int32(le.Uint32(b[5:]))
++	if unit != 0 && (unit != -1 || a.clan.rank < 5 || g.dwarves == nil || g.dwarves.pages[118] == nil) {
+ 		return false
+ 	}
+ 	for v := range g.chat {
+ 		if v.id != int32(le.Uint32(b[1:])) {
+ 			continue
+ 		}
+-		if v == a || now.Before(v.clanInvite.until) || v.clan.id != 0 || !g.notifyLocked(v, packet{0x32}.ints(a.id).text(a.clan.name)) {
++		invite := packet{0x32}.ints(a.id).text(a.clan.name)
++		if unit == -1 {
++			view := v.view.Load()
++			if view == nil || !academyEligible(view.class, view.level) {
++				return false
++			}
++			invite = invite.ints(-1).text(a.clan.name)
++		}
++		if v == a || now.Before(v.clanInvite.until) || v.clan.id != 0 || !g.notifyLocked(v, invite) {
+ 			return false
+ 		}
+-		v.clanInvite = clanInvitation{from: a, until: now.Add(15 * time.Second), clan: true}
++		v.clanInvite = clanInvitation{academy: unit == -1, from: a, until: now.Add(15 * time.Second), clan: true}
+ 		return true
+ 	}
+ 	return false
+diff --git a/internal/interlude/party_rewards.go b/internal/interlude/party_rewards.go
+index 1af1c7f355155eebe99e3c11d51f89d263a88228..d7af1b7c8eb72d581b30d703cd130f6f52da35be 100644
+--- a/internal/interlude/party_rewards.go
++++ b/internal/interlude/party_rewards.go
+@@ -274,7 +274,7 @@ func (s *play) syncPartyLoot() error {
+ 	}
+ 	// Snapshot notifications before the inventory read. A concurrent grant
+ 	// that arrives later sets lootDirty again for the next tick.
+-	pending := [4 + len(baitRoutes) + len(s.actor.formal)]struct {
++	pending := [7 + len(baitRoutes) + len(s.actor.formal)]struct {
+ 		id    int32
+ 		run   *sealRun
+ 		ready bool
+@@ -288,6 +288,9 @@ func (s *play) syncPartyLoot() error {
+ 		p.id = d.quest
+ 		p.run = s.actor.formal[d.quest-34].Load()
+ 	}
++	pending[len(pending)-5].id, pending[len(pending)-5].run = 118, s.actor.oath.Load()
++	pending[len(pending)-4].id, pending[len(pending)-4].run = 117, s.actor.ocean.Load()
++	pending[len(pending)-3].id, pending[len(pending)-3].run = 111, s.actor.elrokian.Load()
+ 	pending[len(pending)-2].id, pending[len(pending)-2].run = 38, s.actor.fangs.Load()
+ 	pending[len(pending)-1].id, pending[len(pending)-1].run = 39, s.actor.invaders.Load()
+ 	for i, v := range pending {
+@@ -324,8 +327,15 @@ func (s *play) syncPartyLoot() error {
+ 		if v.run == nil {
+ 			continue
+ 		}
++		if v.id == 118 {
++			if v.ready && s.actor.oath.Load() == v.run && s.journal[118] == v.run.stage {
++				s.journal[118] = 6
++				msgs = append(msgs, packet{0x98}.ints(0).text("ItemSound.quest_middle").zero(24))
++			}
++			continue
++		}
+ 		stage := int32(1)
+-		if v.id == 38 || v.id == 39 {
++		if v.id == 38 || v.id == 39 || v.id == 117 || v.id == 111 {
+ 			stage = v.run.stage
+ 		}
+ 		if v.id == 32 {
+@@ -337,11 +347,17 @@ func (s *play) syncPartyLoot() error {
+ 				break
+ 			}
+ 		}
+-		if (v.id != 39 && v.id != 32 && (v.id < 34 || v.id > 36)) || !v.ready {
++		if (v.id != 117 && v.id != 111 && v.id != 39 && v.id != 32 && (v.id < 34 || v.id > 36)) || !v.ready {
+ 			msgs = append(msgs, packet{0x98}.ints(0).text("ItemSound.quest_itemget").zero(24))
+ 		}
+ 		if v.ready && s.journal[v.id] == stage {
+ 			s.journal[v.id] = stage + 1
++			if v.id == 117 {
++				s.actor.ocean.CompareAndSwap(v.run, nil)
++			}
++			if v.id == 111 {
++				s.actor.elrokian.CompareAndSwap(v.run, &sealRun{stage: stage + 1})
++			}
+ 			msgs = append(msgs, packet{0x98}.ints(0).text("ItemSound.quest_middle").zero(24))
+ 		}
+ 	}
+diff --git a/internal/interlude/pavel.go b/internal/interlude/pavel.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..3ad4518689f09b3049eb169da59512874b4e2b3b
+--- /dev/null
++++ b/internal/interlude/pavel.go
+@@ -0,0 +1,358 @@
++// Adapted from CT0 0.1.27 Q00119, Q00120 and Q00121. See NOTICE.
++package interlude
++
++import (
++	"fmt"
++	"strings"
++)
++
++func (p *gamePack) loadPavelRegion(root string, q dwarfQuest, pages map[string]string, extra map[int32]bool) error {
++	var items, npcs []int32
++	switch q.id {
++	case 119:
++		items = []int32{7262, 57}
++		npcs = []int32{31453, 32009}
++	case 120:
++		items = []int32{854, 8058, 8059, 8060, 8290, 8291, 8292}
++		for id := int32(32042); id <= 32044; id++ {
++			for digit := int32(1); digit <= 2; digit++ {
++				command := fmt.Sprintf("Script %s w%d_%d", q.name, id-32041, digit)
++				if !hasBypass(pages[wolfFile(id, digit*2)], command) {
++					return fmt.Errorf("quest 120 missing password link at %d", id)
++				}
++			}
++		}
++		npcs = []int32{managerYumi, 32042, 32043, 32044, 32045, managerStone, managerWendy}
++	case 121:
++		npcs = []int32{managerNewyear, managerYumi}
++	}
++	for _, id := range npcs {
++		extra[id] = true
++		page := wolfFile(id, 1)
++		if q.id == 121 {
++			page = fmt.Sprintf("%d-1.htm", id)
++		}
++		if pages[page] == "" {
++			return fmt.Errorf("quest %d missing %s", q.id, page)
++		}
++	}
++	for name, h := range pages {
++		for _, link := range strings.Split(h, "bypass Script "+q.name+" ")[1:] {
++			target, _, _ := strings.Cut(link, "\"")
++			if pages[target] == "" {
++				return fmt.Errorf("quest %d missing target %s from %s", q.id, target, name)
++			}
++		}
++	}
++	return p.northernItems(root, items...)
++}
++
++func (x *dwarfStep) pavelGiant() {
++	x.page = ""
++	switch {
++	case x.stage == 0 && x.n == managerNewyear:
++		switch {
++		case x.level < 46:
++			x.page = "31961-1a.htm"
++		case x.action == "talk":
++			x.page = "31961-1.htm"
++		case x.action == "31961-2.htm":
++			x.page, x.stage = x.action, 1
++		}
++	case x.stage == 1 && x.n == managerNewyear && x.action == "talk":
++		x.page = "31961-2a.htm"
++	case x.stage == 1 && x.n == managerYumi:
++		switch x.action {
++		case "talk":
++			x.page = "32041-1.htm"
++		case "32041-2.htm":
++			x.page, x.stage, x.xp = x.action, -1, 10000
++		}
++	}
++}
++
++func (x *dwarfStep) lastPrince() {
++	x.page = ""
++	switch x.n {
++	case 31453:
++		switch x.stage {
++		case 0:
++			switch {
++			case x.level < 74 || !x.has(7262):
++				x.page = "31453-00a.htm"
++				if x.action == "31453-04.htm" && !x.has(7262) {
++					x.page = "31453-04b.htm"
++				}
++			case x.action == "talk":
++				x.page = "31453-01.htm"
++			case x.action == "31453-02.htm" || x.action == "31453-03.htm":
++				x.page = x.action
++			case x.action == "31453-04.htm":
++				x.page, x.stage = x.action, 1
++			}
++		case 1:
++			if x.action == "talk" {
++				x.page = "31453-04a.htm"
++			}
++		case 2:
++			switch x.action {
++			case "talk":
++				x.page = "31453-05.htm"
++			case "31453-06.htm":
++				x.page = x.action
++			case "31453-07.htm":
++				x.page, x.stage = x.action, -1
++				x.delta[57] = 68787
++			}
++		}
++	case 32009:
++		switch {
++		case x.stage == 1 && x.action == "talk":
++			x.page = "32009-01.htm"
++		case x.stage == 1 && (x.action == "32009-02.htm" || x.action == "32009-03.htm"):
++			if !x.has(7262) {
++				// Java references a missing 31453-02a. Devorin's refusal is 32009-02a.
++				x.page, x.stage = "32009-02a.htm", 0
++				return
++			}
++			x.page = x.action
++			if x.action == "32009-03.htm" {
++				x.stage = 2
++			}
++		case x.stage == 2 && x.action == "talk":
++			x.page = "32009-04.htm"
++		}
++	}
++}
++
++// The low two digits are the journal condition. The remaining digits
++// preserve Java's three talk flags across disconnects at each console.
++func researchCondition(stage int32) int32 {
++	if stage <= 0 {
++		return stage
++	}
++	c, mask := stage%100, stage/100
++	if c < 1 || c > 25 {
++		return -2
++	}
++	switch c {
++	case 10, 17, 20, 18, 21:
++		if mask > 3 {
++			return -2
++		}
++	case 11:
++		if mask > 7 {
++			return -2
++		}
++	default:
++		if mask != 0 {
++			return -2
++		}
++	}
++	return c
++}
++
++func (x *dwarfStep) researchTalk(c, mask int32) string {
++	var page int32
++	switch x.n {
++	case managerStone:
++		page = map[int32]int32{1: 6, 2: 9, 5: 10, 6: 13, 9: 14, 10: 23, 12: 26, 13: 30, 19: 31, 20: 36, 22: 37, 23: 39}[c]
++	case managerWendy:
++		page = map[int32]int32{2: 1, 3: 1, 4: 1, 5: 7, 6: 8, 7: 11, 8: 12, 9: 15, 13: 16, 14: 19, 15: 20, 23: 21, 24: 26, 25: 33}[c]
++	case managerYumi:
++		page = map[int32]int32{2: 1, 3: 5, 4: 6, 7: 7, 8: 13, 15: 14, 16: 17, 17: 22, 25: 26}[c]
++		if c == 16 && x.has(8059) {
++			page = 18
++		}
++	case 32045:
++		page = map[int32]int32{14: 1, 15: 3}[c]
++	case 32042:
++		page = map[int32]int32{10: 1, 11: 6, 12: 15}[c]
++		if c == 11 && mask == 7 {
++			page = 14
++		}
++	case 32043:
++		page = map[int32]int32{17: 1, 18: 6, 19: 30}[c]
++		if c == 18 && mask == 3 {
++			page = 29
++		}
++	case 32044:
++		switch {
++		case c == 20:
++			page = 1
++		case c == 21:
++			page = 6
++		case c > 21:
++			page = 18
++		}
++	}
++	if page == 0 {
++		return ""
++	}
++	return wolfFile(x.n, page)
++}
++
++// dwarfDialog verifies the exact bypass on the current NPC's page.
++// Check all state-changing events again against the locked stage and bag.
++func (x *dwarfStep) pavelResearch() {
++	x.page = ""
++	c, mask := researchCondition(x.stage), x.stage/100
++	if c < 0 {
++		return
++	}
++	if c == 0 {
++		if x.n != managerStone {
++			return
++		}
++		switch {
++		case !x.pavelDone || x.level < 49:
++			x.page = "32046-00.htm"
++		case x.action == "talk":
++			x.page = "32046-01.htm"
++		case x.action == "32046-06.htm":
++			if x.level < 50 {
++				x.page = "32046-00.htm"
++				return
++			}
++			x.stage, x.page = 1, x.action
++		case x.action == "32046-02.htm" || x.action == "32046-03.htm" || x.action == "32046-04.htm" || x.action == "32046-05.htm":
++			x.page = x.action
++		}
++		return
++	}
++	if x.action == "talk" {
++		x.page = x.researchTalk(c, mask)
++		return
++	}
++	if x.n >= 32042 && x.n <= 32044 {
++		x.weatherMaster(c, mask)
++		return
++	}
++	if !strings.HasPrefix(x.action, fmt.Sprintf("%d-", x.n)) || !strings.HasSuffix(x.action, ".htm") {
++		return
++	}
++	x.page = x.action
++	switch x.action {
++	case "32047-06.htm":
++		if c >= 2 && c <= 4 {
++			x.stage = 5
++		}
++	case "32041-32.htm":
++		if c != 25 || !x.has(8292) {
++			x.page = ""
++			return
++		}
++		x.stage = 0
++		x.swap(-8292, 854)
++	default:
++		if step, ok := researchEvents[x.action]; ok {
++			if step.from != c || step.item < 0 && !x.has(-step.item) || step.item > 0 && x.has(step.item) {
++				x.page = ""
++				return
++			}
++			x.stage = step.to
++			if step.item != 0 {
++				x.swap(step.item)
++			}
++		}
++	}
++}
++
++var researchEvents = map[string]struct{ from, to, item int32 }{
++	"32046-08.htm": {1, 2, 0},
++	"32041-03.htm": {2, 3, 0},
++	"32041-04.htm": {2, 4, 0},
++	"32046-12.htm": {5, 6, 8290},
++	"32047-10.htm": {6, 7, -8290},
++	"32041-12.htm": {7, 8, 0},
++	"32047-15.htm": {8, 9, 0},
++	"32046-22.htm": {9, 10, 0},
++	"32046-29.htm": {12, 13, 0},
++	"32047-18.htm": {13, 14, 0},
++	"32045-02.htm": {14, 15, 8059},
++	"32041-16.htm": {15, 16, 8060},
++	"32041-22.htm": {16, 17, -8060},
++	"32046-35.htm": {19, 20, 0},
++	"32046-38.htm": {22, 23, 8291},
++	"32047-26.htm": {23, 24, -8291},
++	"32047-32.htm": {24, 25, 8292},
++}
++
++func (x *dwarfStep) weatherMaster(c, mask int32) {
++	i := x.n - 32042
++	start := [...]int32{10, 17, 20}[i]
++	if c != start && c != start+1 {
++		return
++	}
++	page := func(n int32) string { return wolfFile(x.n, n) }
++	prefix := fmt.Sprintf("w%d_", i+1)
++	switch x.action {
++	case prefix + "1", prefix + "2":
++		if c == start {
++			digit := int32(x.action[3] - '1')
++			x.stage = c + 100*(mask|(1<<digit))
++			x.page = page(4 + digit)
++		}
++		return
++	}
++	if !strings.HasPrefix(x.action, fmt.Sprintf("%d-", x.n)) || !strings.HasSuffix(x.action, ".htm") {
++		return
++	}
++	x.page = x.action
++	if c == start {
++		if x.action == page(6) {
++			if mask == 3 {
++				x.stage = c + 1
++			} else {
++				x.page = page(3)
++			}
++		}
++		return
++	}
++	// Reopening page 06 from the information branches must not reset progress.
++	switch x.action {
++	case "32042-11.htm", "32043-20.htm", "32044-09.htm":
++		mask |= 1
++	case "32042-12.htm", "32043-28.htm", "32044-10.htm":
++		mask |= 2
++	case "32042-13.htm":
++		mask |= 4
++	case "32042-10.htm":
++		if mask == 7 {
++			x.page = page(14)
++		}
++	case "32043-15.htm":
++		if mask == 3 {
++			x.page = page(29)
++		}
++	case "32043-18.htm":
++		if mask&1 != 0 {
++			x.page = page(21)
++		}
++	case "32044-08.htm":
++		if mask == 3 {
++			x.page = page(11)
++		}
++	case "32042-15.htm", "32043-30.htm", "32044-17.htm":
++		if mask == [...]int32{7, 3, 3}[i] {
++			x.stage = c + 1
++		} else {
++			x.page = ""
++		}
++		return
++	}
++	x.stage = c + 100*mask
++}
++
++func (s *play) researchEffect(n *npc, page string) error {
++	switch page {
++	case "32043-20.htm":
++		return s.send(packet{0x98}.ints(0).text("AmbSound.ed_drone_02").zero(24))
++	case "32045-02.htm":
++		from, to := n.location(), position(s.selected)
++		msg := packet{0x48}.ints(n.id, s.actor.id, 5073, 5, 1500, 0, from.x, from.y, from.z, 0, to.x, to.y, to.z)
++		s.game.broadcast(s.actor, from, msg)
++		return s.send(msg)
++	}
++	return nil
++}
+diff --git a/internal/interlude/pavel_test.go b/internal/interlude/pavel_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..d385fcfb4cf0b079e82d448cb8acefdde3e50c8b
+--- /dev/null
++++ b/internal/interlude/pavel_test.go
+@@ -0,0 +1,229 @@
++package interlude
++
++import "testing"
++
++func TestPavelGiantPrerequisite(t *testing.T) {
++	x := dwarfStep{q: 121, level: 45, n: managerNewyear, action: "31961-2.htm"}
++	x.resolve()
++	if x.stage != 0 || x.page != "31961-1a.htm" {
++		t.Fatal(x)
++	}
++	x.level = 46
++	x.resolve()
++	if x.stage != 1 {
++		t.Fatal(x)
++	}
++	x.n, x.action = managerYumi, "32041-2.htm"
++	x.resolve()
++	if x.stage != -1 || x.xp != 10000 || x.sp != 0 {
++		t.Fatal(x)
++	}
++	x.xp = 0
++	x.resolve()
++	if x.xp != 0 {
++		t.Fatal("replayed XP")
++	}
++	for _, v := range []struct {
++		level int32
++		done  bool
++		page  string
++		stage int32
++	}{
++		{48, true, "32046-00.htm", 0}, {49, true, "32046-01.htm", 0}, {50, false, "32046-00.htm", 0}, {50, true, "32046-01.htm", 1},
++	} {
++		y := dwarfStep{q: 120, level: v.level, pavelDone: v.done, n: managerStone, action: "talk"}
++		y.resolve()
++		if y.page != v.page {
++			t.Fatal(v, y)
++		}
++		y.action = "32046-06.htm"
++		y.resolve()
++		if y.stage != v.stage {
++			t.Fatal(v, y)
++		}
++	}
++}
++
++func TestPavelResearchResumeAndRepeat(t *testing.T) {
++	var saved int32
++	bag := map[int32]int32{}
++	// Construct a fresh step after each choice using only the persisted stage and bag.
++	step := func(n int32, action string, want int32) string {
++		t.Helper()
++		x := dwarfStep{q: 120, n: n, action: action, stage: saved, level: 50, pavelDone: true, items: bag, delta: map[int32]int32{}}
++		x.resolve()
++		if saved > 0 && x.stage == 0 {
++			x.cleanup()
++		}
++		if dwarfCond(120, x.stage) != want {
++			t.Fatal(action, saved, x.stage, want)
++		}
++		for id, d := range x.delta {
++			bag[id] += d
++			if bag[id] < 0 {
++				t.Fatal(id, bag)
++			}
++			if bag[id] == 0 {
++				delete(bag, id)
++			}
++		}
++		saved = x.stage
++		return x.page
++	}
++	step(32046, "32046-06.htm", 1)
++	step(32046, "32046-08.htm", 2)
++	step(32041, "32041-04.htm", 4)
++	step(32047, "32047-06.htm", 5)
++	step(32046, "32046-12.htm", 6)
++	step(32046, "32046-12.htm", 6)
++	if bag[8290] != 1 {
++		t.Fatal(bag)
++	}
++	step(32047, "32047-10.htm", 7)
++	step(32041, "32041-12.htm", 8)
++	step(32047, "32047-15.htm", 9)
++	step(32046, "32046-22.htm", 10)
++	step(32042, "w1_1", 10)
++	step(32042, "w1_1", 10)
++	if step(32042, "32042-06.htm", 10) != "32042-03.htm" {
++		t.Fatal("password")
++	}
++	step(32042, "w1_2", 10)
++	step(32042, "32042-06.htm", 11)
++	step(32042, "32042-11.htm", 11)
++	step(32042, "32042-12.htm", 11)
++	step(32042, "32042-15.htm", 11)
++	step(32042, "32042-13.htm", 11)
++	if step(32042, "talk", 11) != "32042-14.htm" {
++		t.Fatal(saved)
++	}
++	step(32042, "32042-15.htm", 12)
++	step(32046, "32046-29.htm", 13)
++	step(32047, "32047-18.htm", 14)
++	step(32045, "32045-02.htm", 15)
++	step(32041, "32041-16.htm", 16)
++	if step(32041, "talk", 16) != "32041-18.htm" {
++		t.Fatal(bag)
++	}
++	step(32041, "32041-22.htm", 17)
++	step(32043, "w2_1", 17)
++	step(32043, "w2_2", 17)
++	step(32043, "32043-06.htm", 18)
++	step(32043, "32043-20.htm", 18)
++	if step(32043, "32043-18.htm", 18) != "32043-21.htm" {
++		t.Fatal(saved)
++	}
++	step(32043, "32043-28.htm", 18)
++	if step(32043, "talk", 18) != "32043-29.htm" {
++		t.Fatal(saved)
++	}
++	step(32043, "32043-30.htm", 19)
++	step(32046, "32046-35.htm", 20)
++	step(32044, "w3_1", 20)
++	step(32044, "w3_2", 20)
++	step(32044, "32044-06.htm", 21)
++	step(32044, "32044-10.htm", 21)
++	step(32044, "32044-09.htm", 21)
++	if step(32044, "32044-08.htm", 21) != "32044-11.htm" {
++		t.Fatal(saved)
++	}
++	step(32044, "32044-17.htm", 22)
++	step(32046, "32046-38.htm", 23)
++	step(32047, "32047-26.htm", 24)
++	step(32041, "32041-32.htm", 24)
++	step(32047, "32047-32.htm", 25)
++	step(32041, "32041-32.htm", 0)
++	step(32041, "32041-32.htm", 0)
++	if len(bag) != 1 || bag[854] != 1 {
++		t.Fatal(bag)
++	}
++	step(32046, "32046-06.htm", 1)
++}
++
++func TestPavelAbortAndInvalidState(t *testing.T) {
++	for _, stage := range []int32{100, 126, 410, 811, 418, 122} {
++		if dwarfCond(120, stage) != -2 {
++			t.Fatal(stage)
++		}
++	}
++	x := dwarfStep{q: 120, stage: 318, action: "abort", items: map[int32]int32{8058: 1, 8059: 1, 8060: 1, 8290: 1, 8291: 1, 8292: 1, 854: 1, 8289: 1}, delta: map[int32]int32{}}
++	x.resolve()
++	x.cleanup()
++	if x.stage != 0 || len(x.delta) != 6 || !x.has(854, 8289) {
++		t.Fatal(x)
++	}
++}
++
++func TestLastImperialPrince(t *testing.T) {
++	x := dwarfStep{q: 119, n: 31453, level: 74, action: "31453-04.htm", delta: map[int32]int32{}}
++	x.resolve()
++	if x.stage != 0 || x.page != "31453-04b.htm" {
++		t.Fatal(x)
++	}
++	x.items = map[int32]int32{7262: 1}
++	x.level = 73
++	x.resolve()
++	if x.stage != 0 {
++		t.Fatal(x)
++	}
++	x.level = 74
++	x.resolve()
++	if x.stage != 1 {
++		t.Fatal(x)
++	}
++	lost := dwarfStep{q: 119, n: 32009, stage: 1, action: "32009-02.htm"}
++	lost.resolve()
++	if lost.stage != 0 || lost.page != "32009-02a.htm" {
++		t.Fatal(lost)
++	}
++	x.n, x.action = 32009, "32009-03.htm"
++	x.resolve()
++	if x.stage != 2 {
++		t.Fatal(x)
++	}
++	x.n, x.action = 31453, "31453-07.htm"
++	x.resolve()
++	x.cleanup()
++	if x.stage != -1 || x.delta[57] != 68787 || x.count(7262) != 0 {
++		t.Fatal(x)
++	}
++	x.delta = map[int32]int32{}
++	x.resolve()
++	if len(x.delta) != 0 {
++		t.Fatal("replayed adena")
++	}
++}
++
++func TestPavelYumiChoice(t *testing.T) {
++	s, _ := peerPair(t)
++	s.selected.OwnerName = s.user
++	n := &npc{id: 707, data: &npcData{ID: managerYumi}, point: position(s.selected)}
++	s.visible = map[int32]*npc{n.id: n}
++	s.game.dwarves = &dwarfPack{talks: map[int32]map[int32]bool{
++		114: {managerYumi: true}, 120: {managerYumi: true}, 121: {managerYumi: true},
++	}}
++	s.target, s.pageSource = n.id, n
++	for _, v := range []struct {
++		manager, research, giant int32
++		name                     string
++	}{
++		{0, 0, 1, "Q00121_PavelTheGiant"},
++		{-1, 2, -1, "Q00120_PavelsLastResearch"},
++	} {
++		s.journal[114], s.journal[120], s.journal[121] = v.manager, v.research, v.giant
++		before := s.journal
++		s.page = `<a action="bypass Script">`
++		handled, err := s.dwarfDialog("Script")
++		if err != nil || !handled || s.journal != before || !hasBypass(s.page, "Script "+v.name+" talk") || !hasBypass(s.page, "Script Q00114_ResurrectionOfAnOldManager talk") {
++			t.Fatal(err, s.page)
++		}
++		if handled, _ := s.dwarfDialog("Script " + v.name + " 32041-2.htm"); handled {
++			t.Fatal("unadvertised reward")
++		}
++		s.pageSource = nil
++		if handled, _ := s.dwarfDialog("Script " + v.name + " talk"); handled {
++			t.Fatal("missing source")
++		}
++		s.pageSource = n
++	}
++}
+diff --git a/internal/interlude/profession_world.go b/internal/interlude/profession_world.go
+index 6b1074e986c04a281c86e5d9f8ced16bd703dbe2..fc797c15bd33ea1c8efd0cdf33faac93d027d109 100644
+--- a/internal/interlude/profession_world.go
++++ b/internal/interlude/profession_world.go
+@@ -160,7 +160,7 @@ func (p *gamePack) loadCareers(root, dir string) error {
+ 	for _, n := range []int32{27214, 27215, 27216, 21646, 21647, 21648, 21649, 21650, 21651} {
+ 		wanted[n] = true
+ 	}
+-	if p.dwarves != nil {
++	if p.dwarves != nil && p.fullDwarfPack() {
+ 		if err := loadPages("farm", filepath.Join(dir, "631")); err != nil {
+ 			return err
+ 		}
+@@ -210,7 +210,7 @@ func (p *gamePack) loadCareers(root, dir string) error {
+ 			return fmt.Errorf("missing summon %d", id)
+ 		}
+ 	}
+-	if p.dwarves != nil {
++	if p.dwarves != nil && p.fullDwarfPack() {
+ 		if err := c.loadFarmSupport(root); err != nil {
+ 			return err
+ 		}
+diff --git a/internal/interlude/rewards.go b/internal/interlude/rewards.go
+index 9aea5d95902753c03c43a52282fe9fa9d09f8a2c..73df7b54efb646683386bca22701c1d90c7d77bb 100644
+--- a/internal/interlude/rewards.go
++++ b/internal/interlude/rewards.go
+@@ -32,6 +32,9 @@ type participant struct {
+ 	herbs           atomic.Pointer[sealRun]
+ 	fangs, invaders atomic.Pointer[sealRun]
+ 	craftsman       atomic.Pointer[sealRun]
++	elrokian        atomic.Pointer[sealRun]
++	ocean           atomic.Pointer[sealRun]
++	oath            atomic.Pointer[sealRun]
+ 	questRadius     int
+ 	questDwarf      bool
+ 	bait            [len(baitRoutes)]atomic.Pointer[sealRun]
+diff --git a/internal/interlude/social.go b/internal/interlude/social.go
+index c62b491dfb1f4e99ffaf012db1ee23a1b9ebc3e1..4b2e9c8aff9a29e2eb73edf489bc55b2ccd56e3f 100644
+--- a/internal/interlude/social.go
++++ b/internal/interlude/social.go
+@@ -384,6 +384,9 @@ func (s *play) bypass(b []byte) error {
+ 	if len(rest) == 0 && cmd == "RideWyvern" {
+ 		return s.wyvern()
+ 	}
++	if len(rest) == 0 && (cmd == academyOpen || cmd == academyCancel || strings.HasPrefix(cmd, "npc_") && strings.Contains(cmd, "_create_academy ")) {
++		return s.academyMaster(cmd)
++	}
+ 	if len(rest) == 0 && (strings.HasPrefix(cmd, "ClanCreate ") || strings.HasPrefix(cmd, "ClanRaise ")) {
+ 		return s.clanMaster(cmd)
+ 	}
+diff --git a/internal/interlude/story.go b/internal/interlude/story.go
+index 0c89c29d8522d24d958134119868bed6e1b3f2a8..efefbab03729c626f061faa8943b750f5894e2df 100644
+--- a/internal/interlude/story.go
++++ b/internal/interlude/story.go
+@@ -116,7 +116,7 @@ func (s *play) resumeStories(ctx context.Context) error {
+ 		if s.game.dwarves != nil {
+ 			for _, q := range dwarfQuests {
+ 				if r.QuestID == q.id {
+-					if (q.id >= 11 && q.id <= 25 || q.id >= 31 && q.id <= 39 || familyRoutes[q.id] != nil || homeQuest(q.id) || villageWeapon(q.id) || baitFor(q.id) != nil) && s.game.dwarves.pages[q.id] == nil {
++					if s.game.dwarves.pages[q.id] == nil {
+ 						continue
+ 					}
+ 					if (q.id == 609 || q.id == 615) && r.Stage == 102 {
+@@ -129,7 +129,7 @@ func (s *play) resumeStories(ctx context.Context) error {
+ 						s.maestroAccepted = r.Stage == 101
+ 					}
+ 					stage := dwarfCond(q.id, r.Stage)
+-					if stage < -1 || stage > map[int32]int32{11: 2, 12: 2, 13: 1, 14: 1, 15: 2, 16: 6, 17: 5, 18: 2, 19: 1, 20: 2, 21: 7, 22: 16, 23: 10, 24: 11, 25: 18, 27: 2, 28: 2, 29: 2, 30: 2, 31: 7, 32: 8, 33: 5, 34: 6, 35: 4, 36: 3, 37: 7, 38: 7, 39: 5, 42: 5, 43: 5, 44: 5, 45: 6, 46: 6, 47: 6, 48: 6, 49: 6, 50: 2, 51: 2, 52: 2, 53: 2, 101: 5, 102: 6, 103: 8, 104: 3, 105: 4, 106: 4, 348: 24, 234: 10, 235: 8, 241: 21, 242: 11, 246: 6, 247: 2, 373: 1, 216: 6, 221: 9, 225: 19, 231: 2, 99: 20, 100: 20, 605: 2, 611: 2, 609: 3, 615: 3, 624: 2, 631: 2}[q.id] {
++					if stage < -1 || stage > map[int32]int32{11: 2, 12: 2, 13: 1, 14: 1, 15: 2, 16: 6, 17: 5, 18: 2, 19: 1, 20: 2, 21: 7, 22: 16, 23: 10, 24: 11, 25: 18, 27: 2, 28: 2, 29: 2, 30: 2, 31: 7, 32: 8, 33: 5, 34: 6, 35: 4, 36: 3, 37: 7, 38: 7, 39: 5, 42: 5, 43: 5, 44: 5, 45: 6, 46: 6, 47: 6, 48: 6, 49: 6, 50: 2, 51: 2, 52: 2, 53: 2, 101: 5, 102: 6, 103: 8, 104: 3, 105: 4, 106: 4, 108: 12, 107: 7, 109: 3, 110: 1, 111: 12, 115: 12, 116: 2, 117: 10, 118: 8, 112: 1, 113: 1, 114: 27, 119: 2, 120: 25, 121: 1, 620: 2, 348: 24, 234: 10, 235: 8, 241: 21, 242: 11, 246: 6, 247: 2, 373: 1, 216: 6, 221: 9, 225: 19, 231: 2, 99: 20, 100: 20, 605: 2, 611: 2, 609: 3, 615: 3, 624: 2, 631: 2}[q.id] {
+ 						return fmt.Errorf("invalid dwarf stage %d/%d", q.id, stage)
+ 					}
+ 					s.journal[q.id] = stage
+@@ -137,7 +137,10 @@ func (s *play) resumeStories(ctx context.Context) error {
+ 						s.publishMeatQuest()
+ 					}
+ 					s.rememberDestiny(q.id, r.Stage)
+-					if q.id == 103 || q.id == 38 || q.id == 39 || q.id == 32 || q.id >= 34 && q.id <= 36 || q.id >= 50 && q.id <= 53 {
++					if q.id == 117 || q.id == 118 || q.id == 103 || q.id == 111 || q.id == 38 || q.id == 39 || q.id == 32 || q.id >= 34 && q.id <= 36 || q.id >= 50 && q.id <= 53 {
++						if q.id == 118 {
++							stage = r.Stage
++						} // Keep the armor choice private to the saved stage.
+ 						s.actor.rememberCollection(q.id, stage)
+ 					}
+ 				}
+diff --git a/internal/interlude/village_contracts.go b/internal/interlude/village_contracts.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..7c85e89250dc8ca2ed5b0a22839384ea9af99ce0
+--- /dev/null
++++ b/internal/interlude/village_contracts.go
+@@ -0,0 +1,184 @@
++// Adapted from CT0 Q00107 and Q00108. See NOTICE.
++package interlude
++
++func (x *dwarfStep) merciless() {
++	if x.stage == 0 && x.n == 30568 {
++		switch {
++		case x.race != 3:
++			x.page = "30568-00.htm"
++		case x.level < 12:
++			x.page = "30568-01.htm"
++		case x.action == "talk":
++			x.page = "30568-02.htm"
++		case x.action == "30568-03.htm":
++			x.stage = 1
++			x.swap(1553)
++		}
++		return
++	}
++	if x.stage < 1 || x.stage > 7 {
++		return
++	}
++	if x.n == 27041 && x.action == "kill" {
++		if item := map[int32]int32{2: 1557, 4: 1556, 6: 1558}[x.stage]; item != 0 {
++			x.swap(item)
++			x.stage++
++		}
++		return
++	}
++	if x.n == 30580 && x.action == "talk" {
++		x.page = "30580-01.htm"
++		if x.stage == 1 {
++			x.stage = 2
++		}
++		return
++	}
++	if x.n != 30568 {
++		return
++	}
++	switch x.action {
++	case "30568-06.htm":
++		if x.stage == 3 || x.stage == 5 {
++			x.stage = 0
++		}
++	case "30568-07.htm":
++		if x.stage == 3 {
++			x.stage = 4
++			x.swap(-1553, 1554)
++		}
++	case "30568-09.htm":
++		if x.stage == 5 {
++			x.stage = 6
++			x.swap(-1554, 1555)
++		}
++	case "talk":
++		x.page = wolfFile(x.n, [...]int32{0, 4, 4, 5, 9, 8, 9, 10}[x.stage])
++		if x.stage == 7 {
++			x.villageReward()
++		}
++	}
++}
++
++func (x *dwarfStep) diamondFuss() {
++	if x.stage == 0 && x.n == 30523 {
++		switch {
++		case x.race != 4:
++			x.page = "30523-00.htm"
++		case x.level < 10:
++			x.page = "30523-01.htm"
++		case x.action == "talk":
++			x.page = "30523-02.htm"
++		case x.action == "30523-03.htm":
++			x.stage = 1
++			x.swap(1559)
++		}
++		return
++	}
++	if x.stage < 1 || x.stage > 12 {
++		return
++	}
++	if x.action == "kill" {
++		x.diamondHunt()
++		return
++	}
++	if x.action != "talk" {
++		if x.n == 30555 && x.stage == 2 && x.action == "30555-02.htm" {
++			x.swap(-1560, 1561)
++			x.stage = 3
++		}
++		if x.n == 30526 && x.stage == 4 && x.action == "30526-02.htm" {
++			x.swap(-1562, 1563)
++			x.stage = 5
++		}
++		return
++	}
++	stage := x.stage
++	var page int32
++	switch x.n {
++	case 30523:
++		page = [...]int32{0, 4, 5, 5, 5, 5, 5, 6, 7, 7, 7, 7, 8}[stage]
++		if stage == 7 {
++			x.swap(-1566, 1567)
++			x.stage = 8
++		}
++		if stage == 12 {
++			x.villageReward()
++		}
++	case 30516:
++		page = 2
++		if stage == 1 {
++			page = 1
++			x.swap(-1559, 1560)
++			x.stage = 2
++		}
++	case 30555:
++		page = [...]int32{0, 0, 1, 3, 0, 0, 0, 4, 5, 5, 5, 5, 5}[stage]
++	case 30529:
++		if stage >= 3 {
++			page = min(stage-2, 3)
++		}
++		if stage == 3 {
++			x.swap(-1561, 1562)
++			x.stage = 4
++		}
++	case 30526:
++		page = [...]int32{0, 0, 0, 0, 1, 3, 4, 5, 6, 7, 8, 8, 8}[stage]
++		if stage == 6 {
++			x.clear(1564, 1565)
++			x.swap(-1563, 1566)
++			x.stage = 7
++		}
++		if stage == 8 {
++			x.swap(-1567, 1568)
++			x.stage = 9
++		}
++	case 30521:
++		if stage >= 9 {
++			page = min(stage-8, 3)
++		}
++		if stage == 9 {
++			x.swap(-1568, 1569)
++			x.stage = 10
++		}
++	case 30522:
++		switch stage {
++		case 10:
++			page = 1
++			x.swap(-1569, 1570)
++			x.stage = 11
++		case 11:
++			page = 2 + 2*int32(x.roll(2))
++		case 12:
++			page = 3
++		}
++	}
++	if page > 0 {
++		x.page = wolfFile(x.n, page)
++	}
++}
++
++// Both gems have independent rolls. Java giveItemRandomly stops rolling
++// at the per-item cap and returns true only for a complete stack.
++func (x *dwarfStep) diamondHunt() {
++	if x.n == 20480 && x.stage == 11 && x.has(1570) && x.roll(100) < 20 {
++		x.clear(1570)
++		x.swap(1571)
++		x.stage = 12
++		return
++	}
++	if x.stage != 5 || !x.has(1563) {
++		return
++	}
++	chance := map[int32]int{20323: 80, 20324: 60}[x.n]
++	if chance == 0 {
++		return
++	}
++	for _, item := range []int32{1564, 1565} {
++		if x.count(item) < 10 && x.roll(100) < chance {
++			x.swap(item)
++		}
++	}
++	if x.count(1564) >= 10 && x.count(1565) >= 10 {
++		x.stage = 6
++	}
++}
+diff --git a/internal/interlude/village_contracts_test.go b/internal/interlude/village_contracts_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..322e7e480e6dd4897257fe86a35ea8bfb33a8fca
+--- /dev/null
++++ b/internal/interlude/village_contracts_test.go
+@@ -0,0 +1,49 @@
++package interlude
++
++import "testing"
++
++func TestMercilessOrders(t *testing.T) {
++	x := dwarfStep{q: 107, race: 3, class: 49, level: 12, items: map[int32]int32{}}
++	for _, step := range []struct {
++		id    int32
++		event string
++		next  int32
++	}{
++		{30568, "30568-03.htm", 1}, {27041, "kill", 1}, {30580, "talk", 2}, {27041, "kill", 3}, {30568, "30568-06.htm", 0},
++		{30568, "30568-03.htm", 1}, {30580, "talk", 2}, {27041, "kill", 3}, {30568, "30568-07.htm", 4}, {27041, "kill", 5}, {30568, "30568-09.htm", 6}, {27041, "kill", 7}, {30568, "talk", -1}, {30568, "talk", -1},
++	} {
++		x = orcEvent(t, x, step.id, step.event, -1, step.next)
++	}
++	if x.items[1510] != 1 || x.items[5789] != 7000 || x.items[5790] != 0 || x.items[1835] != 0 || x.items[1557] != 0 {
++		t.Fatal(x.items)
++	}
++}
++
++func TestDiamondContracts(t *testing.T) {
++	x := dwarfStep{q: 108, race: 4, class: 53, level: 10, items: map[int32]int32{}}
++	x = orcEvent(t, x, 30523, "30523-03.htm", -1, 1)
++	x = orcEvent(t, x, 30516, "talk", -1, 2)
++	x = orcEvent(t, x, 30555, "30555-02.htm", -1, 3)
++	x = orcEvent(t, x, 30529, "talk", -1, 4)
++	x = orcEvent(t, x, 30526, "30526-02.htm", -1, 5)
++	x = orcEvent(t, x, 20324, "kill", 60, 5)
++	for range 9 {
++		x = orcEvent(t, x, 20323, "kill", 79, 5)
++	}
++	if x.items[1564] != 9 || x.items[1565] != 9 {
++		t.Fatal(x.items)
++	}
++	x = orcEvent(t, x, 20324, "kill", 59, 6)
++	x = orcEvent(t, x, 30526, "talk", -1, 7)
++	x = orcEvent(t, x, 30523, "talk", -1, 8)
++	x = orcEvent(t, x, 30526, "talk", -1, 9)
++	x = orcEvent(t, x, 30521, "talk", -1, 10)
++	x = orcEvent(t, x, 30522, "talk", -1, 11)
++	x = orcEvent(t, x, 20480, "kill", 20, 11)
++	x = orcEvent(t, x, 20480, "kill", 19, 12)
++	x = orcEvent(t, x, 30523, "talk", -1, -1)
++	x = orcEvent(t, x, 30523, "talk", -1, -1)
++	if x.items[1511] != 1 || x.items[1571] != 0 || x.items[1564] != 0 || x.items[1565] != 0 {
++		t.Fatal(x.items)
++	}
++}
+diff --git a/internal/interlude/village_orcs_test.go b/internal/interlude/village_orcs_test.go
+index d6fd52a29384b3cc89843a45cbe63dc3b58c4955..80e3a9a1cd918c10cce72319a1ff5fad0c3acb35 100644
+--- a/internal/interlude/village_orcs_test.go
++++ b/internal/interlude/village_orcs_test.go
+@@ -1,6 +1,12 @@
+ package interlude
+ 
+-import "testing"
++import (
++	"fmt"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++)
+ 
+ // Recreate each step from the persisted stage and inventory alone.
+ func orcEvent(t *testing.T, prev dwarfStep, n int32, action string, draw int, stage int32) dwarfStep {
+@@ -79,3 +85,29 @@ func TestKartiaScroll(t *testing.T) {
+ 		t.Fatal(x.items)
+ 	}
+ }
++
++func TestVillagePackWithoutSecondClasses(t *testing.T) {
++	for _, flags := range [][2]bool{{false, false}, {true, false}, {false, true}} {
++		root := t.TempDir()
++		p := gamePack{}
++		p.report.Warsmith, p.report.BountyHunter = flags[0], flags[1]
++		if err := p.loadDwarfQuests(root, false); err != nil || p.dwarves != nil {
++			t.Fatal(flags, err)
++		}
++		for _, q := range dwarfQuests {
++			if !villageWeapon(q.id) {
++				continue
++			}
++			dir := filepath.Join(root, "data", "scripts", "quests", q.name)
++			if err := os.MkdirAll(dir, 0700); err != nil {
++				t.Fatal(err)
++			}
++			if err := p.loadDwarfQuests(root, false); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("incomplete dwarf pages %d:", q.id)) {
++				t.Fatal(flags, q.id, err)
++			}
++			if err := os.Remove(dir); err != nil {
++				t.Fatal(err)
++			}
++		}
++	}
++}
+diff --git a/internal/interlude/village_weapon.go b/internal/interlude/village_weapon.go
+index 912baf51177926487fab8d91b1f9ea3f6be32bc7..8cfb6d6cda2313e4792103290889b564e8a23ee6 100644
+--- a/internal/interlude/village_weapon.go
++++ b/internal/interlude/village_weapon.go
+@@ -1,4 +1,4 @@
+-// Adapted from CT0 0.1.27 Q00101–Q00106. See NOTICE.
++// Adapted from CT0 0.1.27 Q00101–Q00108. See NOTICE.
+ package interlude
+ 
+ import "fmt"
+@@ -8,7 +8,7 @@ var villageKills = map[int32]int32{
+ 	20015: 103, 20020: 103, 20455: 103, 20517: 103, 20518: 103,
+ 	27003: 104, 27004: 104, 27005: 104,
+ 	27059: 105, 27060: 105, 27061: 105, 27062: 105, 27064: 105, 27065: 105, 27067: 105, 27068: 105,
+-	27070: 106,
++	27070: 106, 27041: 107, 20323: 108, 20324: 108, 20480: 108,
+ }
+ var medicineFor = map[int32]int32{30217: 1131, 30219: 1132, 30221: 1133, 30285: 1134}
+ 
+@@ -19,7 +19,10 @@ const (
+ 	allMedicines = 0b1111
+ )
+ 
+-func villageWeapon(q int32) bool { return q >= 101 && q <= 106 }
++func villageOrIsland(q int32) bool {
++	return villageWeapon(q) || q >= 109 && q <= 111 || q == 115 || q == 116 || q == 117 || q == 118
++}
++func villageWeapon(q int32) bool { return q >= 101 && q <= 108 }
+ 
+ func (p *gamePack) loadVillageWeapon(root string, q dwarfQuest, pages map[string]string, extra map[int32]bool) error {
+ 	ids := []int32{1060, 4412, 4413, 4414, 4415, 4416, 5789, 5790}
+@@ -58,6 +61,109 @@ func (p *gamePack) loadVillageWeapon(root string, q dwarfQuest, pages map[string
+ 		npcs = []int32{30358, 30133}
+ 		links = [][2]string{{"30358-03", "30358-04"}, {"30358-04", "30358-05"}}
+ 		required = []string{"30358-00", "30358-02", "30358-06", "30358-07", "30133-01", "30133-02", "30133-03", "30133-04"}
++	case 107:
++		ids = append(ids, 1510, 1553, 1554, 1555, 1556, 1557, 1558)
++		npcs = []int32{30568, 30580}
++		links = [][2]string{{"30568-02", "30568-03"}, {"30568-05", "30568-06"}, {"30568-05", "30568-07"}, {"30568-08", "30568-06"}, {"30568-08", "30568-09"}}
++		required = []string{"30568-00", "30568-01", "30568-04", "30568-10", "30580-01"}
++	case 108:
++		ids = append(ids, 1511, 1559, 1560, 1561, 1562, 1563, 1564, 1565, 1566, 1567, 1568, 1569, 1570, 1571)
++		npcs = []int32{30523, 30516, 30521, 30522, 30526, 30529, 30555}
++		links = [][2]string{{"30523-02", "30523-03"}, {"30555-01", "30555-02"}, {"30526-01", "30526-02"}}
++		for n, last := range map[int32]int{30523: 8, 30516: 2, 30521: 3, 30522: 4, 30526: 8, 30529: 3, 30555: 5} {
++			for i := 1; i <= last; i++ {
++				required = append(required, fmt.Sprintf("%d-%02d", n, i))
++			}
++		}
++		required = append(required, "30523-00")
++	case 109:
++		ids = []int32{57, 7246, 7247, 8083}
++		npcs = []int32{31553, 31554, 32015}
++		required = []string{"31553-00", "31553-00a", "31553-01", "31553-01a", "31553-02", "31553-03", "31554-01", "31554-02", "32015-01", "32015-02"}
++		links = [][2]string{
++			{"31553-00", "31553-01"},
++			{"31553-02", "31553-03"},
++			{"31554-01", "31554-02"},
++			{"32015-01", "32015-02"},
++		}
++	case 110:
++		ids = []int32{57, 8777}
++		npcs = []int32{31338, 32113}
++		required = []string{"31338-00", "31338-01", "31338-01a", "31338-01b", "31338-01c", "31338-02", "32113-01", "32113-02", "32113-02a", "32113-03"}
++		links = [][2]string{
++			{"31338-01", "31338-01a"},
++			{"31338-01a", "31338-01b"},
++			{"31338-01b", "31338-02"},
++			{"32113-01", "32113-02"},
++			{"32113-02", "32113-02a"},
++			{"32113-02a", "32113-03"},
++		}
++	case 115:
++		// This bypass is a Java event, not a file. It returns Sculpture-04.htm.
++		if !hasBypass(pages["Sculpture-06.htm"], "Script "+q.name+" Sculpture-04a.htm") {
++			return fmt.Errorf("missing sculpture search event")
++		}
++		ids = []int32{57, 8079, 8080, 8081, 8082}
++		npcs = []int32{32018, 32020, 32021, 32022, 32077, 32078, 32079}
++		required = []string{"32018-01", "32018-02", "32018-03", "32018-04", "32018-05", "32020-00", "32020-01", "32020-02", "32020-03", "32020-04", "32020-05", "32020-06", "32020-07", "32020-07a", "32020-08", "32020-08a", "32020-09", "32020-10", "32020-11", "32020-12", "32020-13", "32020-14", "32020-15", "32020-16", "32020-17", "32020-18", "32020-19", "32020-20", "32022-01", "32022-02", "32022-03", "Sculpture-01", "Sculpture-02", "Sculpture-03", "Sculpture-04", "Sculpture-05", "Sculpture-06", "Sculpture-07", "Sculpture-08"}
++		links = [][2]string{{"32018-03", "32018-04"}, {"32020-01", "32020-02"}, {"32020-04", "32020-05"}, {"32020-04", "32020-06"}, {"32020-05", "32020-07"}, {"32020-05", "32020-07a"}, {"32020-07", "32020-08"}, {"32020-07", "32020-08a"}, {"32020-07a", "32020-09"}, {"32020-07a", "32020-10"}, {"32020-07a", "32020-12"}, {"32020-08", "32020-09"}, {"32020-08", "32020-10"}, {"32020-08", "32020-12"}, {"32020-09", "32020-10"}, {"32020-09", "32020-12"}, {"32020-10", "32020-09"}, {"32020-10", "32020-12"}, {"32020-11", "32020-09"}, {"32020-11", "32020-10"}, {"32020-11", "32020-12"}, {"32020-15", "32020-16"}, {"32020-17", "32020-18"}, {"32020-17", "32020-19"}, {"32022-01", "32022-02"}, {"Sculpture-03", "Sculpture-04"}, {"Sculpture-03", "Sculpture-05"}}
++	case 116:
++		ids = []int32{57, 1463, 1661, 1833, 5589, 8098}
++		npcs = []int32{30535, 32052}
++		required = []string{"30535-00", "30535-01", "30535-02", "30535-03", "30535-04", "30535-05", "32052-00", "32052-01", "32052-02"}
++		links = [][2]string{{"30535-01", "30535-02"}, {"30535-03", "30535-05"}, {"32052-00", "32052-01"}}
++		for _, choice := range []string{"materials", "adena"} {
++			if !hasBypass(pages["32052-01.htm"], "Script "+q.name+" "+choice) {
++				return fmt.Errorf("missing Obi reward %s", choice)
++			}
++		}
++	case 117:
++		ids = []int32{8495, 8488}
++		npcs = []int32{32052, 32053, 32054, 32055, 32076, 22023, 22024}
++		if err := checkNorthernPages(q, pages, []string{"32052-01.htm", "32052-02.htm", "32052-03.htm", "32052-04.htm", "32052-05.htm", "32052-06.htm", "32053-00.htm", "32053-01.htm", "32053-02.htm", "32053-03.htm", "32053-04.htm", "32053-05.htm", "32053-06.htm", "32054-01.htm", "32054-02.htm", "32054-03.htm", "32055-01.htm", "32055-02.htm", "32055-03.htm", "32055-04.htm", "32055-05.htm", "32076-01.htm", "32076-02.htm", "32076-03.htm"}, [][2]string{{"32052-01.htm", "32052-02.htm"}, {"32052-03.htm", "32052-04.htm"}, {"32052-05.htm", "32052-06.htm"}, {"32053-01.htm", "32053-02.htm"}, {"32053-03.htm", "32053-04.htm"}, {"32053-05.htm", "32053-06.htm"}, {"32054-01.htm", "32054-02.htm"}, {"32054-02.htm", "32054-03.htm"}, {"32055-01.htm", "32055-02.htm"}, {"32055-03.htm", "32055-04.htm"}, {"32076-01.htm", "32076-02.htm"}}); err != nil {
++			return err
++		}
++	case 118:
++		ids = []int32{1458, 8062, 8063, 7850, 7851, 7852, 7853, 7854, 7855, 7856, 7857, 7858, 7859}
++		npcs = []int32{30298, 20919, 20920, 20921, 20927}
++		if err := checkNorthernPages(q, pages, []string{"30298-01.htm", "30298-02.htm", "30298-02a.htm", "30298-02b.html", "30298-03.htm", "30298-04.html", "30298-05.html", "30298-05a.html", "30298-05b.html", "30298-05c.html", "30298-05d.html", "30298-05e.html", "30298-05f.html", "30298-05g.html", "30298-06.html", "30298-06a.html", "30298-06b.html", "30298-06c.html", "30298-06d.html", "30298-06e.html", "30298-07.html", "30298-08.html", "30298-09.html", "30298-10.html", "30298-11.html", "30298-11a.html", "30298-12.html", "30298-14.html", "30298-15.html", "30298-16.html", "30298-17.html"}, [][2]string{{"30298-01.htm", "30298-03.htm"}, {"30298-05.html", "30298-05a.html"}, {"30298-05.html", "30298-05b.html"}, {"30298-05.html", "30298-05c.html"}, {"30298-05a.html", "30298-05d.html"}, {"30298-05a.html", "30298-05g.html"}, {"30298-05b.html", "30298-05e.html"}, {"30298-05b.html", "30298-05g.html"}, {"30298-05c.html", "30298-05f.html"}, {"30298-05c.html", "30298-05g.html"}, {"30298-08.html", "30298-10.html"}}); err != nil {
++			return err
++		}
++	case 111:
++		ids = []int32{57, 8763, 8764, 8768, 8769, 8770, 8771, 8772, 8773}
++		npcs = []int32{32113, 32114, 32115, 32116}
++		for id := range elrokianDrops {
++			extra[id] = true
++		}
++		required = []string{"32113-000", "32113-001", "32113-001a", "32113-001b", "32113-001c", "32113-002", "32113-003", "32113-004", "32113-005", "32113-006", "32113-007", "32113-008", "32113-009", "32113-010", "32113-011", "32113-012", "32113-013", "32113-014", "32113-015", "32113-016", "32113-017", "32113-018", "32114-001", "32115-001", "32115-002", "32115-003", "32115-004", "32115-005", "32115-006", "32115-007", "32116-001", "32116-002", "32116-003", "32116-004", "32116-005", "32116-006", "32116-007", "32116-008"}
++		links = [][2]string{
++			{"32113-001", "32113-001a"},
++			{"32113-001a", "32113-001b"},
++			{"32113-001a", "32113-001c"},
++			{"32113-001b", "32113-002"},
++			{"32113-003", "32113-004"},
++			{"32113-004", "32113-005"},
++			{"32113-005", "32113-006"},
++			{"32113-006", "32113-007"},
++			{"32113-007", "32113-008"},
++			{"32113-008", "32113-009"},
++			{"32113-010", "32113-011"},
++			{"32113-011", "32113-012"},
++			{"32113-012", "32113-013"},
++			{"32113-013", "32113-014"},
++			{"32113-014", "32113-015"},
++			{"32113-015", "32113-016"},
++			{"32113-016", "32113-017"},
++			{"32113-017", "32113-018"},
++			{"32115-001", "32115-002"},
++			{"32115-003", "32115-004"},
++			{"32115-004", "32115-005"},
++			{"32115-005", "32115-006"},
++			{"32116-001", "32116-002"},
++			{"32116-002", "32116-003"},
++			{"32116-004", "32116-005"},
++			{"32116-006", "32116-007"},
++		}
+ 	default:
+ 		return fmt.Errorf("unknown village quest %d", q.id)
+ 	}
+@@ -127,8 +233,13 @@ func (x *dwarfStep) villageReward() {
+ 		}
+ 	case 106:
+ 		x.swap(989)
++	case 107:
++		x.swap(1510)
++		mage = false
++	case 108:
++		x.swap(1511)
+ 	}
+-	if x.q != 101 && x.q != 105 {
++	if x.q == 102 || x.q == 103 || x.q == 104 || x.q == 106 {
+ 		if mage {
+ 			x.delta[2509] = 500
+ 		} else {
+diff --git a/internal/interlude/winter_goods.go b/internal/interlude/winter_goods.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..65fa8c0ee0f533a409ecd029a970177d2d0e2f83
+--- /dev/null
++++ b/internal/interlude/winter_goods.go
+@@ -0,0 +1,57 @@
++// Adapted from CT0 0.1.27 Q00116_BeyondTheHillsOfWinter. See NOTICE.
++package interlude
++
++// Filaur consumes materials on talk, but issues the package on a later
++// bypass. Persist payment under client condition 1 to survive a disconnect.
++const winterPaid int32 = 101
++
++func (x *dwarfStep) winterGoods() {
++	switch x.n {
++	case 30535:
++		switch x.stage {
++		case 0:
++			switch {
++			case x.level < 30 || x.race != 4:
++				x.page = "30535-00.htm"
++			case x.action == "talk":
++				x.page = "30535-01.htm"
++			case x.action == "30535-02.htm":
++				x.stage = 1
++			}
++		case 1:
++			if x.action != "talk" {
++				return
++			}
++			if x.count(1833) < 20 || x.count(5589) < 5 || x.count(1661) < 10 {
++				x.page = "30535-04.htm"
++				return
++			}
++			x.delta[1833], x.delta[5589], x.delta[1661] = -20, -5, -10
++			x.stage, x.page = winterPaid, "30535-03.htm"
++		case winterPaid:
++			if x.action == "30535-05.htm" {
++				x.stage = 2
++				x.swap(8098)
++			} else {
++				x.page = "30535-03.htm"
++			}
++		case 2:
++			x.page = "30535-05.htm"
++		}
++	case 32052:
++		if x.stage != 2 || !x.has(8098) {
++			return
++		}
++		switch x.action {
++		case "talk":
++			x.page = "32052-00.htm"
++		case "materials", "adena":
++			x.page, x.stage = "32052-02.htm", -1
++			if x.action == "materials" {
++				x.delta[1463] = 1650
++			} else {
++				x.delta[57] = 16500
++			}
++		}
++	}
++}
+diff --git a/internal/interlude/winter_goods_test.go b/internal/interlude/winter_goods_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..f55130612b1ae160786841971a5584091aa916b2
+--- /dev/null
++++ b/internal/interlude/winter_goods_test.go
+@@ -0,0 +1,50 @@
++package interlude
++
++import "testing"
++
++func TestWinterGoods(t *testing.T) {
++	for _, choice := range []string{"materials", "adena"} {
++		x := dwarfStep{q: 116, race: 4, level: 29, items: map[int32]int32{1833: 40, 5589: 10, 1661: 9}}
++		step := func(n int32, a string, stage int32) { t.Helper(); x = orcEvent(t, x, n, a, -1, stage) }
++		step(30535, "30535-02.htm", 0)
++		x.level, x.race = 30, 3
++		step(30535, "30535-02.htm", 0)
++		x.race = 4
++		step(30535, "30535-02.htm", 1)
++		step(30535, "talk", 1)
++		if x.page != "30535-04.htm" || x.items[1833] != 40 || x.items[5589] != 10 {
++			t.Fatal(x.items)
++		}
++		step(30535, "30535-05.htm", 1)
++		x.items[1661] = 20
++		step(30535, "talk", winterPaid)
++		step(30535, "talk", winterPaid)
++		if dwarfCond(116, x.stage) != 1 || x.items[1833] != 20 || x.items[5589] != 5 || x.items[1661] != 10 || x.page != "30535-03.htm" {
++			t.Fatal(x.items)
++		}
++		step(32052, choice, winterPaid)
++		step(30535, "30535-05.htm", 2)
++		step(30535, "30535-05.htm", 2)
++		if x.items[8098] != 1 {
++			t.Fatal(x.items)
++		}
++		step(32052, "talk", 2)
++		step(32052, "32052-01.htm", 2)
++		step(32052, choice, -1)
++		step(32052, "materials", -1)
++		step(32052, "adena", -1)
++		if x.items[8098] != 0 || choice == "materials" && (x.items[1463] != 1650 || x.items[57] != 0) || choice == "adena" && (x.items[57] != 16500 || x.items[1463] != 0) {
++			t.Fatal(x.items)
++		}
++	}
++	x := dwarfStep{q: 116, stage: 2, items: map[int32]int32{}}
++	x = orcEvent(t, x, 32052, "adena", -1, 2)
++	if x.items[57] != 0 {
++		t.Fatal(x.items)
++	}
++	x.items[8098] = 1
++	x = orcEvent(t, x, 0, "abort", -1, 0)
++	if x.items[8098] != 0 {
++		t.Fatal(x.items)
++	}
++}
+diff --git a/internal/interlude/winter_truth.go b/internal/interlude/winter_truth.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..d1655690217d351f747272ae2938896b1c98f271
+--- /dev/null
++++ b/internal/interlude/winter_truth.go
+@@ -0,0 +1,180 @@
++// Adapted from CT0 0.1.27 Q00115_TheOtherSideOfTruth. See NOTICE.
++package interlude
++
++import "time"
++
++// Keep the four visited flags and Java's "talk" flag in the saved stage.
++// The client only sees condition 7, including after reconnect.
++var iceSculptures = map[int32]int32{32021: 1, 32077: 2, 32078: 4, 32079: 8}
++
++const iceTalk int32 = 16
++
++func (x *dwarfStep) otherTruth() {
++	if x.stage < 0 {
++		return
++	}
++	switch x.n {
++	case 32020:
++		if x.stage == 0 {
++			switch {
++			case x.level < 53:
++				x.page = "32020-00.htm"
++			case x.action == "talk":
++				x.page = "32020-01.htm"
++			case x.action == "32020-02.htm":
++				x.stage = 1
++			}
++			return
++		}
++		switch x.action {
++		case "talk":
++			x.page = map[int32]string{1: "32020-03.htm", 2: "32020-04.htm", 3: "32020-05.htm", 4: "32020-11.htm", 5: "32020-13.htm", 6: "32020-14.htm", 9: "32020-15.htm", 10: "32020-17.htm", 11: "32020-20.htm", 12: "32020-18.htm"}[x.stage]
++			if x.stage == 5 {
++				x.stage = 6
++				x.swap(8080)
++			} else if x.stage == 12 {
++				x.stage = -1
++				x.delta[57] = 60044
++			}
++		case "32020-05.htm":
++			if x.stage == 2 {
++				x.stage = 3
++				x.swap(-8079)
++			}
++		case "32020-06.htm":
++			if x.stage == 2 {
++				x.stage = 0
++			}
++		case "32020-08a.htm":
++			if x.stage == 3 {
++				x.stage = 0
++			}
++		case "32020-08.htm", "32020-07a.htm":
++			if x.stage == 3 {
++				x.stage = 4
++			}
++		case "32020-12.htm":
++			if x.stage == 4 {
++				x.stage = 5
++			}
++		case "32020-16.htm":
++			if x.stage == 9 {
++				x.stage = 10
++				x.swap(-8082)
++			}
++		case "32020-18.htm", "32020-19.htm":
++			if x.stage == 10 {
++				if x.action == "32020-18.htm" && x.has(8081) {
++					x.stage = -1
++					x.delta[57] = 115673
++					x.xp, x.sp = 493595, 40442
++				} else {
++					x.stage = 11
++					x.page = "32020-19.htm"
++				}
++			}
++		}
++	case 32018:
++		if x.action == "talk" {
++			x.page = map[int32]string{1: "32018-01.htm", 2: "32018-02.htm", 6: "32018-03.htm", 7: "32018-05.htm"}[dwarfCond(115, x.stage)]
++			if x.stage == 1 {
++				x.stage = 2
++				x.swap(8079)
++			}
++		} else if x.action == "32018-04.htm" && x.stage == 6 {
++			x.stage = 7
++			x.swap(-8080)
++		}
++	case 32022:
++		if x.action == "talk" {
++			if x.stage == 8 {
++				x.page = "32022-01.htm"
++			} else if x.stage == 9 {
++				x.page = "32022-03.htm"
++			}
++		} else if x.action == "32022-02.htm" && x.stage == 8 {
++			x.stage, x.spawn = 9, 32019
++			x.swap(8082)
++		}
++	default:
++		if bit := iceSculptures[x.n]; bit != 0 {
++			x.iceSculpture(bit)
++		}
++	}
++}
++
++func (x *dwarfStep) iceSculpture(bit int32) {
++	if dwarfCond(115, x.stage) != 7 {
++		if x.action == "talk" {
++			switch x.stage {
++			case 8:
++				x.page = "Sculpture-04.htm"
++			case 11:
++				x.page = "Sculpture-07.htm"
++				x.stage = 12
++				x.swap(8081)
++			case 12:
++				x.page = "Sculpture-08.htm"
++			}
++		}
++		return
++	}
++	flags := max(x.stage-700, 0)
++	if x.action == "talk" {
++		switch {
++		case flags&bit != 0:
++			x.page = "Sculpture-02.htm"
++		case bit >= 4:
++			x.page = "Sculpture-01.htm"
++			x.stage = 700 + (flags | bit)
++		case flags&iceTalk != 0:
++			x.page = "Sculpture-06.htm"
++		default:
++			x.page = "Sculpture-03.htm"
++		}
++		return
++	}
++	if bit >= 4 || flags&bit != 0 {
++		return
++	}
++	if flags&iceTalk == 0 {
++		if x.action == "Sculpture-04.htm" || x.action == "Sculpture-05.htm" {
++			if x.action == "Sculpture-04.htm" {
++				flags |= iceTalk
++			}
++			x.page = "Sculpture-05.htm"
++			x.stage = 700 + (flags | bit)
++		}
++	} else if x.action == "Sculpture-04a.htm" {
++		x.page = "Sculpture-04.htm"
++		x.stage, x.spawn = 8, 32019
++		// CT0 checks both flags even though picking up the first clue sets one.
++		if flags&3 == 0 {
++			x.swap(8081)
++		}
++	}
++}
++
++func (g *Game) suspiciousMan(stage int32, now time.Time) {
++	at, first, second := point{117890, -126478, -2584}, 1, 2
++	if stage == 9 {
++		at, first, second = point{104562, -107598, -3688}, 0, 3
++	}
++	w := &g.spirits
++	end := now.Add(4 * time.Second)
++	w.mu.Lock()
++	n := g.spawnTemporaryLocked(g.dwarves.summons[32019], at, end)
++	w.mu.Unlock()
++	say := func(i int) {
++		g.broadcast(nil, at, packet{2}.ints(n.id, 0, 1000000+n.data.ID).text(g.dwarves.forestLines[115][i]))
++	}
++	say(first)
++	time.AfterFunc(3700*time.Millisecond, func() {
++		w.mu.Lock()
++		live := time.Now().Before(w.live[n])
++		w.mu.Unlock()
++		if live {
++			say(second)
++		}
++	})
++}
+diff --git a/internal/interlude/winter_truth_test.go b/internal/interlude/winter_truth_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..5fe921bb8864f6e306f224350e40292d1ee5a17c
+--- /dev/null
++++ b/internal/interlude/winter_truth_test.go
+@@ -0,0 +1,82 @@
++package interlude
++
++import "testing"
++
++func TestWinterTruth(t *testing.T) {
++	x := dwarfStep{q: 115, level: 52, items: map[int32]int32{}}
++	step := func(n int32, a string, stage int32) { t.Helper(); x = orcEvent(t, x, n, a, -1, stage) }
++	step(32020, "32020-02.htm", 0)
++	x.level = 53
++	for _, cancel := range []string{"32020-06.htm", "32020-08a.htm", ""} {
++		step(32020, "32020-02.htm", 1)
++		step(32018, "talk", 2)
++		step(32018, "talk", 2)
++		if x.items[8079] != 1 {
++			t.Fatal(x.items)
++		}
++		if cancel != "32020-06.htm" {
++			step(32020, "32020-05.htm", 3)
++		}
++		if cancel != "" {
++			step(32020, cancel, 0)
++			if x.items[8079] != 0 {
++				t.Fatal(x.items)
++			}
++		}
++	}
++	step(32020, "32020-07a.htm", 4)
++	step(32020, "32020-12.htm", 5)
++	step(32020, "talk", 6)
++	step(32018, "32018-04.htm", 7)
++	step(32078, "talk", 704)
++	step(32079, "talk", 712)
++	step(32021, "Sculpture-04.htm", 729)
++	step(32021, "talk", 729)
++	if x.page != "Sculpture-02.htm" || dwarfCond(115, x.stage) != 7 {
++		t.Fatal(x.page)
++	}
++	step(32077, "talk", 729)
++	if x.page != "Sculpture-06.htm" {
++		t.Fatal(x.page)
++	}
++	step(32077, "Sculpture-04a.htm", 8)
++	if x.spawn != 32019 || x.items[8081] != 0 {
++		t.Fatal(x)
++	}
++	step(32022, "32022-02.htm", 9)
++	if x.spawn != 32019 {
++		t.Fatal(x)
++	}
++	step(32022, "32022-02.htm", 9)
++	if x.spawn != 0 || x.items[8082] != 1 {
++		t.Fatal(x)
++	}
++	step(32020, "32020-16.htm", 10)
++	step(32020, "32020-18.htm", 11)
++	if x.page != "32020-19.htm" {
++		t.Fatal(x.page)
++	}
++	step(32079, "talk", 12)
++	step(32020, "talk", -1)
++	step(32020, "talk", -1)
++	if x.items[57] != 60044 || x.items[8081] != 0 {
++		t.Fatal(x.items)
++	}
++	// A pre-existing tablet takes the other Java reward branch.
++	x = dwarfStep{q: 115, stage: 10, items: map[int32]int32{8081: 1}}
++	step(32020, "32020-18.htm", -1)
++	if x.xp != 493595 || x.sp != 40442 || x.items[57] != 115673 || x.items[8081] != 0 {
++		t.Fatal(x)
++	}
++	step(32020, "32020-18.htm", -1)
++	if x.items[57] != 115673 || x.xp != 0 {
++		t.Fatal(x)
++	}
++}
++
++func TestMisaNight(t *testing.T) {
++	n := npc{forestPeriod: "night"}
++	if n.inPeriod(false) || !n.inPeriod(true) {
++		t.Fatal("Misa period")
++	}
++}
+diff --git a/internal/storage/query.sql b/internal/storage/query.sql
+index acc26d214ddc0a1dbadd57723c674898819851a0..845ad065c860b5348c3965d727c4186ce420ac02 100644
+--- a/internal/storage/query.sql
++++ b/internal/storage/query.sql
+@@ -653,7 +653,7 @@ ON CONFLICT DO NOTHING RETURNING member;
+ -- name: LeaveClan :one
+ DELETE FROM interlude_members WHERE member=$1 AND member<>clan RETURNING member;
+ -- name: RaiseClan :one
+-UPDATE interlude_clans SET rank=rank+1 WHERE leader=$1 AND rank=$2 AND rank<4 RETURNING rank;
++UPDATE interlude_clans SET rank=rank+1 WHERE leader=$1 AND rank=$2 AND rank<5 RETURNING rank;
+ -- name: PayClanSP :one
+ UPDATE interlude_characters SET sp=sp-sqlc.arg(cost)::integer WHERE object_id=$1 AND sp>=sqlc.arg(cost)::integer RETURNING sp;
+ -- name: CastleStatus :one
+diff --git a/internal/storage/query.sql.go b/internal/storage/query.sql.go
+index cf3527cb6ed826402d44db868ed327b0a4b9f200..b7dbbb692e0f1a61b884f6176dcf23fb036135f5 100644
+--- a/internal/storage/query.sql.go
++++ b/internal/storage/query.sql.go
+@@ -3368,7 +3368,7 @@ func (q *Queries) RaidTimerAccess(ctx context.Context) (sql.NullBool, error) {
+ }
+ 
+ const raiseClan = `-- name: RaiseClan :one
+-UPDATE interlude_clans SET rank=rank+1 WHERE leader=$1 AND rank=$2 AND rank<4 RETURNING rank
++UPDATE interlude_clans SET rank=rank+1 WHERE leader=$1 AND rank=$2 AND rank<5 RETURNING rank
+ `
+ 
+ type RaiseClanParams struct {
+diff --git a/migrations/074_academy_sponsors.sql b/migrations/074_academy_sponsors.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..a995bf3fbb7c09dd1715a474fec582279c502803
+--- /dev/null
++++ b/migrations/074_academy_sponsors.sql
+@@ -0,0 +1,78 @@
++-- +goose Up
++SET LOCAL lock_timeout='3s';
++-- Only actual academy members have a row. A regular clan invitation never
++-- creates one. Removing either participant invalidates the relationship.
++-- +goose StatementBegin
++DO $$
++DECLARE ns text;
++BEGIN
++ FOR ns IN SELECT 'public' UNION ALL SELECT 'world_'||id FROM public.game_servers WHERE chronicle='interlude' AND id<>1 LOOP
++  -- Old secondary worlds may not yet have the clan schema from 050.
++  IF ns<>'public' AND to_regclass(format('%I.interlude_clans',ns)) IS NULL THEN CONTINUE; END IF;
++  EXECUTE format('CREATE TABLE %I.interlude_academies (
++   clan integer PRIMARY KEY REFERENCES %I.interlude_clans(leader) ON DELETE CASCADE,
++   name text NOT NULL CHECK(name COLLATE "C" ~ ''^[A-Za-z0-9]{2,16}$''))',ns,ns);
++  EXECUTE format('CREATE UNIQUE INDEX academy_name ON %I.interlude_academies(lower(name))',ns);
++  EXECUTE format('CREATE TABLE %I.interlude_academy (
++   apprentice integer PRIMARY KEY REFERENCES %I.interlude_members(member) ON DELETE CASCADE,
++   sponsor integer UNIQUE REFERENCES %I.interlude_members(member) ON DELETE SET NULL,
++   CHECK(apprentice<>sponsor))',ns,ns,ns);
++ END LOOP;
++END $$;
++-- +goose StatementEnd
++
++-- 040 clones interlude_* and their foreign keys but grants broad DML to
++-- sologin and does not configure l2solo_game. Apply the same academy ACL
++-- after provisioning as for existing worlds.
++-- +goose StatementBegin
++CREATE FUNCTION public.academy_grants(world_id integer) RETURNS void
++LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
++DECLARE ns text := CASE WHEN world_id=1 THEN 'public' ELSE 'world_'||world_id END;
++ role_name text;
++BEGIN
++ FOR role_name IN SELECT rolname FROM pg_roles WHERE rolname IN ('sologin','l2solo_game') LOOP
++  EXECUTE format('GRANT USAGE ON SCHEMA %I TO %I',ns,role_name);
++  EXECUTE format('REVOKE ALL ON %I.interlude_academies,%I.interlude_academy FROM %I',ns,ns,role_name);
++  EXECUTE format('GRANT SELECT,INSERT ON %I.interlude_academies TO %I',ns,role_name);
++  EXECUTE format('GRANT SELECT,INSERT(apprentice),UPDATE(sponsor) ON %I.interlude_academy TO %I',ns,role_name);
++ END LOOP;
++END $$;
++-- +goose StatementEnd
++REVOKE ALL ON FUNCTION public.academy_grants(integer) FROM PUBLIC;
++SELECT public.academy_grants(id) FROM (
++ SELECT 1 AS id UNION SELECT id FROM public.game_servers WHERE chronicle='interlude' AND id<>1
++ AND to_regclass(format('world_%s.interlude_clans',id)) IS NOT NULL
++) worlds;
++
++-- +goose StatementBegin
++CREATE FUNCTION public.new_world_academy() RETURNS trigger
++LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
++BEGIN
++ IF NEW.chronicle='interlude' THEN
++  PERFORM public.academy_grants(NEW.id);
++ END IF;
++ RETURN NEW;
++END $$;
++-- +goose StatementEnd
++REVOKE ALL ON FUNCTION public.new_world_academy() FROM PUBLIC;
++CREATE TRIGGER world_academy AFTER INSERT ON public.game_servers
++ FOR EACH ROW EXECUTE FUNCTION public.new_world_academy();
++
++-- +goose Down
++SET LOCAL lock_timeout='3s';
++DROP TRIGGER world_academy ON public.game_servers;
++DROP FUNCTION public.new_world_academy();
++DROP FUNCTION public.academy_grants(integer);
++-- +goose StatementBegin
++DO $$
++DECLARE ns text; used boolean;
++BEGIN
++ FOR ns IN SELECT 'public' UNION ALL SELECT 'world_'||id FROM public.game_servers WHERE chronicle='interlude' AND id<>1 LOOP
++  IF to_regclass(format('%I.interlude_academies',ns)) IS NULL THEN CONTINUE; END IF;
++  EXECUTE format('LOCK TABLE %I.interlude_academies, %I.interlude_academy IN ACCESS EXCLUSIVE MODE',ns,ns);
++  EXECUTE format('SELECT EXISTS(SELECT FROM %I.interlude_academy) OR EXISTS(SELECT FROM %I.interlude_academies)',ns,ns) INTO used;
++  IF used THEN RAISE EXCEPTION 'Archive academy membership before downgrade'; END IF;
++  EXECUTE format('DROP TABLE %I.interlude_academy, %I.interlude_academies',ns,ns);
++ END LOOP;
++END $$;
++-- +goose StatementEnd
+diff --git a/scripts/import-ct0.py b/scripts/import-ct0.py
+index 94ad7e313fff3ceed9b5dce957227acbbb040046..0b5262706673c4e477e2c74d8f14e1f4e5ace55a 100644
+--- a/scripts/import-ct0.py
++++ b/scripts/import-ct0.py
+@@ -67,6 +67,24 @@ allowed = re.compile(
+     r"scripts/quests/Q00103_SpiritOfCraftsman/(?:30307-0[02-7]|30132-0[1-6]|30144-0[1-4])\.htm|"
+     r"scripts/quests/Q00105_SkirmishWithOrcs/30218-0[0-8]\.htm|"
+     r"scripts/quests/Q00106_ForgottenTruth/(?:30358-0[02-7]|30133-0[1-4])\.htm|"
++    r"scripts/quests/Q00107_MercilessPunishment/(?:30568-(?:0[0-9]|10)|30580-01)\.htm|"
++    r"scripts/quests/Q00108_JumbleTumbleDiamondFuss/(?:30516-0[12]|3052[19]-0[1-3]|30522-0[1-4]|30523-0[0-8]|30526-0[1-8]|30555-0[1-5])\.htm|"
++    r"scripts/quests/Q00109_InSearchOfTheNest/[0-9]{5}-[0-9]{2,3}[a-c]?\.htm|"
++    r"scripts/quests/Q00110_ToThePrimevalIsle/[0-9]{5}-[0-9]{2,3}[a-c]?\.htm|"
++    r"scripts/quests/Q00115_TheOtherSideOfTruth/(?:32018|32020|32022|Sculpture)-[0-9]{2}a?\.htm|scripts/ai/areas/FrozenLabyrinth/Rafforty/32020\.html|"
++    r"scripts/quests/Q00116_BeyondTheHillsOfWinter/(?:30535|32052)-[0-9]{2}\.htm|"
++    r"scripts/quests/Q00117_TheOceanOfDistantStars/(?:3205[2-5]|32076)-[0-9]{2}\.htm|"
++    r"scripts/village_master/ClanMaster/9000-12a?\.htm|"
++    r"scripts/quests/Q00118_ToLeadAndBeLed/30298-[0-9]{2}[a-g]?\.html?|"
++    r"scripts/quests/Q00111_ElrokianHuntersProof/[0-9]{5}-[0-9]{2,3}[a-c]?\.htm|"
++    r"scripts/quests/Q00112_WalkOfFate/(?:30572-0[0-3]|32017-0[12])\.htm|"
++    r"scripts/quests/Q00113_StatusOfTheBeaconTower/(?:31979-0[0-3]|32016-0[12])\.htm|"
++    r"scripts/quests/Q00620_FourGoblets/31453-[0-9]{2}a?\.htm|zones/custom_script\.xml|"
++    r"scripts/quests/Q00119_LastImperialPrince/(?:31453|32009)-[0-9]{2}[ab]?\.htm|"
++    r"scripts/ai/areas/ImperialTomb/FourSepulchers/31453\.html|"
++    r"scripts/quests/Q00120_PavelsLastResearch/3204[1-7]-[0-9]{2}[abc]?\.htm|"
++    r"scripts/quests/Q00121_PavelTheGiant/(?:31961|32041)-[12]a?\.htm|"
++    r"scripts/quests/Q00114_ResurrectionOfAnOldManager/(?:32041|32046|32047|32050|31961)-[0-9]{2}[ab]?\.htm|"
+     r"scripts/quests/Q00104_SpiritOfMirrors/(?:30017-0[0-5]|3004[135]-01)\.htm|"
+     r"html/fisherman/3157[0247]\.htm|"
+     r"scripts/ai/areas/BeastFarm/Tunatun/31537\.html|"
+@@ -135,7 +153,8 @@ with ZipFile(args.archive) as source, tempfile.TemporaryDirectory(dir=target.par
+     root = Path(tmp) / "game"
+     size = 0
+     for entry in source.infolist():
+-        if entry.filename.endswith(('/dist/game/data/scripts/quests/Q00021_HiddenTruth/Q00021_HiddenTruth.java',
++        if entry.filename.endswith(('/dist/game/data/scripts/quests/Q00115_TheOtherSideOfTruth/Q00115_TheOtherSideOfTruth.java',
++                                    '/dist/game/data/scripts/quests/Q00021_HiddenTruth/Q00021_HiddenTruth.java',
+                                     '/dist/game/data/scripts/quests/Q00022_TragedyInVonHellmannForest/Q00022_TragedyInVonHellmannForest.java',
+                                     '/dist/game/data/scripts/quests/Q00023_LidiasHeart/Q00023_LidiasHeart.java',
+                                     '/dist/game/data/scripts/quests/Q00024_InhabitantsOfTheForestOfTheDead/Q00024_InhabitantsOfTheForestOfTheDead.java',

@@ -1,0 +1,191 @@
+diff --git a/cmd/l2solo/atlas.go b/cmd/l2solo/atlas.go
+index 6baf7a394f351cbb589e3ff4c6191717dc556954..4a63fe80ed49db0c4bf041642a605ec7cdaefb03 100644
+--- a/cmd/l2solo/atlas.go
++++ b/cmd/l2solo/atlas.go
+@@ -45,7 +45,7 @@ func (target observerTarget) liveAtlas(w http.ResponseWriter, r *http.Request) {
+ 	_ = json.NewEncoder(w).Encode(frame)
+ }
+ 
+-var mediaFile = regexp.MustCompile(`^(overview\.json|logo\.png|tiles\.json|icons\.json|training\.json|atlas\.png|relief\.jpg|places\.json|skill[0-9]{1,6}\.json|item[0-9]{1,6}\.json)$`)
++var mediaFile = regexp.MustCompile(`^(overview\.json|logo\.png|tiles\.json|icons\.json|training\.json|atlas\.png|relief\.jpg|places\.json|text-(items|skills)-[0-9]{1,4}\.json|skill[0-9]{1,6}\.json|item[0-9]{1,6}\.json)$`)
+ 
+ func atlasMedia(dir string, items *gamedata.Catalog) http.HandlerFunc {
+ 	return func(w http.ResponseWriter, r *http.Request) {
+diff --git a/cmd/l2solo/worldsite_test.go b/cmd/l2solo/worldsite_test.go
+index b1f5057d085e538e65b371fb1122b1fcbd3fa013..1a6f9c5f65b86f2059ff649e0a63e7941abaeffc 100644
+--- a/cmd/l2solo/worldsite_test.go
++++ b/cmd/l2solo/worldsite_test.go
+@@ -173,10 +173,16 @@ func TestAtlasEndpoints(t *testing.T) {
+ 		}
+ 	}
+ 	dir := t.TempDir()
+-	if e := os.WriteFile(dir+"/tiles.json", []byte("{}"), 0600); e != nil {
+-		t.Fatal(e)
++	for _, filename := range []string{"tiles.json", "text-items-1.json", "text-skills-15.json"} {
++		if e := os.WriteFile(dir+"/"+filename, []byte("{}"), 0600); e != nil {
++			t.Fatal(e)
++		}
+ 	}
+-	for path, status := range map[string]int{"tiles.json": 200, "missing.png": 400, "../tiles.json": 400, "item6579.json": 404, "/etc/passwd": 400, "": 400} {
++	for path, status := range map[string]int{
++		"tiles.json": 200, "text-items-1.json": 200, "text-skills-15.json": 200,
++		"text-items-../1.json": 400, "text-other-1.json": 400, "text-items-2.json": 404,
++		"missing.png": 400, "../tiles.json": 400, "item6579.json": 404, "/etc/passwd": 400, "": 400,
++	} {
+ 		w := httptest.NewRecorder()
+ 		atlasMedia(dir, nil)(w, httptest.NewRequest("GET", "/world/api/media?file="+path, nil))
+ 		if w.Code != status {
+diff --git a/docs/FEATURE_PARITY.md b/docs/FEATURE_PARITY.md
+index b54e288c8a115b2ecb40120d8c278e6f315a2dd2..d0d8b594e65d0598ec5849078a06ed8a47a18521 100644
+--- a/docs/FEATURE_PARITY.md
++++ b/docs/FEATURE_PARITY.md
+@@ -2,6 +2,7 @@
+ 
+ |Область|L2Solo по исходникам и README|Go 0.4|
+ |---|---|---|
++|Локализация CT0|—|Сборка русских страниц из частного словаря через scripts/quest_ru.py. Observer загружает описания предметов и навыков из необязательных text-items-N.json и text-skills-N.json в каталоге media. Номер файла равен целой части ID / 100.|
+ |Карта мира в игре Interlude|Кнопка карты|После входа в мир сервер отвечает на запрос открытия карты 1665. Период Семи печатей фиксирован на 0.|
+ |Панель быстрого доступа Interlude|Ярлыки персонажа|11 страниц по 12 ячеек. Новые персонажи получают атаку (F1), доступные классовые навыки (F2–F3), подбор (F4), шаг или бег (F5), гномье и общее ремесло при наличии (F9–F10), отдых (F11). Активные навыки, действия и предметы. Сохранение по миру, персонажу и классу. При повышении уровня навыка обновляются все его ярлыки. Игрок сам добавляет изученные навыки. Макросы и рецепты пока не поддерживаются.|
+ |[Портал игроков](PLAYER_PORTAL.md)|Регистрация и установка|Отдельный realm Keycloak по логину без почты, игровой логин, два Windows-лаунчера и публичная сводка Interlude. Для Windows предусмотрены полный комплект и отдельный лаунчер для существующей установки с подписанным обновлением и резервной копией. В меню консоли есть ссылка на сайт игроков. Загрузки доступны только через портал. Обзор на l2-world.etk3.xyz доступен гостям. Карта каждого мира показывает ботов отдельным цветом и позволяет найти их. Счётчик игроков исключает ботов.|
+diff --git a/docs/PROGRESS.md b/docs/PROGRESS.md
+index 5911d51af3f02e51c18bb2c12ce6a6043caad2c5..a0babd08a9ed42ecadbbea3138e4f97cde62f4ef 100644
+--- a/docs/PROGRESS.md
++++ b/docs/PROGRESS.md
+@@ -1761,3 +1761,7 @@ TestTrialMaterial проверяет на копии журнала явную 
+ TestWorldOneTrio с TEST_TRIO_SECOND на отдельных PostgreSQL 17 со схемой 065 прошёл за 25,33 с, после объединения с 37fb79b за 30,72 с. Обученный тестовый Warsmith получил две единицы 1867 только через Spoil и Sweeper, изготовил компонент 1868 и шлем C. В отдельной сцене проверены откат при устаревшем количестве, продажа двух единиц за 20 аден, заказ шлема B за 50, расход 2 MP у кузнеца, отсутствие повторной оплаты, прокачка Sorcerer до уровня 61 и повторный вход. Остаток у покупателя 710 из 780 аден, прирост у продавца 70. TestBotMarketLimits проверяет границы уровней, бюджет, вес, запреты на продажу и сохранение последней единицы.
+ 
+ Использованы тестовые навыки, заданные рецепты, гарантированные броски, ускоренная таблица XP и отдельный запас для торговли. Проверка не охватывает реальные ранги CT0, публичные лавки, перемещения между городами ради заказа, клиент и массовую нагрузку. Рабочие базы не менялись.
++
++## Локальная проверка перевода CT0
++
++На базе 84e2ab8 проверены сборка 1668 страниц из 49 каталогов, сохранение тегов, чисел и параметров, три теста test_quest_ru.py и make check с Go 1.26.10. Для карточек Observer используются записи по ID с полями name, en и ru. Имя должно совпадать с каталогом, переводы не входят в репозиторий. При отсутствии файлов остаётся исходное поведение. Игровой клиент и работающий сервер не изменялись. Полная вычитка и проверка в игре не проводились.
+diff --git a/scripts/quest_ru.py b/scripts/quest_ru.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..68f7bb6ef08dd125bab1970bb42d9d128b201059
+--- /dev/null
++++ b/scripts/quest_ru.py
+@@ -0,0 +1,48 @@
++"""Build a separate CT0 quest overlay using a private EN → RU text dictionary."""
++import argparse
++import json
++import re
++from pathlib import Path
++
++TAG = re.compile(r'(<(?:<\?[^>]*\?>|[^<>])*>)')
++PARAM = re.compile(r'%\w+%|\d+')
++
++
++def localize(page, translations):
++    parts = TAG.split(page)
++    for i in range(0, len(parts), 2):
++        text = parts[i].strip()
++        if not text:
++            continue
++        ru = translations[text]
++        if not ru.strip() or '<' in ru or '>' in ru:
++            raise ValueError(f'empty translation or injected markup for {text!r}')
++        if sorted(PARAM.findall(text)) != sorted(PARAM.findall(ru)):
++            raise ValueError(f'changed parameters for {text!r}')
++        parts[i] = parts[i].replace(text, ru)
++    return ''.join(parts)
++
++
++def build(source, dictionary, dest):
++    translations = json.loads(dictionary.read_text(encoding='utf-8'))
++    pages = {}
++    for file in sorted(source.glob('Q*/*.htm')):
++        try:
++            pages[file.relative_to(source)] = localize(file.read_bytes().decode(), translations)
++        except (ValueError, KeyError) as err:
++            raise ValueError(f'{file}: {err}') from err
++    if not pages:
++        raise ValueError('no CT0 quest pages')
++    dest.mkdir(parents=True, exist_ok=False)
++    for path, html in pages.items():
++        (dest / path.parent).mkdir(exist_ok=True)
++        (dest / path).write_bytes(html.encode())
++    print(len(pages), 'pages')
++
++
++if __name__ == '__main__':
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument('source', type=Path, help='original data/scripts/quests')
++    parser.add_argument('dictionary', type=Path, help='quests.ru.json')
++    parser.add_argument('dest', type=Path, help='new output directory')
++    build(**vars(parser.parse_args()))
+diff --git a/scripts/test_quest_ru.py b/scripts/test_quest_ru.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..d0a49f039a5f492120e9de0daa0772457511248f
+--- /dev/null
++++ b/scripts/test_quest_ru.py
+@@ -0,0 +1,20 @@
++import unittest
++from quest_ru import localize
++
++
++class QuestTranslationTest(unittest.TestCase):
++    def test_action_and_spacing(self):
++        tag = '<a action="bypass -h Quest Q001 2.htm">'
++        self.assertEqual(localize(tag + ' Go\r\n</a>', {'Go': 'Идти'}),
++                         tag + ' Идти\r\n</a>')
++
++    def test_nested_parameter(self):
++        tag = '<a action="bypass -h quest_accept?quest_id=<?quest_id?>">'
++        self.assertEqual(localize(tag + 'Yes</a>', {'Yes': 'Да'}), tag + 'Да</a>')
++
++    def test_invalid_translation(self):
++        for value in ['', '<br>', '5 %name%', '2 %other%']:
++            with self.assertRaises(ValueError):
++                localize('2 %name%', {'2 %name%': value})
++        with self.assertRaises(KeyError):
++            localize('changed', {})
+diff --git a/web/World.svelte b/web/World.svelte
+index f8b7da1906377bd9cd61ddbb4e9a73e8d29878db..0fef61a9ec2d5679b91ed4bf21a362465b4c37e1 100644
+--- a/web/World.svelte
++++ b/web/World.svelte
+@@ -16,6 +16,8 @@
+  let bank=$state.raw<{images:string[],ids:Record<string,number>,names:Record<string,number>,skillArt?:Record<string,{index:number,level?:number,items?:string[]}>}>()
+  let training=$state.raw<ComponentProps<typeof SkillTraining>['data'] & {summaries:Record<string,string>,npc?:ComponentProps<typeof NpcSkillUsers>['index']}>()
+  let trainingError=$state(false),descriptionError=$state(false)
++ type LocalText={name:string,en:string[],ru:string[]}
++ let localText=$state.raw<LocalText>()
+  let descriptions=$state.raw<string[]>([])
+  let detail=$state(false),search=$state(''),globalSearch=$state(''),searchOpen=$state(false)
+  type Source={id:number,name:string,level:number,raid:boolean,kind:string,chance:number,javaChance?:number,rollThreshold?:number,low:number,high:number}
+@@ -201,6 +203,18 @@
+    .catch(()=>{if(!stop.signal.aborted)trainingError=true})
+   return ()=>stop.abort()
+  })
++ $effect(()=>{
++  localText=undefined
++  if(!detail||!entry||(kind!=='items'&&kind!=='skills'))return
++  const stop=new AbortController()
++  const {code,name}=entry
++  read('media?file=text-'+kind+'-'+Math.floor(Number(code)/100)+'.json',stop.signal)
++   .then((rows:Record<string,LocalText>)=>{
++    const row=rows[code]
++    if(!stop.signal.aborted&&row?.name===name&&Array.isArray(row.ru)&&Array.isArray(row.en))localText=row
++   }).catch(()=>{/* Optional translations may be absent on older servers. */})
++  return ()=>stop.abort()
++ })
+  $effect(()=>{
+   extra=undefined;extraError=false;descriptions=[];descriptionError=false
+   if(detail&&entry&&kind==='skills'){
+@@ -385,11 +399,17 @@
+         {:else}<p>{t('Загрузка обучения…','Loading training…')}</p>{/if}
+         <small>{training?.summaries[entry.code]?t('Описание по данным CT0','Summary from CT0 data'):t('Описание CT0','CT0 description')}</small>
+         {#if !en&&training?.summaries[entry.code]}<p>{training.summaries[entry.code]}</p>
++        {:else if !en&&localText?.ru.length}
++         {#each localText.ru as line}<p>{line}</p>{/each}
+         {:else if descriptionError}<p>{t('Описание недоступно','Description unavailable')}</p>
+         {:else}{#each descriptions as desc}<p>{desc.replace(/^Level /,t('Уровень ','Level '))}</p>{/each}{/if}
+         <p><a target="_blank" rel="noopener noreferrer" href="https://l2db.ru/skills/tree/_/interlude">{t('Дерево навыков Interlude','Interlude skill tree')} · L2DB ↗</a></p>
+        {/if}
+        {#if kind==='items'}
++        {#if localText}
++         <small>{t('Описание','Description')}</small>
++         {#each (en?localText.en:localText.ru) as line}<p>{line}</p>{/each}
++        {/if}
+         {#if extra}{#each ['drop','spoil'] as method}
+          <small>{method==='drop'?t('Добыча','Dropped by'):t('Спойл','Spoiled from')} · {t('Базовый шанс за один розыгрыш','Base chance per roll')}</small>
+          <div class="sources">{#each extra.sources.filter(r=>r.kind===method) as r}
