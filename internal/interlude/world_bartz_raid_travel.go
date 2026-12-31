@@ -179,6 +179,7 @@ func (v *bartzTransit) release(now time.Time, arrived bool) error {
 		}
 		p.raid.travel = nil
 		if arrived {
+			p.raid.assigned = os.Getenv("L2SOLO_BARTZ_RAID_MODEL") == "1"
 			p.raid.travelCheck = now.Add(5 * time.Second)
 			continue
 		}
