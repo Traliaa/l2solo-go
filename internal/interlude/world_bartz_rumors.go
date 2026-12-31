@@ -11,6 +11,7 @@ const rumorsFlag = "L2SOLO_BARTZ_RUMORS"
 const rumorDay = 24 * time.Hour
 
 type rumorClock struct {
+	net  rumorNetClock
 	next time.Time
 	last int32
 }
@@ -24,6 +25,7 @@ type rumorTale struct {
 }
 
 type rumorEar struct {
+	route               rumorRoute
 	id                  int32
 	bot, source         weak.Pointer[participant]
 	next                time.Time
@@ -135,6 +137,10 @@ func (w *worldTrio) spreadRumors(now time.Time) {
 	g := w.g
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if w.rumorNetEnabled() {
+		w.spreadRumorNetLocked(now)
+		return
+	}
 	var first, next *participant
 	for a, inbox := range g.chat {
 		if a.mapBot || a.worldHunter || inbox == nil || a.here.Load() == nil || a.standing == nil || len(a.standing.tales) == 0 {
@@ -238,6 +244,10 @@ func (w *worldTrio) rumorTeam(r *partyRoster, b *participant, now time.Time) boo
 	defer w.g.mu.Unlock()
 	for _, h := range r.members {
 		if !h.mapBot && !h.worldHunter && h.roster() == r {
+			if w.rumorNetEnabled() {
+				score := w.rumorAffinityLocked(h, b, now)
+				return score < rumorDirect && rumorImpression(score, b) > 0
+			}
 			return w.g.rumorBiasLocked(h, b, now, uint32(b.id)*2654435761%3 == 2) > 0
 		}
 	}

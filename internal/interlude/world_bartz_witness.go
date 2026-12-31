@@ -146,7 +146,7 @@ func (s *play) confirmWitness(c *witnessCast, now time.Time, before, after, limi
 	if b.standing == nil && (g.standingEnabled() || rumors) {
 		b.standing = &bartzStanding{links: book.links}
 	}
-	if rumors {
+	if rumors && s.rumorWitnessVisible(a) {
 		recordRumorLocked(a, b, now, c.mana)
 	}
 	if now.Before(book.thanks) || now.Before(s.bartzReplyAfter) || now.Before(s.trioReplyAfter) {
