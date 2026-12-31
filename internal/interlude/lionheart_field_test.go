@@ -58,6 +58,7 @@ func TestLionheartFieldCT0(t *testing.T) {
 		}
 	}
 	t.Run("FieldSlots", func(t *testing.T) { checkFieldSlots(t, data) })
+	t.Run("CrumaCycle", func(t *testing.T) { checkCrumaCycle(t, root, data[20214]) })
 	t.Run("Excuro", func(t *testing.T) { checkExcuro(t, data[20214]) })
 	shock := lab.dots[[2]int32{4073, 4}]
 	if shock.cost != 0 || shock.power != 139 || shock.reuse != 6000 || shock.levelBonus != 1 {

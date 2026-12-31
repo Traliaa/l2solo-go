@@ -569,7 +569,7 @@ func (n *npc) thinkAttackTarget() *participant {
 }
 
 func (s *play) respond(n *npc, now time.Time) error {
-	return s.respondWithRoll(n, now, rand.Int32N)
+	return s.respondWithRoll(n, now, s.combatRandom())
 }
 func (s *play) respondWithRoll(n *npc, now time.Time, roll func(int32) int32) error {
 	if n.castleTower || s.health <= 0 || !n.combatResponder() {

@@ -1123,7 +1123,13 @@ func (s *play) skillAction(b []byte, now time.Time, center *point) error {
 	return s.attackOrFollow(now, n, t, weapon, w)
 }
 func (s *play) begin(now time.Time, n *npc, t template, weapon int32, w *attackSkill) error {
-	return s.beginWithRoll(now, n, t, weapon, w, rand.Int32N)
+	return s.beginWithRoll(now, n, t, weapon, w, s.combatRandom())
+}
+func (s *play) combatRandom() func(int32) int32 {
+	if s.combatRoll != nil {
+		return s.combatRoll
+	}
+	return rand.Int32N
 }
 func (s *play) beginWithRoll(now time.Time, n *npc, t template, weapon int32, w *attackSkill, roll func(int32) int32) error {
 	c := s.selected
