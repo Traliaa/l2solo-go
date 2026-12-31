@@ -106,6 +106,7 @@ func TestQAPaladinSelfCast(t *testing.T) {
 		tpl.mSpeed = 333
 		s.game.classes[5] = tpl
 		s.target, s.health, s.mp = n.id, 45, 142
+		s.visualLevel = s.base().level // Already at this level when the scenario starts.
 		now := time.Now()
 		if busy, err := s.attackWithSkill(now, n); err != nil || !busy || len(s.pending) != 1 || !s.pending[0].capturedPlayerHeal() || s.pending[0].recipient.actor != nil || s.pending[0].target != nil || s.target != n.id || s.mp != 142 {
 			t.Fatal("capture", mode, err)

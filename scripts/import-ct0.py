@@ -85,7 +85,7 @@ allowed = re.compile(
     r"html/fisherman/3157[0247]\.htm|"
     r"scripts/ai/areas/BeastFarm/Tunatun/31537\.html|"
     r"scripts/ai/others/Abercrombie/31555-0[179]\.html|"
-    r"Routes\.xml|SkillLearn\.xml|MerchantPriceConfig\.xml|zones/(?:custom_town|water|custom_water)\.xml|buylists/\d+\.xml|teleporters/town/\d+\.xml|html/teleporter/teleports\.htm|html/trainer/\d+-noteach\.htm|"
+    r"SkillLearn\.xml|MerchantPriceConfig\.xml|zones/(?:custom_town|water|custom_water)\.xml|buylists/\d+\.xml|teleporters/town/\d+\.xml|html/teleporter/teleports\.htm|html/trainer/\d+-noteach\.htm|"
     r"scripts/quests/(?:Q00999_T0Tutorial/\d{5}-\d{2}a?|Q00255_Tutorial/tutorial_(?:09|11|15))\.htm|"
     r"scripts/quests/Q00401_PathOfTheWarrior/(?:30010-(?:0[1-9]|1[0-3]|02b)|30253-(?:0[1-5]|03b))\.htm|"
     r"scripts/quests/Q00403_PathOfTheRogue/(?:30379-(?:0[1-9]|1[01]|02a)|30425-0[1-8])\.htm|"
