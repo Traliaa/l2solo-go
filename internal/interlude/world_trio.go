@@ -59,6 +59,7 @@ type worldTrio struct {
 	conn        *sql.Conn
 	ids         []trioID
 	parties     []*huntingParty
+	recruitDesk bartzRecruitDesk
 	members     []*play
 	rev         int64
 }
@@ -185,6 +186,7 @@ func (t *worldTrio) partyTick(now time.Time) error {
 			return err
 		}
 	}
+	t.recruitHunters(now, clanParty)
 parties:
 	for offset := range t.parties {
 		party := t.parties[t.huntIndex(offset)]
