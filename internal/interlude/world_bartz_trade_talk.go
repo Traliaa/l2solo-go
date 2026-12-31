@@ -152,6 +152,9 @@ func (s *play) bartzTradeReply(q botQuestion, id int32, sender string) bool {
 	if player == nil || q.player != nil && player != q.player {
 		return true
 	}
+	if d := s.bazaar.neighbours; d != nil && d.preferenceLocked(s, player, key, q.at) {
+		return true
+	}
 	if s.tradeWaitReplyLocked(player, look, key, q.at) || s.walletReplyLocked(player, key, q.at) ||
 		s.marketLinkReplyLocked(player, q.text, q.at) {
 		return true

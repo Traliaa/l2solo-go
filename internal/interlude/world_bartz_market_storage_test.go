@@ -420,6 +420,10 @@ func testGiranJourney(t *testing.T, w *worldTrio, start point) {
 
 func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid bool) {
 	t.Helper()
+	if os.Getenv("TEST_TRIO_NEIGHBOURS") == "1" {
+		testNeighbourPrices(t, w, seller, buyer)
+		return
+	}
 	if os.Getenv("TEST_TRIO_BAZAAR") == "1" {
 		testBazaarMeeting(t, w, seller, buyer, bid)
 		return
