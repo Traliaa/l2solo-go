@@ -27,9 +27,13 @@ func (w *worldTrio) squareReplyEnabled() bool {
 }
 
 func (w *worldTrio) replyMerchant(a, b *play, now time.Time) bool {
+	return w.squareSeller(a, b, now) && !now.Before(w.giranStalls.sale.sellers[b.actor.id])
+}
+
+func (w *worldTrio) squareSeller(a, b *play, now time.Time) bool {
 	if b == a || !w.neighbourAvailable(b, now) || b.store.mode != 1 || a.actor.id == b.actor.id || a.user == b.user ||
 		b.health <= .55*b.base().hp || now.Before(b.woundedUntil) || b.actor.offenseUntil.Load() > now.UnixNano() ||
-		now.Before(w.giranStalls.sale.sellers[b.actor.id]) || b.actor.pendingInvite.Load() || b.actor.inRoom.Load() {
+		b.actor.pendingInvite.Load() || b.actor.inRoom.Load() {
 		return false
 	}
 	from := position(a.selected)
@@ -181,6 +185,9 @@ func (w *worldTrio) advanceSquareReply(now time.Time) {
 		m.square.reply = nil
 	}
 	if sent {
+		if m.square.purchase == nil && w.squarePurchaseEnabled() {
+			m.square.purchase = &squarePurchase{reply: q, until: now.Add(18 * time.Second)}
+		}
 		q.lot.shop.bazaar.square = &m.square
 		m.sale.sellers[q.merchant.id] = now.Add(120 * time.Second)
 		m.sale.next = now.Add(32 * time.Second)
