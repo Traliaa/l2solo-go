@@ -146,6 +146,18 @@ func (r *region) qaTrishaStep(from, to point) (point, bool) {
 	return path[0], true
 }
 
+// The approach from the eastern city spawns crosses the inbound road.
+// Only an exact click destination chosen for Trisha proves outbound intent.
+// After a disconnect, retain the conservative return rule on ambiguous cells.
+func (q *qaTravel) onDionReturn(r *region, from point) bool {
+	if q.trishaTurn == from {
+		return false
+	}
+	road := qaDionHome[:]
+	i := r.qaRoadIndex(from, road)
+	return i > 0 && i < len(road) && distance3(from, road[len(road)-1]) > 180
+}
+
 func (t *huntingParty) qaDionPulse(s *play, now time.Time) (bool, error) {
 	from, g, q := position(s.selected), s.game.geo, &s.qaTravel
 	road := qaDionHome[:]
@@ -157,8 +169,7 @@ func (t *huntingParty) qaDionPulse(s *play, now time.Time) (bool, error) {
 	}
 	// Even a failed hunt can be interrupted on the way back. Resume only
 	// from a verified segment, never from a nearby parallel field.
-	leg := g.qaRoadIndex(from, road)
-	returning := leg > 0 && leg < len(road) && distance3(from, road[len(road)-1]) > 180 && s.qaShotScroll() == 1805
+	returning := q.onDionReturn(g, from) && s.qaShotScroll() == 1805
 	if q.dionReturn || returning || s.count(1805) > 0 || slices.Contains(s.botBook, int32(21)) {
 		if to, ok := g.qaMaterialTurn(from, road); ok {
 			q.dionReturn = true
@@ -185,7 +196,11 @@ func (t *huntingParty) qaDionPulse(s *play, now time.Time) (bool, error) {
 			end := road[len(road)-1]
 			if s.qaDionTown(from) && n.data.Type == "Teleporter" && distance3(end, n.location()) < 160 && g.canSeeTarget(end, n.location()) {
 				if step, ok := g.qaTrishaStep(from, end); ok {
-					return s.qaMaterialMove(step, now)
+					busy, err := s.qaMaterialMove(step, now)
+					if busy && err == nil {
+						q.trishaTurn = step
+					}
+					return busy, err
 				}
 				q.crumaRetry = now.Add(10 * time.Second)
 			}
@@ -193,6 +208,7 @@ func (t *huntingParty) qaDionPulse(s *play, now time.Time) (bool, error) {
 		}
 		busy, err := s.qaMaterialVisit(n, index, now)
 		if distance3(position(s.selected), landing) < 100 {
+			q.trishaTurn = point{}
 			q.dionPaid = true
 			t.fieldLevel = 0
 		}

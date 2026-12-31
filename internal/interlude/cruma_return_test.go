@@ -126,6 +126,12 @@ func checkDionReturn(t *testing.T, first *play, reader *sql.DB, root string, dat
 		t.Fatal("Dion spawns", len(spawns))
 	}
 	end := qaDionHome[len(qaDionHome)-1]
+	crossing := qaDionHome[len(qaDionHome)-2]
+	outward := qaTravel{trishaTurn: crossing}
+	resumed := qaTravel{}
+	if outward.onDionReturn(g.geo, crossing) || !resumed.onDionReturn(g.geo, crossing) || !outward.onDionReturn(g.geo, qaDionHome[3]) {
+		t.Fatal("Dion direction")
+	}
 	for _, p := range spawns {
 		z, ok := g.geo.entrySurface(p)
 		if !ok || !first.qaDionTown(p) || distance2(p, end) <= 1200 {
@@ -237,7 +243,7 @@ func checkDionReturn(t *testing.T, first *play, reader *sql.DB, root string, dat
 			return
 		}
 	}
-	t.Fatal("return stalled", position(s.selected), walked, paid, entered, insideWalk, s.qaShotScroll(), s.target, len(s.visible), a.party.trip != nil, s.qaMiss != nil, target.hp, hp, s.qaTravel.crumaField)
+	t.Fatal("return stalled", position(s.selected), walked, paid, entered, insideWalk, s.qaShotScroll(), s.target, len(s.visible), a.party.trip != nil, s.qaMiss != nil, target.hp, hp, s.qaTravel.crumaField, s.qaTravel.dionReturn, now.Before(s.qaTravel.crumaNext), s.qaHunting(now))
 }
 
 func TestQAMaterialWalkClock(t *testing.T) {

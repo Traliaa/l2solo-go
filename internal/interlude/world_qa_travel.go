@@ -11,6 +11,7 @@ type qaTravel struct {
 	lakinHome               bool
 	lakinRetry              time.Time
 	dionPaid, dionReturn    bool
+	trishaTurn              point
 	crumaMoving, crumaHome  bool
 	crumaField              bool
 	crumaWait               time.Time
@@ -360,6 +361,7 @@ func (t *huntingParty) qaAfterRestart(s *play) error {
 		return err
 	}
 	t.qaAnchor(s)
+	s.qaTravel.trishaTurn = point{}
 	t.campMob = nil
 	if trip := t.trip; trip != nil {
 		trip.stalled = time.Time{}
