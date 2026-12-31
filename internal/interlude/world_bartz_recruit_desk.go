@@ -105,6 +105,9 @@ func (w *worldTrio) deskScore(p, single *huntingParty, team [2]deskRole, now tim
 	if d > 1600 || !w.g.geo.huntSight(from, to) || !w.g.geo.canMoveToTarget(from, to, geoPolicy{}) {
 		return 0, false
 	}
+	if w.g.journeyEnabled() && (len(w.g.journeyPath(to, from)) == 0 || len(w.g.journeyPath(position(mate.selected), from)) == 0) {
+		return 0, false
+	}
 	role := c.deskRole(now)
 	if !role.damage && !role.tank && !role.healing {
 		return 0, false
@@ -139,6 +142,9 @@ func (w *worldTrio) deskInvite(p, single *huntingParty, now time.Time) bool {
 	}
 	p.members = append(p.members, single.members[0])
 	p.resetMarch()
+	if g.journeyEnabled() {
+		p.formation.journey = &deskJourney{group: c.roster(), anchor: position(p.members[0].selected), until: now.Add(30 * time.Second)}
+	}
 	return true
 }
 

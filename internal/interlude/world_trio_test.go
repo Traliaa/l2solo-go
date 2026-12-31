@@ -44,7 +44,27 @@ func TestWorldOneTrio(t *testing.T) {
 	goose.SetBaseFS(l2solo.Assets)
 	must(goose.SetDialect("postgres"))
 	exec := func(query string) { t.Helper(); _, e := db.ExecContext(ctx, query); must(e) }
-	if os.Getenv("TEST_TRIO_LEDGER") == "1" {
+	if os.Getenv("TEST_TRIO_AID") == "1" {
+		must(goose.UpTo(db, "migrations", 72))
+		exec("CREATE ROLE l2solo_game; CREATE ROLE l2solo_web")
+		must(goose.UpTo(db, "migrations", 73))
+		var allowed bool
+		must(db.QueryRowContext(ctx, `SELECT has_table_privilege('l2solo_game','public.bot_aid_memory','SELECT')
+		 AND has_table_privilege('l2solo_game','public.bot_aid_memory','INSERT')
+		 AND has_column_privilege('l2solo_game','public.bot_aid_memory','trust','UPDATE')
+		 AND has_table_privilege('l2solo_game','public.bot_aid_memory','DELETE')
+		 AND NOT has_table_privilege('l2solo_game','public.bot_aid_memory','TRUNCATE')
+		 AND NOT has_table_privilege('l2solo_web','public.bot_aid_memory','SELECT,INSERT,UPDATE,DELETE')`).Scan(&allowed))
+		if !allowed {
+			t.Fatal("bot aid privileges")
+		}
+		must(goose.DownTo(db, "migrations", 72))
+		must(db.QueryRowContext(ctx, "SELECT to_regclass('public.bot_aid_memory') IS NULL").Scan(&allowed))
+		if !allowed {
+			t.Fatal("empty aid journal survived downgrade")
+		}
+		must(goose.Up(db, "migrations"))
+	} else if os.Getenv("TEST_TRIO_LEDGER") == "1" {
 		must(goose.UpTo(db, "migrations", 69))
 		exec("CREATE ROLE l2solo_game; CREATE ROLE l2solo_web")
 		must(goose.Up(db, "migrations"))
@@ -205,6 +225,18 @@ func TestWorldOneTrio(t *testing.T) {
 		}
 		if os.Getenv("TEST_TRIO_NEARBY") == "1" {
 			testBartzNearbyStorage(t, g)
+			return
+		}
+		if os.Getenv("TEST_TRIO_JOURNEY") == "1" {
+			testBartzJourneyStorage(t, g)
+			return
+		}
+		if os.Getenv("TEST_TRIO_AID") == "1" {
+			testBartzAidStorage(t, g)
+			return
+		}
+		if os.Getenv("TEST_TRIO_REPLY") == "1" {
+			testBartzReplyStorage(t, g)
 			return
 		}
 		if os.Getenv("TEST_TRIO_RECRUIT_DESK") == "1" {

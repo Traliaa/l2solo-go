@@ -187,6 +187,9 @@ func (g *Game) rumorBiasLocked(h, b *participant, now time.Time, careful bool) i
 	if h.standing == nil || g.chat[h] == nil || h.here.Load() == nil || !g.rumorHunterLocked(b) {
 		return 0
 	}
+	if l := h.standing.saved.link(h, b.id, now); l.aids > 0 && (l.value(now) != 0 || now.Sub(l.last) < 14*rumorDay) {
+		return 0
+	}
 	if b.standing != nil {
 		l := b.standing.links[weak.Make(h)]
 		if l.aids > 0 && !now.Before(l.last) && (l.value(now) != 0 || now.Sub(l.last) < 14*rumorDay) {

@@ -14,8 +14,9 @@ import (
 const standingFlag = "L2SOLO_BARTZ_STANDING"
 
 // Protected by Game.mu. For hunters, links aliases the existing Witness
-// book. For players only the reply deadline is needed. No account lookup.
+// book. A player's optional snapshot contains direct aid only.
 type bartzStanding struct {
+	saved *aidSnapshot
 	tales []*rumorTale
 	links map[weak.Pointer[participant]]officerLink
 	after time.Time
@@ -41,6 +42,10 @@ func standingAttitude(score int) string {
 }
 
 func (b *participant) standingHelpLocked(h *participant, now time.Time) (int, int) {
+	if h.standing != nil && h.standing.saved != nil {
+		l := h.standing.saved.link(h, b.id, now)
+		return l.value(now), l.aids
+	}
 	if b.standing == nil {
 		return 0, 0
 	}

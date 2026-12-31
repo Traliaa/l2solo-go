@@ -172,7 +172,7 @@
 "SpellFlow.java","700771d6769fa371db8595ed685fc2ea417625d513b275a81435a0a5270c893f","partial","world_bartz_spell_flow.go, world_hunt_response.go"
 "SpoilFestival.java","c930e5f25da2e32be50a4cacfeec7ccbbde9741cbb0b0df7c0b4c7e8cb393f09","partial","world_bartz_spoil.go"
 "SpoilPickup.java","7724be4a528ebe5723320608db6588a08a81435a30655512d95c337642ece96e","partial","world_bartz_spoil.go"
-"SquareReply.java","e725cf71e0f0598fa90167d10818add94f9e4d9c6a9367c78031a5e73467fe87","pending",
+"SquareReply.java","e725cf71e0f0598fa90167d10818add94f9e4d9c6a9367c78031a5e73467fe87","partial","world_bartz_square_reply.go"
 "Stall.java","303b886a0242b6715cdcd17a9de5f73dc19979995dece482a61f94b4b3d35e59","partial","world_bartz_stall_audit.go, world_bartz_giran_stall_order.go"
 "Standing.java","cad2b568bb65e9ad91558435a94e9dbf34fddca2d6af17bfd33023b56f0d144f","partial","world_bartz_standing.go"
 "Stories.java","2d72b5d1211cfa268852233d1a6eb567ad29b09bd8a7d8b670b7cb97414423f5","pending",

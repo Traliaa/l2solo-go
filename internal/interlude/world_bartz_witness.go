@@ -126,6 +126,15 @@ func (s *play) confirmWitness(c *witnessCast, now time.Time, before, after, limi
 	if !exists && len(book.links) >= 32 || !l.aid(now, points) {
 		return
 	}
+	if !a.mapBot && g.aidMemoryEnabled() {
+		g.mu.Unlock()
+		m := s.saveAid(a, b, c.at, points)
+		g.mu.Lock()
+		if !s.installAidLocked(m, b, r) {
+			return
+		}
+		l = m.links[b.id]
+	}
 	book.links[c.from] = l
 	if a.mapBot {
 		if len(book.credits) < 8 && a.bartzClanID() > 0 && a.bartzClanID() == b.bartzClanID() && a.clan.name == b.clan.name && bartzMemoryEnabled() && os.Getenv(officerFlag) == "1" {

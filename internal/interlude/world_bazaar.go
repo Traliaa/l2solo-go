@@ -192,6 +192,9 @@ func (s *play) endVisit(now time.Time) {
 
 func (t *huntingParty) marketPulse(now time.Time) (bool, error) {
 	for _, s := range t.members {
+		if s.waitSquareReply(t, now) {
+			return true, nil
+		}
 		if s.stall == nil && s.bazaar.visit == nil {
 			continue
 		}

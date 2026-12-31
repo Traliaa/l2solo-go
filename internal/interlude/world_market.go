@@ -22,6 +22,7 @@ func (t *worldTrio) market(now time.Time) error {
 	if err := t.bartzStalls(now); err != nil {
 		return err
 	}
+	t.advanceSquareReply(now)
 	if err := t.bartzPeerPulse(now); err != nil {
 		return err
 	}
