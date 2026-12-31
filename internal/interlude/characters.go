@@ -116,13 +116,32 @@ func parseCharacter(b []byte) (storage.CreateInterludeCharacterParams, int32) {
 	return a, characterOK
 }
 
+// The selection packet uses list indexes, while storage keeps stable slots.
+// An account can have gaps. Never renumber existing characters.
+func freeCharacterSlot(chars []character) int32 {
+	var used [7]bool
+	for _, c := range chars {
+		if c.Slot < 0 || c.Slot >= int32(len(used)) || used[c.Slot] {
+			return -1
+		}
+		used[c.Slot] = true
+	}
+	for i, taken := range used {
+		if !taken {
+			return int32(i)
+		}
+	}
+	return -1
+}
+
 func (s *play) create(ctx context.Context, b []byte) error {
 	fail := func(n int32) error { return s.send(packet{0x1a}.ints(n)) }
 	a, reason := parseCharacter(b)
 	if reason != characterOK {
 		return fail(reason)
 	}
-	if len(s.chars) >= 7 {
+	a.Slot = freeCharacterSlot(s.chars)
+	if a.Slot < 0 {
 		return fail(1)
 	}
 	points := s.game.classes[a.ClassID].points
@@ -132,7 +151,6 @@ func (s *play) create(ctx context.Context, b []byte) error {
 	spawn := points[rand.IntN(len(points))]
 	a.PosX, a.PosY, a.PosZ = spawn.x, spawn.y, spawn.z
 	a.OwnerName = s.user
-	a.Slot = int32(len(s.chars))
 	q, stop := context.WithTimeout(ctx, 3*time.Second)
 	defer stop()
 	bar, err := json.Marshal(starterShortcuts(s.game.classes[a.ClassID]))
