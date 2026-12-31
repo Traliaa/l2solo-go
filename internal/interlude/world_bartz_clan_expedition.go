@@ -45,7 +45,13 @@ func (w *worldTrio) startClanExpedition(p *huntingParty, l *play, now time.Time)
 	ctx, cancel := context.WithTimeout(l.ctx, 3*time.Second)
 	defer cancel()
 	if err := l.commitExchange(ctx, func(ctx context.Context, q *storage.Queries, _ *sql.Tx) error {
-		return p.verifyBartzClan(ctx, q, l)
+		if err := p.verifyBartzClan(ctx, q, l); err != nil {
+			return err
+		}
+		if w.bartzClanWorkEnabled(clanSiegeWindowFlag) {
+			return checkClanSiegeWindow(ctx, q, l.actor.id, now)
+		}
+		return nil
 	}); err != nil {
 		return false, err
 	}
