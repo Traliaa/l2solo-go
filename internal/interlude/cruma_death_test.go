@@ -68,6 +68,9 @@ func checkCrumaQADeath(t *testing.T, first *play, n *npc, reader *sql.DB, now ti
 		must(a.party.pulse(now))
 		a.snapshot()
 		a.observeHunt(now, cursor, trip)
+		if reason, stop := a.watch.observe(now, a.path, a.current); stop {
+			t.Fatal("QA watch", reason)
+		}
 		now = now.Add(200 * time.Millisecond)
 	}
 	for round := 1; round <= 2; round++ {
@@ -79,6 +82,15 @@ func checkCrumaQADeath(t *testing.T, first *play, n *npc, reader *sql.DB, now ti
 		connect()
 		if !s.ownsSessionCharacter() || s.ownsCharacter() || s.health != 0 || s.actor.here.Load() != nil {
 			t.Fatal("dead admission", round)
+		}
+		// Admission must not grant a second session or allow an attack while dead.
+		other := worldTrio{g: g, qa: true, campus: campus}
+		if err := other.open(ctx, []trioID{id}); err == nil || len(other.members) != 0 {
+			t.Fatal("duplicate session", round)
+		}
+		must(s.processAt(ctx, packet{4}.ints(n.id, 0, 0, 0).bytes(0), now))
+		if s.target != 0 || s.auto != nil || len(s.pending) != 0 || s.health != 0 {
+			t.Fatal("dead command", round)
 		}
 		check(round, 1)
 		tick()

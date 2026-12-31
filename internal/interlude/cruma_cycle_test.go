@@ -98,9 +98,10 @@ func runCrumaHunt(t *testing.T, root string, d *npcData, mode string) {
 	}
 	s.enter()
 	t.Cleanup(s.leave)
-	if mode == "craft" {
+	switch mode {
+	case "craft":
 		prepareCrumaSmith(t, s, root)
-	} else if mode == "death" {
+	case "death":
 		s.restoreVitals()
 	}
 	s.publishPeer()
@@ -169,9 +170,10 @@ func runCrumaHunt(t *testing.T, root string, d *npcData, mode string) {
 	if err := open().QueryRowContext(ctx, "SELECT xp,sp FROM interlude_characters WHERE owner_name=$1 AND object_id=$2", key.owner, key.id).Scan(&saved, &sp); err != nil || saved != xp+4056 || sp != 281 {
 		t.Fatal("committed rewards", saved-xp, sp, err)
 	}
-	if mode == "craft" {
+	switch mode {
+	case "craft":
 		checkCrumaSmith(t, s, root, open(), now)
-	} else if mode == "death" {
+	case "death":
 		checkCrumaQADeath(t, s, n, open(), now, xp)
 	}
 }
