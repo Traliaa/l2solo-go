@@ -146,6 +146,9 @@ func (t *huntingParty) pulse(now time.Time) error {
 		t.nextField = time.Time{}
 	}
 	if blocked || !allowed {
+		if t.formation.follow != nil {
+			t.finishDeskFight(now)
+		}
 		t.focus = nil
 		defending := false
 		assist := t.playerPull()
@@ -201,6 +204,10 @@ func (t *huntingParty) pulse(now time.Time) error {
 				return err
 			}
 		}
+		if t.formation.follow != nil && t.waitDeskFollow(now, assist != nil || camp != nil || defending) {
+			return nil
+		}
+		follow := t.formation.follow
 		gather, rest := t.bartzLeadCheck()
 		rest = rest || growth.rest || defending
 		apart := gather || t.scattered()
@@ -210,7 +217,7 @@ func (t *huntingParty) pulse(now time.Time) error {
 			}
 		} else {
 			t.regroupUntil = time.Time{}
-			if !defending && camp == nil && ordered == nil {
+			if follow == nil && !defending && camp == nil && ordered == nil {
 				if !rest && assist == nil && lead.qaPilot {
 					if busy, err := t.qaCrumaPulse(lead, now); busy || err != nil {
 						return err
@@ -224,7 +231,7 @@ func (t *huntingParty) pulse(now time.Time) error {
 				}
 			}
 		}
-		if !defending && camp == nil && ordered == nil {
+		if follow == nil && !defending && camp == nil && ordered == nil {
 			if growth.stalled && !apart && !rest && assist == nil {
 				t.bartzRetryField(now)
 			}
@@ -275,6 +282,9 @@ func (t *huntingParty) pulse(now time.Time) error {
 			}
 			// Minimize the longest approach without delaying rescue attacks.
 			if rank == 1 {
+				if follow != nil && !follow.next(t, n, now) {
+					continue
+				}
 				if growth.level > 0 && n.data.Level > growth.level+1 && n != assist {
 					continue
 				}
@@ -303,7 +313,7 @@ func (t *huntingParty) pulse(now time.Time) error {
 				bestRank, best, t.focus = rank, d, n
 			}
 		}
-		if camp == nil && t.focus == nil && !recovering && !apart {
+		if follow == nil && camp == nil && t.focus == nil && !recovering && !apart {
 			t.focus = t.bartzPull(now)
 			if t.focus != nil && growth.level > 0 && t.focus.data.Level > growth.level+1 {
 				t.focus = nil
@@ -325,6 +335,15 @@ func (t *huntingParty) pulse(now time.Time) error {
 			lead.qaStartRing(t.campus, t.focus, now)
 		}
 		t.response.begin(t.focus, t.members, now)
+		if follow != nil {
+			if t.focus == nil {
+				t.waitingParty = true
+				return nil
+			}
+			t.formation.follow = nil
+		} else if t.formation.journey != nil && bestRank == 1 && t.focus != nil {
+			t.startDeskFight(now)
+		}
 		if bestRank == 1 && t.focus != nil && lesson.owner != nil && t.trip == nil {
 			t.beginHuntLesson(lesson, now)
 		}

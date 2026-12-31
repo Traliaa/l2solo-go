@@ -1,6 +1,7 @@
 package interlude
 
 import (
+	"os"
 	"testing"
 	"time"
 )
@@ -199,6 +200,13 @@ func checkJourneyHunt(t *testing.T, w *worldTrio, now time.Time, before *partyRo
 	n.data.Reward.XP, n.data.Reward.SP = 150, 15
 	g.mobiles = append(g.mobiles, n)
 	g.npcs[cellID(n.point)] = []*npc{n}
+	var next *npc
+	if os.Getenv(deskFollowFlag) == "1" {
+		next = &npc{id: 810058, point: home, hp: 180, maxHP: 180, respawn: time.Hour, data: n.data}
+		next.y += 200
+		g.mobiles = append(g.mobiles, next)
+		g.npcs[cellID(next.point)] = append(g.npcs[cellID(next.point)], next)
+	}
 	key := bartzPair{a.actor.id, c.actor.id}
 	arrived, attacked := false, false
 	var earned int64
@@ -243,6 +251,9 @@ func checkJourneyHunt(t *testing.T, w *worldTrio, now time.Time, before *partyRo
 		if earned != 0 {
 			if total != earned {
 				t.Fatal("duplicate reward")
+			}
+			if next != nil {
+				checkFollowHunt(t, w, now, n, next, total)
 			}
 			return
 		}
