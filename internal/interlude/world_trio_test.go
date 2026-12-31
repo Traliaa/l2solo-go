@@ -223,6 +223,10 @@ func TestWorldOneTrio(t *testing.T) {
 			testBartzSpellFlowStorage(t, g)
 			return
 		}
+		if os.Getenv("TEST_TRIO_URGENT") == "1" {
+			testBartzUrgentStorage(t, g)
+			return
+		}
 		if os.Getenv("TEST_TRIO_ROUTE") == "1" {
 			testBartzRouteStorage(t, g)
 			return
