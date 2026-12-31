@@ -16,6 +16,7 @@ import (
 )
 
 type npcData struct {
+	cruma          bool
 	farm           *farmSupport
 	Race           string `xml:"race"`
 	elementDefence [6]int32

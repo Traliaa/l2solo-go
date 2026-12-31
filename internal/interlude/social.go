@@ -204,7 +204,10 @@ func (d *npcData) loadPages(root string) error {
 	if dir == "" {
 		dir = "default"
 	}
-	return d.loadPagesFrom(root, dir)
+	if err := d.loadPagesFrom(root, dir); err != nil {
+		return err
+	}
+	return d.loadCruma(root)
 }
 
 func (d *npcData) loadPagesFrom(root, dir string) error {
@@ -399,6 +402,9 @@ func scriptSelection(cmd string, target int32) string {
 
 func (s *play) bypass(b []byte) error {
 	cmd, rest := readText(b, 128)
+	if len(rest) == 0 && cmd == crumaEnter {
+		return s.crumaTravel(cmd)
+	}
 	if len(rest) == 0 && (strings.HasPrefix(cmd, "_bbs") || cmd == "bbs_add_fav") {
 		return s.community(cmd)
 	}
