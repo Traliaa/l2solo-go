@@ -176,7 +176,7 @@ func (t *huntingParty) finishHuntLesson(now time.Time) {
 	value := -.55
 	switch {
 	case s.health <= 0:
-		if !engaged && !(hit && s.target == n.id) {
+		if !engaged && (!hit || s.target != n.id) {
 			return
 		}
 		value = -1
