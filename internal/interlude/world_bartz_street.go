@@ -8,12 +8,14 @@ import (
 // Street, adapted to the CT0 market loop. Only the walker owns an
 // intention. Nothing on the merchant, its stock or a player is reserved.
 type streetDesk struct {
-	slow time.Time
-	turn int
-	next time.Time
+	walks []*streetWalk
+	slow  time.Time
+	turn  int
+	next  time.Time
 }
 
 type streetWalk struct {
+	thread              *streetThread
 	input               *streetInput
 	ingress, spokeUntil time.Time
 	world               *worldTrio
@@ -62,6 +64,7 @@ func (w *worldTrio) streetPulse(now time.Time) {
 		}
 		if lot, goal, ok := w.streetWindow(s, now); ok {
 			s.bazaar.street = &streetWalk{world: w, group: p, walker: s, owner: s.actor, merchant: lot.shop.actor, lot: lot, origin: position(s.selected), goal: goal, expires: now.Add(28 * time.Second)}
+			d.track(s.bazaar.street, now)
 			s.bazaar.streetAfter = now.Add(5 * time.Minute)
 			s.bazaar.lastWindow = lot.shop.actor.id
 			d.next = now.Add(15 * time.Second)
@@ -126,6 +129,7 @@ func (w *worldTrio) streetLeg(s *play, to point) bool {
 
 func (v *streetWalk) finish() (bool, error) {
 	s := v.walker
+	v.world.giranStalls.street.drop(v)
 	s.bazaar.street = nil
 	if v.started && s.actor == v.owner && s.ownsCharacter() && len(s.move.path) > 0 && s.move.path[len(s.move.path)-1] == v.goal {
 		return false, s.send(s.stopMoving())
