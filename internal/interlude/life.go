@@ -10,7 +10,8 @@ import (
 const regenPeriod = 3 * time.Second
 
 type life struct {
-	manaReady       bool
+	fieldCP         float64
+	vitalsReady     bool
 	sweepWarn       time.Time
 	gmPending       *gmProposal
 	reviveOffer     bool
@@ -422,6 +423,7 @@ func (s *play) updateLife(now time.Time) error {
 			}
 		}
 	}
+	oldCP := int32(s.fieldCP)
 	oldMP := s.mp
 	oldHP := int32(math.Round(s.health))
 	lost, hpLost := s.tickStances(now, oldLevel)
@@ -469,7 +471,8 @@ func (s *play) updateLife(now time.Time) error {
 			s.cryTick = s.cryTick.Add(d.Period)
 		}
 	}
-	if s.health >= t.hp && float64(s.mp) >= t.mp {
+	field := s.vitalsReady && s.seat == nil
+	if s.health >= t.hp && float64(s.mp) >= t.mp && (!field || s.fieldCP >= float64(s.recoverableCP(t))) {
 		s.regen = time.Time{}
 	} else if s.regen.IsZero() {
 		s.regen = now.Add(regenPeriod)
@@ -489,6 +492,10 @@ func (s *play) updateLife(now time.Time) error {
 			}
 		}
 		for !now.Before(s.regen) {
+			// PlayerStatus.doRegeneration and Formulas.calcCpRegen, x1.
+			if field && s.fieldCP < float64(s.recoverableCP(t)) {
+				s.fieldCP = min(t.cp, s.fieldCP+max(1, g.CPRegen*level*t.mods.conAt(t.con))*mult)
+			}
 			s.health = s.recoverHP(t.hp, (max(1, g.HPRegen*level*t.mods.conAt(t.con)+bonus)*t.regenHPFactor()+t.pass.hpRegen)*mult)
 			s.setMana(min(t.mp, float64(s.mp)+s.mpPart+t.manaRegen(g.MPRegen*(level*factor(&t.mods.men, t.men)), s.powerStat(4702, "regMp", 1), mult)))
 			s.regen = s.regen.Add(regenPeriod)
@@ -509,7 +516,7 @@ func (s *play) updateLife(now time.Time) error {
 	if oldLevel != t.level {
 		return s.send(s.info(), s.base().skillList())
 	}
-	if changed {
+	if changed || oldCP != int32(s.fieldCP) {
 		return s.send(s.info())
 	}
 	if oldHP != int32(math.Round(s.health)) || oldMP != s.mp {

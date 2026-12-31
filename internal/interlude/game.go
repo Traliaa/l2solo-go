@@ -974,7 +974,7 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
 		if err := s.restoreSkillState(ctx, time.Now()); err != nil {
 			return err
 		}
-		s.restoreMana()
+		s.restoreVitals()
 		wolf, err := s.resumeWolf(ctx, time.Now())
 		if err != nil {
 			return err
@@ -986,6 +986,9 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
 		}
 		slog.Info("Interlude EnterWorld", "object_id", s.selected.ObjectID)
 		out := []packet{s.info(), s.bag().list(0), shortcuts, s.base().skillList(), s.journal.list(), location(*s.selected)}
+		if s.health <= 0 {
+			out = append(out, s.deathPacket())
+		}
 		if s.actor.clan.id != 0 {
 			roster, e := s.rosterPacket()
 			if e != nil {

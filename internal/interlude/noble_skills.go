@@ -189,7 +189,7 @@ func (s *play) recoverableCP(t template) int32 {
 	return int32(t.cp)
 }
 
-// Outside a live match the server reports full CP. Never lower CP when
+// Practice CP is independent of persistent field CP. Never lower CP when
 // the recoverable cap has fallen below the current amount during a siege.
 func (s *play) restoreMatchCP(amount int32) int32 {
 	if amount <= 0 || s.health <= 0 || s.seat == nil || s.actor == nil || s.actor.match.Load() != s.seat {

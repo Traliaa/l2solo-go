@@ -93,6 +93,14 @@ func (s *play) zoneTick(now time.Time) error {
 	}
 	return s.send(s.takeDamageAt(amount, now)...)
 }
+func (s *play) deathPacket() packet {
+	var hq int32
+	if _, ok := s.hqSpawn(); ok {
+		hq = 1
+	}
+	return packet{6}.ints(s.selected.ObjectID, 1, 0, 0, hq, 0, 0)
+}
+
 func (s *play) takeDamageAt(amount float64, now time.Time) []packet {
 	if s.health <= 0 {
 		return nil
@@ -135,11 +143,7 @@ func (s *play) takeDamageAt(amount float64, now time.Time) []packet {
 		s.sitting = false
 		s.relax = nil
 		s.zoneNext = time.Time{}
-		var hq int32
-		if _, ok := s.hqSpawn(); ok {
-			hq = 1
-		}
-		out = append(out, packet{6}.ints(s.selected.ObjectID, 1, 0, 0, hq, 0, 0))
+		out = append(out, s.deathPacket())
 		if offer != nil {
 			out = append(out, offer)
 		}

@@ -56,7 +56,7 @@ func runCrumaHunt(t *testing.T, root string, d *npcData, mode string) {
 	base.class, base.curve, base.mods = path.second, curve, &statMods{}
 	base.gains = map[int]levelGain{}
 	for level := 2; level <= 45; level++ {
-		base.gains[level] = levelGain{Level: level, HP: 2000, MP: 100}
+		base.gains[level] = levelGain{Level: level, HP: 2000, MP: 100, CP: 300, CPRegen: 2}
 	}
 	base.pAtk, base.pSpeed, base.pDef, base.mDef, base.reach = 190, 300, 800, 400, 100
 	g := &Game{db: db, q: storage.New(db)}

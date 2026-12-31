@@ -89,14 +89,28 @@ func (s *play) snapshotSkills(now time.Time) ([]savedSkill, savedSkill) {
 	return s.appendServitors(rows, now), fishing
 }
 
-// Player.restore reads curMp after rebuilding the character. A missing
-// snapshot (including pre-migration characters) differs from an empty pool.
-// An interrupted EnterWorld must not overwrite saved MP with starting MP.
-func (s *play) restoreMana() {
-	if v := s.selected.CurrentMp; v.Valid {
-		s.setMana(min(v.Float64, s.base().mp))
+// CT0 Player.restore restores resources after equipment, training and effects.
+// Go uses zero HP for a corpse. Do not run kill rewards or apply a second death.
+func (s *play) restoreVitals() {
+	t := s.base()
+	c := s.selected
+	if v := c.CurrentMp; v.Valid {
+		s.setMana(min(v.Float64, t.mp))
 	}
-	s.manaReady = true
+	s.fieldCP = t.cp
+	if v := c.CurrentCp; v.Valid {
+		s.fieldCP = min(v.Float64, t.cp)
+	}
+	if v := c.CurrentHp; v.Valid {
+		s.health = min(v.Float64, t.hp)
+		if v.Float64 < 0.5 {
+			s.health = 0
+			if s.actor != nil {
+				s.actor.here.Store(nil)
+			}
+		}
+	}
+	s.vitalsReady = true
 }
 
 func (s *play) saveSkillState(parent context.Context, now time.Time) error {
@@ -105,8 +119,11 @@ func (s *play) saveSkillState(parent context.Context, now time.Time) error {
 	}
 	rows, f := s.snapshotSkills(now)
 	mana := max(0, float64(s.mp)+s.mpPart)
-	saveMana := s.manaReady && (!s.selected.CurrentMp.Valid || s.selected.CurrentMp.Float64 != mana)
-	if len(rows) == 0 && f.Seconds == 0 && !saveMana {
+	// Match CP belongs to the practice session, never to the field snapshot.
+	hp, cp := max(0, s.health), max(0, s.fieldCP)
+	changed := func(v sql.NullFloat64, current float64) bool { return !v.Valid || v.Float64 != current }
+	saveVitals := s.vitalsReady && (changed(s.selected.CurrentMp, mana) || changed(s.selected.CurrentHp, hp) || changed(s.selected.CurrentCp, cp))
+	if len(rows) == 0 && f.Seconds == 0 && !saveVitals {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 2*time.Second)
@@ -117,13 +134,13 @@ func (s *play) saveSkillState(parent context.Context, now time.Time) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := s.game.q.WithTx(tx)
-	if saveMana {
-		n, err := q.SaveCharacterMana(ctx, storage.SaveCharacterManaParams{OwnerName: s.user, ObjectID: s.selected.ObjectID, Mana: mana})
+	if saveVitals {
+		n, err := q.SaveCharacterVitals(ctx, storage.SaveCharacterVitalsParams{OwnerName: s.user, ObjectID: s.selected.ObjectID, Mana: mana, Health: hp, Cp: cp})
 		if err != nil {
 			return err
 		}
 		if n != 1 {
-			return errors.New("mana owner no longer matches")
+			return errors.New("vitals owner no longer matches")
 		}
 	}
 	if len(rows) > 0 {
@@ -151,7 +168,9 @@ func (s *play) saveSkillState(parent context.Context, now time.Time) error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	if saveMana {
+	if saveVitals {
+		s.selected.CurrentHp = sql.NullFloat64{Float64: hp, Valid: true}
+		s.selected.CurrentCp = sql.NullFloat64{Float64: cp, Valid: true}
 		s.selected.CurrentMp = sql.NullFloat64{Float64: mana, Valid: true}
 	}
 	return nil
