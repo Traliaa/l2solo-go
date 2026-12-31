@@ -139,7 +139,9 @@ func (s *play) savePosition(ctx context.Context) error {
 	c := s.selected
 	q, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
+	leg, until := s.qaDionCheckpoint()
 	n, err := s.game.q.SaveInterludePosition(q, storage.SaveInterludePositionParams{
+		QaDionLeg: leg, QaDionUntilMs: until,
 		OwnerName: s.user, ObjectID: c.ObjectID, PosX: c.PosX, PosY: c.PosY, PosZ: c.PosZ, Heading: c.Heading,
 	})
 	if err == nil && n != 1 {

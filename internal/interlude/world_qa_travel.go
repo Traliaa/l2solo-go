@@ -357,11 +357,13 @@ func (t *huntingParty) qaAvoidField(now time.Time, gate *npc) bool {
 // Only after a successful town restart. Keep the original deadline and
 // trade direction. The vendor checks the cart again before accepting it.
 func (t *huntingParty) qaAfterRestart(s *play) error {
+	s.qaTravel.trishaTurn = point{}
+	s.qaTravel.dionReturn, s.qaTravel.dionPaid = false, false
+	s.qaTravel.crumaNext = time.Time{}
 	if err := s.savePosition(s.ctx); err != nil {
 		return err
 	}
 	t.qaAnchor(s)
-	s.qaTravel.trishaTurn = point{}
 	t.campMob = nil
 	if trip := t.trip; trip != nil {
 		trip.stalled = time.Time{}

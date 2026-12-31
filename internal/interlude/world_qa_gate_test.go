@@ -84,7 +84,7 @@ func qaGateWallet(t *testing.T, s *play, money int32) {
 			t.Fatal(err)
 		}
 	}
-	exec("CREATE TEMP TABLE interlude_characters(object_id integer PRIMARY KEY,owner_name text NOT NULL,pos_x integer,pos_y integer,pos_z integer,heading integer)")
+	exec("CREATE TEMP TABLE interlude_characters(object_id integer PRIMARY KEY,owner_name text NOT NULL,pos_x integer,pos_y integer,pos_z integer,heading integer,qa_dion_leg smallint DEFAULT 0,qa_dion_until_ms bigint DEFAULT 0)")
 	exec("CREATE TEMP TABLE interlude_items(object_id serial PRIMARY KEY,character_id integer NOT NULL,item_id integer NOT NULL,quantity integer NOT NULL,equipped_slot integer NOT NULL,enchant_level integer NOT NULL)")
 	c := s.selected
 	exec("INSERT INTO interlude_characters VALUES (1,$1,$2,$3,$4,0)", s.user, c.PosX, c.PosY, c.PosZ)

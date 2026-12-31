@@ -147,8 +147,47 @@ func (r *region) qaTrishaStep(from, to point) (point, bool) {
 }
 
 // The approach from the eastern city spawns crosses the inbound road.
-// Only an exact click destination chosen for Trisha proves outbound intent.
-// After a disconnect, retain the conservative return rule on ambiguous cells.
+// Save together with the position. Other transfers (including the paid
+// gate) clear both fields in the same UPDATE. The actor has left by now.
+func (s *play) qaDionCheckpoint() (int16, int64) {
+	c, r, q := s.selected, qaPaths[4], &s.qaTravel
+	if !s.qaPilot || !s.worldBot || s.localMapBot || s.game.server.ID != 1 || s.user != r.login || c == nil || c.OwnerName != s.user || c.Name != r.name || c.ClassID != r.second || s.activeSlot != 0 {
+		return 0, 0
+	}
+	p := position(c)
+	if !s.qaDionTown(p) {
+		return 0, 0
+	}
+	if q.dionReturn {
+		return -1, 0
+	}
+	if q.trishaTurn == p || q.crumaMoving && q.trishaTurn != (point{}) {
+		return 1, 0
+	}
+	if !q.crumaNext.IsZero() {
+		return 0, q.crumaNext.UnixMilli()
+	}
+	return 0, 0
+}
+
+func (s *play) qaResumeDion() {
+	c := s.selected
+	if !s.qaWarsmith() || !s.qaDionTown(position(c)) {
+		return
+	}
+	p, q := position(c), &s.qaTravel
+	if c.QaDionUntilMs > 0 {
+		q.crumaNext = time.UnixMilli(c.QaDionUntilMs)
+	}
+	switch c.QaDionLeg {
+	case 1:
+		q.trishaTurn = p
+	case -1:
+		q.dionReturn = s.game.geo.qaRoadIndex(p, qaDionHome[:]) > 0
+	}
+}
+
+// Legacy positions without a recorded direction still use the road test.
 func (q *qaTravel) onDionReturn(r *region, from point) bool {
 	if q.trishaTurn == from {
 		return false
@@ -164,6 +203,7 @@ func (t *huntingParty) qaDionPulse(s *play, now time.Time) (bool, error) {
 	if distance3(from, road[len(road)-1]) <= 180 && q.dionReturn {
 		q.dionReturn = false
 		q.crumaNext = now.Add(qaInterval)
+		s.move.dirty = true
 		t.fieldLevel = 0
 		return false, nil
 	}
@@ -173,6 +213,7 @@ func (t *huntingParty) qaDionPulse(s *play, now time.Time) (bool, error) {
 	if q.dionReturn || returning || s.count(1805) > 0 || slices.Contains(s.botBook, int32(21)) {
 		if to, ok := g.qaMaterialTurn(from, road); ok {
 			q.dionReturn = true
+			q.trishaTurn = point{}
 			return s.qaMaterialMove(to, now)
 		}
 		return false, nil
@@ -207,6 +248,9 @@ func (t *huntingParty) qaDionPulse(s *play, now time.Time) (bool, error) {
 			continue
 		}
 		busy, err := s.qaMaterialVisit(n, index, now)
+		if busy && err == nil && len(s.move.path) > 0 {
+			q.trishaTurn = s.move.path[len(s.move.path)-1]
+		}
 		if distance3(position(s.selected), landing) < 100 {
 			q.trishaTurn = point{}
 			q.dionPaid = true

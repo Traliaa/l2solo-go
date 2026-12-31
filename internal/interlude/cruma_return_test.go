@@ -201,6 +201,79 @@ func checkDionReturn(t *testing.T, first *play, reader *sql.DB, root string, dat
 	}
 	verify()
 	reconnect()
+	// Exercise both directions at the same cell. The setup detour uses
+	// ordinary movement clicks on the synthetic slopes, never a relocation.
+	if os.Getenv("QA_CRUMA_GEO") == "" {
+		finish := func(to point) {
+			t.Helper()
+			now = now.Add(time.Minute)
+			s.advance(now)
+			if p := position(s.selected); p != to {
+				t.Fatal("walk ended", p, to)
+			}
+		}
+		walk := func(to point) {
+			t.Helper()
+			if !g.geo.qaWalkSegment(position(s.selected), to) {
+				t.Fatal("unsafe setup walk", position(s.selected), to)
+			}
+			ok, err := s.qaMaterialMove(to, now)
+			must(err)
+			if !ok {
+				t.Fatal("no setup movement", to)
+			}
+			finish(to)
+		}
+		for position(s.selected) != end {
+			step, ok := g.geo.qaTrishaStep(position(s.selected), end)
+			if !ok {
+				t.Fatal("no setup leg")
+			}
+			walk(step)
+		}
+		walk(crossing)
+		walk(qaDionHome[len(qaDionHome)-3])
+		pulse := func(want bool) {
+			t.Helper()
+			must(s.process(s.ctx, packet{0xac}.ints(0)))
+			busy, err := a.party.qaDionPulse(s, now)
+			must(err)
+			if busy != want {
+				t.Fatal("Dion pulse", position(s.selected), busy, s.qaShotScroll(), s.qaTravel.dionReturn, s.qaTravel.trishaTurn)
+			}
+		}
+		pulse(true)
+		finish(crossing)
+		reconnect()
+		if !s.qaTravel.dionReturn || s.selected.QaDionLeg != -1 {
+			t.Fatal("lost inbound", s.selected.QaDionLeg)
+		}
+		pulse(true)
+		finish(end)
+		// Reopen at the end of the last click before the planner sees arrival.
+		reconnect()
+		pulse(false)
+		until := now.Add(5 * time.Minute).UnixMilli()
+		reconnect()
+		if s.qaTravel.dionReturn || s.qaTravel.crumaNext.UnixMilli() != until {
+			t.Fatal("lost return deadline", s.qaTravel.crumaNext, until)
+		}
+		now = time.UnixMilli(until - 1)
+		pulse(false)
+		reconnect()
+		if s.qaTravel.crumaNext.UnixMilli() != until {
+			t.Fatal("renewed delay")
+		}
+		now = time.UnixMilli(until)
+		walk(crossing)
+		walk(point{2*crossing.x - end.x, 2*crossing.y - end.y, -3024})
+		pulse(true)
+		finish(crossing)
+		reconnect()
+		if s.selected.QaDionLeg != 1 || s.qaTravel.onDionReturn(g.geo, crossing) || !s.qaTravel.crumaNext.IsZero() {
+			t.Fatal("lost outbound", s.selected.QaDionLeg, s.qaTravel.trishaTurn, s.qaTravel.crumaNext)
+		}
+	}
 	townStart := position(s.selected)
 	walked, paid, entered, insideWalk := false, false, false, false
 	for i := 0; i < 1100; i++ {
@@ -220,6 +293,9 @@ func checkDionReturn(t *testing.T, first *play, reader *sql.DB, root string, dat
 			paid = true
 			verify()
 			reconnect()
+			if s.selected.QaDionLeg != 0 || s.selected.QaDionUntilMs != 0 {
+				t.Fatal("stale paid leg")
+			}
 		case !entered && distance3(pos, ponti.point) < 200:
 			if !paid || distance3(before, mozella.point) > 250 {
 				t.Fatal("Mozella range", before)

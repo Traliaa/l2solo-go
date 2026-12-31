@@ -2012,7 +2012,7 @@ func (q *Queries) InitInterludeBag(ctx context.Context, arg InitInterludeBagPara
 }
 
 const interludeCharacters = `-- name: InterludeCharacters :many
-SELECT object_id, owner_name, slot, name, class_id, sex, hair, color, face, pos_x, pos_y, pos_z, heading, xp, sp, pk_kills, current_mp, current_hp, current_cp FROM interlude_characters WHERE owner_name=$1 ORDER BY slot
+SELECT object_id, owner_name, slot, name, class_id, sex, hair, color, face, pos_x, pos_y, pos_z, heading, xp, sp, pk_kills, current_mp, current_hp, current_cp, qa_dion_leg, qa_dion_until_ms FROM interlude_characters WHERE owner_name=$1 ORDER BY slot
 `
 
 func (q *Queries) InterludeCharacters(ctx context.Context, ownerName string) ([]InterludeCharacter, error) {
@@ -2044,6 +2044,8 @@ func (q *Queries) InterludeCharacters(ctx context.Context, ownerName string) ([]
 			&i.CurrentMp,
 			&i.CurrentHp,
 			&i.CurrentCp,
+			&i.QaDionLeg,
+			&i.QaDionUntilMs,
 		); err != nil {
 			return nil, err
 		}
@@ -4000,17 +4002,20 @@ func (q *Queries) SaveFishingPotion(ctx context.Context, arg SaveFishingPotionPa
 }
 
 const saveInterludePosition = `-- name: SaveInterludePosition :execrows
-UPDATE interlude_characters SET pos_x=$1,pos_y=$2,pos_z=$3,heading=$4
+UPDATE interlude_characters SET pos_x=$1,pos_y=$2,pos_z=$3,heading=$4,
+ qa_dion_leg=$7,qa_dion_until_ms=$8
 WHERE object_id=$5 AND owner_name=$6
 `
 
 type SaveInterludePositionParams struct {
-	PosX      int32  `json:"pos_x"`
-	PosY      int32  `json:"pos_y"`
-	PosZ      int32  `json:"pos_z"`
-	Heading   int32  `json:"heading"`
-	ObjectID  int32  `json:"object_id"`
-	OwnerName string `json:"owner_name"`
+	PosX          int32  `json:"pos_x"`
+	PosY          int32  `json:"pos_y"`
+	PosZ          int32  `json:"pos_z"`
+	Heading       int32  `json:"heading"`
+	ObjectID      int32  `json:"object_id"`
+	OwnerName     string `json:"owner_name"`
+	QaDionLeg     int16  `json:"qa_dion_leg"`
+	QaDionUntilMs int64  `json:"qa_dion_until_ms"`
 }
 
 func (q *Queries) SaveInterludePosition(ctx context.Context, arg SaveInterludePositionParams) (int64, error) {
@@ -4021,6 +4026,8 @@ func (q *Queries) SaveInterludePosition(ctx context.Context, arg SaveInterludePo
 		arg.Heading,
 		arg.ObjectID,
 		arg.OwnerName,
+		arg.QaDionLeg,
+		arg.QaDionUntilMs,
 	)
 	if err != nil {
 		return 0, err
