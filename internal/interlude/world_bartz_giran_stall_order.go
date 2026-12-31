@@ -53,21 +53,35 @@ func (t *worldTrio) acceptStallOrder(s *play, r goodsRequest) {
 		}
 	}
 	t.peerTrade.pending = &peerTransfer{seller: s, cancel: cancel, done: done, retail: order}
+	audit := s.stallAuditEnabled()
 	go func() {
-		done <- settleStall(ctx, bot, player, own, theirs, limit, r.limit, buying)
+		done <- settleStall(ctx, bot, player, own, theirs, limit, r.limit, buying, audit)
 	}()
 }
 
-func settleStall(ctx context.Context, bot, player *play, own, theirs []goodsLine, limit, otherLimit int32, buying bool) peerReceipt {
+func settleStall(ctx context.Context, bot, player *play, own, theirs []goodsLine, limit, otherLimit int32, buying, audit bool) peerReceipt {
 	txCtx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
 	rolledBack, err := bot.tryExchange(txCtx, func(ctx context.Context, q *storage.Queries, _ *sql.Tx) error {
+		lines, payment, kind := own, theirs, "ask"
+		seller, buyer := bot, player
+		if buying {
+			lines, payment, kind = theirs, own, "bid"
+			seller, buyer = player, bot
+		}
+		var check stallAudit
+		if audit {
+			if err := check.expect(seller.bag(), buyer.bag(), lines, payment); err != nil {
+				return err
+			}
+		}
 		if err := exchangeGoods(ctx, q, bot, player, own, theirs, limit, otherLimit); err != nil {
 			return err
 		}
-		lines, kind := own, "ask"
-		if buying {
-			lines, kind = theirs, "bid"
+		if audit {
+			if err := check.verify(ctx, q, seller, buyer); err != nil {
+				return err
+			}
 		}
 		for _, line := range lines {
 			ref := bot.game.defs[line.item].price
