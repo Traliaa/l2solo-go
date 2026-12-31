@@ -45,9 +45,10 @@ class WorldWipeInstallation(unittest.TestCase):
         socket.assert_called_once_with(game, "l2solo.service")
 
     def test_foreground_proxy_requires_exact_runtime_directory(self):
-        target = ("ha.example", "6432", "solo")
+        target = ("ha.example,backup.example", "6432,6432", "solo")
+        first = ("ha.example", "6432", "solo")
         for port in ("6432", "5432"):
-            folder = "/run/" + install["runtime_dir_name"](1002, target[0], port, target[2])
+            folder = "/run/" + install["runtime_dir_name"](1002, first[0], port, first[2])
             with patch.dict(
                 functions, process=Mock(side_effect=[self.proc(25, 1001), self.proc(26, 1002)]),
                 unit=Mock(side_effect=["not-found", "not-found", "26", "25"]),
@@ -55,10 +56,19 @@ class WorldWipeInstallation(unittest.TestCase):
                 login_socket=Mock(return_value=(folder, "99")),
             ):
                 if port == "6432":
-                    self.assertEqual(install["inspect"]("l2solo_panel")[1], target)
+                    self.assertEqual(install["inspect"]("l2solo_panel")[1], first)
                 else:
                     with self.assertRaisesRegex(RuntimeError, "endpoint mismatch"):
                         install["inspect"]("l2solo_panel")
+
+    def test_pgx_initial_target(self):
+        resolve = install["initial_target"]
+        for ports in ("6432", "6432,6433"):
+            self.assertEqual(resolve(("ha,backup", ports, "solo")), ("ha", "6432", "solo"))
+        for hosts, ports in (("ha,", "6432"), ("ha,ha", "6432"), ("ha", "6432,5432"),
+                             ("ha,backup", "0"), ("ha,backup", "6432,65536")):
+            with self.assertRaises(RuntimeError):
+                resolve((hosts, ports, "solo"))
 
     def test_no_pid_or_arbitrary_unit_fallback(self):
         with patch.dict(functions, unit=Mock(side_effect=["active", "0"])):

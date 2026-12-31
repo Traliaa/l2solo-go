@@ -172,6 +172,18 @@ def login_socket(supervisor, supervisor_unit, expected=None):
     return matches[0]
 
 
+def initial_target(target):
+    # Compare complete DSNs first. pgx uses the first endpoint for runtimeDir
+    # even with fallbacks. Require the owner to reach that same primary route.
+    hosts, ports, database = target
+    names, numbers = hosts.split(","), ports.split(",")
+    require(all(names) and len(set(names)) == len(names)
+            and len(numbers) in (1, len(names))
+            and all(re.fullmatch(r"[0-9]{1,5}", n) and 0 < int(n) <= 65535
+                    for n in numbers), "ambiguous database endpoints")
+    return names[0], str(int(numbers[0])), database
+
+
 def inspect(role, supervisor_unit="l2login.service", standby=False, direct=False, runtime_host=None):
     require(role in ("l2solo_panel", "soloapp"), "dedicated panel role required")
     require(
@@ -205,6 +217,7 @@ def inspect(role, supervisor_unit="l2login.service", standby=False, direct=False
         other, _ = conninfo(peer)
         require(other != role, "panel DB role must be exclusive")
         require(peer.stat().st_uid != panel_uid, "dedicated panel OS user required")
+    target = initial_target(target)
     folder, inode = login_socket(supervisor, supervisor_unit)
     require(Path(folder).name == runtime_dir_name(supervisor.stat().st_uid, *target),
             "worker DB endpoint mismatch")
