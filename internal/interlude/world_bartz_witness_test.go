@@ -156,6 +156,15 @@ func testBartzWitnessStorage(t *testing.T, g *Game) {
 
 func runWitnessStorage(t *testing.T, g *Game, check func(a, b *play)) {
 	t.Helper()
+	runWitnessForStorage(t, g, 0, func(_ *worldTrio, a, b *play) {
+		if check != nil {
+			check(a, b)
+		}
+	})
+}
+
+func runWitnessForStorage(t *testing.T, g *Game, index int, check func(*worldTrio, *play, *play)) {
+	t.Helper()
 	t.Setenv(witnessFlag, "1")
 	runMeetupDuoStorage(t, g, func(t *testing.T, w *worldTrio) {
 		ctx := t.Context()
@@ -165,7 +174,7 @@ func runWitnessStorage(t *testing.T, g *Game, check func(a, b *play)) {
 				t.Fatal(err)
 			}
 		}
-		b := w.members[0]
+		b := w.members[index]
 		at := position(b.selected)
 		exec := logisticsSQL(t, w)
 		exec("INSERT INTO player_accounts(username,password_hash) VALUES ('witness','ordinary')")
@@ -228,8 +237,6 @@ func runWitnessStorage(t *testing.T, g *Game, check func(a, b *play)) {
 			t.Fatal("full HP or player recorded as officer", got)
 		}
 		t.Log("player skill 1011 healed the bot in combat, one private acknowledgement, no credit at full HP")
-		if check != nil {
-			check(a, b)
-		}
+		check(w, a, b)
 	})
 }

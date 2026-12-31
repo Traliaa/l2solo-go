@@ -36,6 +36,8 @@ type trioSink struct{ net.Conn }
 func (trioSink) Write(b []byte) (int, error) { return len(b), nil }
 
 type worldTrio struct {
+	rumors rumorClock
+
 	travelLog   bartzTravelLog
 	clanPlans   bartzClanPlans
 	clanWork    bartzClanWork
@@ -154,6 +156,7 @@ func (t *worldTrio) run(ctx context.Context) error {
 
 func (t *worldTrio) partyTick(now time.Time) error {
 	defer t.travelLog.flush()
+	t.spreadRumors(now)
 	t.beginHunts()
 	if err := t.bartzRaidBuy(now); err != nil {
 		return err
