@@ -31,6 +31,7 @@ func (t *worldTrio) market(now time.Time) error {
 	if ran, err := t.recipeDepotPulse(now); ran || err != nil {
 		return err
 	}
+	t.squarePulse(now)
 	if t.g.server.ID != 1 || !t.g.report.Warsmith || len(t.members) == 0 || now.Before(t.nextMarket) {
 		return nil
 	}
