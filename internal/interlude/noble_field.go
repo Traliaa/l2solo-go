@@ -135,6 +135,9 @@ func (s *play) nobleAllowed(w *attackSkill, f *NobleField, r NobleRole, finish b
 }
 func (s *play) currentNobleCP(t template) int32 {
 	if s.seat == nil {
+		if s.vitalsReady {
+			return int32(min(s.fieldCP, t.cp))
+		}
 		return int32(t.cp)
 	}
 	return min(s.matchCP, int32(t.cp))

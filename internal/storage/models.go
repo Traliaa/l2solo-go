@@ -189,6 +189,8 @@ type InterludeCharacter struct {
 	Sp        int32           `json:"sp"`
 	PkKills   int32           `json:"pk_kills"`
 	CurrentMp sql.NullFloat64 `json:"current_mp"`
+	CurrentHp sql.NullFloat64 `json:"current_hp"`
+	CurrentCp sql.NullFloat64 `json:"current_cp"`
 }
 
 type InterludeClan struct {

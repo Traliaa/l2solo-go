@@ -463,8 +463,9 @@ SELECT (has_table_privilege('interlude_fishing_potion','SELECT')
  AND has_column_privilege('interlude_fishing_potion','skill_level','UPDATE')
  AND has_column_privilege('interlude_fishing_potion','remaining_seconds','UPDATE'))::boolean AS ready;
 
--- name: SaveCharacterMana :execrows
-UPDATE interlude_characters SET current_mp=sqlc.arg(mana)::double precision
+-- name: SaveCharacterVitals :execrows
+UPDATE interlude_characters SET current_mp=sqlc.arg(mana)::double precision,
+ current_hp=sqlc.arg(health)::double precision, current_cp=sqlc.arg(cp)::double precision
 WHERE owner_name=$1 AND object_id=$2;
 
 -- name: SaveSkillState :execrows

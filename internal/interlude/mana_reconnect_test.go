@@ -16,8 +16,8 @@ func TestCharacterManaOnReentry(t *testing.T) {
 		c := character{ObjectID: 1, CurrentMp: sql.NullFloat64{Valid: tc.valid, Float64: tc.saved}}
 		s := &play{game: g, selected: &c}
 		s.mp = 100
-		s.restoreMana()
-		if !s.manaReady || float64(s.mp)+s.mpPart != tc.want {
+		s.restoreVitals()
+		if !s.vitalsReady || float64(s.mp)+s.mpPart != tc.want {
 			t.Fatal(tc, s.mp, s.mpPart)
 		}
 		// Empty UTF-16 name/account, ten integers following the two strings.

@@ -179,13 +179,16 @@ func (r roster) selection(chars []character, id int32, bags map[int32]bag) packe
 	return r.selectionWithBase(chars, id, bags, nil)
 }
 
-// The selection list has separate current and maximum MP fields. Equipment
-// and passive caps are rebuilt later, during EnterWorld.
-func selectionMana(c character, fallback float64) float64 {
-	if c.CurrentMp.Valid {
-		return c.CurrentMp.Float64
+// Current and maximum resources occupy separate fields in the list.
+func (t template) selectionVitals(p packet, c character) packet {
+	hp, mp := t.hp, t.mp
+	if c.CurrentHp.Valid {
+		hp = c.CurrentHp.Float64
 	}
-	return fallback
+	if c.CurrentMp.Valid {
+		mp = c.CurrentMp.Float64
+	}
+	return p.doubles(hp, mp)
 }
 
 func (r roster) selectionWithBase(chars []character, id int32, bags map[int32]bag, bases map[int32]int32) packet {
@@ -201,7 +204,7 @@ func (r roster) selectionWithBase(chars []character, id int32, bags map[int32]ba
 			base = v
 		}
 		p = p.text(c.Name).ints(c.ObjectID).text(c.OwnerName).ints(id, 0, 0, c.Sex, r[base].race, base, 1, 0, 0, 0)
-		p = p.doubles(t.hp, selectionMana(c, t.mp)).ints(c.Sp, int32(c.Xp), int32(c.Xp>>32), t.level, 0).zero(9 * 4)
+		p = t.selectionVitals(p, c).ints(c.Sp, int32(c.Xp), int32(c.Xp>>32), t.level, 0).zero(9 * 4)
 		p = bags[c.ObjectID].doll(p)
 		p = p.ints(c.Hair, c.Color, c.Face).doubles(t.hp, t.mp).ints(0, c.ClassID, active).bytes(bags[c.ObjectID].weaponGlow()).ints(0)
 	}
@@ -217,7 +220,7 @@ func (r roster) selectedWithBase(c character, id, minutes, base int32) packet {
 		t.race = r[base].race
 	}
 	p := packet{0x15}.text(c.Name).ints(c.ObjectID).text("").ints(id, 0, 0, c.Sex, t.race, c.ClassID, 1, c.PosX, c.PosY, c.PosZ)
-	p = p.doubles(t.hp, selectionMana(c, t.mp)).ints(c.Sp, int32(c.Xp), int32(c.Xp>>32), t.level, 0, 0, t.intel, t.str, t.con, t.men, t.dex, t.wit)
+	p = t.selectionVitals(p, c).ints(c.Sp, int32(c.Xp), int32(c.Xp>>32), t.level, 0, 0, t.intel, t.str, t.con, t.men, t.dex, t.wit)
 	return p.zero(32*4).ints(minutes, 0, c.ClassID).zero(12 * 4)
 }
 

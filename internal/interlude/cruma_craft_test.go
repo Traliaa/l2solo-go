@@ -17,7 +17,7 @@ import (
 func prepareCrumaSmith(t *testing.T, s *play, root string) {
 	t.Helper()
 	g := s.game
-	s.restoreMana()
+	s.restoreVitals()
 	g.teachers = map[int32][]int32{}
 	b := g.classes[57]
 	b.maxLoad = 30000
@@ -339,6 +339,7 @@ func checkProducedShots(t *testing.T, s *play, reader *sql.DB, root string) {
 		t.Fatal("restart book", s.botBook)
 	}
 	check(468, 0)
+	checkVitalsRestart(t, s, reader)
 }
 
 // The second connection takes over the session. The former one observes
@@ -352,6 +353,11 @@ func reconnectCrumaSmith(t *testing.T, old *play, db *sql.DB) (*play, *sql.DB) {
 			t.Fatal(err)
 		}
 	}
+	old.takeDamageAt(7.25, time.Now())
+	hp, cp := old.health, old.fieldCP
+	if hp <= 0 || hp >= old.base().hp || cp <= 0 {
+		t.Fatal("wounded", hp, cp)
+	}
 	mp := float64(old.mp) + old.mpPart
 	if mp <= 0 || mp >= old.base().mp || old.game.db == db {
 		t.Fatal("pre-disconnect mana", mp)
@@ -364,7 +370,7 @@ func reconnectCrumaSmith(t *testing.T, old *play, db *sql.DB) (*play, *sql.DB) {
 	old.leave()
 	must(old.savePosition(ctx))
 	g := &Game{gamePack: old.game.gamePack, server: old.game.server, db: db, q: storage.New(db)}
-	updated, err := g.q.SaveCharacterMana(ctx, storage.SaveCharacterManaParams{OwnerName: "wrong_owner", ObjectID: old.selected.ObjectID, Mana: 0})
+	updated, err := g.q.SaveCharacterVitals(ctx, storage.SaveCharacterVitalsParams{OwnerName: "wrong_owner", ObjectID: old.selected.ObjectID, Mana: 0})
 	must(err)
 	if updated != 0 {
 		t.Fatal("unowned MP save")
@@ -379,6 +385,9 @@ func reconnectCrumaSmith(t *testing.T, old *play, db *sql.DB) (*play, *sql.DB) {
 	must(s.process(ctx, packet{13}.ints(0)))
 	must(s.process(ctx, packet{3}))
 	t.Cleanup(s.leave)
+	if s.health != hp || s.fieldCP != cp {
+		t.Fatal("wounded reentry", hp, s.health, cp, s.fieldCP)
+	}
 	if float64(s.mp)+s.mpPart != mp || s.shots != (shots{}) || s.craftRank() != 4 || len(s.bag()) != len(bagBefore) {
 		t.Fatal("reentry", mp, s.mp, s.shots, s.craftRank(), len(s.bag()))
 	}

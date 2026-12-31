@@ -38,7 +38,7 @@ type partyWindow struct {
 	last      map[int32]partyVitals
 	next      time.Time
 }
-type partyVitals struct{ hp, maxHP, mp, maxMP, cp, level, class int32 }
+type partyVitals struct{ hp, maxHP, mp, maxMP, cp, maxCP, level, class int32 }
 
 func (a *participant) roster() *partyRoster {
 	if a == nil {
@@ -318,9 +318,9 @@ func (s *play) partyTick(now time.Time) error {
 		if m == a {
 			continue
 		}
-		h := partyVitals{v.hp, v.maxHP, v.mp, v.maxMP, v.cp, v.level, v.class}
+		h := partyVitals{v.hp, v.maxHP, v.mp, v.maxMP, v.currentCP, v.cp, v.level, v.class}
 		if changed || h != w.last[m.id] {
-			body := packet{}.ints(m.id).text(m.name).ints(h.cp, h.cp, h.hp, h.maxHP, h.mp, h.maxMP, h.level, h.class)
+			body := packet{}.ints(m.id).text(m.name).ints(h.cp, h.maxCP, h.hp, h.maxHP, h.mp, h.maxMP, h.level, h.class)
 			if changed {
 				all = append(all, body...).ints(0, v.race)
 			} else {
