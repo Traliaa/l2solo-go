@@ -140,6 +140,9 @@ func (w *worldTrio) chooseRumorLocked(h *participant, now time.Time) bool {
 				e.next = now.Add(30 * time.Second)
 				continue
 			}
+			if e.hops == 0 && h.standing.story.share && w.g.storyEnabled() && w.publicStoryLocked(h, r, i, now) {
+				return true
+			}
 			e.next = now.Add(35*time.Second + time.Duration(n.roll(30000))*time.Millisecond)
 			if n.roll(100) >= max(20, 50-8*rumorCaution(a)-6*e.hops) {
 				continue

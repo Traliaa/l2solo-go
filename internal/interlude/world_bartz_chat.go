@@ -11,6 +11,58 @@ func (g *Game) bartzChatEnabled() bool {
 	return g.server.ID == 1 && os.Getenv("L2SOLO_BARTZ_CHAT") == "1"
 }
 
+// Apply consent to the actual Say2 sender, never to an ID from a delayed
+// chat packet. Revocation is synchronous even when a chat inbox is full.
+func (s *play) storyWhisperLocked(to *participant, text string) (handled, ok bool) {
+	g, h := s.game, s.actor
+	if to == nil || !to.worldHunter || !to.mapBot || !g.storyEnabled() {
+		return false, false
+	}
+	var reply string
+	var pref storyConsent
+	if h != nil && h.standing != nil {
+		pref = h.standing.story
+	}
+	revoke := false
+	switch strings.ToLower(strings.Join(strings.Fields(text), " ")) {
+	case "разрешаю анонимные рассказы о моей помощи":
+		if !pref.share && pref.shareFrom != 0 {
+			pref.shareFrom = storySequence.Load() + 1
+		}
+		pref.share = true
+		reply = "Рассказы разрешены до выхода. Для отмены напиши «запрещаю рассказы о моей помощи»."
+	case "запрещаю рассказы о моей помощи":
+		pref.share = false
+		pref.shareFrom = storySequence.Load() + 1
+		revoke = true
+		reply = "Рассказы о твоей помощи запрещены."
+	case "хочу слушать рассказы о помощи":
+		if !pref.listen && pref.listenFrom != 0 {
+			pref.listenFrom = storySequence.Load() + 1
+		}
+		pref.listen = true
+		reply = "Слушаешь до выхода. Для отмены напиши «не хочу слушать рассказы о помощи»."
+	case "не хочу слушать рассказы о помощи":
+		pref.listen = false
+		pref.listenFrom = storySequence.Load() + 1
+		revoke = true
+		reply = "Больше не показываю рассказы о помощи."
+	default:
+		return false, false
+	}
+	if h == nil || h.mapBot || h.worldHunter || s.qaPilot || s.localMapBot || s.worldBot || h.owner == "" || h.owner != s.user || h.owner == to.owner || g.chat[h] != s.inbox || s.inbox == nil || h.here.Load() == nil || g.chat[to] == nil || to.here.Load() == nil || !s.ownsSessionCharacter() {
+		return true, false
+	}
+	if !g.partySend(h, packet{0x4a}.ints(to.id, 2).text(to.name).text("[Бот] "+reply)) && !revoke {
+		return true, false
+	}
+	if h.standing == nil {
+		h.standing = &bartzStanding{}
+	}
+	h.standing.story = pref
+	return true, true
+}
+
 // Bartz Dialogue.nick, limited to second professions available in CT0.
 var bartzJobNames = map[int32]string{
 	2: "глад", 3: "ВЛ", 5: "пал", 6: "ДА", 8: "ТХ", 9: "хавк",

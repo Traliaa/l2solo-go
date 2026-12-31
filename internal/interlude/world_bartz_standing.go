@@ -16,6 +16,7 @@ const standingFlag = "L2SOLO_BARTZ_STANDING"
 // Protected by Game.mu. For hunters, links aliases the existing Witness
 // book. A player's optional snapshot contains direct aid only.
 type bartzStanding struct {
+	story      storyConsent
 	aidRequest aidReturnRequest
 	saved      *aidSnapshot
 	tales      []*rumorTale
