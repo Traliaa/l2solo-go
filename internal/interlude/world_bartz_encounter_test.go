@@ -332,6 +332,9 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 	if route {
 		now = testRaidGatePayment(t, &w, r, now)
 	}
+	if os.Getenv("TEST_TRIO_STALL_TIMEOUT") == "1" {
+		now = checkRaidStallTimeout(t, &w, r, now)
+	}
 	joined, walking := false, false
 	var trail []point
 	if os.Getenv("TEST_TRIO_TRAIL") == "1" {

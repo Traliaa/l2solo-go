@@ -427,7 +427,12 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 		t.Setenv("L2SOLO_BARTZ_LAST_OFFER", "1")
 		t.Setenv("L2SOLO_BARTZ_PEER_BALANCE", "1")
 	}
-	if tradeTalk || visitor || link || balance {
+	counter := os.Getenv("TEST_TRIO_COUNTER") == "1"
+	if counter {
+		t.Setenv("L2SOLO_BARTZ_LAST_OFFER", "1")
+		t.Setenv("L2SOLO_BARTZ_COUNTER", "1")
+	}
+	if tradeTalk || visitor || link || balance || counter {
 		t.Setenv("L2SOLO_BARTZ_CHAT", "1")
 		t.Setenv("L2SOLO_BARTZ_TRADETALK", "1")
 	}
@@ -440,7 +445,7 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 	if checkPayment {
 		t.Setenv("L2SOLO_BARTZ_STALL_AUDIT", "1")
 	}
-	after := os.Getenv("TEST_TRIO_AFTER") == "1" || shift || checkPayment || visitor
+	after := os.Getenv("TEST_TRIO_AFTER") == "1" || shift || checkPayment || visitor || counter
 	if after {
 		t.Setenv("L2SOLO_BARTZ_GIRAN_AFTER", "1")
 	}
@@ -512,6 +517,18 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 			t.Fatal("total opened or changed the trade window")
 		}
 	}
+	if counter {
+		askTotal("почём хилки?", "осталось 10 шт.")
+		quote := seller.tradeQuestions[0]
+		if bid {
+			askTotal("Возьмёшь по 9 аден?", "Слишком дорого. Покупаю по 8 аден за штуку.")
+		} else {
+			askTotal("Отдашь по 8?", "Слишком дёшево. Продаю по 9 аден за штуку.")
+		}
+		if seller.tradeQuestions[0] != quote || buyer.viewedStore != nil {
+			t.Fatal("counter changed quote")
+		}
+	}
 	if balance {
 		askTotal("почём хилки?", "осталось 10 шт. по 9 аден")
 		quote := seller.tradeQuestions[0]
@@ -547,6 +564,24 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 		askTotal("за всё?", want)
 	}
 	view()
+	if counter {
+		menu := seller.store
+		wrong := int32(8)
+		if bid {
+			wrong = 9
+		}
+		balances := func() [4]int32 {
+			return [4]int32{seller.count(57), buyer.count(57), seller.count(1060), buyer.count(1060)}
+		}
+		before := balances()
+		order(4, wrong)
+		must(seller.loadBags(t.Context()))
+		must(buyer.loadBags(t.Context()))
+		if seller.store != menu || menu.lines[0].qty != 10 || menu.lines[0].price == wrong || book.fills != 0 || balances() != before || buyer.viewedStore != nil {
+			t.Fatal("customer counterprice accepted")
+		}
+		view()
+	}
 	if checkPayment {
 		testStallAuditRollback(t, w, seller, buyer, bid, order)
 		if book.fills != 0 || book.spent != 0 || book.receipts != 0 {
