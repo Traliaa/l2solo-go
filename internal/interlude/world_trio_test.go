@@ -139,6 +139,14 @@ func TestWorldOneTrio(t *testing.T) {
 		t.Fatal("first world refused")
 	}
 	if os.Getenv("TEST_TRIO_PACK") == "" {
+		if os.Getenv("TEST_TRIO_PACT") == "1" {
+			testBartzPactStorage(t, g)
+			return
+		}
+		if os.Getenv("TEST_TRIO_ROUTINE") == "1" {
+			testBartzRoutineStorage(t, g)
+			return
+		}
 		if os.Getenv("TEST_TRIO_REFERRAL") == "1" {
 			testBartzReferralStorage(t, g)
 			return
@@ -182,6 +190,10 @@ func TestWorldOneTrio(t *testing.T) {
 		}
 		if os.Getenv("TEST_TRIO_AFTER") == "1" || os.Getenv("TEST_TRIO_TRADETALK") == "1" || os.Getenv("TEST_TRIO_SHIFT") == "1" {
 			t.Setenv("TEST_TRIO_STALLS", "1")
+		}
+		if os.Getenv("TEST_TRIO_FOOTPATH") == "1" {
+			testBartzFootpathStorage(t, g)
+			return
 		}
 		if os.Getenv("TEST_TRIO_ROUTE") == "1" {
 			testBartzRouteStorage(t, g)

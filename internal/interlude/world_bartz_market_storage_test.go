@@ -141,7 +141,31 @@ func testBartzPeerStorage(t *testing.T, g *Game) {
 			}
 			exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,57,$2)", id, cash)
 		}
-		if stalls && os.Getenv("TEST_TRIO_WORDS") == "1" {
+		if stalls && os.Getenv("TEST_TRIO_SHOT_TRADE") == "1" {
+			t.Setenv("L2SOLO_BARTZ_GIRAN", "")
+			t.Setenv("L2SOLO_BARTZ_SHOT_TRADE", "1")
+			if i == 0 {
+				raidKitFixture(g)
+				g.defs[1463] = itemDef{slot: -1, grade: "D", stackable: true, handler: "SoulShots", shotSkill: 2039, shotLevel: 1, price: 10, weight: 1}
+				g.defs[2510] = itemDef{slot: -1, grade: "D", stackable: true, handler: "SpiritShot", shotSkill: 2061, shotLevel: 1, price: 18, weight: 1}
+				exec("INSERT INTO interlude_items(character_id,item_id,quantity,equipped_slot) VALUES ($1,1,1,7)", id)
+				exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,1835,3005),($1,1463,130),($1,2510,70)", id)
+				exec(`INSERT INTO public.bot_clan_issues(actor,owner_name,leader,clan_name,member_1,member_2,member_3,owner_1,owner_2,owner_3,item_id,object_id,initial_quantity,issued,issued_at)
+				SELECT $1,$2,$1+1,'OldClan',$1,$1+1,$1+2,$2,'former_leader','former_member',item_id,object_id,0,70,now()-interval '2 hours'
+				FROM interlude_items WHERE character_id=$1 AND item_id=2510`, id, user)
+			} else {
+				exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,57,50000)", id)
+			}
+		} else if stalls && os.Getenv("TEST_TRIO_GEAR_TALK") == "1" {
+			t.Setenv("L2SOLO_BARTZ_GIRAN", "")
+			helmet.grade, helmet.enchant, helmet.marketName = "D", &enchantGear{}, "Iron Helmet"
+			g.defs[6105] = helmet
+			if i == 0 {
+				exec("INSERT INTO interlude_items(character_id,item_id,quantity,enchant_level) VALUES ($1,6105,1,0),($1,6105,1,4)", id)
+			} else {
+				exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,57,50000)", id)
+			}
+		} else if stalls && os.Getenv("TEST_TRIO_WORDS") == "1" {
 			t.Setenv("L2SOLO_BARTZ_GIRAN", "")
 			g.defs[2509] = itemDef{slot: -1, stackable: true, weight: 1, price: 15, handler: "SpiritShot", marketName: "Spiritshot: No Grade"}
 			g.defs[3947] = itemDef{slot: -1, stackable: true, weight: 1, price: 35, handler: "BlessedSpiritShot", marketName: "Blessed Spiritshot: No Grade"}
@@ -360,6 +384,14 @@ func testGiranJourney(t *testing.T, w *worldTrio, start point) {
 
 func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid bool) {
 	t.Helper()
+	if os.Getenv("TEST_TRIO_SHOT_TRADE") == "1" {
+		testShotTradeStorage(t, w, seller, buyer)
+		return
+	}
+	if os.Getenv("TEST_TRIO_GEAR_TALK") == "1" {
+		testGearTalkStorage(t, w, seller, buyer)
+		return
+	}
 	if os.Getenv("TEST_TRIO_WORDS") == "1" {
 		testMarketWordsStorage(t, w, seller, buyer, bid)
 		return

@@ -12,9 +12,10 @@ import (
 // Bound conversational context to the current store. Closing clears the
 // entire retailState. Never retain player text, prices or remaining units.
 type bartzTradeQuestion struct {
-	player *participant
-	item   int32
-	until  time.Time
+	player          *participant
+	item            int32
+	until           time.Time
+	object, enchant int32
 }
 
 func (s *play) bartzTradeTalkEnabled() bool {
@@ -31,6 +32,11 @@ func (s *play) tradeLabel(id int32) string {
 	name := []rune(tradeWords(s.game.defs[id].marketName))
 	if len(name) > 0 && len(name) <= 24 {
 		return string(name)
+	}
+	if s.gearTalkEnabled() {
+		if label := shortShotLabel(s.game.defs[id]); label != "" {
+			return label
+		}
 	}
 	if id == 1060 {
 		return "зелье здоровья"
@@ -156,14 +162,21 @@ func (s *play) bartzTradeReply(q botQuestion, id int32, sender string) bool {
 		}
 	}
 	var line string
-	var item int32
-	var total bool
+	var selected goodsLine
+	var handled bool
 	if g.server.ID == 1 && os.Getenv("L2SOLO_BARTZ_TOTALS") == "1" {
-		line, total = s.store.tradeTotal(q.text, old)
+		line, handled = s.store.tradeTotal(q.text, old)
+		if handled && old != nil && old.object > 0 && !s.selectedGearAvailable(old) {
+			return true
+		}
 	}
-	if !total {
-		line, item = s.tradeAnswer(key, old)
+	if !handled && s.gearTalkEnabled() {
+		line, selected, handled = s.gearAnswer(q.text, key, old)
 	}
+	if !handled {
+		line, selected.item = s.tradeAnswer(key, old)
+	}
+	item := selected.item
 	if line == "" {
 		return false
 	}
@@ -175,12 +188,12 @@ func (s *play) bartzTradeReply(q botQuestion, id int32, sender string) bool {
 	}
 	if g.partySend(player, packet{0x4a}.ints(s.actor.id, 2).text(s.actor.name).text("[Бот] "+line)) {
 		s.bartzReplyAfter = q.at.Add(1500 * time.Millisecond)
-		if item > 0 && (old == nil || old.item != item) {
+		if item > 0 && (old == nil || old.item != item || old.object != selected.object || old.enchant != selected.enchant) {
 			if old != nil {
 				*old = bartzTradeQuestion{}
 			}
 			copy(s.tradeQuestions[1:], s.tradeQuestions[:])
-			s.tradeQuestions[0] = bartzTradeQuestion{player, item, q.at.Add(150 * time.Second)}
+			s.tradeQuestions[0] = bartzTradeQuestion{player: player, item: item, until: q.at.Add(150 * time.Second), object: selected.object, enchant: selected.enchant}
 		}
 	}
 	return true

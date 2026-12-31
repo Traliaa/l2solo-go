@@ -37,7 +37,7 @@ func (v *privateStore) tradeTotal(text string, previous *bartzTradeQuestion) (st
 	}
 	var lot goodsLine
 	for _, row := range v.lines {
-		if row.item == previous.item {
+		if row.item == previous.item && (previous.object == 0 || row.object == previous.object && row.enchant == previous.enchant) {
 			if lot.item != 0 {
 				return "", true
 			}
