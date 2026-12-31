@@ -65,6 +65,7 @@ type participant struct {
 	pendingInvite atomic.Bool
 	partyEffects  atomic.Pointer[packet]
 	invite        *invitation // Game.mu
+	pact          *bartzPact  // Game.mu, last invitation from this hunter to a player
 	lootDirty     atomic.Bool
 	petDirty      atomic.Bool
 	shields       shieldInbox
