@@ -255,7 +255,7 @@ func TestBandageTraining(t *testing.T) {
 func checkQARecoveryTraining(t *testing.T, id int32, skill func(*testing.T, int32) skillDefinition, prices [][3]int32) {
 	t.Helper()
 	for i, path := range qaPaths[3:] {
-		if (id == 121 || id == 94 || id == 139) && path.first != 45 {
+		if (id == 121 || id == 94 || id == 139 || id == 176) && path.first != 45 {
 			continue
 		}
 		t.Run(path.name, func(t *testing.T) {

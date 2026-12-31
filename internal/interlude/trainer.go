@@ -144,32 +144,35 @@ func mysticSpellUpgrade(class int32, v skillLearn) bool {
 	return firstMysticSpell(class, v.ID, v.Level)
 }
 
-func rageRank(class int32, d skillDefinition) bool {
-	w := d.Attack
-	if class >= 88 {
-		class = int32(profession.Parent(int(class)))
-	}
-	return d.ID == 94 && !d.disabled && d.Mode == "A2" && d.TargetKind == "SELF" && d.MagicKind == "" &&
-		w != nil && w.id == 94 && w.rank == d.DisplayLevel && w.rank >= 1 && w.rank <= 2 &&
-		(class == 45 && w.rank == 1 || class == 46) && w.initial == 0 && w.cost > 0 && w.hit > 0 && w.reuse > 0 &&
-		w.modifier != nil && w.modifier.group == "PA_UP_SPECIAL" && w.modifier.priority == w.rank &&
-		w.modifier.spirit != nil && len(w.modifier.spirit.rules) == 6
-}
-
-func gutsRank(class int32, d skillDefinition) bool {
+func orcSpiritRank(class int32, d skillDefinition) bool {
 	if class >= 88 {
 		class = int32(profession.Parent(int(class)))
 	}
 	w := d.Attack
-	return d.ID == 139 && !d.disabled && d.Mode == "A2" && d.TargetKind == "SELF" && d.MagicKind == "" && d.Conditions.Player.HP == "30" &&
-		w != nil && w.id == 139 && w.rank == d.DisplayLevel && w.rank >= 1 && w.rank <= 3 && (class == 45 && w.rank == 1 || class == 46) &&
-		w.initial == 0 && w.cost > 0 && w.hit > 0 && w.reuse > 0 && w.modifier != nil && w.modifier.group == "PINCH" && w.modifier.priority == w.rank &&
-		w.modifier.spirit != nil && len(w.modifier.spirit.rules) == 1 && w.modifier.spirit.rules[0].stat == "pDef" && w.modifier.spirit.rules[0].value > 1
+	if d.disabled || d.Mode != "A2" || d.TargetKind != "SELF" || d.MagicKind != "" || w == nil || w.id != d.ID ||
+		w.rank != d.DisplayLevel || w.rank < 1 || (class != 46 && (class != 45 || w.rank != 1)) ||
+		w.initial != 0 || w.cost <= 0 || w.hit <= 0 || w.reuse <= 0 || w.modifier == nil || w.modifier.priority != w.rank || w.modifier.spirit == nil {
+		return false
+	}
+	m := w.modifier
+	rules := m.spirit.rules
+	if d.ID == 94 {
+		return w.rank <= 2 && m.group == "PA_UP_SPECIAL" && len(rules) == 6
+	}
+	if d.Conditions.Player.HP != "30" || w.rank > 3 || m.group != "PINCH" {
+		return false
+	}
+	switch d.ID {
+	case 139:
+		return len(rules) == 1 && rules[0].stat == "pDef" && rules[0].value > 1
+	case 176:
+		return len(rules) == 4
+	}
+	return false
 }
 
 func orcSpiritLesson(class int32, v skillLearn) bool {
-	return (v.ID == 94 || v.ID == 139) && v.NPC && !v.Auto && v.Cost > 0 && len(v.Books) == 0 &&
-		v.Level == v.Def.DisplayLevel && v.Def.ID == v.ID && (rageRank(class, v.Def) || gutsRank(class, v.Def)) && v.Required == v.Def.Attack.magicLevel
+	return v.NPC && !v.Auto && v.Cost > 0 && len(v.Books) == 0 && v.Level == v.Def.DisplayLevel && v.Def.ID == v.ID && orcSpiritRank(class, v.Def) && v.Required == v.Def.Attack.magicLevel
 }
 
 func battleRoarLesson(class int32, v skillLearn) bool {
@@ -197,7 +200,7 @@ func (s *play) lessons(t template, known map[int32]int32) []skillLearn {
 		}
 		// Only offer ranks whose effects are executable. Never charge for a placeholder.
 		switch v.ID {
-		case 94, 139:
+		case 94, 139, 176:
 			if s.game.careers == nil || !orcSpiritLesson(t.class, v) {
 				continue
 			}
@@ -479,7 +482,7 @@ func (s *play) learn(b []byte) error {
 				requiresPrevious = requiresPrevious || c.ClassID == 46
 			case 190, 260:
 				requiresPrevious = requiresPrevious || c.ClassID == 46
-			case 34, 45, 58, 70, 77, 91, 92, 94, 121, 139, 148, 172, 262, 1105, 1229, 1251, 1045, 1268, 1016, 1040, 1068, 1126, 15, 28, 100, 112, 191, 223, 245, 248, 255, 285, 302, 312, 320, 1368, 1031, 1069, 1172, 1201, 1151, 1380, 1395, 1398, 1159, 1231, 1217, 1219, 1013, 1020, 1401, 1402:
+			case 34, 45, 58, 70, 77, 91, 92, 94, 121, 139, 148, 172, 176, 262, 1105, 1229, 1251, 1045, 1268, 1016, 1040, 1068, 1126, 15, 28, 100, 112, 191, 223, 245, 248, 255, 285, 302, 312, 320, 1368, 1031, 1069, 1172, 1201, 1151, 1380, 1395, 1398, 1159, 1231, 1217, 1219, 1013, 1020, 1401, 1402:
 				requiresPrevious = true
 			}
 			if requiresPrevious && v.Level > 1 {
