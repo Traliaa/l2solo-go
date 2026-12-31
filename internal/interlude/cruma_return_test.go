@@ -274,6 +274,8 @@ func checkDionReturn(t *testing.T, first *play, reader *sql.DB, root string, dat
 			t.Fatal("lost outbound", s.selected.QaDionLeg, s.qaTravel.trishaTurn, s.qaTravel.crumaNext)
 		}
 	}
+	xp, sp := s.selected.Xp, s.selected.Sp
+	draws := 0
 	townStart := position(s.selected)
 	walked, paid, entered, insideWalk := false, false, false, false
 	for i := 0; i < 1100; i++ {
@@ -309,11 +311,45 @@ func checkDionReturn(t *testing.T, first *play, reader *sql.DB, root string, dat
 		case entered && !insideWalk && distance3(pos, ponti.point) > 500:
 			insideWalk = true
 			reconnect()
+			// Same x1 XML group and boundary as prepareCrumaLoot. This time
+			// the recipe candidate succeeds after the initial miss before death.
+			s.dropRoll = func() float64 {
+				draws++
+				if draws == 10 {
+					return .000392
+				}
+				return .999999
+			}
 		}
 		if s.count(57) != balance {
 			t.Fatal("duplicate fare", s.count(57), balance)
 		}
 		if insideWalk && s.qaTravel.crumaField && s.target == target.id && target.hp < hp {
+			hits := 1
+			for j := 0; j < 450 && target.hp > 0; j++ {
+				prev := target.hp
+				tick()
+				if target.hp < prev {
+					hits++
+				}
+			}
+			if hits < 2 || target.hp != 0 || !target.revive.After(now) || draws != 10 || s.count(1805) != 1 || s.selected.Xp != xp+4056 || s.selected.Sp != sp+264 {
+				t.Fatal("eastern Excuro", hits, target.hp, draws, s.count(1805), s.selected.Xp-xp, s.selected.Sp-sp, s.health)
+			}
+			reconnect()
+			if s.count(1805) != 1 {
+				t.Fatal("lost scroll")
+			}
+			must(s.smithCraft())
+			reconnect()
+			must(s.smithCraft())
+			var books, scrolls int
+			must(reader.QueryRowContext(ctx, `SELECT
+ (SELECT count(*) FROM interlude_recipes WHERE character_id=$1 AND recipe_id=21),
+ (SELECT coalesce(sum(quantity),0) FROM interlude_items WHERE character_id=$1 AND item_id=1805)`, id.id).Scan(&books, &scrolls))
+			if books != 1 || scrolls != 0 || s.count(1805) != 0 || s.count(1464) != 0 || len(s.botBook) != 1 || s.botBook[0] != 21 || s.selected.Xp != xp+4056 || s.selected.Sp != sp+264 {
+				t.Fatal("recipe after return", books, scrolls, s.botBook, s.selected.Xp-xp, s.selected.Sp-sp)
+			}
 			must(a.session.close())
 			verify()
 			return
