@@ -199,6 +199,10 @@ func TestWorldOneTrio(t *testing.T) {
 			testBartzTermsStorage(t, g)
 			return
 		}
+		if os.Getenv("TEST_TRIO_TRAVEL_LOG") == "1" {
+			testBartzTravelLogStorage(t, g)
+			return
+		}
 		if os.Getenv("TEST_TRIO_ROUTE") == "1" {
 			testBartzRouteStorage(t, g)
 			return

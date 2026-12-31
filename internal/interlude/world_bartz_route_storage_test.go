@@ -58,6 +58,9 @@ func testRaidGatePayment(t *testing.T, w *worldTrio, b *raidParty, now time.Time
 	if p.raid.travel != nil || p.raid.routeBoss != nil {
 		t.Fatal("unaffordable journey started")
 	}
+	if len(w.travelLog.pending) != 0 {
+		t.Fatal("logged an unaffordable candidate")
+	}
 	w.g.gates[30001][0].Fee = 1000
 	now = now.Add(5 * time.Second)
 	d := w.g.gates[30001][0]
@@ -81,5 +84,8 @@ func testRaidGatePayment(t *testing.T, w *worldTrio, b *raidParty, now time.Time
 		check(s, 100000-paid)
 	}
 	t.Log("paid CT0 menu once per character, durable landing, proceeding on foot")
+	if os.Getenv("TEST_TRIO_TRAVEL_LOG") == "1" {
+		verifyBartzTravelLog(t, w, b, now)
+	}
 	return now
 }
