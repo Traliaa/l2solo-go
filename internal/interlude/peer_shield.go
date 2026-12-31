@@ -10,6 +10,7 @@ import (
 // Keep one winner per abnormal group until
 // the recipient's next tick. No foreign session writes its boosts or stream.
 type shieldDelivery struct {
+	witness  *witnessCast
 	recharge *attackSkill
 	petHeal  *summonHealing
 	gate     *partyCall
@@ -22,12 +23,14 @@ type shieldDelivery struct {
 	announced bool
 }
 type shieldInbox struct {
-	launch  []packet
-	mu      sync.Mutex
-	bleed   int32
-	cure    int32
-	healing float64
-	pending []shieldDelivery
+	witness       *witnessCast
+	witnessAmount float64
+	launch        []packet
+	mu            sync.Mutex
+	bleed         int32
+	cure          int32
+	healing       float64
+	pending       []shieldDelivery
 }
 
 func (a *participant) publishView(v *peerView) {
@@ -47,6 +50,7 @@ func (a *participant) publishView(v *peerView) {
 			}
 		}
 		a.shields.healing = 0
+		a.shields.witness = nil
 		a.shields.cure = 0
 		a.shields.bleed = 0
 	}

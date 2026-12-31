@@ -24,6 +24,7 @@ type hitBonus struct {
 	Low   bonusValue `xml:"low"`
 }
 type impact struct {
+	witness       *witnessCast
 	sweepClaim    *spoilClaim
 	servitorID    int32
 	melee         bool
