@@ -354,9 +354,14 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 	var victim *npc
 	pullTick := -1
 	var coached, taunt, covered bool
+	navigate := os.Getenv("TEST_TRIO_NAVIGATOR") == "1"
+	var navigator navigatorCheck
 	for i := 0; i < 6500 && !r.down.Load(); i++ {
 		now = now.Add(100 * time.Millisecond)
 		must(w.partyTick(now))
+		if navigate && !navigator.resumed {
+			navigator.watch(t, p, r)
+		}
 		if i == 0 && trail != nil {
 			checkTrailDeparture(t, &w, home, trail)
 		}
@@ -515,6 +520,9 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 		if r.boss.hp < r.boss.maxHP && r.guards[0].hp > 0 {
 			t.Fatal("boss attacked before guard")
 		}
+	}
+	if navigate && !navigator.resumed {
+		t.Fatal("no recovery during raid approach")
 	}
 	if mass && !joined || march && !walking || regroup && !resumed {
 		t.Fatal("incomplete raid approach", joined, walking, position(p.members[0].selected))
