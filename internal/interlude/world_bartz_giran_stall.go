@@ -7,16 +7,17 @@ import (
 )
 
 type bartzStallMarket struct {
-	survey    giranSurvey
-	shifts    map[*play]chan goodsRequest
-	after     map[int32]*giranAfter
-	sweep     time.Time
-	quotes    map[*play]*giranStallQuote
-	nextQuote time.Time
-	travel    giranTravel
-	active    map[*play]time.Time
-	next      time.Time
-	turn      int
+	shotChecked time.Time
+	survey      giranSurvey
+	shifts      map[*play]chan goodsRequest
+	after       map[int32]*giranAfter
+	sweep       time.Time
+	quotes      map[*play]*giranStallQuote
+	nextQuote   time.Time
+	travel      giranTravel
+	active      map[*play]time.Time
+	next        time.Time
+	turn        int
 }
 
 func bartzStallsEnabled(g *Game) bool {
@@ -61,7 +62,7 @@ func (t *worldTrio) stallList(s *play, now time.Time) (byte, []goodsLine) {
 	var lines []goodsLine
 	seen := map[int32]bool{}
 	room := int64(math.MaxInt32 - s.count(57))
-	lots := t.giranLots(s, now)
+	lots := t.collectGiranLots(s, now, t.shotTradeEnabled(s))
 	pressure := t.giranPressure(s, now)
 	t.rankGiranLots(lots, pressure)
 	t.preferGiranRepeat(s, lots, now)
@@ -284,7 +285,9 @@ func (t *worldTrio) bartzStalls(now time.Time) error {
 		if err := t.admitGiranStall(s, mode, lines, now); err != nil {
 			return err
 		}
-		if s.store != nil {
+		// If all proposed shots were clan issues, resume the queue on the
+		// next pass instead of spending every tick on the same first owner.
+		if s.store != nil || m.shotChecked.Equal(now) && !m.shotChecked.IsZero() {
 			m.survey.fair = rank
 			return nil
 		}
@@ -297,6 +300,9 @@ func (t *worldTrio) bartzStalls(now time.Time) error {
 
 func (t *worldTrio) admitGiranStall(s *play, mode byte, lines []goodsLine, now time.Time) error {
 	m := &t.giranStalls
+	if mode == 1 && t.shotTradeEnabled(s) {
+		lines = t.confirmShotLots(s, lines, now)
+	}
 	if len(lines) == 0 || len(m.active) >= 120 {
 		return nil
 	}

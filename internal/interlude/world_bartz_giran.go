@@ -69,16 +69,25 @@ type giranLot struct {
 }
 
 func (t *worldTrio) giranLots(s *play, now time.Time) []giranLot {
+	return t.collectGiranLots(s, now, false)
+}
+
+func (t *worldTrio) giranStackAllowed(s *play, v held, now time.Time) bool {
+	d, id := v.def, v.ItemID
+	return d.stackable && d.category != 3 && d.price > 0 && d.price <= 50000 && d.weight >= 0 && !d.temporary &&
+		!d.noDrop && !d.noTrade && !d.noSale && !d.noDestroy && !d.petRestricted && d.petSpecies == "" &&
+		v.CharacterID == s.actor.id && v.ObjectID > 0 && v.EquippedSlot < 0 && v.EnchantLevel == 0 &&
+		!t.campus.ingredients[id] && !now.Before(t.peerTrade.bought[[2]int32{s.actor.id, id}])
+}
+
+func (t *worldTrio) collectGiranLots(s *play, now time.Time, shotTrade bool) []giranLot {
 	var lots []giranLot
 	for _, v := range t.peerLots(s, now) {
 		lots = append(lots, giranLot{s, v, giranProduct{v.ItemID, giranEquipment}, 1})
 	}
 	for _, v := range s.bag() {
 		d, id := v.def, v.ItemID
-		if !d.stackable || d.category == 3 || d.price <= 0 || d.price > 50000 || d.weight < 0 || d.temporary ||
-			d.noDrop || d.noTrade || d.noSale || d.noDestroy || d.petRestricted || d.petSpecies != "" ||
-			v.CharacterID != s.actor.id || v.ObjectID <= 0 || v.EquippedSlot >= 0 || v.EnchantLevel != 0 ||
-			t.campus.ingredients[id] || now.Before(t.peerTrade.bought[[2]int32{s.actor.id, id}]) {
+		if !t.giranStackAllowed(s, v, now) {
 			continue
 		}
 		var kind giranKind
@@ -88,6 +97,9 @@ func (t *worldTrio) giranLots(s *play, now time.Time) []giranLot {
 			kind, qty = giranPotion, min(10, v.Quantity-50)
 		case id != 57 && d.shot() != 0 && d.shotSkill > 0 && (id < 6535 || id > 6540):
 			kind, qty = giranSoul, min(100, v.Quantity-3000)
+			if shotTrade {
+				qty = t.tradeShotQuantity(s, v)
+			}
 			if d.shot() == 2 {
 				kind = giranSpirit
 			}
