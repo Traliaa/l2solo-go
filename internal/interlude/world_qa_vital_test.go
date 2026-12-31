@@ -83,7 +83,8 @@ func TestQAVitalRest(t *testing.T) {
 			if busy, err := p.qaResumeRest(s, now); err != nil || !busy || !p.resting {
 				t.Fatal("interrupted", err)
 			}
-			enemy := &npc{id: 71, data: &npcData{Type: "Monster", ID: 20214}, hp: 100, hate: map[*participant]int64{s.actor: 1}}
+			enemy := &npc{id: 71, data: &npcData{Type: "Monster", ID: 20214}, hp: 100}
+			enemy.hate = map[*participant]int64{s.actor: 1}
 			s.visible = map[int32]*npc{71: enemy}
 			if busy, err := p.qaResumeRest(s, now); err != nil || busy || s.sitting || s.qaRestSeat {
 				t.Fatal("threat", err)
