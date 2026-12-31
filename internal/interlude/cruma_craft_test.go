@@ -190,7 +190,7 @@ func checkCrumaSmith(t *testing.T, s *play, root string, reader *sql.DB, now tim
 		t.Fatal("receipt", fresh, s.qaCrystal.receipt.ObjectID)
 	}
 	if !s.shopIdle() || !s.qaSpareCrystal(s.marketItem(fresh, 1, 0x72)) {
-		t.Fatal("spare eligibility", s.shopIdle(), s.ready.Sub(time.Now()), s.qaCSpare(), s.marketItem(fresh, 1, 0x72) != nil, s.findItem(883).InterludeItem == s.qaCrystal.receipt)
+		t.Fatal("spare eligibility", s.shopIdle(), time.Until(s.ready), s.qaCSpare(), s.marketItem(fresh, 1, 0x72) != nil, s.findItem(883).InterludeItem == s.qaCrystal.receipt)
 	}
 	must(s.qaCrystallize(time.Now()))
 	must(s.qaCrystallize(time.Now()))
