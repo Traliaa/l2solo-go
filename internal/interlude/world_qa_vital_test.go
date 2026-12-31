@@ -150,3 +150,57 @@ func TestQAVitalRegen(t *testing.T) {
 		check(now.Add(regenPeriod), hp+1.1, mp+1.1)
 	}
 }
+
+// A hostile hit while seated must not leave the pilot standing idle below
+// the normal 40% threshold. Use the same selection and combat pulse as QA.
+func TestQAVitalWakeDefence(t *testing.T) {
+	for _, path := range qaPaths[3:] {
+		t.Run(path.name, func(t *testing.T) {
+			s := qaMidHunter(t, path)
+			geo, err := parseRegion(flatMap(spawnZ))
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.game.geo = geo
+			tpl := s.game.classes[path.first]
+			tpl.pSpeed, tpl.pAtk, tpl.reach = 300, 50, 100
+			s.game.classes[path.first] = tpl
+			s.selected.Xp, s.health = 2400, 30
+			s.learned = []skillDefinition{qaVitalRank(t, 1)}
+			from := position(s.selected)
+			mob := func(id, x int32) *npc {
+				n := &npc{id: id, data: &npcData{Type: "Monster", Level: 24, ID: 20001}, point: point{from.x + x, from.y, from.z}, hp: 100, maxHP: 100}
+				n.data.Reward.XP = 10
+				n.data.Stats.Defence.Physical = 50
+				return n
+			}
+			neutral, attacker := mob(71, 16), mob(72, 32)
+			s.visible = map[int32]*npc{71: neutral, 72: attacker}
+			p := huntingParty{members: []*play{s}, home: from}
+			now := s.writes.at
+			pulse := func() {
+				t.Helper()
+				s.writes.at = now
+				if e := p.pulse(now); e != nil {
+					t.Fatal(e)
+				}
+				now = now.Add(200 * time.Millisecond)
+			}
+			pulse()
+			if !s.sitting || !s.qaRestSeat || p.focus != nil || !p.resting {
+				t.Fatal("did not rest")
+			}
+			attacker.data.Level = 27
+			attacker.provoke(s.actor)
+			pulse()
+			if s.sitting || p.focus != nil || s.auto != nil {
+				t.Fatal("unsafe pull")
+			}
+			attacker.data.Level = 24
+			pulse()
+			if p.focus != attacker || p.resting || s.sitting || s.target != attacker.id || s.auto != attacker && len(s.pending) == 0 {
+				t.Fatal("did not respond to attacker", s.target, p.resting)
+			}
+		})
+	}
+}
