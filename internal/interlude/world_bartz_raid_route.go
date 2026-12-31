@@ -103,6 +103,10 @@ func (w *worldTrio) raidRoute(s bartzSeat, bosses []*npc, now time.Time) *raidGa
 
 func (w *worldTrio) takeRaidRoute(l *raidGate, now time.Time) error {
 	p := l.seat.party
+	trip := w.raidJourney(l, now)
+	if trip != nil {
+		defer func() { w.travelLog.append(*trip) }()
+	}
 	if w.g.db == nil || w.g.q == nil || !slices.Contains(w.g.mobiles, l.boss) {
 		return nil
 	}
@@ -115,16 +119,30 @@ func (w *worldTrio) takeRaidRoute(l *raidGate, now time.Time) error {
 	// Never refund or move another character to hide a partial refusal.
 	p.raid.routeBoss = l.boss
 	p.raid.travelCheck = now.Add(time.Minute)
-	for _, s := range p.members {
+	if trip != nil {
+		trip.started = true
+	}
+	for slot, s := range p.members {
 		if !l.boardable(s, now) || !fresh.raid.member(s) || !fresh.transitTarget(l.boss, w.claims) || p.underAttack() {
 			return nil
 		}
 		before := s.count(57)
 		if err := s.visitGate(l.gate, l.index, now); err != nil {
+			if trip != nil {
+				trip.uncertain = true
+			}
 			return err
 		}
 		at := position(s.selected)
-		if s.count(57) >= before || distance3(at, l.landing()) > 180 || w.g.bartzDamageAt(at) {
+		after := s.count(57)
+		landed := after < before && distance3(at, l.landing()) <= 180 && !w.g.bartzDamageAt(at)
+		if trip != nil && after < before {
+			trip.paid[slot] = before - after
+			if landed {
+				trip.landed++
+			}
+		}
+		if !landed {
 			return nil
 		}
 		s.huntWalk = huntWalk{}
@@ -135,6 +153,9 @@ func (w *worldTrio) takeRaidRoute(l *raidGate, now time.Time) error {
 	}
 	if v := w.planTransit(l.boss, []bartzSeat{fresh}, now); v != nil {
 		p.raid.travel = v
+		if trip != nil {
+			trip.walking = true
+		}
 		return v.advance(w, now)
 	}
 	return nil
