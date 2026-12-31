@@ -93,7 +93,7 @@ func (f *bartzClanPledge) permits(s *play, moves []warehouseMove, offered bag) b
 		}
 	}
 	g.mu.Unlock()
-	if !online || len(moves) != 1 || len(offered) != 1 {
+	if !online || len(moves) != 1 || len(offered) != 1 || !f.guardClear() {
 		return false
 	}
 	v := s.findItem(57)
@@ -210,13 +210,16 @@ func (w *worldTrio) tryBartzClanFund(now time.Time) (*huntingParty, error) {
 			if n == nil {
 				continue
 			}
+			f := &bartzClanPledge{lead, s, n, s.actor.roster(), now}
+			if !f.guardClear() {
+				continue
+			}
 			state.fundTurn = (index + 1) % len(w.parties)
 			state.fund = now.Add(15 * time.Second)
 			ok, err := s.bartzFundMenu(n, now)
 			if err != nil || !ok {
 				return nil, err
 			}
-			f := &bartzClanPledge{lead, s, n, s.actor.roster(), now}
 			quote := *v
 			quote.CharacterID = lead.actor.id
 			err = s.applyWarehouseTransfer(true, false, []warehouseMove{{v.ObjectID, amount}}, bag{quote}, f)

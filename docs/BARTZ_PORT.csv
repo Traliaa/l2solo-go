@@ -20,7 +20,7 @@
 "CircleAid.java","d685b3e3e5174135650ea43aa8244a03c6c7be753928b4f2dff7e8624de66d32","partial","world_bartz_clan_fund.go"
 "CircleClan.java","89f8b8283dc9f59eee69e20927d753850d6f18324863cf910bfa7bc50d1d020d","partial","world_bartz_clan_recruit.go, world_bartz_guild_recruit.go"
 "CircleInvite.java","a9c293cfbf13c4c8f2e63898b6fb09c95f0c679266d5f6dcf4869ade48f8aafa","partial","world_bartz_clan_routine.go"
-"CircleLife.java","59a422829a387e74f7dca41c49826ffdcc3df32cb903c3c936ceb08f7138b636","pending",
+"CircleLife.java","59a422829a387e74f7dca41c49826ffdcc3df32cb903c3c936ceb08f7138b636","partial","world_bartz_clan_guard.go"
 "CircleReview.java","e2e458e2adbb012a8f7e8c2a3fad79ba77117d4116c65ad6a8a8c83accf0c138","pending",
 "ClanBudget.java","de8cb50b8c4db63dd5e810fe80cfcca49251bd4d265229ab7d53c25aa56f2709","partial","world_bartz_clan_growth.go + world_bartz_clan_fund.go"
 "ClanChat.java","f9cb06357c6b18bf3b3fa6e1a98d3931ef7ed27f46673becb876c09cb7e85e15","partial","world_bartz_clan_chat.go"
@@ -87,10 +87,10 @@
 "HuntRange.java","f02de0bbf30ab22bd5129397cfb5080165309653cd987098e18844961d4dcc76","partial","world_bartz_hunt.go"
 "HuntTalk.java","6df4fe4d5abf48de55de68c8295d872dc8618b14f88aa2c26ea9f3603f8e5464","partial","world_bartz_talk.go, world_bartz_resources.go"
 "HuntTempo.java","7f0f5b5bd2332c690a0123421bf39377ca10dd89d29a0b5b3baf94bc52c676e1","pending",
-"HuntTerms.java","7a7f7467fe00db5629a87b4c1b51098697cba77befb28842935a633602c8f5ad","pending",
+"HuntTerms.java","7a7f7467fe00db5629a87b4c1b51098697cba77befb28842935a633602c8f5ad","partial","world_bartz_terms.go"
 "KitChoice.java","f37d7c5852dab4882d827011eee5ea43b86b49e178f28aab17f5f637f2b60ff7","partial","world_bartz_kit.go, world_supply.go"
 "KitGuard.java","5da8d147ff676a6dbe84165225a77514f8cbd07db294eca09721b7a633e6bcd2","partial","world_bartz_kit.go, world_gear.go"
-"LastOffer.java","8041825a160489f5530cdd066bdbb0f1965116295af5a7bea3aaa6d85ffc4646","pending",
+"LastOffer.java","8041825a160489f5530cdd066bdbb0f1965116295af5a7bea3aaa6d85ffc4646","partial","world_bartz_last_offer.go"
 "LeaderMemory.java","fe22982c4751ae27cc5cdad58d30905ff280ddba35cab218c1bec4463ea27b3a","partial","world_bartz_memory.go, world_bartz_notebook.go"
 "MageSpells.java","a98bb130e43168d595c933dae6a63d7c617e6343f02a187056db9dbff2c17c7a","partial","world_bartz_combat.go"
 "ManaStock.java","6df1b91df887ab4d550366fa03caf03168edb02a84deb94e63d33ade6fdff199","pending",
