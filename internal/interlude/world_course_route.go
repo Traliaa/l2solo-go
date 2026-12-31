@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -252,6 +253,10 @@ func (m *courseMap) qaKnightTarget(trip *courseTrip, now time.Time) *npc {
 // A gate is useful only if the total walking distance actually decreases.
 // The ordinary gate menu still verifies destination, price and level.
 func (m *courseMap) gate(s *play, to point, now time.Time) (*npc, int) {
+	return m.courseGate(s, to, now, false)
+}
+
+func (m *courseMap) courseGate(s *play, to point, now time.Time, profession bool) (*npc, int) {
 	from := position(s.selected)
 	best := distance3(from, to) - 1500
 	var gate *npc
@@ -261,7 +266,7 @@ func (m *courseMap) gate(s *play, to point, now time.Time) (*npc, int) {
 	}
 	level := s.base().level
 	for _, n := range m.gates {
-		if s.qaPilot && now.Before(s.qaTravel.gateRetry[n]) {
+		if (s.qaPilot || profession) && now.Before(s.qaTravel.gateRetry[n]) {
 			continue
 		}
 		approach := distance3(from, n.location())
@@ -292,14 +297,18 @@ func (m *courseMap) walk(s *play, to point, now time.Time) error {
 }
 
 func (s *play) walkViaGate(to point, gate *npc, index int, now time.Time) error {
+	return s.walkViaCourseGate(to, gate, index, now, false)
+}
+
+func (s *play) walkViaCourseGate(to point, gate *npc, index int, now time.Time, profession bool) error {
 	if gate != nil {
 		from := position(s.selected)
-		at, approaching := s.qaGateWaypoint(from, gate)
+		at, approaching := s.courseGateWaypoint(from, gate, profession)
 		if !approaching && distance3(from, at) <= 220 && s.visible[gate.id] == gate {
 			err := s.visitGate(gate, index, now)
 			// ActionFailed also returns nil. Travel commits the new position
 			// synchronously, so a stationary visitor can try a different leg.
-			if s.qaPilot && err == nil && s.selected != nil && position(s.selected) == from {
+			if (s.qaPilot || profession) && err == nil && s.selected != nil && position(s.selected) == from {
 				s.qaTravel.rejectGate(gate, from, to, now)
 				s.huntWalk = huntWalk{}
 			}
@@ -307,7 +316,7 @@ func (s *play) walkViaGate(to point, gate *npc, index int, now time.Time) error 
 		}
 		to = at
 	}
-	return s.walkCourseLeg(to, now)
+	return s.walkProfessionLeg(to, now, profession)
 }
 
 func (s *play) visitGate(gate *npc, index int, now time.Time) error {
@@ -319,8 +328,14 @@ func (s *play) visitGate(gate *npc, index int, now time.Time) error {
 }
 
 func (s *play) walkCourseLeg(to point, now time.Time) error {
+	return s.walkProfessionLeg(to, now, false)
+}
+
+// Ordinary first-profession trips reuse the bounded walk planner, without
+// enabling QA-only routing, items, rates, or solo-party behaviour.
+func (s *play) walkProfessionLeg(to point, now time.Time, profession bool) error {
 	from := position(s.selected)
-	if s.qaPilot {
+	if s.qaPilot || profession {
 		// A short successful turn must not inherit the previous click's
 		// rejection count and activate a detour on an open segment.
 		if s.qaTravel.hasClick && from == s.qaTravel.lastClick && to != s.qaTravel.lastGoal {
@@ -333,24 +348,38 @@ func (s *play) walkCourseLeg(to point, now time.Time) error {
 	if !ok {
 		return nil
 	}
-	if s.qaPilot {
+	if s.qaPilot || profession {
 		s.qaTravel.lastGoal, s.qaTravel.lastClick, s.qaTravel.hasClick = goal, to, true
 	}
 	return s.process(s.ctx, packet{1}.ints(to.x, to.y, to.z, from.x, from.y, from.z, 1))
 }
 
 type courseTrip struct {
-	ivoryWalk []point
-	actor     *play
-	step      courseStep
-	target    *npc
-	until     time.Time
-	back      bool
-	last      point
-	stalled   time.Time
+	ivoryWalk  []point
+	actor      *play
+	step       courseStep
+	target     *npc
+	until      time.Time
+	back       bool
+	last       point
+	stalled    time.Time
+	profession bool
 
 	// Diagnostic counts for this trip only. Neither indicates quest credit.
 	qaScans, qaSwitches int
+}
+
+// Keep the new navigation scoped to owned, regular world-one starter bots
+// on a real career objective. Lessons and shopping keep their existing routes.
+func (s *play) ordinaryFirstCourse(m *courseMap) bool {
+	if !m.racial || s.qaPilot || !s.worldBot || s.game.server.ID != 1 || !s.ownsCharacter() || !strings.HasPrefix(s.user, "w1_starter_") {
+		return false
+	}
+	switch s.selected.ClassID {
+	case 0, 10, 18, 31, 44, 53:
+		return s.base().level >= 19
+	}
+	return false
 }
 
 func (t *huntingParty) chooseCourse(now time.Time) *courseTrip {
@@ -362,8 +391,10 @@ func (t *huntingParty) chooseCourse(now time.Time) *courseTrip {
 				continue
 			}
 			var step courseStep
+			profession := false
 			if quest {
 				step = s.careerStep(t.campus)
+				profession = (step.npc != 0 || len(step.mobs) > 0) && s.ordinaryFirstCourse(t.campus)
 				if step.use == 0 && step.npc == 0 && len(step.mobs) == 0 {
 					if t.qaHolyRecall(s, now) {
 						step.use = 736
@@ -397,6 +428,7 @@ func (t *huntingParty) chooseCourse(now time.Time) *courseTrip {
 				// A missing quest target must not starve ordinary restocking.
 				if n == nil && quest && !now.Before(s.nextSupply) && t.safeDeparture() {
 					step = s.supplyStep(t.campus, now)
+					profession = false
 					if step.restock != nil {
 						n = step.restock.vendor
 					}
@@ -421,7 +453,7 @@ func (t *huntingParty) chooseCourse(now time.Time) *courseTrip {
 				step.commands = []string{fmt.Sprintf("npc_%d_SkillList", n.id)}
 			}
 			t.turn = (index + 1) % len(t.members)
-			return &courseTrip{actor: s, step: step, target: n, until: now.Add(8 * time.Minute)}
+			return &courseTrip{actor: s, step: step, target: n, until: now.Add(8 * time.Minute), profession: profession}
 		}
 	}
 	return t.qaHolyTrip(now)

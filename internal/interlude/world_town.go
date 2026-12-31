@@ -22,6 +22,10 @@ func (trip *courseTrip) walk(m *courseMap, dest point, now time.Time) error {
 	s := trip.actor
 	run := trip.step.restock
 	if run == nil {
+		if trip.profession {
+			gate, index := m.courseGate(s, dest, now, true)
+			return s.walkViaCourseGate(dest, gate, index, now, true)
+		}
 		return m.walk(s, dest, now)
 	}
 	leg := &run.out

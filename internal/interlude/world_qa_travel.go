@@ -245,7 +245,7 @@ func (t *huntingParty) qaTripWalk(dest point, now time.Time) (bool, error) {
 				return true, s.walkViaGate(dest, gate, index, now)
 			}
 		}
-		if s.qaPilot && !trip.back && trip.target != nil && !trip.target.monster() && distance3(position(s.selected), dest) <= 900 {
+		if (s.qaPilot || trip.profession) && !trip.back && trip.target != nil && !trip.target.monster() && distance3(position(s.selected), dest) <= 900 {
 			if at, ok := s.game.geo.qaTalkPoint(position(s.selected), dest); ok {
 				dest = at
 			} else if at, ok := s.qaGludioDoor(trip.target); ok {

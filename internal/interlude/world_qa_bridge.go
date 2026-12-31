@@ -10,8 +10,12 @@ var qaMirabelBridge = [...]point{
 }
 
 func (s *play) qaGateApproach(from point, gate *npc) point {
+	return s.courseGateApproach(from, gate, false)
+}
+
+func (s *play) courseGateApproach(from point, gate *npc, profession bool) point {
 	to := gate.location()
-	if !s.qaPilot || gate.data.ID != 30146 || to != (point{46926, 51511, -2976}) || from.z >= -3100 && distance2(from, to) < 400 {
+	if (!s.qaPilot && !profession) || gate.data.ID != 30146 || to != (point{46926, 51511, -2976}) || from.z >= -3100 && distance2(from, to) < 400 {
 		return to
 	}
 	// Rejoin near the current layer after a restart. Never walk back
@@ -45,8 +49,12 @@ func (s *play) qaGateApproach(from point, gate *npc) point {
 // Only spend a gate attempt after reaching a visible talk position.
 // A blocked NPC cell need not block the adjacent interaction area.
 func (s *play) qaGateWaypoint(from point, gate *npc) (point, bool) {
+	return s.courseGateWaypoint(from, gate, false)
+}
+
+func (s *play) courseGateWaypoint(from point, gate *npc, profession bool) (point, bool) {
 	to := gate.location()
-	if !s.qaPilot {
+	if !s.qaPilot && !profession {
 		return to, false
 	}
 	d := distance3(from, to)
@@ -58,7 +66,7 @@ func (s *play) qaGateWaypoint(from point, gate *npc) (point, bool) {
 			return via, true
 		}
 	}
-	if via := s.qaGateApproach(from, gate); via != to {
+	if via := s.courseGateApproach(from, gate, profession); via != to {
 		return via, true
 	}
 	if d <= 900 {
