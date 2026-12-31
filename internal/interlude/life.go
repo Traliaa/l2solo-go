@@ -326,10 +326,6 @@ func (s *play) updateLife(now time.Time) error {
 		if amount > 0 && !s.blocksInstantRecovery(now) {
 			t, _, _ := s.attributes()
 			before := s.health
-			// PlayerStatus.doRegeneration and Formulas.calcCpRegen, x1.
-			if field && s.fieldCP < float64(s.recoverableCP(t)) {
-				s.fieldCP = min(t.cp, s.fieldCP+max(1, g.CPRegen*level*t.mods.conAt(t.con))*mult)
-			}
 			s.health = s.recoverHP(t.hp, s.healAmount(amount))
 			if cast != nil {
 				s.confirmWitness(cast, now, before, s.health, t.hp)
@@ -496,6 +492,10 @@ func (s *play) updateLife(now time.Time) error {
 			}
 		}
 		for !now.Before(s.regen) {
+			// PlayerStatus.doRegeneration and Formulas.calcCpRegen, x1.
+			if field && s.fieldCP < float64(s.recoverableCP(t)) {
+				s.fieldCP = min(t.cp, s.fieldCP+max(1, g.CPRegen*level*t.mods.conAt(t.con))*mult)
+			}
 			s.health = s.recoverHP(t.hp, (max(1, g.HPRegen*level*t.mods.conAt(t.con)+bonus)*t.regenHPFactor()+t.pass.hpRegen)*mult)
 			s.setMana(min(t.mp, float64(s.mp)+s.mpPart+t.manaRegen(g.MPRegen*(level*factor(&t.mods.men, t.men)), s.powerStat(4702, "regMp", 1), mult)))
 			s.regen = s.regen.Add(regenPeriod)
