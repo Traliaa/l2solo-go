@@ -8,12 +8,14 @@ import (
 
 func (s *play) bartzPlaceReply(q botQuestion, id int32, sender string) bool {
 	g := s.game
-	if q.group != nil || g == nil || !g.bartzChatEnabled() || os.Getenv("L2SOLO_BARTZ_PLACE") != "1" {
+	if q.group != nil || g == nil || !g.bartzChatEnabled() {
 		return false
 	}
 	switch strings.ToLower(strings.Join(strings.Fields(strings.TrimRight(strings.TrimSpace(q.text), " !?.")), " ")) {
 	case "где я нахожусь", "какой город рядом со мной":
-		return s.bartzMapReply(q, id, sender, g.bartzPlaceLine)
+		return os.Getenv("L2SOLO_BARTZ_PLACE") == "1" && s.bartzMapReply(q, id, sender, g.bartzPlaceLine)
+	case "куда ведет гк", "куда ведёт гк", "куда отсюда телепортироваться", "маршруты гк":
+		return os.Getenv("L2SOLO_BARTZ_TOWN_NAMES") == "1" && s.bartzMapReply(q, id, sender, g.bartzTownRoutes)
 	}
 	return false
 }
