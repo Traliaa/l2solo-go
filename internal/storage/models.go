@@ -23,6 +23,16 @@ type Avatar struct {
 	Shards    int64  `json:"shards"`
 }
 
+type BotAidMemory struct {
+	World    int32     `json:"world"`
+	Helper   int32     `json:"helper"`
+	Witness  int32     `json:"witness"`
+	Trust    int32     `json:"trust"`
+	Aids     int32     `json:"aids"`
+	HelpedAt time.Time `json:"helped_at"`
+	CastNs   int64     `json:"cast_ns"`
+}
+
 type BotClanIssue struct {
 	Actor           int32        `json:"actor"`
 	OwnerName       string       `json:"owner_name"`
