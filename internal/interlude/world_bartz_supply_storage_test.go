@@ -118,6 +118,11 @@ func testClanFundStorage(t *testing.T, w *worldTrio, guest *play, now time.Time)
 		wantDeposit, wantWallet = 12761, 87209
 		checkStaleClanBudget(t, lead, member, n, now)
 	}
+	t.Setenv(clanBotsOnlyFlag, os.Getenv("TEST_TRIO_CLAN_BOTS_ONLY"))
+	if os.Getenv("TEST_TRIO_CLAN_BOTS_ONLY") == "1" {
+		checkClanBotsOnlyStorage(t, w, member, guest, now)
+		now = now.Add(16 * time.Second)
+	}
 	// Fail the warehouse insert after debiting the donor's bag. Sequence
 	// increments survive rollback and prove the test reached the write.
 	if _, err := w.g.db.ExecContext(t.Context(), `CREATE SEQUENCE fund_attempt;
