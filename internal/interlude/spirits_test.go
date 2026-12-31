@@ -3,6 +3,7 @@ package interlude
 import (
 	"errors"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -282,5 +283,20 @@ func TestMirrorWandSession(t *testing.T) {
 	visit(30017)
 	if s.journal[104] != -1 || s.count(747) != 1 || s.count(1135)+s.count(1136)+s.count(1137) != 0 {
 		t.Fatal("final reward")
+	}
+}
+
+func TestGallintRussianPages(t *testing.T) {
+	pages := map[string]string{}
+	localizeMirrors(pages)
+	if len(pages) != 9 || !strings.Contains(pages["30017-01.htm"], "с 10-го уровня") || !hasBypass(pages["30017-02.htm"], "Script Q00104_SpiritOfMirrors 30017-03.htm") {
+		t.Fatal("missing requirement or accept action")
+	}
+	for _, level := range []int32{9, 10} {
+		x := dwarfStep{q: 104, class: 10, level: level, n: 30017, action: "talk"}
+		x.mirrors()
+		if (level == 9 && x.page != "30017-01.htm") || (level == 10 && x.page != "30017-02.htm") {
+			t.Fatal(level, x.page)
+		}
 	}
 }

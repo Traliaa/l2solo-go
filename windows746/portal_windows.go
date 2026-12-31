@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -128,18 +129,22 @@ func runPortalLauncher() error {
 	defer listener.Close()
 	fmt.Println("L2Solo ·", edition, "— проверка клиента", dest)
 	plan, err := bootstrap.Check(dest, edition)
-	if err != nil {
-		return err
-	}
-	if plan.Count() > 0 {
+	if err == nil && plan.Count() > 0 {
 		if message(fmt.Sprintf("Обновить файлы (%d) в папке %s?\n\nЗакройте игру. Оригиналы будут сохранены в L2Solo-backup рядом с папкой system.", plan.Count(), dest), 0x124) != 6 {
 			return nil
 		}
-		backup, e := plan.Apply()
-		if e != nil {
-			return e
+		var backup string
+		backup, err = plan.Apply()
+		if err == nil {
+			fmt.Println("Резервная копия:", backup)
 		}
-		fmt.Println("Резервная копия:", backup)
+	}
+	prompt := "Запустить игру?\n"
+	if errors.Is(err, bootstrap.ErrUnavailable) {
+		fmt.Println(err)
+		prompt = "Сайт обновлений недоступен. Запускать игру стоит только из доверенной папки.\n\nЗапустить игру без проверки файлов и обновления?\n"
+	} else if err != nil {
+		return err
 	}
 	dir := filepath.Join(dest, "system")
 	exe := filepath.Join(dir, "L2.exe")
@@ -150,7 +155,7 @@ func runPortalLauncher() error {
 	if !info.Mode().IsRegular() || info.Size() == 0 {
 		return fmt.Errorf("неверный файл L2.exe")
 	}
-	if message("Запустить "+exe+"?\nИгровой сервер L2Solo · "+gameIP+":2106\nНе вводите в игре пароль от сайта.", 0x124) != 6 {
+	if message(prompt+exe+"\nИгровой сервер L2Solo · "+gameIP+":2106\nНе вводите в игре пароль от сайта.", 0x124) != 6 {
 		return nil
 	}
 	go serve(listener)

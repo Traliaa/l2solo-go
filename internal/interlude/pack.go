@@ -156,18 +156,19 @@ type gamePack struct {
 	humanMasters     map[int32]map[int]string
 	stories
 	services
-	tutorial   map[string]string
-	restart    restartMap
-	mobiles    []*npc
-	bonus      hitBonus
-	mods       *statMods
-	npcs       cells
-	defs       itemDefs
-	kits       map[int32]json.RawMessage
-	classes    roster
-	geo        *region
-	experience *experienceData
-	report     PackReport
+	tutorial    map[string]string
+	restart     restartMap
+	townWalkers []*npc
+	mobiles     []*npc
+	bonus       hitBonus
+	mods        *statMods
+	npcs        cells
+	defs        itemDefs
+	kits        map[int32]json.RawMessage
+	classes     roster
+	geo         *region
+	experience  *experienceData
+	report      PackReport
 }
 
 // CheckPack uses the same loader as ListenGame, without opening a socket or database.

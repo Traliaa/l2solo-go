@@ -120,6 +120,7 @@ type npc struct {
 	dwarfOwner  int32
 	trialSummon bool
 	raid        *raidParty
+	walkTown    *townWalk
 	moved       atomic.Pointer[point]
 	orimHit     bool // guarded by dutySpirits.mu
 	battle
@@ -464,6 +465,10 @@ func (p *gamePack) loadSpawnSet(root string, include func(int32) bool, missing m
 		}
 	}
 	var preDwarf map[int32]bool
+	routes, err := loadTownRoutes(dir)
+	if err != nil {
+		return err
+	}
 	water, err := loadSpawnWater(dir)
 	if err != nil {
 		return err
@@ -486,6 +491,7 @@ func (p *gamePack) loadSpawnSet(root string, include func(int32) bool, missing m
 	weapons := map[int32]bool{}
 	if missing == nil {
 		p.npcs = cells{}
+		p.townWalkers = nil
 	} else {
 		files, err = definitionGlob(filepath.Join(dir, "spawns", "*", "*.xml"))
 		if err != nil {
@@ -712,6 +718,10 @@ func (p *gamePack) loadSpawnSet(root string, include func(int32) bool, missing m
 							continue
 						}
 						if !n.monster() && !field {
+							if w := routes.walker(d.ID, n.point); w != nil {
+								n.walkTown = w
+								p.townWalkers = append(p.townWalkers, n)
+							}
 							n.alignTownFloor(p.geo, towns, water)
 						}
 					} else if len(group.Zone.Nodes) > 0 {
@@ -779,6 +789,10 @@ func (n *npc) infoGear(m *statMods, gear [2]int32) packet {
 	speed := max(d.Stats.Attack.Speed, 1)
 	dex := m.dexAt(d.Stats.Dex)
 	atk := int32(math.Round(float64(speed) * dex))
+	var running byte
+	if n.walkTown != nil {
+		running = 1
+	}
 	pos, heading := n.pose()
 	walk := d.Stats.Walk.Speed
 	if d.fractionalWalk != 0 {
@@ -786,7 +800,7 @@ func (n *npc) infoGear(m *statMods, gear [2]int32) packet {
 		walk = int32(math.Round(d.fractionalWalk))
 	}
 	p := packet{0x16}.ints(n.id, id+1000000, attackable, pos.x, pos.y, pos.z, heading, 0, 333, atk, d.Stats.Run.Speed, walk, 0, 0, 0, 0, 0, 0)
-	p = p.doubles(dex, float64(float32(1.1*float64(atk)/float64(speed))), d.Radius.Value, d.Height.Value).ints(gear[0], gear[1], 0).bytes(1, 0, 0, 0, 0).text("").text(d.Title)
+	p = p.doubles(dex, float64(float32(1.1*float64(atk)/float64(speed))), d.Radius.Value, d.Height.Value).ints(gear[0], gear[1], 0).bytes(1, running, 0, 0, 0).text("").text(d.Title)
 	return p.zero(34).doubles(d.Radius.Value, d.Height.Value).zero(8)
 }
 func (n *npc) inPeriod(night bool) bool {
@@ -835,6 +849,17 @@ func (s *play) syncNPCs() error {
 		ghosts = s.game.visibleCatches(ghosts, time.Now())
 	}
 	ghosts = s.nearbyFlags(ghosts)
+	for _, n := range s.game.townWalkers {
+		if !n.inPeriod(night) {
+			continue
+		}
+		if len(n.walkTown.stops) > 0 || nearCell(k, cellID(n.location())) {
+			n.stepTown(s.game.geo, now)
+		}
+		if nearCell(k, cellID(n.location())) {
+			ghosts = append(ghosts, n)
+		}
+	}
 	if s.visible != nil && s.cell == k {
 		// A temporary spirit elsewhere must not invalidate every player's view.
 		nearby := 0
@@ -914,7 +939,7 @@ func (s *play) syncNPCs() error {
 		if s.game.wing != nil && s.game.wing.mimyu == n {
 			return
 		}
-		if n.monster() || !n.inPeriod(night) {
+		if n.walkTown != nil || n.monster() || !n.inPeriod(night) {
 			return
 		}
 		next[n.id] = n
