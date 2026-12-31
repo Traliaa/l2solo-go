@@ -48,6 +48,26 @@ jobs:
           PGPASSWORD="$QA_CART_PASSWORD" psql -h 127.0.0.1 -p "$QA_CART_PORT" -U postgres -v ON_ERROR_STOP=1 \
             -c "CREATE ROLE qa_cart LOGIN PASSWORD '$QA_CART_PASSWORD'"
           go test -v -count=1 -run '^Test(Lionheart|Rage|Guts|Frenzy|BattleRoar|Bandage|QAVital|QAHealth)Training$' ./internal/interlude
+      - name: Check CT0 field control skills against archived data
+        run: |
+          export QA_CONTROL_DATA="$RUNNER_TEMP/ct0-control"
+          python3 - <<'PY'
+          import os, sys
+          from pathlib import Path
+          sys.path.insert(0, "docs/ct0-0.1.27")
+          import reference
+          root = Path(os.environ["QA_CONTROL_DATA"])
+          files = {f"dist/game/data/stats/{kind}/{lo:05}-{lo+99:05}.xml"
+                   for kind, starts in [("skills", [4000,4100,4200,4300,4400,4500,4600,4700,4900,5100]),
+                                        ("npcs", [20100,20200,20600,20700,20800])]
+                   for lo in starts}
+          for key, raw in reference.read_files({k: (g, d) for k, g, d in reference.catalog() if k in files}):
+              dest = root / Path(key).relative_to("dist/game")
+              dest.parent.mkdir(parents=True, exist_ok=True)
+              dest.write_bytes(raw)
+          PY
+          set -o pipefail
+          go test -v -count=1 -run '^TestLionheartFieldCT0$' ./internal/interlude | sed -E 's/^ +lionheart_field_test.go:([0-9]+): /::error file=internal\/interlude\/lionheart_field_test.go,line=\1::/'
       - name: Test release gate
         run: python3 -m unittest discover -s ops
       - name: Build deployment binary with embedded Svelte

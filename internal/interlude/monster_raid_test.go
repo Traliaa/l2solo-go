@@ -32,7 +32,7 @@ func TestRaidAndComboWorld(t *testing.T) {
 	if err := lab.loadMonsterDots(root); err != nil {
 		t.Fatal(err)
 	}
-	if len(data) != 14 || len(lab.dots) != 676 {
+	if len(data) != 14 || len(lab.dots) != 760 {
 		t.Fatal(len(data), len(lab.dots))
 	}
 	now := time.Unix(100000, 0)

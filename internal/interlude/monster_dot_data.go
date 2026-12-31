@@ -15,6 +15,13 @@ type monsterDotSpec struct {
 }
 
 var monsterDotSpecs = map[int32]monsterDotSpec{
+	4046: {"ONE", "SLEEP", "", "WIT", true},
+	4047: {"ONE", "ROOT_MAGICALLY", "", "WIT", true},
+	4072: {"AURA", "STUN", "PhysicalDamage", "CON", false},
+	4073: {"ONE", "STUN", "PhysicalDamage", "CON", false},
+	4075: {"ONE", "STUN", "", "CON", false},
+	4118: {"AREA", "PARALYZE", "", "MEN", true},
+	4120: {"ONE", "STUN", "PhysicalDamage", "CON", false},
 	4035: {"ONE", "POISON", "", "CON", true},
 	4036: {"AREA", "POISON", "", "CON", true},
 	4088: {"ONE", "BLEEDING", "", "CON", true},
@@ -199,7 +206,7 @@ func (d skillDefinition) monsterDot(spec monsterDotSpec) (*attackSkill, error) {
 	if spec.target != "ONE" {
 		params[&w.area] = d.AreaRange
 	}
-	if spec.magic || d.ID == 4579 || d.ID == 4606 {
+	if spec.magic || d.ID == 4072 || d.ID == 4073 || d.ID == 4075 || d.ID == 4120 || d.ID == 4579 || d.ID == 4606 {
 		params[&w.reuse] = d.RawDelay
 		params[&w.levelBonus] = d.LevelBonus
 	}
@@ -209,7 +216,8 @@ func (d skillDefinition) monsterDot(spec monsterDotSpec) (*attackSkill, error) {
 			return nil, fmt.Errorf("unexpected dispel parameters")
 		}
 	}
-	if d.ID == 5118 && d.RawCost == "" {
+	// Shock 4073 has an unused MP table. Skill.java defaults the missing field to zero.
+	if (d.ID == 4073 || d.ID == 5118) && d.RawCost == "" {
 		delete(params, &w.cost)
 	}
 	if d.ID == 5117 || d.ID == 5118 || d.ID == 4994 {

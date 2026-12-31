@@ -159,6 +159,9 @@ func (s *play) beginMonsterCast(n *npc, now time.Time, roll func(int32) int32, p
 		if n.curses["SILENCE_ALL"].npcCurse != nil || !monsterDotSpecs[w.id].magic && now.Before(n.curses["SILENCE_PHYSICAL"].until) || monsterDotSpecs[w.id].magic && n.curses["SILENCE"].npcCurse != nil {
 			continue
 		}
+		if w.id == 4120 && s.game.npcWeaponKind(n) != "BOW" {
+			continue
+		}
 		if w.reach > 0 && distance3(from, to) >= float64(w.reach) || n.magic != nil && now.Before(n.magic.cooldowns[w.id]) {
 			continue
 		}
@@ -238,6 +241,8 @@ func (w *attackSkill) monsterChanceWithPower(d *npcData, mods *statMods, t templ
 	stat := t.con
 	if farmDebuff(w.id) || monsterDotSpecs[w.id].property == "MEN" {
 		stat = t.men
+	} else if monsterDotSpecs[w.id].property == "WIT" {
+		stat = t.wit
 	}
 	base := float64((w.magicLevel-t.level+3)*w.levelBonus+w.activation+30-stat) * t.professionResistance(w.trait) * t.traits.elementFactor(d.attackPowers(), w)
 	if w.physicalDot() {
