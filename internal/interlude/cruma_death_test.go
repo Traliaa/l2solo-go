@@ -93,7 +93,14 @@ func checkCrumaQADeath(t *testing.T, first *play, n *npc, reader *sql.DB, now ti
 		}
 		must(a.session.close())
 		connect()
-		if position(s.selected) != pos || s.health != s.base().hp*.65 || a.party.home != pos {
+		// RequestRestartPoint puts the actor five units above the floor.
+		// CharacterSelected reprojects the persisted position onto that floor.
+		floor, ok := g.geo.entrySurface(persisted)
+		if !ok || persisted.z != floor.z+5 {
+			t.Fatal("restart surface", persisted, floor.z)
+		}
+		entry := point{persisted.x, persisted.y, floor.z}
+		if position(s.selected) != entry || s.health != s.base().hp*.65 || a.party.home != entry {
 			t.Fatal("second admission", round, s.health)
 		}
 		check(round, 1)
