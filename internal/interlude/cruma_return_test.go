@@ -1,0 +1,263 @@
+package interlude
+
+import (
+	"database/sql"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+// The archive has no .l2j. Synthetic open slopes test the movement and
+// payment handlers, not the physical accessibility of retail map cells.
+func crumaReturnTerrain(t *testing.T) *region {
+	t.Helper()
+	if os.Getenv("QA_CRUMA_GEO") != "" {
+		return qaGateTerrain(t, [2]int32{20, 21}, [2]int32{20, 22})
+	}
+	height := func(x, y, z int32, road []point) int32 {
+		for i, v := range road {
+			d := max(absDelta(x/16, v.x/16), absDelta(y/16, v.y/16))
+			if i == 0 || i == len(road)-1 {
+				d = max(0, d-15)
+			}
+			z = max(z, v.z-16*int32(d))
+		}
+		return z
+	}
+	g := &region{tiles: map[[2]int32]*region{}}
+	for _, k := range []int32{21, 22} {
+		r, err := parseRegion(flatMap(-3024))
+		if err != nil {
+			t.Fatal(err)
+		}
+		g.tiles[[2]int32{20, k}] = r
+		for x := int32(10752); x < 25088; x += 128 {
+			for y := int32(113280); y < 146688; y += 128 {
+				if (y>>15)+18 != k {
+					continue
+				}
+				r.offsets[(x/128)*256+(y&32767)/128] = len(r.data)
+				r.data = append(r.data, 2)
+				for i := range int32(64) {
+					a, b := x+(i/8)*16, y+(i%8)*16
+					top := height(a, b, max(-3800, -3024-max(0, 143500-b)), qaDionHome[:])
+					bottom := height(a, b, -12160, qaCrumaRoad[:])
+					if a < 13000 {
+						bottom = -12088
+					}
+					r.data = append(r.data, 2)
+					r.data = le.AppendUint16(r.data, uint16(top<<1)|15)
+					r.data = le.AppendUint16(r.data, uint16(bottom<<1)|15)
+				}
+			}
+		}
+	}
+	return g
+}
+
+func checkDionReturn(t *testing.T, first *play, reader *sql.DB, root string, data *npcData) {
+	t.Helper()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, g := first.ctx, first.game
+	dir := filepath.Join(root, "data")
+	t.Setenv("QA_CRUMA_DATA", dir)
+	must(g.restart.load(root))
+	g.geo = crumaReturnTerrain(t)
+	if !g.geo.qaRoadOpen(qaDionHome[:]) || !g.geo.qaCrumaOpen() {
+		t.Fatal("route terrain", g.geo.qaRoadOpen(qaDionHome[:]), g.geo.qaCrumaOpen())
+	}
+	points := map[int32]point{}
+	for _, file := range []string{"Dion/DionNPCs.xml", "Others/20_21.xml"} {
+		var doc spawnList
+		must(readDataXML(filepath.Join(dir, "spawns", file), &doc))
+		for _, group := range doc.Groups {
+			for _, row := range group.NPCs {
+				if row.X != nil && row.Y != nil && row.Z != nil && (row.ID != 20214 || *row.X == 20545) {
+					points[row.ID] = point{*row.X, *row.Y, *row.Z}
+				}
+			}
+		}
+	}
+	service := func(id int32, file string) *npc {
+		t.Helper()
+		rows, err := readXMLNPCBatch(filepath.Join(dir, "stats/npcs", file))
+		must(err)
+		for _, d := range rows {
+			if d.ID == id {
+				must(d.loadPages(dir))
+				return &npc{id: 100000 + id, point: points[id], data: d}
+			}
+		}
+		t.Fatal("missing service", id)
+		return nil
+	}
+	trisha := qaOriginalGate(t, first, 30059, "30059", points[30059])
+	trisha.data = service(30059, "30000-30099.xml").data
+	mozella := service(30483, "30400-30499.xml")
+	ponti := service(30484, "30400-30499.xml")
+	hp := int32(data.Stats.HP.Value)
+	target := &npc{id: 87001, data: data, point: points[20214], hp: hp, maxHP: hp, respawn: 35 * time.Second}
+	if trisha.point != (point{15631, 142885, -2704}) || !mozella.data.cruma || !ponti.data.cruma || target.point != (point{20545, 116704, -12131}) {
+		t.Fatal("services", points[30059], points[20214])
+	}
+	campus := courseMap{racial: true, qaEquipment: true, knight: true, populationSecond: true, byID: map[int32][]*npc{}, drops: map[int32][]int32{1805: {20214}}}
+	g.npcs = cells{}
+	for _, n := range []*npc{trisha, mozella, ponti, target} {
+		key := cellID(n.point)
+		g.npcs[key] = append(g.npcs[key], n)
+		campus.byID[n.data.ID] = []*npc{n}
+	}
+	g.mobiles = []*npc{target}
+	path := qaPaths[4]
+	id := trioID{user: first.user, name: path.name, id: first.actor.id, class: path.second}
+	parent := starterFor(id.class)
+	base := g.classes[parent]
+	base.points = []point{trisha.point}
+	g.classes[parent] = base
+	g.active = map[string]bool{id.user: true}
+	spawns := g.restart.town(position(first.selected), first.base().race)
+	if len(spawns) != 12 || g.restart.townName(position(first.selected), first.base().race) != "dion_castle_town" {
+		t.Fatal("Dion spawns", len(spawns))
+	}
+	end := qaDionHome[len(qaDionHome)-1]
+	for _, p := range spawns {
+		z, ok := g.geo.entrySurface(p)
+		if !ok || !first.qaDionTown(p) || distance2(p, end) <= 1200 {
+			t.Fatal("town spawn", p)
+		}
+		p.z = z.z
+		if _, ok := g.geo.qaTrishaStep(p, end); !ok {
+			t.Fatal("Trisha walk", p)
+		}
+	}
+	a := qaActor{path: path, id: id}
+	a.session = worldTrio{g: g, qa: true, campus: campus, members: []*play{first}, ids: []trioID{id}}
+	defer func() {
+		if len(a.session.members) > 0 {
+			if err := a.session.close(); err != nil {
+				t.Error(err)
+			}
+		}
+	}()
+	s := first
+	balance := int32(51500)
+	verify := func() {
+		t.Helper()
+		var saved point
+		var money int32
+		must(reader.QueryRowContext(ctx, "SELECT pos_x,pos_y,pos_z,quantity FROM interlude_characters c JOIN interlude_items i ON i.character_id=c.object_id WHERE c.object_id=$1 AND i.item_id=57", id.id).Scan(&saved.x, &saved.y, &saved.z, &money))
+		if money != balance || s.count(57) != balance || saved != position(s.selected) {
+			t.Fatal("travel receipt", money, balance, saved, position(s.selected))
+		}
+	}
+	reconnect := func() {
+		t.Helper()
+		must(a.session.close())
+		verify()
+		before := position(s.selected)
+		must(a.session.open(ctx, []trioID{id}))
+		s = a.session.members[0]
+		s.combatRoll = first.combatRoll
+		if distance3(before, position(s.selected)) > 6 || s.count(57) != balance || s.craftRank() != 4 || s.count(1805) != 0 {
+			t.Fatal("return reentry", before, position(s.selected), s.count(57), s.craftRank())
+		}
+		a.party = huntingParty{members: a.session.members, campus: &campus}
+		a.party.qaAnchor(s)
+		a.snapshot()
+	}
+	now := time.Now()
+	landing := point{17225, 114173, -3440}
+	if first.qaMaterialGate(30059, landing, 2300, 0, now) != 9 || first.qaMaterialGate(30059, landing, 2300, balance, now) != -1 || first.qaMaterialGate(30059, landing, 2301, 0, now) != -1 {
+		t.Fatal("fare or reserve")
+	}
+	if _, ok := (&region{tiles: map[[2]int32]*region{}}).qaTrishaStep(spawns[0], end); ok {
+		t.Fatal("missing geodata")
+	}
+	tick := func() {
+		t.Helper()
+		cursor, prior := a.party.response.cursor, a.party.trip
+		must(a.party.pulse(now))
+		a.snapshot()
+		a.observeHunt(now, cursor, prior)
+		now = now.Add(200 * time.Millisecond)
+	}
+	first.takeDamageAt(first.health, now)
+	reconnect()
+	tick()
+	if !s.qaDionTown(position(s.selected)) || s.health != s.base().hp*.65 {
+		t.Fatal("town", position(s.selected), s.health)
+	}
+	verify()
+	reconnect()
+	walked, paid, entered, insideWalk := false, false, false, false
+	for i := 0; i < 1100; i++ {
+		before := position(s.selected)
+		tick()
+		pos := position(s.selected)
+		switch {
+		case !paid && distance3(pos, mozella.point) < 200:
+			if !walked || distance3(before, trisha.point) > 220 {
+				t.Fatal("Trisha range", before)
+			}
+			fee := g.gates[30059][9].normalCost(44, false, now.Add(-200*time.Millisecond))
+			if fee != 2300 && fee != 1150 {
+				t.Fatal("Trisha fee", fee)
+			}
+			balance -= fee
+			paid = true
+			verify()
+			reconnect()
+		case !entered && distance3(pos, ponti.point) < 200:
+			if !paid || distance3(before, mozella.point) > 250 {
+				t.Fatal("Mozella range", before)
+			}
+			entered = true
+			verify()
+			reconnect()
+		case !paid && pos != before:
+			walked = true
+		case entered && !insideWalk && distance3(pos, ponti.point) > 500:
+			insideWalk = true
+			reconnect()
+		}
+		if s.count(57) != balance {
+			t.Fatal("duplicate fare", s.count(57), balance)
+		}
+		if insideWalk && s.qaTravel.crumaField && s.target == target.id && (s.auto == target || s.closingOn != nil) {
+			return
+		}
+	}
+	t.Fatal("return stalled", position(s.selected), walked, paid, entered, insideWalk, s.qaShotScroll(), s.target, len(s.visible), a.party.trip != nil, s.qaMiss != nil)
+}
+
+func TestQAMaterialWalkClock(t *testing.T) {
+	s := qaMidHunter(t, qaPaths[4])
+	s.writes = nil
+	s.health = 100
+	geo, err := parseRegion(flatMap(spawnZ))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.game.geo = geo
+	from := position(s.selected)
+	for _, offset := range []time.Duration{-time.Minute, time.Minute} {
+		now := time.Now().Add(offset)
+		start := position(s.selected)
+		goal := point{from.x + 600, from.y, from.z}
+		ok, err := s.qaMaterialMove(goal, now)
+		if err != nil || !ok || !s.move.start.Equal(now) {
+			t.Fatal("walk start", ok, err, s.move.start.Sub(now))
+		}
+		s.advance(now.Add(200 * time.Millisecond))
+		if d := distance2(start, position(s.selected)); d < 1 || d > float64(s.speed())/5+1 {
+			t.Fatal("walk distance", d)
+		}
+		s.stopMoving()
+	}
+}

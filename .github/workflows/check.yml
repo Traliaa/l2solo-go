@@ -72,6 +72,12 @@ jobs:
                         "dist/game/data/stats/items/00800-00899.xml",
                         "dist/game/data/stats/items/01400-01499.xml",
                         "dist/game/data/stats/items/01700-01799.xml"})
+          files.update("dist/game/data/" + path for path in [
+              "mapregion/dion_castle_town.xml", "zones/respawn.xml", "spawns/Dion/DionNPCs.xml",
+              "stats/npcs/30000-30099.xml", "stats/npcs/30400-30499.xml",
+              "teleporters/town/30059.xml", "teleporters/others/30484.xml",
+              "html/teleporter/30059.htm", "html/teleporter/30484.htm", "html/teleporter/teleports.htm",
+              "scripts/ai/areas/CrumaTower/30483.html", "scripts/ai/areas/CrumaTower/30483-1.html"])
           for key, raw in reference.read_files({k: (g, d) for k, g, d in reference.catalog() if k in files}):
               dest = root / Path(key).relative_to("dist/game")
               dest.parent.mkdir(parents=True, exist_ok=True)

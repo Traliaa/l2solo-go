@@ -89,10 +89,10 @@ func (t *huntingParty) qaCrumaPulse(s *play, now time.Time) (bool, error) {
 			return busy, err
 		}
 	}
-	if !outside && !underground {
+	if !outside && !underground && !s.qaDionTown(from) {
 		return false, nil
 	}
-	if outside && (!surface || q.dionReturn) {
+	if !underground && (!surface || q.dionReturn) {
 		return t.qaDionPulse(s, now)
 	}
 	if surface {

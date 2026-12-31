@@ -110,6 +110,42 @@ func (s *play) qaMaterialVisit(n *npc, index int, now time.Time) (bool, error) {
 	return true, err
 }
 
+// The twelve non-chaotic town spawns are east of Trisha, beyond the
+// local talk-point search. Revalidate the walk after a disconnect too.
+func (s *play) qaDionTown(p point) bool {
+	return p.x >= 15000 && p.x <= 20000 && p.y >= 142000 && p.y <= 146300 && p.z >= -3450 && p.z <= -2450 &&
+		s.game.restart.townName(p, s.base().race) == "dion_castle_town"
+}
+
+// Require a complete chain of safe clicks to the known road end near
+// Trisha. Never rely on a destination clipped at a wall.
+func (r *region) qaTrishaStep(from, to point) (point, bool) {
+	if r.qaWalkSegment(from, to) {
+		return to, true
+	}
+	if distance2(from, to) > 3000 {
+		mid := point{(from.x + to.x) / 2, (from.y + to.y) / 2, (from.z + to.z) / 2}
+		if z, ok := r.nearest(mid); ok {
+			mid.z = z.z
+			if r.qaWalkSegment(from, mid) && r.qaWalkSegment(mid, to) {
+				return mid, true
+			}
+		}
+	}
+	path := r.huntPath(from, to)
+	if len(path) == 0 || path[len(path)-1] != to || distance2(path[0], to) >= distance2(from, to) {
+		return point{}, false
+	}
+	prev := from
+	for _, p := range path {
+		if !r.qaWalkSegment(prev, p) {
+			return point{}, false
+		}
+		prev = p
+	}
+	return path[0], true
+}
+
 func (t *huntingParty) qaDionPulse(s *play, now time.Time) (bool, error) {
 	from, g, q := position(s.selected), s.game.geo, &s.qaTravel
 	road := qaDionHome[:]
@@ -130,7 +166,7 @@ func (t *huntingParty) qaDionPulse(s *play, now time.Time) (bool, error) {
 		}
 		return false, nil
 	}
-	if now.Before(q.crumaNext) || s.qaHunting(now) || distance3(from, road[len(road)-1]) > 1200 || t.qaExcuro(s, now) == nil {
+	if now.Before(q.crumaNext) || s.qaHunting(now) || distance3(from, road[len(road)-1]) > 1200 && !s.qaDionTown(from) || t.qaExcuro(s, now) == nil {
 		return false, nil
 	}
 	landing := point{17225, 114173, -3440}
@@ -146,6 +182,13 @@ func (t *huntingParty) qaDionPulse(s *play, now time.Time) (bool, error) {
 	}
 	for _, n := range t.campus.byID[30059] {
 		if distance3(from, n.location()) > 1200 {
+			end := road[len(road)-1]
+			if s.qaDionTown(from) && n.data.Type == "Teleporter" && distance3(end, n.location()) < 160 && g.canSeeTarget(end, n.location()) {
+				if step, ok := g.qaTrishaStep(from, end); ok {
+					return s.qaMaterialMove(step, now)
+				}
+				q.crumaRetry = now.Add(10 * time.Second)
+			}
 			continue
 		}
 		busy, err := s.qaMaterialVisit(n, index, now)
