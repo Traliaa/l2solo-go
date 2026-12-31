@@ -35,11 +35,11 @@
 "CommonRoom.java","78c6db4881539d868bd630408138c096b7f744e5a4c62ff45b6bfdcec9a4dc8e","pending",
 "Council.java","91ad3cd7f07e3dd47f7b24875b19de885edc17aa6d1c422fb70780d2e988dadf","pending",
 "Court.java","9a47a9d85b80bd422620d4203b6bbf2587a9607691c8b8d6f74c757df9123106","pending",
-"Crew.java","56027a6160a255e4e55bd85348d1b1ea453d67c012cbb7f2cd630ce9e6136c5e","pending",
+"Crew.java","56027a6160a255e4e55bd85348d1b1ea453d67c012cbb7f2cd630ce9e6136c5e","partial","world_bartz_clan_crew.go"
 "DayPlan.java","e0632c21e49b6365dc001f07e7c902cf99a989a53187ab8e0c088a825a330a37","logic","dayplan.go"
 "Dialogue.java","a5374253a40f464b7cc100eb092215008dcf496b62f7cff76935c777c4fb2e9a","partial","world_bartz_chat.go, hunt_chat.go, world_bartz_talk_party.go"
 "Diplomacy.java","6c94af9585788ed64329e3f05c36c47e4aaf9097839ace168e1a8bea0ddd1a2a","partial","world_bartz_clan_bots_only.go"
-"EscapeRoute.java","8fc63caee256a028cf27b9bec49f24205fac5fb8c5a372a9f2d330d18c955440","pending",
+"EscapeRoute.java","8fc63caee256a028cf27b9bec49f24205fac5fb8c5a372a9f2d330d18c955440","partial","world_bartz_raid_expiry.go, world_bartz_raid_travel.go"
 "Expeditions.java","10081a7a96567c4ffd40798bbb72c7e34cae9e9a7935240c0e482b1ab0f341c0","excluded",
 "FaceTrade.java","1bd00e2f49e307b79613539a312900c6307e78c852f38ce62b58b60befce1c2d","partial","world_bartz_peer_match.go, market_inventory.go"
 "FarmArrival.java","1835227eb6f77ad22e70d1c862079cbfff676a5e5d6877086885f4f5099354b6","partial","world_bartz_farm_arrival.go"
@@ -132,7 +132,7 @@
 "PriceBook.java","e1f659aea3417746f428addde2d8d081d2fb63263d523fe5e8b1a9c2cb14c156","partial","world_bartz_peer_match.go + world_bartz_giran_quotes.go + world_bartz_giran_competition.go + world_bartz_giran_history.go + world_bartz_giran_demand.go"
 "ProofParty.java","543cf5141b5eedadfaf807280a44f9dc3f8227c3dddbf9bbbf22d90908d3866a","pending",
 "ProofRuns.java","933f3e01b915efd3edba6d731acf2123cfda6b012256d1885ac244010acd2e9b","pending",
-"PublicDeal.java","206bba31b0171728fa8a632545d23520243d241586de5b15e611a98e2f98a937","pending",
+"PublicDeal.java","206bba31b0171728fa8a632545d23520243d241586de5b15e611a98e2f98a937","partial","world_bartz_counter.go"
 "PublicParty.java","49c7de1d8f9cec0d7f3869380aaac2154ecb5359da768951d921257dbd673e96","pending",
 "PublicSquare.java","55190e5b2f7db313b4b5b96419ffb168622aa1ca856bcd54276c082136b5082c","pending",
 "RaidBattle.java","840022b4c609804e0a3796faa35938f8c1e267ef1727c9a77c21f0ba8bd2887c","partial","world_bartz_raid.go + world_bartz_raid_loot.go"

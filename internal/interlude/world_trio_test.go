@@ -227,6 +227,10 @@ func TestWorldOneTrio(t *testing.T) {
 			testBartzUrgentStorage(t, g)
 			return
 		}
+		if os.Getenv("TEST_TRIO_STALL_TIMEOUT") == "1" {
+			testBartzStallTimeoutStorage(t, g)
+			return
+		}
 		if os.Getenv("TEST_TRIO_ROUTE") == "1" {
 			testBartzRouteStorage(t, g)
 			return
