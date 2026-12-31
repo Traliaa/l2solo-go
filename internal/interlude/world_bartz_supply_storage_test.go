@@ -107,6 +107,11 @@ func testClanFundStorage(t *testing.T, w *worldTrio, guest *play, now time.Time)
 	n := &npc{id: 810021, point: position(member.selected), data: &npcData{ID: 30140, Type: "Warehouse", pages: map[int]string{0: `<html><body><a action="bypass -h npc_%objectId%_DepositC" msg="1039">Deposit</a></body></html>`}}}
 	n.x += 100
 	member.visible = map[int32]*npc{n.id: n}
+	t.Setenv(clanGuardFlag, os.Getenv("TEST_TRIO_CLAN_GUARD"))
+	if os.Getenv("TEST_TRIO_CLAN_GUARD") == "1" {
+		checkClanFundGuard(t, w, member, guest, now)
+		now = now.Add(6 * time.Second)
+	}
 	wantDeposit, wantWallet := 27323, int32(72647)
 	if os.Getenv("TEST_TRIO_CLAN_BUDGET") == "1" {
 		// 100000 minus 18000 living reserve, 30 fee and 5400 for level 20.
