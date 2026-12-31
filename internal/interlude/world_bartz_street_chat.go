@@ -9,6 +9,8 @@ import (
 // Street.Listener and pump, limited to local, factual answers. CT0
 // delivers ordinary public packets to the session before this hook.
 type streetInput struct {
+	follow  streetTopic
+	named   bool
 	human   *participant
 	channel int32
 	market  bool
@@ -43,19 +45,21 @@ func (v *streetWalk) hear(msg packet) bool {
 	if tail == nil || len(tail) != 0 || strings.ContainsAny(text, "/@.\b<>") || strings.HasPrefix(text, "[Бот]") {
 		return false
 	}
-	if first, body, named := strings.Cut(text, ","); named {
+	first, body, named := strings.Cut(text, ",")
+	if named {
 		if !strings.EqualFold(strings.TrimSpace(first), s.actor.name) {
 			return false
 		}
 		text = body
 	}
 	market := false
-	switch strings.ToLower(strings.TrimRight(strings.TrimSpace(text), " ?!")) {
+	key := strings.ToLower(strings.TrimRight(strings.TrimSpace(text), " ?!"))
+	switch key {
 	case "где рынок", "где лавки", "гиран рынок", "рынок гиран", "рынок гирана":
 		market = true
 	case "есть кто", "кто живой", "кто тут", "кто жив", "кто здесь", "кто рядом":
 	default:
-		return false
+		return v.acceptFollow(int32(le.Uint32(msg[1:])), name, ch, key)
 	}
 	if v.input != nil {
 		return true
@@ -68,12 +72,13 @@ func (v *streetWalk) hear(msg packet) bool {
 	valid := g.chat[h] != nil && g.chat[s.actor] == s.inbox && h.deal == nil
 	g.mu.Unlock()
 	if valid {
-		v.input = &streetInput{human: h, channel: ch, market: market}
+		v.input = &streetInput{human: h, channel: ch, market: market, named: named}
 	}
 	return true
 }
 
 func (v *streetWalk) pump(now time.Time) {
+	v.expireThread(now)
 	q := v.input
 	if q == nil {
 		return
@@ -81,7 +86,7 @@ func (v *streetWalk) pump(now time.Time) {
 	desk := &v.world.giranStalls
 	s := v.walker
 	g := s.game
-	if !g.bartzChatEnabled() || v.returning || now.Before(desk.street.slow) || now.Before(v.spokeUntil) || now.Before(s.bartzReplyAfter) || !v.audible(q.human) {
+	if !g.bartzChatEnabled() || v.returning || q.follow == 0 && (now.Before(desk.street.slow) || now.Before(v.spokeUntil)) || now.Before(s.bartzReplyAfter) || !v.audible(q.human) {
 		v.input = nil
 		return
 	}
@@ -94,7 +99,7 @@ func (v *streetWalk) pump(now time.Time) {
 		q.at = now
 		return
 	}
-	if now.Sub(q.at) < 900*time.Millisecond {
+	if now.Sub(q.at) < 900*time.Millisecond || now.Before(desk.street.slow) {
 		return
 	}
 	v.input = nil
@@ -104,6 +109,14 @@ func (v *streetWalk) pump(now time.Time) {
 	line := "я тут, смотрю витрины."
 	if q.market {
 		line = "рынок на площади Гирана. Сейчас торгует " + v.merchant.name + "."
+	}
+	if q.follow != 0 {
+		line = v.followLine(q)
+		if line == "" {
+			return
+		}
+	} else if v.threadEnabled() && !v.speaker(q, now) {
+		return
 	}
 	text := "[Бот] " + q.human.name + ", " + line
 	if len(utf16.Encode([]rune(text))) > 105 {
@@ -117,6 +130,7 @@ func (v *streetWalk) pump(now time.Time) {
 	}
 	desk.street.slow = now.Add(2400 * time.Millisecond)
 	v.spokeUntil = now.Add(60 * time.Second)
+	v.remember(q, now)
 	for _, peer := range s.peers {
 		h := peer.actor
 		if h != q.human && v.audible(h) && g.chat[h] != nil {

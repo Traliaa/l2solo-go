@@ -1,6 +1,7 @@
 package interlude
 
 import (
+	"os"
 	"testing"
 	"time"
 )
@@ -56,6 +57,11 @@ func checkStreetStorage(t *testing.T, w *worldTrio) {
 	defer h.leave()
 	h.publishPeer()
 	syncPlayers(t, h, s, shop)
+	var other *play
+	if os.Getenv("TEST_TRIO_THREAD") == "1" {
+		other = threadListener(t, w, s, h)
+		defer other.leave()
+	}
 	w.members = append(w.members, s)
 	w.parties = append(w.parties, &huntingParty{members: []*play{s}})
 	now := w.giranStalls.active[shop].Add(-50 * time.Second)
@@ -75,6 +81,9 @@ func checkStreetStorage(t *testing.T, w *worldTrio) {
 		if i == 6 {
 			checkSaleInbox(t, h, s, "[Бот] Visitor, рынок на площади Гирана. Сейчас торгует Seller.")
 		}
+		if other != nil {
+			checkThreadStep(t, i, s, h, other, plan)
+		}
 		here := position(s.selected)
 		if distance3(here, previous) > 100 {
 			t.Fatal("jump", previous, here)
@@ -90,6 +99,9 @@ func checkStreetStorage(t *testing.T, w *worldTrio) {
 		t.Fatal("street cycle", plan.returning, paused, position(s.selected), at)
 	}
 	must(s.loadBags(ctx))
+	if other != nil && (plan.thread != nil || plan.pause.IsZero() || len(other.inbox) != 0) {
+		t.Fatal("thread still active")
+	}
 	checkSaleInbox(t, h, s, "")
 	must(shop.loadBags(ctx))
 	var rows int
