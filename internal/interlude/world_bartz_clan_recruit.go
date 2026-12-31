@@ -52,7 +52,7 @@ func (w *worldTrio) tryBartzClanRecruit(now time.Time) (*huntingParty, error) {
 		}
 		state.recruitTurn = (index + 1) % len(w.parties)
 		state.recruit = now.Add(15 * time.Second)
-		ok, err := lead.bartzRecruitMate(mate, now)
+		ok, err := w.bartzRecruitMate(p, lead, mate, now)
 		if !ok || err != nil {
 			return nil, err
 		}
@@ -63,7 +63,14 @@ func (w *worldTrio) tryBartzClanRecruit(now time.Time) (*huntingParty, error) {
 
 // ClanRoster avoids sending an invitation for a full clan. Enlist still
 // checks capacity under the clan row lock when the bot actually accepts.
-func (lead *play) bartzRecruitMate(mate *play, now time.Time) (bool, error) {
+func (w *worldTrio) bartzRecruitMate(p *huntingParty, lead, mate *play, now time.Time) (bool, error) {
+	var crew *bartzRecruitCrew
+	if w.bartzClanWorkEnabled(clanCrewFlag) {
+		crew = &bartzRecruitCrew{party: p, leader: lead, candidate: mate, roster: lead.actor.roster()}
+		if !crew.ready(w, now) {
+			return false, nil
+		}
+	}
 	ctx, cancel := context.WithTimeout(lead.ctx, 3*time.Second)
 	defer cancel()
 	rows, err := lead.game.q.ClanRoster(ctx, lead.actor.id)
@@ -82,6 +89,9 @@ func (lead *play) bartzRecruitMate(mate *play, now time.Time) (bool, error) {
 			mate.publishPeer()
 			return false, nil
 		}
+	}
+	if crew != nil {
+		return crew.invite(w, now)
 	}
 	return lead.bartzClanInvite(mate, now)
 }

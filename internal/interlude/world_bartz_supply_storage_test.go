@@ -103,6 +103,9 @@ func testClanFundStorage(t *testing.T, w *worldTrio, guest *play, now time.Time)
 		return
 	}
 	t.Setenv(clanBudgetFlag, os.Getenv("TEST_TRIO_CLAN_BUDGET"))
+	if os.Getenv("TEST_TRIO_CLAN_CREW") == "1" {
+		now = testClanCrewStorage(t, w, guest, now)
+	}
 	p := w.parties[0]
 	lead, member := p.members[0], p.members[1]
 	if got, err := w.tryBartzClanRecruit(now); err != nil || got != p || member.actor.clan.id != lead.actor.id || member.actor.clan.leader {
