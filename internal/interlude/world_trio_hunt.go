@@ -93,6 +93,11 @@ func (t *huntingParty) pulse(now time.Time) error {
 			}
 		}
 	}
+	if t.formation.journey != nil {
+		if busy, err := t.deskGather(now); busy || err != nil {
+			return err
+		}
+	}
 	if busy, err := t.bartzRaidPulse(now); busy || err != nil {
 		return err
 	}
@@ -393,7 +398,7 @@ func (t *huntingParty) pulse(now time.Time) error {
 			}
 		}
 		if n := t.focus; n != nil && s.visible[n.id] == n {
-			if t.yieldDamage(s, n, now) {
+			if t.yieldDamage(s, n, now) || t.deskYield(s, n, now) {
 				continue
 			}
 			if s == spoiler {
@@ -496,6 +501,9 @@ func (t *huntingParty) priorityWithin(n *npc, now time.Time, radius float64) int
 		}
 	}
 	if enemy == nil && lead.qaPilot && !huntSpawn(n) {
+		return 0
+	}
+	if j := t.formation.journey; enemy == nil && j != nil && !j.accepts(n, lead, now) {
 		return 0
 	}
 	if enemy == nil && t.fieldLevel > 0 && (n.data.Level > t.fieldLevel+1 || t.fieldFound && n.data.Level+3 < t.fieldLevel || n.data.Level+7 < t.fieldLevel) {

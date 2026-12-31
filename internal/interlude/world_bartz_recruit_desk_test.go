@@ -207,6 +207,10 @@ func TestBartzRecruitDeskReorganize(t *testing.T) {
 }
 
 func testBartzRecruitDeskStorage(t *testing.T, g *Game) {
+	runDeskStorage(t, g, false)
+}
+
+func runDeskStorage(t *testing.T, g *Game, journey bool) {
 	t.Helper()
 	player := guildStoragePlayers(t, g)
 	t.Setenv(guildRecruitFlag, "")
@@ -267,6 +271,10 @@ func testBartzRecruitDeskStorage(t *testing.T, g *Game) {
 		t.Fatal("invalid baseline")
 	}
 	t.Setenv(recruitDeskFlag, "1")
+	if journey {
+		checkJourneyHunt(t, &w, now, before)
+		return
+	}
 	if err := w.partyTick(now.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
