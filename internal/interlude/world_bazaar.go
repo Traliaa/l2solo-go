@@ -192,6 +192,9 @@ func (s *play) endVisit(now time.Time) {
 
 func (t *huntingParty) marketPulse(now time.Time) (bool, error) {
 	for _, s := range t.members {
+		if active, err := s.waitSquarePurchase(t, now); active || err != nil {
+			return active, err
+		}
 		if s.waitSquareReply(t, now) {
 			return true, nil
 		}

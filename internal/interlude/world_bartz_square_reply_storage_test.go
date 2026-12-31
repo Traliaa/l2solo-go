@@ -1,6 +1,7 @@
 package interlude
 
 import (
+	"os"
 	"testing"
 	"time"
 )
@@ -72,6 +73,10 @@ func checkReplyStorage(t *testing.T, w *worldTrio, a, b, p *play, now time.Time)
 	checkSaleInbox(t, p, b, "")
 	must(w.market(now.Add(squareReplyDelay)))
 	checkSaleInbox(t, p, b, "[Бот] Seller, у меня SS NG, 100 шт. по 2 адены.")
+	if os.Getenv("TEST_TRIO_PURCHASE") == "1" {
+		checkPurchaseStorage(t, w, a, b, p, now.Add(squareReplyDelay))
+		return
+	}
 	must(w.market(now.Add(15 * time.Second)))
 	checkSaleInbox(t, p, b, "")
 	must(b.loadBags(t.Context()))
