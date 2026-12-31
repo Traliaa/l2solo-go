@@ -7,6 +7,7 @@ import (
 )
 
 type bartzStallMarket struct {
+	square      squareBoard
 	neighbours  neighbourDesk
 	meet        bazaarDesk
 	sale        giranSale
@@ -173,6 +174,7 @@ func (s *play) openBartzStall(mode byte, lines []goodsLine) error {
 func (t *worldTrio) bartzStalls(now time.Time) error {
 	m := &t.giranStalls
 	m.meet.pulse(t, now)
+	m.square.closed = nil
 	m.neighbours.expire(t.g, now)
 	m.sale.expire(now)
 	t.expireGiranBooks(now)
@@ -230,6 +232,9 @@ func (t *worldTrio) bartzStalls(now time.Time) error {
 			}
 			if err := s.closePrivate(); err != nil {
 				return err
+			}
+			if expired && !unsafe && m.square.closed == nil && squareEnabled(t.g) {
+				m.square.closed = s
 			}
 			continue
 		}

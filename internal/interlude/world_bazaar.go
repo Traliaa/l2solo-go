@@ -3,6 +3,7 @@ package interlude
 import "time"
 
 type botBazaar struct {
+	square                 *squareBoard
 	neighbours             *neighbourDesk
 	meet                   *bazaarDesk
 	stock                  *stockBook

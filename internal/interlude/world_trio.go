@@ -36,6 +36,8 @@ type trioSink struct{ net.Conn }
 func (trioSink) Write(b []byte) (int, error) { return len(b), nil }
 
 type worldTrio struct {
+	rumors rumorClock
+
 	travelLog   bartzTravelLog
 	clanPlans   bartzClanPlans
 	clanWork    bartzClanWork
@@ -59,6 +61,7 @@ type worldTrio struct {
 	conn        *sql.Conn
 	ids         []trioID
 	parties     []*huntingParty
+	recruitDesk bartzRecruitDesk
 	members     []*play
 	rev         int64
 }
@@ -154,6 +157,7 @@ func (t *worldTrio) run(ctx context.Context) error {
 
 func (t *worldTrio) partyTick(now time.Time) error {
 	defer t.travelLog.flush()
+	t.spreadRumors(now)
 	t.beginHunts()
 	if err := t.bartzRaidBuy(now); err != nil {
 		return err
@@ -185,6 +189,7 @@ func (t *worldTrio) partyTick(now time.Time) error {
 			return err
 		}
 	}
+	t.recruitHunters(now, clanParty)
 parties:
 	for offset := range t.parties {
 		party := t.parties[t.huntIndex(offset)]

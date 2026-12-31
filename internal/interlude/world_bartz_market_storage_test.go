@@ -149,6 +149,10 @@ func testBartzPeerStorage(t *testing.T, g *Game) {
 				cash = 100000
 			}
 			exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,57,$2)", id, cash)
+			if os.Getenv("TEST_TRIO_SQUARE") == "1" {
+				raidKitFixture(g)
+				exec("INSERT INTO interlude_items(character_id,item_id,quantity,equipped_slot) VALUES ($1,1,1,7)", id)
+			}
 		}
 		if stalls && os.Getenv("TEST_TRIO_SHOT_TRADE") == "1" {
 			t.Setenv("L2SOLO_BARTZ_GIRAN", "")
@@ -228,6 +232,9 @@ func testBartzPeerStorage(t *testing.T, g *Game) {
 	}
 	if moving {
 		testGiranJourney(t, &w, at)
+		if os.Getenv("TEST_TRIO_SQUARE") == "1" {
+			testSquareDelivery(t, &w, w.members[0])
+		}
 		return
 	}
 	seller, buyer := w.members[0], w.members[1]

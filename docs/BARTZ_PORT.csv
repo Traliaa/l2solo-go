@@ -134,7 +134,7 @@
 "ProofRuns.java","933f3e01b915efd3edba6d731acf2123cfda6b012256d1885ac244010acd2e9b","pending",
 "PublicDeal.java","206bba31b0171728fa8a632545d23520243d241586de5b15e611a98e2f98a937","partial","world_bartz_counter.go"
 "PublicParty.java","49c7de1d8f9cec0d7f3869380aaac2154ecb5359da768951d921257dbd673e96","partial","world_bartz_public_party.go"
-"PublicSquare.java","55190e5b2f7db313b4b5b96419ffb168622aa1ca856bcd54276c082136b5082c","pending",
+"PublicSquare.java","55190e5b2f7db313b4b5b96419ffb168622aa1ca856bcd54276c082136b5082c","partial","world_bartz_square.go"
 "RaidBattle.java","840022b4c609804e0a3796faa35938f8c1e267ef1727c9a77c21f0ba8bd2887c","partial","world_bartz_raid.go + world_bartz_raid_loot.go"
 "RaidBoard.java","cc5927aff6d2f15d24d458382f9643923b315236ffa64a74d3f57d472715b8b9","partial","world_bartz_mass.go + world_bartz_mass_coalition.go + world_bartz_raid_regroup.go"
 "RaidCare.java","ca592a4c431e6db9a1d2f8632e05ab004dc0a45fc9308f5102a62c1b0f421f86","partial","world_bartz_raid.go"
@@ -151,7 +151,7 @@
 "RangedFire.java","0df8bbd7e3ce3e6a523c384ccbd0af96fafa947dac7f6e5cd1be5ff6202019a0","partial","world_bartz_combat.go"
 "RecipeDepot.java","8781d1d062635d5b3709477c243a2eb32be5a426515ede76f4523ccaccf0f246","partial","world_bartz_recipe_depot.go"
 "RecoveryPlan.java","39ce2a602ca0920b11f32b8f4d0ef3112d3f2c0a46f690dc70f4a9d77f656bf6","partial","world_bartz_clan_recovery.go"
-"RecruitDesk.java","cb49000fdef862efe48c3a0a9f8aac27da3808044103bd80eefd01d1fc12fab2","pending",
+"RecruitDesk.java","cb49000fdef862efe48c3a0a9f8aac27da3808044103bd80eefd01d1fc12fab2","partial","world_bartz_recruit_desk.go"
 "Regulars.java","7a53f47bdabdfe579fe4cded6e53c272ea04337fc9183ed19a984ba9e85f5fa1","partial","world_bartz_clan_regulars.go"
 "Relief.java","a024c641b04a8072634406cb3a6cd20a049faa49a594cdf81eebaa5b58d1cfe3","partial","world_bartz_referral.go"
 "RemoteCall.java","6988623b43cd52d6bd71a73a6c2ebf4f11c1464c981bfbb7d86050f3e9715ff3","pending",
@@ -160,7 +160,7 @@
 "RolePlan.java","f9fb4159cdb7db71828b4db0333239c54908077fd2b51d639682f644647fa748","partial","world_bartz_clan_roles.go"
 "Route26.java","511337aed2ee6dc177c714704720a16bc16e589f09b5f384ed319b03280f32fe","pending",
 "RumorNet.java","0bed04d70c4806ca37fc519a10e67ca1da31b976411cf65a8f888b6afab52f82","pending",
-"Rumors.java","87795aaf282b5e1a06e523f7ccd9cceeb4d4db3ef68242502039a2423a74b5f5","pending",
+"Rumors.java","87795aaf282b5e1a06e523f7ccd9cceeb4d4db3ef68242502039a2423a74b5f5","partial","world_bartz_rumors.go"
 "Seat.java","27e0e0206cd84c80e62a78dfba10904ed9ad7d945b250342d7585305abab120b","pending",
 "ShopKits.java","4ab0b1b9444af78e3d43c091f38e2315e8e51d24241ccc953ff5e0fae48a243d","partial","world_bartz_kit.go"
 "ShotPouch.java","28962c3f2a1060deea026cab94dacf686a3729b40bd0e574bc0b12e7ca712215","partial","world_bartz_shots.go, world_town.go"
