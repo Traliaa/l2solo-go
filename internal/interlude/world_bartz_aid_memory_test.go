@@ -89,6 +89,14 @@ func testBartzAidStorage(t *testing.T, g *Game) {
 		if err := goose.DownToContext(ctx, g.db, "migrations", 72); err == nil || !strings.Contains(err.Error(), "Archive bot aid history before downgrade") {
 			t.Fatal("unprotected downgrade", err)
 		}
+		// Goose commits each newer downgrade before the guard at 073.
+		// Restore the full schema in this disposable cluster before a new login.
+		must(goose.UpContext(ctx, g.db, "migrations"))
+		var saved int
+		must(g.db.QueryRowContext(ctx, "SELECT count(*) FROM public.bot_aid_memory WHERE helper=$1 AND witness=$2 AND cast_ns=$3", h.id, bot.id, rows[0].CastNs).Scan(&saved))
+		if saved != 1 {
+			t.Fatal("aid receipt lost across guarded downgrade", saved)
+		}
 		event := time.Unix(0, rows[0].CastNs)
 		if b.saveAid(h, bot, event, 5) != nil {
 			t.Fatal("duplicate")
