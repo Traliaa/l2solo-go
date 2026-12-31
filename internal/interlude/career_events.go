@@ -11,6 +11,14 @@ import (
 	"time"
 )
 
+func secondFighterStep(r pr.Second) fighterStep {
+	step := fighterStep{parent: int32(r.Parent), class: int32(r.Class), level: 40, coupon: 8870}
+	for _, proof := range r.Proofs() {
+		step.proofs = append(step.proofs, int32(proof))
+	}
+	return step
+}
+
 func (s *play) careerMenu(n *npc, html string) string {
 	c := s.game.careers
 	clear(s.career.dialogs)
@@ -112,11 +120,7 @@ func (s *play) careerDialog(cmd string) (bool, error) {
 			return refuse()
 		}
 		if _, ok := pr.Promotion(int(n.data.ID), r.Parent, a, lvl, bag); ok {
-			step := fighterStep{parent: int32(r.Parent), class: int32(r.Class), level: 40, coupon: 8870}
-			for _, proof := range r.Proofs() {
-				step.proofs = append(step.proofs, int32(proof))
-			}
-			if err := s.promoteFighter(step); err != nil {
+			if err := s.promoteFighter(secondFighterStep(r)); err != nil {
 				return true, s.exchangeResult(err)
 			}
 			if script == "DarkElfChange2" {

@@ -356,29 +356,35 @@ func (s *play) attemptPromotion(step fighterStep) (int, error) {
 	return step.low + 2, s.promoteFighter(step)
 }
 
+func (s *play) applyPromotion(ctx context.Context, q *storage.Queries, step fighterStep) error {
+	id := s.selected.ObjectID
+	changed, e := q.PromoteFighter(ctx, storage.PromoteFighterParams{OwnerName: s.user, ObjectID: id, PreviousClass: step.parent, NextClass: step.class, MinXp: s.game.experience.ToLevel[step.level]})
+	if e != nil {
+		return e
+	}
+	if changed != 1 {
+		return errRefused
+	}
+	for _, item := range step.proofs {
+		removed, e := q.ConsumeFighterProof(ctx, storage.ConsumeFighterProofParams{OwnerName: s.user, ObjectID: id, ItemID: item})
+		if e != nil {
+			return e
+		}
+		// CT0 village masters call takeItems(..., -1) for each proof.
+		// Consume all matching unequipped stacks, require at least one.
+		if removed == 0 {
+			return errRefused
+		}
+	}
+	return s.give(ctx, q, step.coupon, 15)
+}
+
 func (s *play) promoteFighter(step fighterStep) error {
 	if step.level == 40 && s.game.classes[step.class].class != step.class {
 		return errRefused
 	}
-	id := s.selected.ObjectID
 	err := s.exchange(func(ctx context.Context, q *storage.Queries) error {
-		changed, e := q.PromoteFighter(ctx, storage.PromoteFighterParams{OwnerName: s.user, ObjectID: id, PreviousClass: step.parent, NextClass: step.class, MinXp: s.game.experience.ToLevel[step.level]})
-		if e != nil {
-			return e
-		}
-		if changed != 1 {
-			return errRefused
-		}
-		for _, item := range step.proofs {
-			removed, e := q.ConsumeFighterProof(ctx, storage.ConsumeFighterProofParams{OwnerName: s.user, ObjectID: id, ItemID: item})
-			if e != nil {
-				return e
-			}
-			if removed != 1 {
-				return errRefused
-			}
-		}
-		return s.give(ctx, q, step.coupon, 15)
+		return s.applyPromotion(ctx, q, step)
 	})
 	if err != nil {
 		return err
