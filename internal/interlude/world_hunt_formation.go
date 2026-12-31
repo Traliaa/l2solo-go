@@ -4,6 +4,7 @@ import "time"
 
 // One deadline per pull, even if a different neutral mob wins the next scan.
 type huntFormation struct {
+	offered                bool
 	captainGroup           *partyRoster
 	captainUntil           time.Time
 	follow                 *deskFollow

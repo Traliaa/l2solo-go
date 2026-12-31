@@ -10,8 +10,9 @@ import (
 // RecruitDesk.open and candidates. Only the world loop owns huntingParty.
 // The singleton remains in its slot until CT0 accepts the invitation.
 type bartzRecruitDesk struct {
-	next time.Time
-	turn int
+	offers captainOffers
+	next   time.Time
+	turn   int
 }
 
 type deskRole struct {
@@ -129,7 +130,7 @@ func (w *worldTrio) deskScore(p, single *huntingParty, team [2]deskRole, now tim
 
 // Revalidate the exact two source rosters and reserve the candidate
 // through CT0's own pending invite, under the same lock as assemble.
-func (w *worldTrio) deskInvite(p, single *huntingParty, now time.Time) bool {
+func (w *worldTrio) deskInvite(p, single *huntingParty, now time.Time, offer *captainOffer) bool {
 	g := w.g
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -137,6 +138,9 @@ func (w *worldTrio) deskInvite(p, single *huntingParty, now time.Time) bool {
 		return false
 	}
 	lead, c := p.members[0].actor, single.members[0].actor
+	if offer != nil && (!offer.accepted || lead.roster() != offer.roster || c != offer.guest || c.publicParty != nil) {
+		return false
+	}
 	captain := w.captainEnabled()
 	if captain && (!w.captainRosterLocked(p, lead.roster()) || w.captainPriority(p, single.members[0], now) < 0) {
 		return false
@@ -172,7 +176,10 @@ func (w *worldTrio) deskInvite(p, single *huntingParty, now time.Time) bool {
 }
 
 func (w *worldTrio) recruitHunters(now time.Time, occupied *huntingParty) {
-	if w.qa || w.g == nil || w.g.server.ID != 1 || len(w.parties) < 2 || now.Before(w.recruitDesk.next) || os.Getenv("L2SOLO_BARTZ_RECRUIT_DESK") != "1" {
+	enabled := !w.qa && w.g != nil && w.g.server.ID == 1 && os.Getenv("L2SOLO_BARTZ_RECRUIT_DESK") == "1"
+	offer := enabled && os.Getenv("L2SOLO_BARTZ_OFFER") == "1" && w.captainEnabled()
+	w.tickOffers(now, occupied, offer)
+	if !enabled || len(w.parties) < 2 || now.Before(w.recruitDesk.next) {
 		return
 	}
 	w.recruitDesk.next = now.Add(3 * time.Second)
@@ -181,7 +188,7 @@ func (w *worldTrio) recruitHunters(now time.Time, occupied *huntingParty) {
 	for offset := range len(w.parties) {
 		i := (w.recruitDesk.turn + offset) % len(w.parties)
 		p := w.parties[i]
-		if p == nil || p == occupied || p.captain != nil {
+		if p == nil || p == occupied || p.captain != nil || offer && w.recruitDesk.offers.busy(p) {
 			continue
 		}
 		switch len(p.members) {
@@ -211,12 +218,19 @@ func (w *worldTrio) recruitHunters(now time.Time, occupied *huntingParty) {
 		best, score := -1, 0
 		for _, i := range free {
 			candidate := w.parties[i]
+			if offer && !w.canOffer(p, candidate.members[0]) {
+				continue
+			}
 			rank, ok := w.deskScore(p, candidate, team, now)
 			if ok && (best < 0 || rank > score || rank == score && candidate.members[0].actor.id < w.parties[best].members[0].actor.id) {
 				best, score = i, rank
 			}
 		}
-		if best >= 0 && w.deskInvite(p, w.parties[best], now) {
+		if offer && best >= 0 {
+			w.openOffer(p, w.parties[best], now)
+			return
+		}
+		if best >= 0 && w.deskInvite(p, w.parties[best], now, nil) {
 			w.parties = slices.Delete(w.parties, best, best+1)
 			return
 		}
