@@ -42,7 +42,7 @@ func crumaReturnTerrain(t *testing.T) *region {
 				for i := range int32(64) {
 					a, b := x+(i/8)*16, y+(i%8)*16
 					top := height(a, b, max(-3800, -3024-max(0, 143500-b)), qaDionHome[:])
-					bottom := height(a, b, -12128, qaCrumaRoad[:])
+					bottom := height(a, b, -12160, qaCrumaRoad[:])
 					if a < 13000 {
 						bottom = -12088
 					}
@@ -163,6 +163,7 @@ func checkDionReturn(t *testing.T, first *play, reader *sql.DB, root string, dat
 		before := position(s.selected)
 		must(a.session.open(ctx, []trioID{id}))
 		s = a.session.members[0]
+		s.combatRoll = first.combatRoll
 		if distance3(before, position(s.selected)) > 6 || s.count(57) != balance || s.craftRank() != 4 || s.count(1805) != 0 {
 			t.Fatal("return reentry", before, position(s.selected), s.count(57), s.craftRank())
 		}
@@ -171,6 +172,13 @@ func checkDionReturn(t *testing.T, first *play, reader *sql.DB, root string, dat
 		a.snapshot()
 	}
 	now := time.Now()
+	landing := point{17225, 114173, -3440}
+	if first.qaMaterialGate(30059, landing, 2300, 0, now) != 9 || first.qaMaterialGate(30059, landing, 2300, balance, now) != -1 || first.qaMaterialGate(30059, landing, 2301, 0, now) != -1 {
+		t.Fatal("fare or reserve")
+	}
+	if _, ok := (&region{tiles: map[[2]int32]*region{}}).qaTrishaStep(spawns[0], end); ok {
+		t.Fatal("missing geodata")
+	}
 	tick := func() {
 		t.Helper()
 		cursor, prior := a.party.response.cursor, a.party.trip

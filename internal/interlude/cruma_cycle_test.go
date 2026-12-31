@@ -54,6 +54,9 @@ func runCrumaHunt(t *testing.T, root string, d *npcData, mode string) {
 		t.Fatal(err)
 	}
 	base := fixtureRoster()[0]
+	if mode == "return" {
+		base.race = 4
+	}
 	base.class, base.curve, base.mods = path.second, curve, &statMods{}
 	base.gains = map[int]levelGain{}
 	for level := 2; level <= 45; level++ {
