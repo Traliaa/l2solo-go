@@ -2,6 +2,7 @@ package interlude
 
 import (
 	"cmp"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -12,9 +13,10 @@ import (
 // changed price or a reordered menu from silently selecting another link.
 type raidGate struct {
 	giranLeg
-	seat bartzSeat
-	boss *npc
-	walk float64
+	seat    bartzSeat
+	boss    *npc
+	penalty float64
+	walk    float64
 }
 
 func (l *raidGate) boardable(s *play, now time.Time) bool {
@@ -34,7 +36,7 @@ func (l *raidGate) boardable(s *play, now time.Time) bool {
 		return false
 	}
 	from, to := position(s.selected), n.location()
-	return distance3(from, to) <= 160 && g.geo.canSeeTarget(from, to) && g.geo.canMoveToTarget(from, to, geoPolicy{})
+	return raidDistance(from, to) <= 160 && g.geo.canSeeTarget(from, to) && g.geo.canMoveToTarget(from, to, geoPolicy{})
 }
 
 func (l *raidGate) preflight(w *worldTrio, now time.Time) bool {
@@ -60,9 +62,10 @@ func (w *worldTrio) raidRoute(s bartzSeat, bosses []*npc, now time.Time) *raidGa
 		return nil
 	}
 	var best *raidGate
+	footpath := !w.qa && w.g.server.ID == 1 && os.Getenv("L2SOLO_BARTZ_FOOTPATH") == "1"
 	from := position(s.raid.tank.selected)
 	for _, n := range s.raid.tank.visible {
-		if n == nil || n.data == nil || n.data.Type != "Teleporter" || distance3(from, n.location()) > 160 {
+		if n == nil || n.data == nil || n.data.Type != "Teleporter" || raidDistance(from, n.location()) > 160 {
 			continue
 		}
 		for i, d := range w.g.gates[n.data.ID] {
@@ -72,15 +75,23 @@ func (w *worldTrio) raidRoute(s bartzSeat, bosses []*npc, now time.Time) *raidGa
 			}
 			for _, b := range bosses {
 				at := b.location()
-				walk := distance3(leg.landing(), at)
-				if walk < 850 || walk > 2000 || distance3(from, at) < 4500 {
+				walk := raidDistance(leg.landing(), at)
+				if walk < 850 || walk > 2000 {
 					continue
 				}
-				if best != nil && cmp.Or(cmp.Compare(d.Fee, best.dest.Fee), cmp.Compare(walk, best.walk),
+				direct := raidDistance(from, at)
+				if direct < 4500 {
+					continue
+				}
+				var penalty float64
+				if footpath {
+					penalty = footpathScore(leg.landing(), at, direct)
+				}
+				if best != nil && cmp.Or(cmp.Compare(d.Fee, best.dest.Fee), cmp.Compare(penalty, best.penalty), cmp.Compare(walk, best.walk),
 					cmp.Compare(n.id, best.gate.id), cmp.Compare(i, best.index), cmp.Compare(b.id, best.boss.id)) >= 0 {
 					continue
 				}
-				offer := &raidGate{giranLeg: leg, seat: s, boss: b, walk: walk}
+				offer := &raidGate{giranLeg: leg, seat: s, boss: b, penalty: penalty, walk: walk}
 				if offer.preflight(w, now) {
 					best = offer
 				}
