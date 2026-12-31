@@ -1,7 +1,7 @@
 "source","sha256","status","go"
 "Activities.java","9b5d4caa04c245d8d0f64f9d56fc5ca6d8545a37fd21941be3ada863c12b1137","partial","world_bartz_spoil.go, world_trio_hunt.go, world_course.go"
 "AssistCall.java","7b89e148294625273c2c691e7cbd6ee87885c7a15401ff30e38df58187a4a2cb","partial","world_bartz_aid.go, world_guest.go, world_bartz_orders.go, world_bartz_orders_assist.go"
-"Banter.java","850de6cb32624c87f84185bd20785ef42e976d5a6cf6e81d61f997baf7b3086b","pending",
+"Banter.java","850de6cb32624c87f84185bd20785ef42e976d5a6cf6e81d61f997baf7b3086b","partial","world_bartz_banter.go"
 "BartzBoard.java","82921e01049d0efc8c2cf36dc3745d23c5c26aaff231a8873527270824a4b161","pending",
 "BartzServices.java","0d85de7cf21215f01aee560b2d908c69e6848a9d1b7f48d4cba1a95bf88b3475","pending",
 "Bazaar.java","5ec20cacbe64703f0f584d777ec627c7fdf1eaf58474719a845ab97de51f746e","pending",
@@ -97,7 +97,7 @@
 "MarketEconomy.java","82a71fa6ae659398af0aae6217bb9786231447a9c0adcb48a206552dc4124237","partial","world_bartz_giran_demand.go + world_bartz_giran_specialty.go"
 "MarketLink.java","89b78c24bae5f949d3896a9deae42d08710c3c1b7355c23e31ee45403bdbfbf5","partial","world_bartz_market_link.go"
 "MarketMatch.java","3f9c7c1b23b2746eff9a329ae7bf07afa02e61a53fda09e887ee4f6d9d711c67","partial","world_bartz_peer_match.go"
-"MarketTrip.java","fb881b8a3b7352de8e5300d70410483a906460318fca0cf8728491021ae522b1","pending",
+"MarketTrip.java","fb881b8a3b7352de8e5300d70410483a906460318fca0cf8728491021ae522b1","partial","world_bartz_market_trip.go"
 "MarketWords.java","57d7a25c2f2186ec5e6016eff06a1d4b52b5b81bc81d0853826c9129c1ae6831","partial","world_bartz_market_words.go, world_bartz_trade_talk.go"
 "Match.java","50cd7341a67a52dcfe43c2c453d19817a2e18642f8f32e13ea3a4a435121d47f","partial","world_bartz_party.go"
 "Meetups.java","b920e87fc7020b75592b85a12cb681d4f84ecb946049c1b393da2684fc35a566","partial","world_bartz_meetups.go, world_course_team.go"
@@ -183,7 +183,7 @@
 "Tactics.java","589c3eacaa089744249e54639a9c3ce5500b05310e109465af740ca8a9339159","partial","world_bartz_tactics.go"
 "Talk.java","bb4f3fdb9ff4478153b21f38b69dd1a2dadd6d3c5e085f800ddefc25b4eeedf5","pending",
 "TankAI.java","0904b5ac11a1e216184c266c1318e6fb5f09eb916c08fa6a8ea1aa0098c659f7","partial","world_bartz_tactics.go, world_party_guard.go"
-"TownNames.java","a5f4121bb738c84482750336aedbaf698064406ff3bb47dc7119b789ce58097b","pending",
+"TownNames.java","a5f4121bb738c84482750336aedbaf698064406ff3bb47dc7119b789ce58097b","partial","world_bartz_town_names.go"
 "TradeHelp.java","e74fe22a263afb272d19ac7f8f535e0f465c52ce068a0ba2d7a40dcdf404e8f6","partial","world_bartz_trade_help.go, world_bartz_trade_talk.go"
 "TradeMoney.java","d42afa6fa524386a5420aeed9047b703f621144972ded7d57ca3984c7ae81a68","partial","world_bartz_trade_help.go"
 "TradeTalk.java","4f903fea2dab7ba139f276dd79e20e3d48bfd76df8cce193237c1789d46d9730","partial","world_bartz_trade_talk.go"
