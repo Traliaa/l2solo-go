@@ -195,6 +195,23 @@ func testRaidSupplies(t *testing.T, w *worldTrio, r *raidParty, now time.Time) {
 			}
 		}
 	}
+	if os.Getenv("TEST_TRIO_COACH") == "1" && os.Getenv("TEST_TRIO_COALITION") == "1" {
+		// A random respawn can split the guards so far apart that one
+		// dies before both enter Aggression range. Use normal respawn
+		// at the scheduled time with two close but distinct offsets.
+		rolls := []int32{100, 0, 105, 0}
+		r.refresh(r.boss, until, func(limit int32) int32 {
+			v := rolls[0]
+			rolls = rolls[1:]
+			if v >= limit {
+				t.Fatal("invalid guard offset", v, limit)
+			}
+			return v
+		})
+		if r.down.Load() || len(rolls) != 0 {
+			t.Fatal("expected the scheduled two-guard respawn")
+		}
+	}
 	r.boss.health(until, 0)
 	if r.down.Load() {
 		t.Fatal("respawn not released")
