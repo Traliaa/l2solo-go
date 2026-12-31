@@ -32,6 +32,22 @@ jobs:
           psql 'postgres://postgres:ci@localhost/postgres?sslmode=disable' -v ON_ERROR_STOP=1 -c 'CREATE DATABASE ct0_checks'
           bin/l2solo migrate
           TEST_QUEST404_DB="$DATABASE_URL" go test -v -count=1 -run '^(TestNelsyaPostgresReentry|TestWarehousePostgres)$' ./internal/interlude
+      - name: Check CT0 recovery training on disposable PostgreSQL
+        run: |
+          export QA_CART_PORT=55432
+          QA_CART_PASSWORD=$(openssl rand -hex 24)
+          export QA_CART_PASSWORD
+          echo "::add-mask::$QA_CART_PASSWORD"
+          db=$(docker run --rm -d --network host -e POSTGRES_PASSWORD="$QA_CART_PASSWORD" postgres:17 \
+            -c listen_addresses=127.0.0.1 -c port="$QA_CART_PORT" -c l2solo.qa_cart=on)
+          trap 'docker stop "$db" >/dev/null' EXIT
+          for i in {1..45}; do
+            pg_isready -q -h 127.0.0.1 -p "$QA_CART_PORT" -U postgres && break
+            sleep 1
+          done
+          PGPASSWORD="$QA_CART_PASSWORD" psql -h 127.0.0.1 -p "$QA_CART_PORT" -U postgres -v ON_ERROR_STOP=1 \
+            -c "CREATE ROLE qa_cart LOGIN PASSWORD '$QA_CART_PASSWORD'"
+          go test -v -count=1 -run '^Test(BattleRoar|Bandage|QAVital|QAHealth)Training$' ./internal/interlude
       - name: Test release gate
         run: python3 -m unittest discover -s ops
       - name: Build deployment binary with embedded Svelte

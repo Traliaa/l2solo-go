@@ -78,6 +78,8 @@ func firstCombatSkill(class, skill, rank int32) bool {
 	switch skill {
 	case 34:
 		return rank == 1 && (class == 45 || class == 54 || class == 56)
+	case 121:
+		return class == 45 && rank == 1
 	case 45:
 		return class == 4 && rank >= 1 && rank <= 9
 	case 92:

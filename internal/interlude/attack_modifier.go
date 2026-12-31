@@ -21,6 +21,9 @@ type attackModifier struct {
 }
 
 func modifierStat(id int32) string {
+	if id == 121 {
+		return "maxHp"
+	}
 	if line := secondBoon(id); line.ranks > 0 {
 		return line.stat
 	}

@@ -221,6 +221,10 @@ func (s *play) applyModifier(now time.Time, b herbEffect) bool {
 		}
 		replaced = key
 		delete(s.boosts, key)
+		// CT0 finishes the old MAX_HP_UP before installing its replacement.
+		if old.group == "MAX_HP_UP" && (key == 121 || b.id == 121) {
+			s.limitAfterChant(key)
+		}
 	}
 	if seedSpell(b.id) {
 		s.seeds.add(b.id, b.until)

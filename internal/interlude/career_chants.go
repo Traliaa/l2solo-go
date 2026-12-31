@@ -198,6 +198,9 @@ func wardChant(b map[int32]herbEffect) bool {
 }
 func victoryChant(b map[int32]herbEffect) bool { return b[1363].id == 1363 || b[1414].id == 1414 }
 func (t *template) chantCaps(b map[int32]herbEffect) {
+	if h, ok := b[121]; ok {
+		t.hp *= h.amount
+	}
 	if h, ok := b[1045]; ok {
 		t.hp *= h.amount
 	}
@@ -223,7 +226,7 @@ func (s *play) limitAfterChant(id int32) {
 		return
 	}
 	switch id {
-	case 1045, 1363, 1414, 1356, 5189:
+	case 121, 1045, 1363, 1414, 1356, 5189:
 		s.health = min(s.health, s.base().hp)
 	case 1413, 5190:
 		if capMP := s.base().mp; float64(s.mp)+s.mpPart > capMP {
