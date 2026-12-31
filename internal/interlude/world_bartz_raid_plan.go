@@ -109,7 +109,11 @@ func (w *worldTrio) bartzRaidPlan(now time.Time) {
 			p.raid.plan = nil
 			previous[p] = old
 			// A real respawn releases the seats before MASS and RAID run.
-			if !old.boss.raid.down.Load() || !now.Before(old.until) {
+			if !old.boss.raid.down.Load() {
+				p.raid.assigned = os.Getenv("L2SOLO_BARTZ_RAID_MODEL") == "1"
+				continue
+			}
+			if !now.Before(old.until) {
 				continue
 			}
 		}

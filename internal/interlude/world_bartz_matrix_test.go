@@ -38,6 +38,7 @@ func TestBartzPostgresMatrix(t *testing.T) {
 	}
 	slots := make(chan struct{}, 3)
 	for _, scenario := range []string{
+		"RAID_MODEL", "TREASURY+CLAN_KIT", "PEER+GEAR_DEAL",
 		"STALL_TIMEOUT", "CLAN_FUND+CLAN_CREW", "STALLS+COUNTER", "STALLS+BID+COUNTER",
 		"URGENT", "TREASURY+CLAN_REVIEW", "STALLS+PEER_BALANCE",
 		"SPELL_FLOW", "CLAN_FUND+CLAN_ROLES", "STALLS+MARKET_LINK",

@@ -558,6 +558,9 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 			t.Fatal("no group reward", s.user, xp)
 		}
 	}
+	if os.Getenv("TEST_TRIO_RAID_MODEL") == "1" {
+		checkRaidModelStorage(t, &w, p, now)
+	}
 	if mass && p.members[0].count(8871) != 1 {
 		t.Fatal("guide lost")
 	}
