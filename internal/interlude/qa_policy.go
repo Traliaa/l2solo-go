@@ -77,13 +77,13 @@ func qaObjective(quest, stage int32, count func(int32) int32) qaGoal {
 			}
 		}
 	case 221:
-		switch {
-		case stage == 1:
+		switch stage {
+		case 1:
 			return qaSmithAssignments(quest, count)
-		case stage == 8:
+		case 8:
 			g.completed = min(1, count(3030))
 			g.collected = min(10, count(1458))
-		case stage == 7:
+		case 7:
 			g.collected = min(20, count(3273)) + min(10, count(3274)) + min(10, count(3275))
 		}
 	case 231:
