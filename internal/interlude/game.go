@@ -927,7 +927,11 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
 					}
 				}
 			}
-			return s.send(s.movement(b, s.commandTime())...)
+			// Material routes and pickups advance on the party pulse clock.
+			if at.IsZero() {
+				at = s.commandTime()
+			}
+			return s.send(s.movement(b, at)...)
 		case 0x30:
 			if appearing {
 				s.arrival.ready = true

@@ -235,3 +235,29 @@ func checkDionReturn(t *testing.T, first *play, reader *sql.DB, root string, dat
 	}
 	t.Fatal("return stalled", position(s.selected), walked, paid, entered, insideWalk, s.qaShotScroll(), s.target, len(s.visible), a.party.trip != nil, s.qaMiss != nil)
 }
+
+func TestQAMaterialWalkClock(t *testing.T) {
+	s := qaMidHunter(t, qaPaths[4])
+	s.writes = nil
+	s.health = 100
+	geo, err := parseRegion(flatMap(spawnZ))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.game.geo = geo
+	from := position(s.selected)
+	for _, offset := range []time.Duration{-time.Minute, time.Minute} {
+		now := time.Now().Add(offset)
+		start := position(s.selected)
+		goal := point{from.x + 600, from.y, from.z}
+		ok, err := s.qaMaterialMove(goal, now)
+		if err != nil || !ok || !s.move.start.Equal(now) {
+			t.Fatal("walk start", ok, err, s.move.start.Sub(now))
+		}
+		s.advance(now.Add(200 * time.Millisecond))
+		if d := distance2(start, position(s.selected)); d < 1 || d > float64(s.speed())/5+1 {
+			t.Fatal("walk distance", d)
+		}
+		s.stopMoving()
+	}
+}
