@@ -11,12 +11,12 @@ import (
 // Exercise the ordinary 200 ms QA scheduler and the synchronous reward path.
 // A disposable database and flat tile isolate combat from room navigation.
 func checkCrumaCycle(t *testing.T, root string, d *npcData) {
-	for _, mode := range []string{"combat", "miss", "ground", "auto", "restart"} {
+	for _, mode := range []string{"combat", "miss", "ground", "auto", "restart", "craft"} {
 		t.Run(mode, func(t *testing.T) { runCrumaHunt(t, root, d, mode) })
 	}
 }
 func runCrumaHunt(t *testing.T, root string, d *npcData, mode string) {
-	ctx, open, db, key := quest404Database(t)
+	ctx, open, db, key := questDBFixture(t, mode == "craft")
 	curve, err := loadExperience(root)
 	if err != nil || curve == nil || curve.Max <= 42 {
 		t.Fatal("experience", err)
@@ -46,13 +46,16 @@ func runCrumaHunt(t *testing.T, root string, d *npcData, mode string) {
 		path = qaPaths[4]
 	}
 	xp := curve.ToLevel[41]
+	if mode == "craft" {
+		xp = curve.ToLevel[44]
+	}
 	if _, err := db.ExecContext(ctx, "UPDATE interlude_characters SET xp=$1,class_id=$2 WHERE object_id=$3 AND owner_name=$4", xp, path.second, key.id, key.owner); err != nil {
 		t.Fatal(err)
 	}
 	base := fixtureRoster()[0]
 	base.class, base.curve, base.mods = path.second, curve, &statMods{}
 	base.gains = map[int]levelGain{}
-	for level := 2; level <= 42; level++ {
+	for level := 2; level <= 45; level++ {
 		base.gains[level] = levelGain{Level: level, HP: 2000, MP: 100}
 	}
 	base.pAtk, base.pSpeed, base.pDef, base.mDef, base.reach = 190, 300, 800, 400, 100
@@ -72,6 +75,9 @@ func runCrumaHunt(t *testing.T, root string, d *npcData, mode string) {
 	var recipe *crumaLootCheck
 	if mode != "combat" {
 		recipe = prepareCrumaLoot(t, root, s, n, mode)
+	}
+	if mode == "craft" {
+		prepareCrumaSmith(t, s, root)
 	}
 	slots := 0
 	s.combatRoll = func(k int32) int32 {
@@ -96,6 +102,9 @@ func runCrumaHunt(t *testing.T, root string, d *npcData, mode string) {
 	a.session.members = []*play{s}
 	a.party = huntingParty{members: a.session.members, home: position(c)}
 	now := time.Now()
+	if mode == "craft" {
+		now = now.Add(-2 * time.Minute)
+	}
 	tick := func() {
 		t.Helper()
 		cursor, trip := a.party.response.cursor, a.party.trip
@@ -152,5 +161,8 @@ func runCrumaHunt(t *testing.T, root string, d *npcData, mode string) {
 	var sp int32
 	if err := open().QueryRowContext(ctx, "SELECT xp,sp FROM interlude_characters WHERE owner_name=$1 AND object_id=$2", key.owner, key.id).Scan(&saved, &sp); err != nil || saved != xp+4056 || sp != 281 {
 		t.Fatal("committed rewards", saved-xp, sp, err)
+	}
+	if mode == "craft" {
+		checkCrumaSmith(t, s, root, open())
 	}
 }

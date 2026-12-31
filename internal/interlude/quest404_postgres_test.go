@@ -20,6 +20,10 @@ import (
 // the game's existing tables through 015. Only test characters are inserted.
 func quest404Database(t *testing.T) (context.Context, func() *sql.DB, *sql.DB, characterKey) {
 	t.Helper()
+	return questDBFixture(t, false)
+}
+func questDBFixture(t *testing.T, smith bool) (context.Context, func() *sql.DB, *sql.DB, characterKey) {
+	t.Helper()
 	dsn := os.Getenv("TEST_QUEST404_DB")
 	if dsn == "" {
 		t.Skip("requires disposable PostgreSQL")
@@ -42,6 +46,15 @@ func quest404Database(t *testing.T) (context.Context, func() *sql.DB, *sql.DB, c
 	}
 	a := open()
 	c := characterKey{owner: fmt.Sprintf("q404_%d", time.Now().UnixNano())}
+	name := fmt.Sprintf("Q%x", time.Now().UnixNano()&0xfffffffffff)
+	if smith {
+		var isolated bool
+		must(a.QueryRowContext(ctx, "SELECT current_database()='ct0_checks' AND current_setting('l2solo.cruma',true)='on'").Scan(&isolated))
+		if !isolated {
+			t.Fatal("requires isolated CT0 checks")
+		}
+		c.owner, name = qaPaths[4].login, qaPaths[4].name
+	}
 	_, err := a.ExecContext(ctx, `INSERT INTO player_accounts(username,password_hash,disabled) VALUES ($1,'fixture',true)`, c.owner)
 	must(err)
 	t.Cleanup(func() {
@@ -53,9 +66,12 @@ func quest404Database(t *testing.T) (context.Context, func() *sql.DB, *sql.DB, c
 		must(err)
 	})
 	must(a.QueryRowContext(ctx, `INSERT INTO interlude_characters(owner_name,slot,name,class_id,sex,hair,color,face,xp,sp)
- VALUES ($1,0,$2,10,0,0,0,0,0,17) RETURNING object_id`, c.owner, fmt.Sprintf("Q%x", time.Now().UnixNano()&0xfffffffffff)).Scan(&c.id))
+ VALUES ($1,0,$2,10,0,0,0,0,0,17) RETURNING object_id`, c.owner, name).Scan(&c.id))
 	_, err = a.ExecContext(ctx, "INSERT INTO interlude_bags(character_id) VALUES ($1)", c.id)
 	must(err)
+	if smith {
+		return ctx, open, a, c
+	}
 	_, err = a.ExecContext(ctx, "INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,57,123)", c.id)
 	must(err)
 	return ctx, open, a, c

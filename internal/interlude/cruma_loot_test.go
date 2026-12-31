@@ -66,7 +66,7 @@ func (check *crumaLootCheck) settle(t *testing.T, s *play, now time.Time, tick f
 		t.Fatal("continued after recipe", check.draws)
 	}
 	var drop *pile
-	if mode == "ground" || mode == "restart" {
+	if mode == "ground" || mode == "restart" || mode == "craft" {
 		if len(g.ground.items) != 1 {
 			t.Fatal("ground drops", len(g.ground.items))
 		}
