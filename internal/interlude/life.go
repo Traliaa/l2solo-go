@@ -12,7 +12,8 @@ const regenPeriod = 3 * time.Second
 type life struct {
 	macroRevision   int32
 	tombView        *tombRoom
-	tombDoorOpen    bool
+	tombAffliction  tombAffliction
+	tombDoorOpen    [6]bool
 	trial           trialClock
 	fieldCP         float64
 	vitalsReady     bool
@@ -166,6 +167,14 @@ func (s *play) attributes() (template, int32, int32) {
 	}
 	t.accuracy += int32(s.powerStat(4700, "accCombat", 0))
 	s.applyRaidPenalty(&t)
+	if !s.tombAffliction.until[0].IsZero() {
+		t.defence *= .77
+		t.pDef = int32(t.defence)
+	}
+	if !s.tombAffliction.until[1].IsZero() {
+		t.attack *= .77
+		t.pAtk = int32(float64(t.pAtk) * .77)
+	}
 	if s.boosts[342].id == 342 {
 		t.cp = math.Floor(t.cp * .1)
 	}

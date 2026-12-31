@@ -107,7 +107,7 @@ def build(archive, target):
                 # JSON v1 manifest already verifies these under extra/.
                 if name in ('stats/players/skillTrees/1stClass/HumanKnight.xml',
                             'stats/players/skillTrees/2ndClass/Paladin.xml',
-                            'Routes.xml', 'Doors.xml', 'zones/custom_script.xml',
+                            'Routes.xml', 'Doors.xml', 'zones/custom_script.xml', 'zones/effect.xml',
                             'scripts/ai/areas/ImperialTomb/FourSepulchers/FourSepulchers.xml'):
                     active = False
             dest = root/('data' if active else 'extra')/(name+'.json')

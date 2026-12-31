@@ -1,15 +1,11 @@
 #!/usr/bin/python3 -I
 """Owner opt-in on the Debian application host after migrations 081 and 082.
 
-Run as root, using an existing, trusted libpq PGSERVICE for the migration
-owner. Never put credentials on argv. Example for a dedicated panel role:
-  PGSERVICE=solo_owner python3 -I scripts/world_wipe_install.py --role l2solo_web --check
-  PGSERVICE=solo_owner python3 -I scripts/world_wipe_install.py --role l2solo_web --enable
-  PGSERVICE=solo_owner python3 -I scripts/world_wipe_install.py --role l2solo_web --revoke
-Use soloapp for a dedicated Debian panel with that database role. Separate
-the observer DB identity first if it shares the panel's account. Re-run
-checks and enable after login-worker replacement or host reboot. No world
-command, role creation, password change or socket permission change.
+Run as root with the migration owner's trusted PGSERVICE. Use a dedicated
+admin panel role (l2solo_panel or soloapp) and the verified active systemd
+--supervisor-unit. The shared l2solo_web role is revocation-only.
+See docs/WORLD_WIPE_INSTALL.md. Re-enable after login-worker replacement
+or host reboot. No world command, role creation or password change.
 """
 
 import argparse
@@ -41,6 +37,7 @@ def unit(name, field):
 
 
 def process(name, commands):
+    require(unit(name, "ActiveState") == "active", "inactive service: " + name)
     pid = int(unit(name, "MainPID"))
     require(pid > 1, "service not running: " + name)
     proc = Path("/proc") / str(pid)
@@ -102,13 +99,14 @@ def conninfo(proc):
         lib.PQconninfoFree(opts)
 
 
-def login_socket(supervisor):
-    group = unit("l2login.service", "ControlGroup")
+def login_socket(supervisor, supervisor_unit):
+    group = unit(supervisor_unit, "ControlGroup")
     require(
-        group.startswith("/") and not group.startswith("//") and ".." not in group,
+        group.startswith("/") and group != "/" and not group.startswith("//") and ".." not in group,
         "unexpected cgroup",
     )
     pids = (Path("/sys/fs/cgroup") / group[1:] / "cgroup.procs").read_text().split()
+    require(supervisor.name in pids, "supervisor outside service cgroup")
     sockets = set()
     for pid in pids:
         child = Path("/proc") / pid
@@ -116,7 +114,8 @@ def login_socket(supervisor):
             continue
         require(
             child.stat().st_uid == supervisor.stat().st_uid
-            and os.path.samefile(child / "ns/net", supervisor / "ns/net"),
+            and os.path.samefile(child / "ns/net", supervisor / "ns/net")
+            and os.path.samefile(child / "exe", supervisor / "exe"),
             "unexpected login identity",
         )
         for fd in (child / "fd").iterdir():
@@ -152,10 +151,15 @@ def login_socket(supervisor):
     return matches[0]
 
 
-def inspect(role):
-    panel = process("l2panel-web.service", (b"admin", b"all"))
+def inspect(role, supervisor_unit="l2login.service"):
+    require(role in ("l2solo_panel", "soloapp"), "dedicated panel role required")
+    require(
+        re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.@-]{0,245}\.service", supervisor_unit),
+        "invalid supervisor unit",
+    )
+    panel = process("l2panel-web.service", (b"admin",))
     supervisor = process(
-        "l2login.service", (b"supervisor", b"supervisor-standby", b"login-server")
+        supervisor_unit, (b"supervisor", b"supervisor-standby", b"login-server")
     )
     actual, target = conninfo(panel)
     game, game_target = conninfo(supervisor)
@@ -163,15 +167,24 @@ def inspect(role):
         actual == role and game != role and target == game_target,
         "wrong panel or game DB identity",
     )
+    panel_uid = panel.stat().st_uid
+    require(panel_uid != supervisor.stat().st_uid, "dedicated panel OS user required")
     for unit_name, command in (
         ("l2world.service", b"observer"),
         ("l2portal.service", b"portal"),
     ):
         if unit(unit_name, "LoadState") == "not-found":
             continue
-        other, _ = conninfo(process(unit_name, (command,)))
+        peer = process(unit_name, (command,))
+        other, _ = conninfo(peer)
         require(other != role, "panel DB role must be exclusive")
-    folder, inode = login_socket(supervisor)
+        require(peer.stat().st_uid != panel_uid, "dedicated panel OS user required")
+    folder, inode = login_socket(supervisor, supervisor_unit)
+    require(
+        unit(supervisor_unit, "MainPID") == supervisor.name
+        and unit("l2panel-web.service", "MainPID") == panel.name,
+        "service restarted during inspection",
+    )
     return dict(Role=actual, Database=target[2], Directory=folder, Inode=inode), target
 
 
@@ -191,7 +204,7 @@ BEGIN
  IF pg_is_in_recovery() OR current_setting('l2solo.install_endpoint') IS DISTINCT FROM 'true'
   OR current_database()<>current_setting('l2solo.install_database')
   OR current_user<>(SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE oid=f)
-  OR NOT EXISTS(SELECT FROM pg_roles WHERE oid=r AND rolcanlogin AND NOT rolsuper
+  OR NOT EXISTS(SELECT FROM pg_roles WHERE oid=r AND rolname IN ('l2solo_panel','soloapp') AND rolcanlogin AND NOT rolsuper
      AND NOT rolcreaterole AND NOT rolcreatedb AND NOT rolbypassrls AND NOT rolreplication)
   OR pg_has_role(r,(SELECT proowner FROM pg_proc WHERE oid=f),'MEMBER')
   OR NOT has_column_privilege(r,'public.game_servers','command_revision','UPDATE')
@@ -204,6 +217,7 @@ BEGIN
      ) AS required(op,names)
      CROSS JOIN LATERAL unnest(string_to_array(names,',')) AS cols(col)
      WHERE has_column_privilege(r,'public.world_session_control',col,op) IS NOT TRUE)
+  OR has_column_privilege(r,'public.world_session_control','paused','INSERT,UPDATE')
   OR has_schema_privilege(r,'public','CREATE')
   OR EXISTS(SELECT FROM pg_proc p WHERE p.pronamespace='public'::regnamespace
      AND starts_with(p.proname,'world_wipe') AND p.oid<>f AND has_function_privilege(r,p.oid,'EXECUTE'))
@@ -212,7 +226,7 @@ BEGIN
      OR has_any_column_privilege(r,c.oid,'SELECT,INSERT,UPDATE')))
   OR EXISTS(SELECT FROM pg_proc p,LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) x
      WHERE p.oid=f AND (x.grantee NOT IN (p.proowner,r) OR (x.grantee=r AND x.is_grantable)))
-  OR EXISTS(SELECT FROM pg_roles WHERE oid<>r AND NOT rolsuper AND rolcanlogin AND pg_has_role(oid,r,'MEMBER'))
+  OR EXISTS(SELECT FROM pg_roles WHERE oid<>r AND NOT rolsuper AND pg_has_role(oid,r,'MEMBER'))
   OR NOT EXISTS(SELECT FROM pg_locks WHERE locktype='advisory' AND granted
      AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
      AND classid=751006 AND objid=2106 AND objsubid=2 AND mode='ExclusiveLock')
@@ -258,7 +272,8 @@ def sql(role, target, text):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--role", choices=("soloapp", "l2solo_web"), required=True)
+    parser.add_argument("--role", choices=("soloapp", "l2solo_panel", "l2solo_web"), required=True)
+    parser.add_argument("--supervisor-unit", default="l2login.service")
     modes = parser.add_mutually_exclusive_group(required=True)
     for mode in ("enable", "check", "revoke"):
         modes.add_argument("--" + mode, action="store_true")
@@ -268,14 +283,14 @@ def main():
         sql(args.role, ("", "", ""), REVOKE)
         PROOF.unlink(missing_ok=True)
         return
-    proof, target = inspect(args.role)
+    proof, target = inspect(args.role, args.supervisor_unit)
     owner = sql(args.role, target, PREFLIGHT + "ROLLBACK;")
     require(owner and "\n" not in owner, "unexpected migration owner")
     if args.check:
         print("World wipe prerequisites verified. No changes.")
         return
     require(
-        (proof, target) == inspect(args.role),
+        (proof, target) == inspect(args.role, args.supervisor_unit),
         "service identity changed during preflight",
     )
     proof["Owner"] = owner

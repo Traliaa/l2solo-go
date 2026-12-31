@@ -162,6 +162,30 @@ func (s *play) dwarfDialog(cmd string) (bool, error) {
 	if n == nil || !s.ownsCharacter() || n != s.pageSource || !hasBypass(s.page, cmd) {
 		return false, nil
 	}
+	if n.tomb != nil && n.data.ID == 31452 {
+		if !s.inTombWith(n, s.commandTime()) {
+			return true, s.send(packet{37})
+		}
+		pages := s.game.dwarves.ghostPages
+		switch cmd {
+		case "Script":
+			if s.journal[620] == 2 {
+				return true, s.showPage(n, pages["31452-02.htm"])
+			}
+			return true, s.showPage(n, pages["31452-01.htm"])
+		case "Script Q00620_FourGoblets 31452-05.htm":
+			k := "31452-05.htm"
+			if s.pathRoll(2) == 0 {
+				k = fmt.Sprintf("31452-%02d.htm", 3+s.pathRoll(2))
+			}
+			return true, s.showPage(n, pages[k])
+		case "Script Q00620_FourGoblets EXIT":
+			s.pageSource = nil
+			s.page = ""
+			return true, s.travelTo(point{169590, -90218, -2914}, 0)
+		}
+		return true, s.send(packet{37})
+	}
 	if cmd == tombGateCommand && s.game.dwarves.gatePages[n.data.ID] != "" {
 		return true, s.openTombGate(n, s.commandTime())
 	}
@@ -431,7 +455,7 @@ func (s *play) dwarfKillAt(n *npc, spoiled bool, now time.Time) error {
 			return err
 		}
 	}
-	if item := sepulcherGoblet(n.data.ID); item != 0 && s.game.dwarves != nil && s.game.dwarves.pages[620] != nil {
+	if item := sepulcherGoblet(n.data.ID); n.tomb == nil && item != 0 && s.game.dwarves != nil && s.game.dwarves.pages[620] != nil {
 		return s.awardGoblets(item)
 	}
 	if q := villageKills[n.data.ID]; q == 103 && s.game.darkPages[103] == nil && s.game.dwarves != nil && s.game.dwarves.pages[103] != nil {

@@ -70,11 +70,25 @@ func (s *play) awardTomb(n *npc, now time.Time, shares []share, drops []*pile, c
 	}
 	var grant *relicGrant
 	event := &tombKill{r: r, next: next}
-	if relicMob(n.data.ID) && s.game.dwarves.pages[619] != nil {
+	var granted []*participant
+	if item, group := sepulcherGoblet(n.data.ID), s.actor.roster(); item != 0 && group != nil {
+		from := position(s.selected)
+		event.relic = func(ctx context.Context, q *storage.Queries) error {
+			var err error
+			granted, err = s.grantGoblets(ctx, q, item, group, from, r)
+			return err
+		}
+	} else if relicMob(n.data.ID) && s.game.dwarves.pages[619] != nil {
 		grant, event.relic = s.planRelic(n)
 	}
 	if err := s.commitKill(shares, false, nil, drops, corpse, event); err != nil {
 		return nil, err
+	}
+	for _, a := range granted {
+		a.lootDirty.Store(true)
+		s.game.mu.Lock()
+		s.game.partySend(a, packet{0x98}.ints(0).text("ItemSound.quest_middle").zero(24))
+		s.game.mu.Unlock()
 	}
 	if grant != nil && grant.count > 0 {
 		grant.a.lootDirty.Store(true)

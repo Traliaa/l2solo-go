@@ -335,6 +335,9 @@ func (s *play) landResolved(n *npc, now time.Time, damage int32, overHit bool, a
 	n.resolving = true
 	n.mu.Unlock()
 	drops := planDrops(n, owner, now, level, &s.game.gamePack, rates, s.dropRoll)
+	if n.tomb != nil && n.data.ID == 18256 {
+		drops = append(drops, planPile(n, s.actor.id, now, 57, 300+rand.Int32N(1001), &s.game.gamePack))
+	}
 	tutorialDrop := (n.data.ID == 18342 || n.data.ID == 20001) && s.quest.Stage == 2 && s.itemObject(6353) == 0
 	if tutorialDrop {
 		drops = append(drops, planPile(n, s.selected.ObjectID, now, 6353, 1, &s.game.gamePack))
@@ -582,6 +585,9 @@ func (s *play) respond(n *npc, now time.Time) error {
 	return s.respondWithRoll(n, now, s.combatRandom())
 }
 func (s *play) respondWithRoll(n *npc, now time.Time, roll func(int32) int32) error {
+	if n.tomb != nil && (n.data.ID == 18150 || n.data.ID == 18256 || now.UnixMilli() < n.tombFrozen) {
+		return nil
+	}
 	if n.castleTower || s.health <= 0 || !n.combatResponder() {
 		return nil
 	}

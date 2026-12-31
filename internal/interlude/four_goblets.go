@@ -211,39 +211,8 @@ func (s *play) awardGoblets(item int32) error {
 	var granted []*participant
 	err := s.commitExchange(ctx, func(ctx context.Context, q *storage.Queries, _ *sql.Tx) error {
 		var err error
-		granted, err = gobletBatch(ctx, group.members, func(a *participant) (bool, error) {
-			if !gobletMember(s.actor, a, group, from) {
-				return false, nil
-			}
-			stage, err := lockTombStage(ctx, q, a, 620)
-			if err != nil || stage != 1 && stage != 2 {
-				return false, err
-			}
-			stock, err := q.LockMarketBag(ctx, a.id)
-			if err != nil {
-				return false, err
-			}
-			if !canReceiveGoblet(stage, item, stock) {
-				return false, nil
-			}
-			if err := a.checkQuestSlots(ctx, q, len(stock)+1); err != nil {
-				if errors.Is(err, errRefused) {
-					return false, nil
-				}
-				return false, err
-			}
-			_, err = q.StoreInterludeLoot(ctx, storage.StoreInterludeLootParams{OwnerName: a.owner, ObjectID: a.id, TemplateID: item, Amount: 1})
-			return err == nil, err
-		})
-		if err != nil {
-			return err
-		}
-		for _, a := range granted {
-			if !gobletMember(s.actor, a, group, from) {
-				return errRefused
-			}
-		}
-		return nil
+		granted, err = s.grantGoblets(ctx, q, item, group, from, nil)
+		return err
 	})
 	if errors.Is(err, errRefused) {
 		return nil
@@ -258,4 +227,42 @@ func (s *play) awardGoblets(item int32) error {
 		s.game.mu.Unlock()
 	}
 	return s.syncPartyLoot()
+}
+
+func (s *play) grantGoblets(ctx context.Context, q *storage.Queries, item int32, group *partyRoster, from point, room *tombRoom) ([]*participant, error) {
+	var err error
+	var granted []*participant
+	granted, err = gobletBatch(ctx, group.members, func(a *participant) (bool, error) {
+		if room != nil && !room.eligible(a) || !gobletMember(s.actor, a, group, from) {
+			return false, nil
+		}
+		stage, err := lockTombStage(ctx, q, a, 620)
+		if err != nil || stage != 1 && stage != 2 {
+			return false, err
+		}
+		stock, err := q.LockMarketBag(ctx, a.id)
+		if err != nil {
+			return false, err
+		}
+		if !canReceiveGoblet(stage, item, stock) {
+			return false, nil
+		}
+		if err := a.checkQuestSlots(ctx, q, len(stock)+1); err != nil {
+			if errors.Is(err, errRefused) {
+				return false, nil
+			}
+			return false, err
+		}
+		_, err = q.StoreInterludeLoot(ctx, storage.StoreInterludeLootParams{OwnerName: a.owner, ObjectID: a.id, TemplateID: item, Amount: 1})
+		return err == nil, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range granted {
+		if room != nil && !room.eligible(a) || !gobletMember(s.actor, a, group, from) {
+			return nil, errRefused
+		}
+	}
+	return granted, nil
 }

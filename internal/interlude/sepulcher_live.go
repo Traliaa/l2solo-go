@@ -15,7 +15,10 @@ import (
 // Called on restoration before accepting connections, or under r.mu.
 // Never hold the shared temporary spawn lock during persistence.
 func (g *Game) syncTombNPCs(r *tombRoom, now time.Time) {
-	r.gateUntil.Store(r.state.Second.GateUntil)
+	r.gateUntil[1].Store(r.state.Second.GateUntil)
+	for slot := 2; slot <= 5; slot++ {
+		r.gateUntil[slot].Store(r.state.Late.Gates[slot])
+	}
 	if !now.Before(r.until) || now.UnixMilli() < r.state.Opens {
 		return
 	}
@@ -38,7 +41,7 @@ func (g *Game) syncTombNPCs(r *tombRoom, now time.Time) {
 		}
 		return
 	}
-	if r.box != nil && (r.state.Second.GateUntil == 0 || r.state.Second.Round > 0) {
+	if r.box != nil && (r.state.Second.GateUntil == 0 || r.state.Second.Round > 0 && (r.state.Late.Wave == 0 || r.state.Late.Started[r.state.Late.Wave] != 0)) {
 		delete(w.live, r.box)
 		r.box = nil
 	}
@@ -46,6 +49,14 @@ func (g *Game) syncTombNPCs(r *tombRoom, now time.Time) {
 		if r.state.Dead&(1<<i) == 0 && r.mobs[i] == nil {
 			r.mobs[i] = spawn(v.ID, v.at(), v.Heading)
 		}
+	}
+	if r.state.Late.Wave != 0 {
+		if r.key != nil && r.state.Late.Taken {
+			delete(w.live, r.key)
+			r.key = nil
+		}
+		g.syncLate(r, spawn)
+		return
 	}
 	if r.state.Second.GateUntil != 0 {
 		g.syncSecond(r, spawn)
@@ -108,6 +119,9 @@ func (s *play) tickTomb(now time.Time) error {
 			return s.finishTravel(at)
 		}
 	}
+	if err := s.tombAuras(r, now); err != nil {
+		return err
+	}
 	if r != s.tombView && s.tombView != nil {
 		if err := s.syncTombDoors(nil, now); err != nil {
 			return err
@@ -143,6 +157,9 @@ func (r *tombRoom) transition(n *npc, now time.Time) (tombRecord, bool) {
 	next := r.state
 	if n == nil || n.tomb != r || !now.Before(r.until) || now.UnixMilli() < next.Opens {
 		return next, false
+	}
+	if next.Late.Wave != 0 && !slices.Contains(r.mobs[:], n) {
+		return r.lateTransition(n, now)
 	}
 	switch {
 	case n == r.box && !next.Opened:
@@ -203,6 +220,9 @@ func (a *participant) receiveTombKey(ctx context.Context, q *storage.Queries) er
 func (s *play) tombChest(n *npc, now time.Time) error {
 	if !s.ownsCharacter() || s.serviceNPC() != n {
 		return s.send(packet{37})
+	}
+	if n.data.ID == 31452 && s.inTombWith(n, now) {
+		return s.showPage(n, s.game.dwarves.ghostPages[""])
 	}
 	if err := s.applyTombEvent(n, now); err != nil {
 		return s.exchangeResult(err)

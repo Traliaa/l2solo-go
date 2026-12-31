@@ -72,6 +72,26 @@ func (s *play) checkBeetles(r *tombRoom, now time.Time) error {
 	if !now.Before(r.until) {
 		return nil
 	}
+	if w := r.state.Late; w.Started[3] > 0 && w.Victim == [3]int32{} && now.UnixMilli() >= w.Started[3]+1000 && !now.Before(r.fleeAt) && s.game.geo != nil {
+		r.fleeAt = now.Add(3 * time.Second)
+		for _, n := range r.lateMobs[3] {
+			if n == nil || n.data.ID != 18150 {
+				continue
+			}
+			from := n.location()
+			to := point{n.point.x + rand.Int32N(801) - 400, n.point.y + rand.Int32N(801) - 400, n.point.z}
+			if distance3(from, n.point) < 600 && r.zone.includes(to) && !s.game.dwarves.blocksTomb(r, from, to, now) && s.game.geo.canMoveToTarget(from, to, geoPolicy{avoidObstructed: true}) {
+				n.moved.Store(&to)
+			}
+			break
+		}
+	}
+	if w := r.state.Late; w.Wave == 5 && w.Started[5] != 0 && w.Dead[5] == (1<<35)-1 && w.FifthCheck != 0 && now.UnixMilli() >= w.FifthCheck {
+		next := r.state
+		next.Late.Wave = 6
+		next.Late.Started[6] = now.UnixMilli()
+		return s.persistTomb(r, next, now, nil)
+	}
 	next, ok := r.state.poll(now, func() bool { return rand.IntN(2) == 0 })
 	if !ok {
 		return nil

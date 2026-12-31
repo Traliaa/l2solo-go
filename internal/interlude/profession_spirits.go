@@ -371,6 +371,9 @@ func (t template) spiritStats() spiritStats {
 // CT0 Heal applies HEAL_EFFECT to the recipient before the HP cap.
 // Regeneration, drains and periodic potions still use recoverHP directly.
 func (s *play) healAmount(amount float64) float64 {
+	if !s.tombAffliction.until[3].IsZero() {
+		return 0
+	}
 	if s.boosts[342].id == 342 {
 		amount *= .7
 	}

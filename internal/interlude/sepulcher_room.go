@@ -40,12 +40,16 @@ func (p *gamePack) loadFirstRoom(root string, d *dwarfPack) error {
 		return err
 	}
 	for _, v := range doc.Rows {
-		if v.Wave != 1 && v.Wave != 2 {
-			continue
+		if v.Wave < 1 || v.Wave > 8 {
+			return fmt.Errorf("invalid tomb wave %d", v.Wave)
 		}
 		i := v.Hall - 1
 		if i < 0 || i >= 4 || !d.sepulchers[i].includes(v.at()) || v.Heading < 0 || v.Heading > 65535 {
-			return fmt.Errorf("invalid first room spawn %+v", v)
+			return fmt.Errorf("invalid sepulcher spawn %+v", v)
+		}
+		if v.Wave > 2 {
+			d.waves[i][v.Wave] = append(d.waves[i][v.Wave], v)
+			continue
 		}
 		if v.Wave == 2 {
 			if v.ID != 18141 {
@@ -57,6 +61,9 @@ func (p *gamePack) loadFirstRoom(root string, d *dwarfPack) error {
 		d.firstRoom[i] = append(d.firstRoom[i], v)
 	}
 	for i, wave := range d.firstRoom {
+		if err := d.validateWaves(i); err != nil {
+			return err
+		}
 		counts := map[int32]int{}
 		for _, v := range wave {
 			counts[v.ID]++
@@ -65,24 +72,27 @@ func (p *gamePack) loadFirstRoom(root string, d *dwarfPack) error {
 			return fmt.Errorf("invalid first room %d", i+1)
 		}
 	}
-	for _, batch := range []string{"18100-18199.xml", "31400-31499.xml"} {
+	for _, batch := range []string{"18100-18199.xml", "18200-18299.xml", "25300-25399.xml", "31400-31499.xml"} {
 		defs, err := readXMLNPCBatch(filepath.Join(root, "data/stats/npcs", batch))
 		if err != nil {
 			return err
 		}
 		for _, def := range defs {
 			switch def.ID {
-			case 18120, 18132, 18133, 18137, 18141:
-				// XML supplies acquire XP/SP without an ordinary drop group.
+			case 18150, 18158, 18166, 18171, 18177, 18185, 18187, 18195, 18196, 18197, 18198, 18199, 18212, 18220, 18221, 18222, 18223, 18226, 18227, 18232, 18256, 25339, 25342, 25346, 25349, 18120, 18132, 18133, 18137, 18141:
+				// Devices and treasure chests need not pay XP or SP.
 				a := def.Stats.Attack
-				if def.Type != "Monster" || def.Level != 81 || def.Reward.XP <= 0 || def.Reward.SP <= 0 || !finitePositive(def.Stats.HP.Value) || !finitePositive(def.Stats.Defence.Magic) || !finitePositive(def.Stats.Defence.Physical) || !finitePositive(a.Power) || a.Speed <= 0 {
+				if (def.ID == 18120 || def.ID == 18132 || def.ID == 18133 || def.ID == 18137 || def.ID == 18141) && (def.Reward.XP <= 0 || def.Reward.SP <= 0) {
+					return fmt.Errorf("missing tomb reward %d", def.ID)
+				}
+				if def.Type != "Monster" || (def.Level != 81 && !(def.ID == 18256 && def.Level == 85)) || !finitePositive(def.Stats.HP.Value) || !finitePositive(def.Stats.Defence.Magic) || !finitePositive(def.Stats.Defence.Physical) || !finitePositive(a.Power) || a.Speed <= 0 {
 					return fmt.Errorf("invalid tomb monster %d", def.ID)
 				}
 				def.armed, err = p.monsterArmed(root, def.Equipment.RightHand)
 				if err != nil {
 					return err
 				}
-			case 31467, 31468:
+			case 31452, 31467, 31468:
 				if def.Type != "Folk" {
 					return fmt.Errorf("invalid tomb chest %d", def.ID)
 				}
@@ -92,9 +102,18 @@ func (p *gamePack) loadFirstRoom(root string, d *dwarfPack) error {
 			d.summons[def.ID] = def
 		}
 	}
-	for _, id := range []int32{18120, 18132, 18133, 18137, 18141, 31467, 31468} {
+	for _, id := range []int32{18120, 18132, 18133, 18137, 18141, 18158, 31452, 31467, 31468} {
 		if d.summons[id] == nil {
 			return fmt.Errorf("missing tomb npc %d", id)
+		}
+	}
+	for _, waves := range d.waves {
+		for _, wave := range waves {
+			for _, v := range wave {
+				if d.summons[v.ID] == nil {
+					return fmt.Errorf("missing wave NPC %d", v.ID)
+				}
+			}
 		}
 	}
 	return nil
@@ -103,6 +122,7 @@ func (p *gamePack) loadFirstRoom(root string, d *dwarfPack) error {
 // Membership is immutable for a visit. Dead is a mask in XML spawn order.
 // Store timestamps and the actual key chest position, never live pointers.
 type tombRecord struct {
+	Late    tombWaves
 	Second  tombSecond
 	Members []int32
 	Opens   int64
@@ -112,19 +132,22 @@ type tombRecord struct {
 	Taken   bool
 }
 type tombRoom struct {
-	spawnRound int
-	beetles    [10]*npc
-	gateUntil  atomic.Int64
-	members    []int32
-	zone       territory
-	mu         sync.Mutex
-	hall       int
-	until      time.Time
-	rev        int
-	state      tombRecord
-	pending    map[*participant]point
-	box, key   *npc
-	mobs       [15]*npc
+	spawnRound         int
+	beetles            [10]*npc
+	gateUntil          [6]atomic.Int64
+	fleeAt             time.Time
+	lateMobs           [9][60]*npc
+	executioner, ghost *npc
+	members            []int32
+	zone               territory
+	mu                 sync.Mutex
+	hall               int
+	until              time.Time
+	rev                int
+	state              tombRecord
+	pending            map[*participant]point
+	box, key           *npc
+	mobs               [15]*npc
 }
 
 func newTombVisit(id int32, now time.Time) tombVisit {
@@ -218,13 +241,14 @@ func (g *Game) stageTomb(ctx context.Context, q *storage.Queries, v tombVisit) e
 	return nil
 }
 
-// Deliberately unreachable in production until the remaining waves, doors
-// and final exit are available. No operator flag can bypass this barrier.
-const tombScenarioComplete = false
-
 func (g *Game) initTombs(ctx context.Context, now time.Time) (err error) {
-	if g.dwarves == nil || len(g.dwarves.managers) != 4 || !tombScenarioComplete {
+	if g.dwarves == nil || len(g.dwarves.managers) != 4 || len(g.dwarves.gatePages) != 20 || len(g.dwarves.ghostPages) != 6 {
 		return nil
+	}
+	for i := range 4 {
+		if err := g.dwarves.validateWaves(i); err != nil {
+			return err
+		}
 	}
 	e := &g.sepulcherEntry
 	rows, err := g.db.QueryContext(ctx, `SELECT manager,expires_ms,revision,visit FROM public.four_sepulchers
@@ -285,7 +309,7 @@ func (r *tombRoom) valid(d *dwarfPack) bool {
 			return false
 		}
 	}
-	if !st.validSecond(r.until, d, r.hall) {
+	if !st.validSecond(r.until, d, r.hall) || !st.validLate(r.until, d, r.hall) {
 		return false
 	}
 	return st.Key == nil || d.sepulchers[r.hall].includes(point{st.Key[0], st.Key[1], st.Key[2]})

@@ -106,6 +106,7 @@ type npcData struct {
 }
 type npc struct {
 	tomb         *tombRoom
+	tombFrozen   int64
 	forestPeriod string
 
 	fieldOwner  int32

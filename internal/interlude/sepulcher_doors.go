@@ -62,22 +62,40 @@ func (d *dwarfPack) loadTombDoors(root string, extra map[int32]bool) error {
 				return fmt.Errorf("missing tomb door in hall %d", hall+1)
 			}
 		}
-		id := int32(31925 + hall*5)
-		page, err := pathHTML(filepath.Join(dir, fmt.Sprintf("%d.html", id)))
-		if err != nil {
-			return err
+		for id := int32(31925 + hall*5); id < int32(31930+hall*5); id++ {
+			page, err := pathHTML(filepath.Join(dir, fmt.Sprintf("%d.html", id)))
+			if err != nil {
+				return err
+			}
+			if !hasBypass(page, tombGateCommand) {
+				return fmt.Errorf("invalid gatekeeper %d", id)
+			}
+			extra[id] = true
+			d.gatePages[id] = page
 		}
-		if !hasBypass(page, tombGateCommand) {
-			return fmt.Errorf("invalid gatekeeper %d", id)
-		}
-		extra[id] = true
-		d.gatePages[id] = page
 	}
 	page, err := pathHTML(filepath.Join(dir, "Gatekeeper-no.html"))
 	if err != nil {
 		return err
 	}
+	if err := d.loadTombEffects(root); err != nil {
+		return err
+	}
 	d.noTombKey = page
+	d.ghostPages = map[string]string{}
+	for j := 0; j <= 5; j++ {
+		key := ""
+		file := filepath.Join(dir, "31452.html")
+		if j > 0 {
+			key = fmt.Sprintf("31452-%02d.htm", j)
+			file = filepath.Join(root, "data/scripts/quests/Q00620_FourGoblets", key)
+		}
+		h, e := pathHTML(file)
+		if e != nil {
+			return e
+		}
+		d.ghostPages[key] = h
+	}
 	return nil
 }
 
@@ -96,8 +114,8 @@ func (d tombDoor) status(open bool) packet {
 	}
 	return packet{0x4d}.ints(d.object(), closed, 0, 0, d.id, d.hp, d.hp)
 }
-func (r *tombRoom) gateOpen(now time.Time) bool {
-	return now.Before(r.until) && now.UnixMilli() < r.gateUntil.Load()
+func (r *tombRoom) gateOpen(slot int, now time.Time) bool {
+	return now.Before(r.until) && now.UnixMilli() < r.gateUntil[slot].Load()
 }
 
 func (s *play) syncTombDoors(r *tombRoom, now time.Time) error {
@@ -110,14 +128,18 @@ func (s *play) syncTombDoors(r *tombRoom, now time.Time) error {
 		}
 		s.tombView = r
 		if r != nil {
-			s.tombDoorOpen = r.gateOpen(now)
 			for i, d := range s.game.dwarves.tombDoors[r.hall] {
-				out = append(out, d.info(i == 1 && s.tombDoorOpen))
+				s.tombDoorOpen[i] = r.gateOpen(i, now)
+				out = append(out, d.info(s.tombDoorOpen[i]))
 			}
 		}
-	} else if r != nil && r.gateOpen(now) != s.tombDoorOpen {
-		s.tombDoorOpen = r.gateOpen(now)
-		out = append(out, s.game.dwarves.tombDoors[r.hall][1].status(s.tombDoorOpen))
+	} else if r != nil {
+		for i, d := range s.game.dwarves.tombDoors[r.hall] {
+			if open := r.gateOpen(i, now); open != s.tombDoorOpen[i] {
+				s.tombDoorOpen[i] = open
+				out = append(out, d.status(open))
+			}
+		}
 	}
 	if len(out) == 0 {
 		return nil
@@ -166,7 +188,7 @@ func (d tombDoor) blocks(a, b point) bool {
 }
 func (d *dwarfPack) blocksTomb(r *tombRoom, a, b point, now time.Time) bool {
 	for i, gate := range d.tombDoors[r.hall] {
-		if i == 1 && r.gateOpen(now) {
+		if r.gateOpen(i, now) {
 			continue
 		}
 		if gate.blocks(a, b) {
@@ -220,7 +242,7 @@ func (a *participant) useTombKey(ctx context.Context, q *storage.Queries) error 
 func (s *play) openTombGate(n *npc, now time.Time) error {
 	g := s.game
 	r := g.sepulcherEntry.roomFor(s.actor, now)
-	if r == nil || n.data.ID != int32(31925+r.hall*5) || s.page != g.dwarves.gatePages[n.data.ID] || !r.zone.includes(position(s.selected)) || !r.zone.includes(n.location()) || s.tombBlocks(position(s.selected), n.location(), now) {
+	if r == nil || n.data.ID < int32(31925+r.hall*5) || n.data.ID >= int32(31930+r.hall*5) || s.page != g.dwarves.gatePages[n.data.ID] || !r.zone.includes(position(s.selected)) || !r.zone.includes(n.location()) || s.tombBlocks(position(s.selected), n.location(), now) {
 		return s.send(packet{37})
 	}
 	s.page = ""
@@ -228,7 +250,7 @@ func (s *play) openTombGate(n *npc, now time.Time) error {
 	if !tombQuestOK(s.journal[620], true) {
 		return s.showPage(n, g.stories["noquest"])
 	}
-	err := s.unlockTomb(r, now)
+	err := s.unlockTomb(r, int(n.data.ID)-31924-r.hall*5, now)
 	if errors.Is(err, errNoTombKey) {
 		return s.showPage(n, strings.ReplaceAll(g.dwarves.noTombKey, "%npcname%", n.data.Name))
 	}
@@ -237,16 +259,15 @@ func (s *play) openTombGate(n *npc, now time.Time) error {
 	}
 	return s.syncTombDoors(r, now)
 }
-func (s *play) unlockTomb(r *tombRoom, now time.Time) error {
+func (s *play) unlockTomb(r *tombRoom, slot int, now time.Time) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !now.Before(r.until) || r.state.Second.GateUntil != 0 {
+	if !now.Before(r.until) {
 		return errRefused
 	}
-	if !r.state.Taken {
-		return errNoTombKey
+	next, err := r.state.unlock(slot, now)
+	if err != nil {
+		return err
 	}
-	next := r.state
-	next.Second.GateUntil = now.Add(15 * time.Second).UnixMilli()
 	return s.persistTomb(r, next, now, s.actor.useTombKey)
 }

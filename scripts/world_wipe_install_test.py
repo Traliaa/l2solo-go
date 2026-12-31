@@ -12,11 +12,74 @@ functions = install["main"].__globals__
 
 
 class WorldWipeInstallation(unittest.TestCase):
+    @staticmethod
+    def proc(pid, uid):
+        proc = Mock()
+        proc.name = str(pid)
+        proc.stat.return_value.st_uid = uid
+        return proc
+
+    def test_supervisor_unit_and_panel_role(self):
+        target = ("db", "5432", "solo")
+        panel = self.proc(25, 1001)
+        game = self.proc(26, 1002)
+        observer = self.proc(27, 1003)
+        socket = Mock(return_value=("/run/test", "99"))
+        unit = Mock(side_effect=["loaded", "not-found", "26", "25"])
+        process = Mock(side_effect=[panel, game, observer])
+        with patch.dict(
+            functions,
+            unit=unit,
+            process=process,
+            conninfo=Mock(side_effect=[
+                ("l2solo_panel", target), ("l2solo_game", target), ("l2solo_web", target)
+            ]),
+            login_socket=socket,
+        ):
+            proof, endpoint = install["inspect"]("l2solo_panel", "l2solo.service")
+        self.assertEqual(endpoint, target)
+        self.assertEqual(proof["Role"], "l2solo_panel")
+        self.assertEqual(process.call_args_list[1].args[0], "l2solo.service")
+        socket.assert_called_once_with(game, "l2solo.service")
+
+    def test_no_pid_or_arbitrary_unit_fallback(self):
+        with patch.dict(functions, unit=Mock(side_effect=["active", "0"])):
+            with self.assertRaisesRegex(RuntimeError, "not running"):
+                install["process"]("l2login.service", (b"supervisor",))
+        for value in ("--all.service", "../test.service", "*.service", "l2login"):
+            with self.assertRaisesRegex(RuntimeError, "invalid supervisor"):
+                install["inspect"]("l2solo_panel", value)
+
+    def test_web_cannot_enable_even_if_observer_is_missing(self):
+        with self.assertRaisesRegex(RuntimeError, "dedicated panel role"):
+            install["inspect"]("l2solo_web")
+        self.assertIn("rolname IN ('l2solo_panel','soloapp')", install["PREFLIGHT"])
+
+    def test_exclusive_os_user(self):
+        target = ("db", "5432", "solo")
+        with patch.dict(
+            functions,
+            process=Mock(side_effect=[self.proc(1, 21),self.proc(2, 22),self.proc(3, 21)]),
+            unit=Mock(return_value="loaded"),
+            conninfo=Mock(side_effect=[
+                ("l2solo_panel", target), ("l2solo_game", target), ("l2solo_web", target)
+            ]),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "OS user"):
+                install["inspect"]("l2solo_panel")
+
+    def test_wrong_cgroup(self):
+        with patch.dict(functions, unit=Mock(return_value="/system.slice/active.service")), patch.object(
+            Path, "read_text", return_value="10\n11\n"
+        ):
+            with self.assertRaisesRegex(RuntimeError, "outside service cgroup"):
+                install["login_socket"](Path("/proc/12"), "active.service")
+
     def test_shared_role(self):
         target = ("db", "5432", "solo")
         with patch.dict(
             functions,
-            process=Mock(),
+            process=Mock(side_effect=[self.proc(1, 21), self.proc(2, 22), self.proc(3, 23)]),
             unit=Mock(return_value="loaded"),
             conninfo=Mock(
                 side_effect=[

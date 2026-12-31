@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -100,6 +101,9 @@ var dwarfQuests = []dwarfQuest{
 }
 
 type dwarfPack struct {
+	waves                    [4][9][]tombSpawn
+	tombEffects              [4][4]territory
+	ghostPages               map[string]string
 	secondRoom               [4][]tombSpawn
 	tombDoors                [4][6]tombDoor
 	gatePages                map[int32]string
@@ -208,6 +212,7 @@ func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
 			return err
 		}
 		if q.id == 620 {
+			files = slices.DeleteFunc(files, func(f string) bool { return strings.HasPrefix(filepath.Base(f), "31452-") })
 			files, err = p.loadSepulcherManagers(root, d, files, extraNPCs)
 			if err != nil {
 				return err
