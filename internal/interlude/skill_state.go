@@ -89,12 +89,24 @@ func (s *play) snapshotSkills(now time.Time) ([]savedSkill, savedSkill) {
 	return s.appendServitors(rows, now), fishing
 }
 
+// Player.restore reads curMp after rebuilding the character. A missing
+// snapshot (including pre-migration characters) differs from an empty pool.
+// An interrupted EnterWorld must not overwrite saved MP with starting MP.
+func (s *play) restoreMana() {
+	if v := s.selected.CurrentMp; v.Valid {
+		s.setMana(min(v.Float64, s.base().mp))
+	}
+	s.manaReady = true
+}
+
 func (s *play) saveSkillState(parent context.Context, now time.Time) error {
 	if s.selected == nil || s.actor == nil {
 		return nil
 	}
 	rows, f := s.snapshotSkills(now)
-	if len(rows) == 0 && f.Seconds == 0 {
+	mana := max(0, float64(s.mp)+s.mpPart)
+	saveMana := s.manaReady && (!s.selected.CurrentMp.Valid || s.selected.CurrentMp.Float64 != mana)
+	if len(rows) == 0 && f.Seconds == 0 && !saveMana {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 2*time.Second)
@@ -105,6 +117,15 @@ func (s *play) saveSkillState(parent context.Context, now time.Time) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := s.game.q.WithTx(tx)
+	if saveMana {
+		n, err := q.SaveCharacterMana(ctx, storage.SaveCharacterManaParams{OwnerName: s.user, ObjectID: s.selected.ObjectID, Mana: mana})
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return errors.New("mana owner no longer matches")
+		}
+	}
 	if len(rows) > 0 {
 		raw, err := json.Marshal(rows)
 		if err != nil {
@@ -127,7 +148,13 @@ func (s *play) saveSkillState(parent context.Context, now time.Time) error {
 			return errors.New("fishing potion owner no longer matches")
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if saveMana {
+		s.selected.CurrentMp = sql.NullFloat64{Float64: mana, Valid: true}
+	}
+	return nil
 }
 
 // A recipient need not know the caster's skill. Rebuild modifiers from

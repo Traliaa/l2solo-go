@@ -2012,7 +2012,7 @@ func (q *Queries) InitInterludeBag(ctx context.Context, arg InitInterludeBagPara
 }
 
 const interludeCharacters = `-- name: InterludeCharacters :many
-SELECT object_id, owner_name, slot, name, class_id, sex, hair, color, face, pos_x, pos_y, pos_z, heading, xp, sp, pk_kills FROM interlude_characters WHERE owner_name=$1 ORDER BY slot
+SELECT object_id, owner_name, slot, name, class_id, sex, hair, color, face, pos_x, pos_y, pos_z, heading, xp, sp, pk_kills, current_mp FROM interlude_characters WHERE owner_name=$1 ORDER BY slot
 `
 
 func (q *Queries) InterludeCharacters(ctx context.Context, ownerName string) ([]InterludeCharacter, error) {
@@ -2041,6 +2041,7 @@ func (q *Queries) InterludeCharacters(ctx context.Context, ownerName string) ([]
 			&i.Xp,
 			&i.Sp,
 			&i.PkKills,
+			&i.CurrentMp,
 		); err != nil {
 			return nil, err
 		}
@@ -3820,6 +3821,25 @@ type SaveActiveClassParams struct {
 
 func (q *Queries) SaveActiveClass(ctx context.Context, arg SaveActiveClassParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, saveActiveClass, arg.ObjectID, arg.Slot)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const saveCharacterMana = `-- name: SaveCharacterMana :execrows
+UPDATE interlude_characters SET current_mp=$3::double precision
+WHERE owner_name=$1 AND object_id=$2
+`
+
+type SaveCharacterManaParams struct {
+	OwnerName string  `json:"owner_name"`
+	ObjectID  int32   `json:"object_id"`
+	Mana      float64 `json:"mana"`
+}
+
+func (q *Queries) SaveCharacterMana(ctx context.Context, arg SaveCharacterManaParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, saveCharacterMana, arg.OwnerName, arg.ObjectID, arg.Mana)
 	if err != nil {
 		return 0, err
 	}

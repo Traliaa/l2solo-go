@@ -974,6 +974,7 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
 		if err := s.restoreSkillState(ctx, time.Now()); err != nil {
 			return err
 		}
+		s.restoreMana()
 		wolf, err := s.resumeWolf(ctx, time.Now())
 		if err != nil {
 			return err
