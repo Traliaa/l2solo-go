@@ -73,9 +73,10 @@ func (f *bartzClanPledge) guardedThreatLocked(n *npc) bool {
 			return true
 		}
 		from := at.point
-		if a == f.leader.actor {
+		switch a {
+		case f.leader.actor:
 			from = position(f.leader.selected)
-		} else if a == f.donor.actor {
+		case f.donor.actor:
 			from = position(f.donor.selected)
 		}
 		if distance3(from, n.location()) > 1400 {
