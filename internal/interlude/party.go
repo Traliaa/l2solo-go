@@ -206,6 +206,9 @@ func (g *Game) partyRequestLocked(a *participant, b packet, now time.Time) bool 
 		guest.pendingInvite.Store(true)
 		a.invite = i
 		guest.invite = i
+		if a.worldHunter && !guest.mapBot {
+			g.beginBartzPactLocked(i, now)
+		}
 	case 0x2a:
 		i := a.invite
 		if len(b) != 5 || i == nil || i.kind != 0 || i.guest != a || le.Uint32(b[1:]) > 1 {
@@ -231,6 +234,9 @@ func (g *Game) partyRequestLocked(a *participant, b packet, now time.Time) bool 
 		next.members = append(next.members, a)
 		for _, m := range next.members {
 			m.party.Store(next)
+		}
+		if lead.pact != nil {
+			lead.pact.joinLocked(i, next)
 		}
 		a.waiting = false
 		lead.waiting = false
