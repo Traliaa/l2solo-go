@@ -106,7 +106,7 @@ func runCrumaHunt(t *testing.T, root string, d *npcData, mode string) {
 	a.party = huntingParty{members: a.session.members, home: position(c)}
 	now := time.Now()
 	if mode == "craft" {
-		now = now.Add(-2 * time.Minute)
+		now = now.Add(-4 * time.Minute)
 	}
 	tick := func() {
 		t.Helper()
@@ -166,6 +166,6 @@ func runCrumaHunt(t *testing.T, root string, d *npcData, mode string) {
 		t.Fatal("committed rewards", saved-xp, sp, err)
 	}
 	if mode == "craft" {
-		checkCrumaSmith(t, s, root, open())
+		checkCrumaSmith(t, s, root, open(), now)
 	}
 }

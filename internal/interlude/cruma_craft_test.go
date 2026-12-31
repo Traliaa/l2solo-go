@@ -52,7 +52,7 @@ func prepareCrumaSmith(t *testing.T, s *play, root string) {
 	}
 }
 
-func checkCrumaSmith(t *testing.T, s *play, root string, reader *sql.DB) {
+func checkCrumaSmith(t *testing.T, s *play, root string, reader *sql.DB, now time.Time) {
 	t.Helper()
 	t.Setenv("L2SOLO_BARTZ_STOCK", "1")
 	t.Setenv("L2SOLO_BARTZ_SHOTS", "1")
@@ -82,7 +82,7 @@ func checkCrumaSmith(t *testing.T, s *play, root string, reader *sql.DB) {
 	if !s.qaWarsmith() || s.count(1805) != 1 || s.count(57) != 0 || s.craftRank() != 4 {
 		t.Fatal("qualification", s.qaWarsmith(), s.count(1805), s.count(57), s.craftRank())
 	}
-	now := time.Now().Add(-8 * time.Minute)
+
 	g.autoLoot = true
 	var next int32 = 81000
 	// Exercise real combat impacts and saved loot on the same flat tile.
@@ -162,7 +162,7 @@ func checkCrumaSmith(t *testing.T, s *play, root string, reader *sql.DB) {
 	if !s.qaRingSlotsReady() {
 		t.Fatal("ring equipment", s.count(883))
 	}
-	// A fourth, unbound drop pays for ore. It is never offered for conversion.
+	// A separate, unbound drop pays for ore. It is never offered for conversion.
 	sale := hunt(20604, 883, 8, false)
 	shop, vendor := qaOreStore(s)
 	var list storeList
@@ -224,4 +224,76 @@ func checkCrumaSmith(t *testing.T, s *play, root string, reader *sql.DB) {
 			t.Fatal("database", id, got, want)
 		}
 	}
+	checkProducedShots(t, s, reader, root)
+}
+
+// SoulShots.useItem consumes the equipped weapon's count on loading.
+// Creature.doAttack discharges only if the attack hits.
+func checkProducedShots(t *testing.T, s *play, reader *sql.DB, root string) {
+	t.Helper()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := readXMLNPCBatch(filepath.Join(root, "data/stats/npcs/20600-20699.xml"))
+	must(err)
+	n := &npc{id: 82001, point: position(s.selected)}
+	for _, d := range rows {
+		if d.ID == 20604 {
+			n.data = d
+		}
+	}
+	if n.data == nil || s.shotCost(s.game.defs[1464]) != 2 {
+		t.Fatal("C weapon cost")
+	}
+	n.x += 24
+	n.hp = int32(n.data.Stats.HP.Value)
+	n.maxHP = n.hp
+	s.visible = map[int32]*npc{n.id: n}
+	s.target = n.id
+	check := func(want int32, loaded int32) {
+		t.Helper()
+		var quantity int32
+		must(reader.QueryRowContext(s.ctx, "SELECT quantity FROM interlude_items WHERE character_id=$1 AND item_id=1464", s.actor.id).Scan(&quantity))
+		if s.shots.loaded[1] != loaded || s.count(1464) != want || quantity != want {
+			t.Fatal("shot state", s.shots, s.count(1464), quantity, want)
+		}
+	}
+	toggle := func(on int32) { t.Helper(); must(s.process(s.ctx, packet{0xd0}.short(5).ints(1464, on))) }
+	check(476, 0)
+	toggle(1)
+	toggle(1)
+	check(474, 1464)
+	now := time.Now()
+	strike := func(miss bool) {
+		t.Helper()
+		stats, _, weapon := s.attributes()
+		draw := func(k int32) int32 {
+			if miss {
+				return k - 1
+			}
+			return k / 10
+		}
+		before := n.hp
+		must(s.beginWithRoll(now, n, stats, weapon, nil, draw))
+		if len(s.pending) != 1 || s.pending[0].flags&0x12 != 0x12 {
+			t.Fatal("charged attack", len(s.pending))
+		}
+		must(s.stopAttack())
+		must(s.tick(s.pending[0].at))
+		if (n.hp == before) != miss || n.hp <= 0 {
+			t.Fatal("impact", miss, before, n.hp)
+		}
+		now = s.ready.Add(time.Millisecond)
+	}
+	strike(true)
+	check(474, 1464)
+	strike(false)
+	check(472, 1464)
+	toggle(0)
+	check(472, 1464)
+	strike(false)
+	check(472, 0)
 }
