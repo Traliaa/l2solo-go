@@ -11,6 +11,7 @@ import (
 // PublicSquare.trade adapted to the local CT0 channel. Ask about a real
 // supply deficit, never advertise a sale or manufacture a market order.
 type squareBoard struct {
+	reply       *squareReply
 	turn        int
 	next, sweep time.Time
 	draft       *squareDraft
@@ -20,9 +21,10 @@ type squareBoard struct {
 }
 
 type squareListener struct {
-	muted  bool
-	next   time.Time
-	topics [7]squareStamp
+	replyAfter time.Time
+	muted      bool
+	next       time.Time
+	topics     [7]squareStamp
 }
 
 type squareStamp struct {
@@ -111,6 +113,9 @@ func (s *play) squarePreference(q botQuestion, id int32, name string) bool {
 		}
 		l := b.listener(p)
 		l.muted = key == "не показывай объявления площади"
+		if l.muted && b.reply != nil {
+			delete(b.reply.heard, p)
+		}
 		text := "Объявления площади включены."
 		if l.muted {
 			text = "Объявления площади скрыты до выхода из игры."
@@ -122,6 +127,14 @@ func (s *play) squarePreference(q botQuestion, id int32, name string) bool {
 }
 
 func (w *worldTrio) squareAuthor(p *huntingParty, now time.Time) *play {
+	s := w.squareAvailable(p, now)
+	if s == nil || now.Before(w.giranStalls.sale.sellers[s.actor.id]) {
+		return nil
+	}
+	return s
+}
+
+func (w *worldTrio) squareAvailable(p *huntingParty, now time.Time) *play {
 	if p == nil || len(p.members) != 1 || p.resting || p.waitingParty || p.trip != nil || p.focus != nil ||
 		p.raid.boss != nil || p.raid.plan != nil || p.raid.mass != nil || p.raid.travel != nil || w.giranTravelBusy(p) {
 		return nil
@@ -130,7 +143,7 @@ func (w *worldTrio) squareAuthor(p *huntingParty, now time.Time) *play {
 	if s == nil || s.game != w.g || !s.bartzClanFree(now) || bartzProtected(s) || s.qaPair.restore.ObjectID != 0 ||
 		s.actor.roster() != nil || s.actor.inRoom.Load() || s.health <= .55*s.base().hp || now.Before(s.woundedUntil) ||
 		s.giranShiftThreat() || s.enchantObject != 0 || s.warehouse != nil || now.Before(s.bartzReplyAfter) ||
-		!giranCenter(position(s.selected)) || now.Before(w.giranStalls.sale.sellers[s.actor.id]) {
+		!giranCenter(position(s.selected)) {
 		return nil
 	}
 	v := s.actor.view.Load()
@@ -209,7 +222,7 @@ func (w *worldTrio) squarePost(d *squareDraft, now time.Time) {
 		return
 	}
 	board := &w.giranStalls.square
-	delivered := false
+	heard := d.audience[:0]
 	for _, p := range d.audience {
 		v := w.squareAudience(d, p, now)
 		if v == nil {
@@ -221,10 +234,10 @@ func (w *worldTrio) squarePost(d *squareDraft, now time.Time) {
 		g.mu.Unlock()
 		if ok {
 			board.listener(p).heard(d.need.id, now, s.pathRoll(20000))
-			delivered = true
+			heard = append(heard, p)
 		}
 	}
-	if !delivered {
+	if len(heard) == 0 {
 		return
 	}
 	s.bazaar.square = board
@@ -235,6 +248,7 @@ func (w *worldTrio) squarePost(d *squareDraft, now time.Time) {
 	a.sellers[s.actor.id] = now.Add(115 * time.Second)
 	a.next = now.Add(32 * time.Second)
 	board.next = now.Add(40*time.Second + time.Duration(s.pathRoll(25000))*time.Millisecond)
+	w.queueSquareReply(d, heard, now)
 }
 
 func (w *worldTrio) squarePulse(now time.Time) {

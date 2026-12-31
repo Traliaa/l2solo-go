@@ -1,6 +1,7 @@
 package interlude
 
 import (
+	"os"
 	"testing"
 	"time"
 )
@@ -47,6 +48,11 @@ func testSquareDelivery(t *testing.T, w *worldTrio, s *play) {
 	if now.IsZero() {
 		t.Fatal("missing natural shift end")
 	}
+	var seller *play
+	if os.Getenv("TEST_TRIO_REPLY") == "1" {
+		seller = replyShopStorage(t, w, s, p, now)
+		defer seller.leave()
+	}
 	tick := func(at time.Time) { t.Helper(); must(w.market(at)) }
 	check := func() {
 		t.Helper()
@@ -67,6 +73,9 @@ func testSquareDelivery(t *testing.T, w *worldTrio, s *play) {
 		t.Fatal("stall still active")
 	}
 	checkSaleInbox(t, p, s, "[Бот] Почём SS NG в Гиране? Нужно 2450 шт.")
+	if seller != nil {
+		checkReplyStorage(t, w, s, seller, p, now)
+	}
 	check()
 	must(p.say(packet{}.text("не показывай объявления площади").ints(2).text(s.actor.name)))
 	must(s.socialTick())
