@@ -69,15 +69,15 @@ func (r *region) qaCrumaTurn(from point, home bool) (point, bool) {
 	return road[i], true
 }
 
-// Only take a local opportunity at Mozella. No gate purchase, relocation,
-// new quest, target reservation or recovery teleport is implicit here.
+// Optional only during safe, idle solo hunting. No target reservation.
 func (t *huntingParty) qaCrumaPulse(s *play, now time.Time) (bool, error) {
 	if !s.qaPilot || len(t.members) != 1 || t.campus == nil || t.trip != nil || !s.qaWarsmith() || s.qaSavingForTrial() || !s.partyReady(now) || s.auto != nil || s.closingOn != nil || s.controlled(now, true) {
 		return false, nil
 	}
 	from := position(s.selected)
 	surface := distance3(from, point{17296, 114176, -3439}) <= 250
-	if !surface && (from.x < 16800 || from.x > 21200 || from.y < 113600 || from.y > 118200 || from.z < -12300 || from.z > -11500) {
+	outside := from.x >= 15000 && from.x <= 24800 && from.y >= 113600 && from.y <= 144000 && from.z >= -4100 && from.z <= -2100
+	if !outside && (from.x < 16800 || from.x > 21200 || from.y < 113600 || from.y > 118200 || from.z < -12300 || from.z > -11500) {
 		return false, nil
 	}
 	if !t.safeDeparture() {
@@ -92,15 +92,26 @@ func (t *huntingParty) qaCrumaPulse(s *play, now time.Time) (bool, error) {
 		return false, nil
 	}
 	g := s.game.geo
+	if outside && (!surface || q.dionReturn) {
+		return t.qaDionPulse(s, now)
+	}
 	if surface {
 		if now.Before(q.crumaNext) || s.qaHunting(now) || t.qaExcuro(s, now) == nil {
-			return false, nil
+			if q.dionPaid || s.qaShotScroll() == 1805 && distance3(from, crumaOutside) < 170 {
+				q.dionPaid = false
+				q.dionReturn = true
+			}
+			return t.qaDionPulse(s, now)
 		}
 		for _, n := range t.campus.byID[30483] {
 			if n.data.cruma && s.visible[n.id] == n && s.crumaReturnAvailable() && g.qaCrumaOpen() {
 				q.crumaNext = now.Add(qaInterval)
 				q.crumaHome = false
-				return true, s.visitCourse(n, dialog(30483, crumaEnter), now)
+				err := s.visitCourse(n, dialog(30483, crumaEnter), now)
+				if distance3(position(s.selected), from) > 1000 {
+					q.dionPaid = false
+				}
+				return true, err
 			}
 		}
 		return false, nil
@@ -109,7 +120,7 @@ func (t *huntingParty) qaCrumaPulse(s *play, now time.Time) (bool, error) {
 	target := t.qaExcuro(s, now)
 	home := target == nil || q.crumaHome
 	if home {
-		if !q.crumaHome && q.crumaNext.IsZero() && s.count(1805) == 0 && !slices.Contains(s.botBook, int32(21)) {
+		if !q.crumaHome && q.crumaNext.IsZero() && s.qaShotScroll() != 1805 && s.count(1805) == 0 && !slices.Contains(s.botBook, int32(21)) {
 			return false, nil
 		}
 		for _, n := range t.campus.byID[30484] {
@@ -119,6 +130,8 @@ func (t *huntingParty) qaCrumaPulse(s *play, now time.Time) (bool, error) {
 				if distance3(position(s.selected), crumaOutside) < 100 {
 					t.fieldLevel = 0
 					q.crumaHome = false
+					q.dionReturn = true
+					q.crumaRetry = time.Time{}
 					q.crumaNext = now.Add(qaInterval)
 				}
 				return true, err
@@ -137,13 +150,9 @@ func (t *huntingParty) qaCrumaPulse(s *play, now time.Time) (bool, error) {
 	if !ok {
 		return false, nil
 	}
-	if err := s.processAt(s.ctx, packet{1}.ints(to.x, to.y, to.z, from.x, from.y, from.z, 1), now); err != nil {
-		return true, err
+	busy, err := s.qaMaterialMove(to, now)
+	if busy {
+		q.crumaHome = home
 	}
-	if len(s.move.path) == 0 {
-		q.crumaRetry = now.Add(10 * time.Second)
-		return false, nil
-	}
-	q.crumaHome, q.crumaMoving = home, true
-	return true, nil
+	return busy, err
 }
