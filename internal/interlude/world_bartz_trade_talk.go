@@ -10,12 +10,13 @@ import (
 )
 
 // Bound conversational context to the current store. Closing clears the
-// entire retailState. Never retain player text, prices or remaining units.
+// entire retailState. Only LAST_OFFER retains a short-lived quote.
 type bartzTradeQuestion struct {
 	player          *participant
 	item            int32
 	until           time.Time
 	object, enchant int32
+	offer           bartzLastOffer
 }
 
 func (s *play) bartzTradeTalkEnabled() bool {
@@ -164,8 +165,24 @@ func (s *play) bartzTradeReply(q botQuestion, id int32, sender string) bool {
 	var line string
 	var selected goodsLine
 	var handled bool
-	if g.server.ID == 1 && os.Getenv("L2SOLO_BARTZ_TOTALS") == "1" {
+	offers := g.server.ID == 1 && os.Getenv("L2SOLO_BARTZ_LAST_OFFER") == "1"
+	if offers && old != nil {
+		yes, cancel := lastOfferIntent(key)
+		if cancel {
+			line, selected.item, handled = "Ок, отбой.", -1, true
+		} else if yes {
+			var valid bool
+			line, valid = s.confirmOffer(old.offer, q.at)
+			if !valid {
+				old.offer = bartzLastOffer{}
+			}
+			handled = true
+		}
+	}
+	total := false
+	if !handled && g.server.ID == 1 && os.Getenv("L2SOLO_BARTZ_TOTALS") == "1" {
 		line, handled = s.store.tradeTotal(q.text, old)
+		total = handled
 		if handled && old != nil && old.object > 0 && !s.selectedGearAvailable(old) {
 			return true
 		}
@@ -194,6 +211,10 @@ func (s *play) bartzTradeReply(q botQuestion, id int32, sender string) bool {
 			}
 			copy(s.tradeQuestions[1:], s.tradeQuestions[:])
 			s.tradeQuestions[0] = bartzTradeQuestion{player: player, item: item, until: q.at.Add(150 * time.Second), object: selected.object, enchant: selected.enchant}
+			old = &s.tradeQuestions[0]
+		}
+		if offers && old != nil && (item > 0 || total) {
+			s.rememberOffer(old, key, total, q.at)
 		}
 	}
 	return true

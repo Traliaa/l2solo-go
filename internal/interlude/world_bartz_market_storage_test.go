@@ -384,6 +384,10 @@ func testGiranJourney(t *testing.T, w *worldTrio, start point) {
 
 func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid bool) {
 	t.Helper()
+	if os.Getenv("TEST_TRIO_LAST_OFFER") == "1" {
+		testLastOfferStorage(t, w, seller, buyer)
+		return
+	}
 	if os.Getenv("TEST_TRIO_SHOT_TRADE") == "1" {
 		testShotTradeStorage(t, w, seller, buyer)
 		return
