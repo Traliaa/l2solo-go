@@ -106,7 +106,8 @@ func runCrumaHunt(t *testing.T, root string, d *npcData, mode string) {
 	a.party = huntingParty{members: a.session.members, home: position(c)}
 	now := time.Now()
 	if mode == "craft" {
-		now = now.Add(-4 * time.Minute)
+		// Bound all six encounters (up to 80s each) before wall-clock shop checks.
+		now = now.Add(-10 * time.Minute)
 	}
 	tick := func() {
 		t.Helper()

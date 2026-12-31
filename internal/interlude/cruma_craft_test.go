@@ -189,10 +189,13 @@ func checkCrumaSmith(t *testing.T, s *play, root string, reader *sql.DB, now tim
 	if s.qaCrystal.receipt.ObjectID != fresh {
 		t.Fatal("receipt", fresh, s.qaCrystal.receipt.ObjectID)
 	}
+	if !s.shopIdle() || !s.qaSpareCrystal(s.marketItem(fresh, 1, 0x72)) {
+		t.Fatal("spare eligibility", s.shopIdle(), s.ready.Sub(time.Now()), s.qaCSpare(), s.marketItem(fresh, 1, 0x72) != nil, s.findItem(883).InterludeItem == s.qaCrystal.receipt)
+	}
 	must(s.qaCrystallize(time.Now()))
 	must(s.qaCrystallize(time.Now()))
 	if s.count(1459) != 41 || s.findItem(883) != nil {
-		t.Fatal("conversion", s.count(1459), s.count(883))
+		t.Fatal("conversion", s.count(1459), s.count(883), s.crystalReady.IsZero(), s.journal[216], s.journal[221], s.craftRank())
 	}
 	for _, id := range worn {
 		if !slices.ContainsFunc(s.bag(), func(v held) bool { return v.ObjectID == id && (v.EquippedSlot == 4 || v.EquippedSlot == 5) }) {
