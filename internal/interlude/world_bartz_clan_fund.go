@@ -15,20 +15,49 @@ import (
 // ClanFund.offer and ClanFund.keep, adapted to a CT0 clan warehouse.
 // Stored funds never count toward the leader's personal upgrade budget.
 const bartzFundCap int32 = 2500000
+const clanBudgetFlag = "L2SOLO_BARTZ_CLAN_BUDGET"
+
+func bartzFundReserve(level int32) int32 {
+	// CT0 living reserve plus one DepositC move's fee.
+	return max(18000, 700*level) + 30
+}
 
 func bartzFundAmount(cash, level int32) int32 {
 	if level < 20 || level > maximumPlayerLevel {
 		return 0
 	}
-	reserve := max(18000, 700*level)
-	if cash <= reserve+30 {
+	reserve := bartzFundReserve(level)
+	if cash <= reserve {
 		return 0
 	}
-	amount := min((cash-reserve-30)/3, bartzFundCap/6)
+	amount := min((cash-reserve)/3, bartzFundCap/6)
 	if amount < 1000 {
 		return 0
 	}
 	return amount
+}
+
+// CircleAid.budget can only reduce an existing ClanFund offer. The fee
+// is reserved here and charged once by the normal warehouse transaction.
+func bartzBudgetAmount(cash, level int32) int32 {
+	offer := bartzFundAmount(cash, level)
+	if offer == 0 || level >= maximumPlayerLevel {
+		return 0
+	}
+	free := cash - bartzFundReserve(level) - (3000 + 120*level)
+	amount := min(offer, 15000, max(0, free)/6)
+	if amount < 1000 {
+		return 0
+	}
+	return amount
+}
+
+func (s *play) bartzFundQuote(cash int32) int32 {
+	level := s.base().level
+	if s.game.server.ID == 1 && os.Getenv(clanBudgetFlag) == "1" {
+		return bartzBudgetAmount(cash, level)
+	}
+	return bartzFundAmount(cash, level)
 }
 
 type bartzClanPledge struct {
@@ -73,7 +102,7 @@ func (f *bartzClanPledge) permits(s *play, moves []warehouseMove, offered bag) b
 	}
 	quote := v.InterludeItem
 	quote.CharacterID = l.actor.id
-	return offered[0].InterludeItem == quote && moves[0].object == v.ObjectID && moves[0].amount > 0 && moves[0].amount == bartzFundAmount(v.Quantity, s.base().level)
+	return offered[0].InterludeItem == quote && moves[0].object == v.ObjectID && moves[0].amount > 0 && moves[0].amount == s.bartzFundQuote(v.Quantity)
 }
 
 func (f *bartzClanPledge) checkLocked(ctx context.Context, q *storage.Queries, owner int32, stored bag, amount int32) error {
@@ -173,7 +202,7 @@ func (w *worldTrio) tryBartzClanFund(now time.Time) (*huntingParty, error) {
 			if v == nil || v.CharacterID != s.actor.id || !s.warehouseAllowed(*v, true) {
 				continue
 			}
-			amount := bartzFundAmount(v.Quantity, s.base().level)
+			amount := s.bartzFundQuote(v.Quantity)
 			if amount == 0 {
 				continue
 			}

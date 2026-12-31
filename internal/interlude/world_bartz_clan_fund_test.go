@@ -10,6 +10,7 @@ import (
 
 func clanFundFixture(t *testing.T) (*worldTrio, *bartzClanPledge, []warehouseMove, bag) {
 	t.Helper()
+	t.Setenv(clanBudgetFlag, "")
 	t.Setenv("L2SOLO_BARTZ_CLAN_FUND", "1")
 	w, _, l, s := clanRecruitFixture(t)
 	s.actor.clan = clanRecord{id: l.actor.id, name: "Wolf", rank: 1}
