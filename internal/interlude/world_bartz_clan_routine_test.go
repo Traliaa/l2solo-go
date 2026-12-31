@@ -123,11 +123,12 @@ func TestBartzClanRoutineRefusals(t *testing.T) {
 			case "second attacker", "second hit", "second spell":
 				other := &npc{id: n.id + 1, data: n.data, hp: 1}
 				b.visible[other.id] = other
-				if why == "second hit" {
+				switch why {
+				case "second hit":
 					other.victim = b.actor
-				} else if why == "second spell" {
+				case "second spell":
 					other.magic = &monsterMagic{target: b.actor}
-				} else {
+				default:
 					other.attackTarget = b.actor.id
 				}
 			case "expired":
