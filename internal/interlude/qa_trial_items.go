@@ -1,5 +1,64 @@
 package interlude
 
+// Q221 and Q231 keep several independent errands in condition 1. Count
+// the furthest item in each chain once, even if a previous item remains.
+func qaSmithAssignments(quest int32, count func(int32) int32) qaGoal {
+	var g qaGoal
+	rank := func(ids ...int32) int32 {
+		for i := len(ids) - 1; i >= 0; i-- {
+			if count(ids[i]) > 0 {
+				return int32(i + 1)
+			}
+		}
+		return 0
+	}
+	switch quest {
+	case 221:
+		// Lockirin exchanges all five receipts for the account book.
+		// Never infer a visit from a missing notice, spent adena or skins.
+		if count(3241) > 0 {
+			g.completed = 6
+		} else if count(3246) > 0 {
+			g.accepted++
+			for i, item := range [...]int32{3252, 3253, 3263, 3257, 3256} {
+				if count(3258+int32(i)) > 0 {
+					g.completed++
+					continue
+				}
+				g.accepted += rank(item)
+				if item == 3253 {
+					g.accepted += rank(3255, 3254)
+				}
+			}
+		}
+		g.completed += rank(3242) + rank(3244)
+		if count(3244) == 0 {
+			g.accepted += rank(3428)
+		}
+		g.completed += rank(3267, 3243)
+		if count(3267) == 0 && count(3243) == 0 && count(3264) > 0 {
+			g.target = 3264
+			g.collected = min(20, count(3265)) + min(10, count(3266))
+		}
+	case 231:
+		g.completed = rank(2864) + rank(2866) + rank(2874, 2865)
+		if count(2864) == 0 {
+			g.accepted += rank(2869, 2870, 2868)
+		}
+		if count(2866) == 0 {
+			g.accepted += rank(2871, 2916, 2872)
+		}
+		if count(2874) == 0 && count(2865) == 0 {
+			g.accepted += rank(2873, 2875)
+			if count(2875) > 0 {
+				g.target = 2875
+				g.collected = min(10, count(2876)) + min(10, count(2877)) + min(10, count(2878))
+			}
+		}
+	}
+	return g
+}
+
 // CT0 0.1.27 onKill/onTalk/onEvent objectives for the non-dwarf QA
 // routes. Count only the current stage. A receipt takes precedence over
 // the consumed stacks, including parallel assignments within a stage.

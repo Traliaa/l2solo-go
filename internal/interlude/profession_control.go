@@ -158,6 +158,10 @@ func (s *play) controlNPC(n *npc, w *attackSkill, now time.Time, roll func(int) 
 }
 func (s *play) attackPower(w *attackSkill) attackSkill {
 	t, _, _ := s.attributes()
+	return t.strikePower(w)
+}
+
+func (t template) strikePower(w *attackSkill) attackSkill {
 	a := t.traits.power
 	if a[0] == 0 {
 		a[0] = t.traits.fire

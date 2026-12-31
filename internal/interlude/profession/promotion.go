@@ -56,6 +56,33 @@ func (r Second) Script() string {
 func (r Second) Proofs() [3]int {
 	return [3]int{marks[r.Quests[0]], marks[r.Quests[1]], marks[r.Quests[2]]}
 }
+
+// RevisitPage follows the CT0 village masters' onTalk after promotion.
+// The caller checks every link against the open page. Numeric transfer
+// actions must never be accepted through this read-only path.
+func RevisitPage(master, class int, script, action string) string {
+	for _, r := range routes {
+		if r.Class != class || r.Script() != script || !r.Master(master) {
+			continue
+		}
+		switch class {
+		case 5, 20, 46:
+			if action == "" {
+				return r.Entry()
+			}
+			if pageName.MatchString(action) {
+				return action
+			}
+		case 33:
+			if action == "" {
+				return "30474-54.html"
+			}
+		}
+		break
+	}
+	return ""
+}
+
 func Promotion(master, parent, action, level int, bag map[int]int) (Second, bool) {
 	if level < 40 {
 		return Second{}, false

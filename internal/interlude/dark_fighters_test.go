@@ -143,9 +143,12 @@ func TestDarkFighterWorld(t *testing.T) {
 		kill := func(id int32) {
 			t.Helper()
 			n := visit(id)
-			must(s.land(n, time.Now(), n.maxHP))
+			now := time.Now()
+			must(s.land(n, now, n.maxHP))
+			must(s.knightTick(now.Add(2500 * time.Millisecond)))
 			before := s.pathState(q)
-			must(s.land(n, time.Now(), n.maxHP))
+			must(s.land(n, now, n.maxHP))
+			must(s.knightTick(now.Add(2500 * time.Millisecond)))
 			if s.pathState(q) != before {
 				t.Fatal("corpse replay", id)
 			}

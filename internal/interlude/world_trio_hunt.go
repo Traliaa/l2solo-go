@@ -92,6 +92,9 @@ func (t *huntingParty) pulse(now time.Time) error {
 	}
 	ordered := t.bartzOrderedAssist(now)
 	t.resumeErrand(now)
+	if busy, err := t.qaPickupSupply(now); busy || err != nil {
+		return err
+	}
 	if t.trip != nil {
 		if busy, err := t.coursePulse(now); busy || err != nil {
 			if err != nil {
@@ -176,6 +179,11 @@ func (t *huntingParty) pulse(now time.Time) error {
 		} else {
 			t.regroupUntil = time.Time{}
 			if camp == nil && ordered == nil {
+				if !rest && assist == nil && lead.qaPilot {
+					if busy, err := t.qaCrumaPulse(lead, now); busy || err != nil {
+						return err
+					}
+				}
 				if busy, err := t.coursePulse(now); busy || err != nil {
 					if err != nil {
 						return err
@@ -214,6 +222,7 @@ func (t *huntingParty) pulse(now time.Time) error {
 		}
 		best := 901.
 		bestRank := 0
+		material := t.qaSmithMaterial()
 		var spoilers bartzSpoilers
 		if spoil {
 			spoilers = t.bartzSpoilers(now)
@@ -242,6 +251,9 @@ func (t *huntingParty) pulse(now time.Time) error {
 					}
 				}
 				d = growth.cost(n, d)
+				if material != 0 && lead.qaSmithSource(t.campus, n, material, now) {
+					d -= 150
+				}
 				if spoilers.pick(n) != nil {
 					d -= 200
 				}
@@ -269,6 +281,9 @@ func (t *huntingParty) pulse(now time.Time) error {
 			t.waitingParty = true
 		} else {
 			t.waitingParty = apart && now.Before(t.regroupUntil) && t.focus == nil
+		}
+		if material == 883 && bestRank == 1 && t.focus != nil {
+			lead.qaStartRing(t.campus, t.focus, now)
 		}
 		t.response.begin(t.focus, t.members, now)
 		// Check real threats before resting. Let distant members finish

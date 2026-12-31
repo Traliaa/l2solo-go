@@ -56,7 +56,7 @@ func (m *courseMap) townLeg(s *play, from, to point, limit int32, now time.Time)
 			continue
 		}
 		for i, d := range s.game.gates[gate.data.ID] {
-			fare := d.cost(level, now)
+			fare := d.normalCost(level, s.activeSlot > 0, now)
 			if !d.allowed(level) || fare > limit {
 				continue
 			}

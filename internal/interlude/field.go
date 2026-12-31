@@ -48,21 +48,19 @@ func (d *npcData) validateCombat(raidGuard bool) bool {
 	return rewards && d.Level >= 1 && (!d.AI.Aggressive || d.ID == 20966) && a.Power > 0 && a.Speed > 0 && a.Spread >= 0 && a.Spread <= 100
 }
 
-// Default CT0 Rates.ini, independent item rolls and ordinary player rates.
-// With independent rolls the occurrence counter never removes a cached item.
+// Default group rules for the 0.1.27 distribution.
 func (d *npcData) roll(level int32, random func() float64) []dropEntry {
 	return d.rollRated(level, random, 1)
 }
 func (d *npcData) rollRated(level int32, random func() float64, multiplier float64) []dropEntry {
+	if multiplier == 1 {
+		return d.rollGroups(level, random)
+	}
+	// Preserve independent rolls for custom rates.
 	var drops []dropEntry
 	for _, g := range d.Groups {
 		for _, item := range g.Items {
-			lo, hi := int32(5), int32(10)
-			if item.ID == 57 {
-				lo, hi = 8, 15
-			}
-			gap := min(hi, max(lo, level-d.Level))
-			chance := 100 - 90*float64(gap-lo)/float64(hi-lo)
+			chance := dropLevelChance(level-d.Level, item.ID)
 			base := item.Chance * (g.Chance / 100)
 			if item.ID != 57 {
 				base = min(100, base*multiplier)

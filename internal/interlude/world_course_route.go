@@ -11,7 +11,7 @@ import (
 // health and hostility are checked again at the time of each decision.
 type courseMap struct {
 	qaEquipment                                  bool
-	outfits                                      []qaOutfit
+	outfits, books                               []qaOutfit
 	errands                                      bool
 	buyers                                       []*npc
 	ingredients                                  map[int32]bool
@@ -96,19 +96,53 @@ func (m *courseMap) index(g *Game) {
 	}
 }
 
+func (s *play) qaKnightHunt(step courseStep) bool {
+	if !s.qaPilot || len(step.mobs) == 0 || step.trial != 0 {
+		return false
+	}
+	switch s.selected.ClassID {
+	case 5:
+		return step.holyBook
+	case 0:
+		return s.journal[402] == 1 && len(step.mobs) == 1 && step.mobs[0] == 20775
+	case 18:
+		return s.journal[406] == 1 && slices.Equal(step.mobs, racialObjective(406, 1, s.count).mobs)
+	}
+	return false
+}
+
+func (s *play) qaDirectMob(n *npc, from, to point) bool {
+	return s.visible[n.id] == n && distance3(from, to) < 900 && s.game.geo != nil &&
+		s.game.geo.huntSight(from, to) && s.game.geo.canMoveToTarget(from, to, geoPolicy{})
+}
+
 func (m *courseMap) find(s *play, step courseStep, now time.Time) *npc {
+	return m.findTarget(s, step, now, false)
+}
+
+func (m *courseMap) findTarget(s *play, step courseStep, now time.Time, localOnly bool) *npc {
 	var best *npc
 	from := position(s.selected)
 	distance := math.Inf(1)
+	// Keep the nearest fallback for ordinary detours and distant travel.
+	preferDirect := s.qaKnightHunt(step)
+	bestDirect := false
 	consider := func(group []*npc) {
 		for _, n := range group {
+			if step.holyBook && !s.qaHolyCandidate(n, now) {
+				continue
+			}
+			if localOnly && s.visible[n.id] != n {
+				continue
+			}
 			if step.npc == 30556 && s.game.dwarves != nil && n != s.game.currentToma(now) {
 				continue
 			}
 			if n.monster() != (len(step.mobs) > 0) || n.raid != nil && step.trial != 234 && step.trial != 246 || step.unused != 0 && step.unused&n.soulBit == 0 || n.castleGuard || n.castleTower || n.dwarfOwner != 0 && (step.trial == 0 || n.dwarfOwner != s.selected.ObjectID) {
 				continue
 			}
-			d := distance3(from, n.location())
+			to := n.location()
+			d := distance3(from, to)
 			if s.qaPilot && step.lesson.ID != 0 {
 				var ok bool
 				d, ok = m.qaLessonDistance(s, n, step.lesson, now)
@@ -116,7 +150,11 @@ func (m *courseMap) find(s *play, step courseStep, now time.Time) *npc {
 					continue
 				}
 			}
-			if d > distance || d == distance && best != nil && n.id >= best.id {
+			direct := preferDirect && s.qaDirectMob(n, from, to)
+			if (localOnly || bestDirect) && !direct {
+				continue
+			}
+			if direct == bestDirect && (d > distance || d == distance && best != nil && n.id >= best.id) {
 				continue
 			}
 			if n.monster() {
@@ -130,7 +168,7 @@ func (m *courseMap) find(s *play, step courseStep, now time.Time) *npc {
 					continue
 				}
 			}
-			distance, best = d, n
+			distance, best, bestDirect = d, n, direct
 		}
 	}
 	if step.trial == 234 || step.trial == 242 || step.trial == 348 {
@@ -188,6 +226,29 @@ func (m *courseMap) find(s *play, step courseStep, now time.Time) *npc {
 	return best
 }
 
+// A long walk can pass a newly respawned quest mob. Only break the original
+// route for a local attack, without extending either deadline.
+func (m *courseMap) qaKnightTarget(trip *courseTrip, now time.Time) *npc {
+	s, step, target := trip.actor, trip.step, trip.target
+	if !s.qaKnightHunt(step) || s.qaDirectMob(target, position(s.selected), target.location()) {
+		return target
+	}
+	if s.selected.ClassID == 0 {
+		if s.knight == nil {
+			return target
+		}
+		if _, _, mobs := s.knight.saved.Objective(); !slices.Equal(mobs, step.mobs) {
+			return target
+		}
+	}
+	trip.qaScans++
+	if next := m.findTarget(s, step, now, true); next != nil && next != target {
+		trip.qaSwitches++
+		return next
+	}
+	return target
+}
+
 // A gate is useful only if the total walking distance actually decreases.
 // The ordinary gate menu still verifies destination, price and level.
 func (m *courseMap) gate(s *play, to point, now time.Time) (*npc, int) {
@@ -208,7 +269,7 @@ func (m *courseMap) gate(s *play, to point, now time.Time) (*npc, int) {
 			continue
 		}
 		for i, d := range s.game.gates[n.data.ID] {
-			if !d.allowed(level) || d.cost(level, now) > s.count(57) {
+			if !d.allowed(level) || d.normalCost(level, s.activeSlot > 0, now) > s.count(57) {
 				continue
 			}
 			dest := point{d.X, d.Y, d.Z}
@@ -279,13 +340,17 @@ func (s *play) walkCourseLeg(to point, now time.Time) error {
 }
 
 type courseTrip struct {
-	actor   *play
-	step    courseStep
-	target  *npc
-	until   time.Time
-	back    bool
-	last    point
-	stalled time.Time
+	ivoryWalk []point
+	actor     *play
+	step      courseStep
+	target    *npc
+	until     time.Time
+	back      bool
+	last      point
+	stalled   time.Time
+
+	// Diagnostic counts for this trip only. Neither indicates quest credit.
+	qaScans, qaSwitches int
 }
 
 func (t *huntingParty) chooseCourse(now time.Time) *courseTrip {
@@ -293,14 +358,21 @@ func (t *huntingParty) chooseCourse(now time.Time) *courseTrip {
 		for i := range t.members {
 			index := (t.turn + i) % len(t.members)
 			s := t.members[index]
-			if !s.partyIdle() || s.auto != nil || s.closingOn != nil {
+			if !s.partyIdle() || s.auto != nil || s.closingOn != nil || s.qaNeedsTrialWeapon() {
 				continue
 			}
 			var step courseStep
 			if quest {
 				step = s.careerStep(t.campus)
 				if step.use == 0 && step.npc == 0 && len(step.mobs) == 0 {
-					step = s.supplyStep(t.campus, now)
+					if t.qaHolyRecall(s, now) {
+						step.use = 736
+					} else {
+						if trip := t.qaIvoryTrip(s, now); trip != nil {
+							return trip
+						}
+						step = s.supplyStep(t.campus, now)
+					}
 				}
 			} else {
 				if s.qaHunting(now) {
@@ -352,7 +424,7 @@ func (t *huntingParty) chooseCourse(now time.Time) *courseTrip {
 			return &courseTrip{actor: s, step: step, target: n, until: now.Add(8 * time.Minute)}
 		}
 	}
-	return nil
+	return t.qaHolyTrip(now)
 }
 
 // One party member owns the current errand. Only that character attacks
@@ -391,6 +463,10 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 		// still observes the unchanged objective and stops at 3/3.
 		return true, nil
 	}
+	if trip.step.holyBook && (!s.inside || !now.Before(trip.until) || !s.qaNeedsHolyBook() || s.qaSavingForTrial()) {
+		t.qaFinishHolyTrip(now, s.inside && !now.Before(trip.until))
+		return false, nil
+	}
 	if !s.inside || !now.Before(trip.until) {
 		if s.inside && t.qaOptionalTrip() {
 			return t.qaLeaveTown(now, "deadline")
@@ -404,17 +480,26 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 		t.nextCourse = now.Add(time.Minute)
 		return false, nil
 	}
-	if s.knight != nil && len(s.knight.pending) > 0 {
+	if len(s.trialKills) > 0 || len(s.pathKills) > 0 || s.knight != nil && len(s.knight.pending) > 0 {
 		return true, nil
 	}
 	if len(s.pending) > 0 || len(s.move.path) > 0 || len(s.move.remaining) > 0 || now.Before(s.ready) {
 		return true, nil
 	}
 	from := position(s.selected)
+	if trip.ivoryWalk != nil && s.controlled(now, true) {
+		// Root blocks movement. Keep the original deadline, without retrying clicks.
+		trip.stalled = time.Time{}
+		return true, nil
+	}
 	if trip.stalled.IsZero() || distance3(from, trip.last) > 40 || s.auto != nil {
 		trip.last = from
 		trip.stalled = now.Add(20 * time.Second)
 	} else if !now.Before(trip.stalled) {
+		if trip.step.holyBook {
+			t.qaFinishHolyTrip(now, true)
+			return false, nil
+		}
 		if t.qaOptionalTrip() {
 			return t.qaLeaveTown(now, "stationary")
 		}
@@ -424,6 +509,9 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 		t.trip = nil
 		t.nextCourse = now.Add(time.Minute)
 		return false, nil
+	}
+	if trip.ivoryWalk != nil {
+		return t.qaIvoryPulse(now)
 	}
 	if trip.back {
 		if t.qaOptionalTrip() {
@@ -478,12 +566,29 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 	n := trip.target
 	if n == nil {
 		t.trip = nil
+		if trip.step.use == 736 && s.qaPilot {
+			if !t.qaHolyRecall(s, now) {
+				return false, nil
+			}
+			s.qaTravel.holyRecall = now.Add(qaInterval)
+			t.fieldLevel = 0
+			before := s.count(736)
+			err := s.processAt(s.ctx, packet{0x14}.ints(s.findItem(736).ObjectID, 0), now)
+			if s.count(736) < before {
+				s.qaTravel.holyOnFoot = true
+			}
+			return true, err
+		}
 		if v := s.findItem(trip.step.use); v != nil {
 			return true, s.process(s.ctx, packet{0x14}.ints(v.ObjectID, 0))
 		}
 		return true, nil
 	}
 	if n.monster() {
+		if s.auto == nil && s.closingOn == nil && (!trip.step.holyBook || n.health(now, 0) > 0) {
+			n = t.campus.qaKnightTarget(trip, now)
+			trip.target = n
+		}
 		if n.data.ID == 29020 && trip.step.trial == 234 {
 			if s.count(4673) > 0 {
 				if s.auto != nil || s.closingOn != nil {
@@ -514,6 +619,10 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 		enemy := n.enemy()
 		n.mu.Unlock()
 		if enemy != nil && enemy != s.actor {
+			if trip.step.holyBook {
+				t.qaFinishHolyTrip(now, false)
+				return false, nil
+			}
 			trip.back = true
 			return true, s.action(packet{0x37}.short(0), now)
 		}
@@ -584,7 +693,19 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 func (t *huntingParty) continueCourse(now time.Time) error {
 	trip := t.trip
 	s := trip.actor
+	if trip.step.holyBook {
+		t.qaFinishHolyTrip(now, false)
+		return nil
+	}
 	if trip.step.lesson.ID == 0 && trip.step.restock == nil {
+		// Chained quest kills skip the normal equipment pass. Yield once
+		// before planning a weapon-gated fight. A refused UseItem keeps
+		// the usual upgradeGear retry interval and cannot open a new trip.
+		if trip.step.trial != 0 && s.qaNeedsTrialWeapon() {
+			t.trip = nil
+			t.nextCourse, t.nextGear = now, now
+			return nil
+		}
 		step := s.careerStep(t.campus)
 		if n := t.campus.find(s, step, now); !step.key && n != nil && (n != trip.target || !slices.Equal(step.commands, trip.step.commands)) {
 			trip.target, trip.step = n, step

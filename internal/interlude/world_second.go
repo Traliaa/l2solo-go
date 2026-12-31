@@ -81,7 +81,7 @@ func (s *play) secondStep(m *courseMap, class, level int32) courseStep {
 		return courseStep{}
 	}
 	if class == 56 {
-		return s.smithStep(level)
+		return s.smithStep(m, level)
 	}
 	pack := s.game.careers
 	if pack == nil || s.career == nil {

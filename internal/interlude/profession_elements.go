@@ -266,7 +266,7 @@ func (s *play) elementImpact(h impact, now time.Time, roll func(int) int) error 
 		for _, n := range h.targets {
 			// Like Wind Strike, a visible corpse stays in the captured list.
 			// Impact charges MP and skips damage against a dead target.
-			if s.visible[n.id] != n || !wizardBolt(w.id) && n.health(now, 0) <= 0 {
+			if s.visible[n.id] != n || !wizardBolt(w.id) && w.id != 223 && n.health(now, 0) <= 0 {
 				continue
 			}
 			from, to := position(s.selected), n.location()

@@ -113,7 +113,10 @@ func (s *play) areaStrike(n *npc, t template, w *attackSkill, now time.Time, cha
 	if w.id == 343 {
 		return s.landLethal(n, w, now, int32(damage*attr), attr, roll)
 	}
-	if w.id == 347 || w.id == 280 || t.traits.fire > 0 {
+	if w.id == 223 {
+		power := t.strikePower(w)
+		damage *= n.elementBonus(&power, now)
+	} else if w.id == 347 || w.id == 280 || t.traits.fire > 0 {
 		damage *= s.spellAttribute(n, w, now)
 	}
 	return s.landSkill(n, now, int32(damage), w.overHit)

@@ -15,7 +15,13 @@ func (d destination) allowed(level int32) bool {
 	return level >= d.Min && (d.Max <= 0 || level <= d.Max) && (d.Item == 0 || d.Item == 57) && d.Fee >= 0
 }
 func (d destination) cost(level int32, now time.Time) int32 {
-	if level <= 40 {
+	return d.normalCost(level, false, now)
+}
+
+// TeleportHolder.calculateFee: an active subclass does not qualify
+// for the low-level exemption. The server clock is sampled per request.
+func (d destination) normalCost(level int32, subclass bool, now time.Time) int32 {
+	if !subclass && level <= 40 {
 		return 0
 	}
 	if now.Hour() >= 20 && (now.Weekday() == time.Monday || now.Weekday() == time.Tuesday) {
@@ -26,12 +32,13 @@ func (d destination) cost(level int32, now time.Time) int32 {
 func (s *play) gateMenu(n *npc) error {
 	var lines strings.Builder
 	level := s.base().level
+	now := s.commandTime()
 	for i, d := range s.game.gates[n.data.ID] {
 		if !d.allowed(level) {
 			continue
 		}
 		name := d.Name
-		if price := d.cost(level, time.Now()); price != 0 {
+		if price := d.normalCost(level, s.activeSlot > 0, now); price != 0 {
 			name += fmt.Sprintf(" - %d Adena", price)
 		}
 		fmt.Fprintf(&lines, `<a action="bypass -h npc_%d_teleport NORMAL %d" msg="811;%s">%s</a><br1>`, n.id, i, d.Name, name)
@@ -42,14 +49,17 @@ func (s *play) gateMenu(n *npc) error {
 	return s.showPage(n, strings.ReplaceAll(s.game.gateHTML, "%locations%", lines.String()))
 }
 func (s *play) travel(n *npc, i int) error {
+	if n == nil || n != s.pageSource || n != s.serviceNPC() || !s.ownsCharacter() || !hasBypass(s.page, fmt.Sprintf("npc_%d_teleport NORMAL %d", n.id, i)) {
+		return s.send(packet{37})
+	}
 	routes := s.game.gates[n.data.ID]
 	level := s.base().level
 	if i < 0 || i >= len(routes) || !routes[i].allowed(level) || s.game.geo == nil {
 		return s.send(packet{37})
 	}
 	d := routes[i]
-	fee := d.cost(level, time.Now())
-	if fee > s.count(57) {
+	fee := d.normalCost(level, s.activeSlot > 0, s.commandTime())
+	if fee > s.count(57) || s.qaPilot && s.qaTravel.materialQuote != nil && fee > *s.qaTravel.materialQuote {
 		return s.send(packet{37})
 	}
 	origin := point{d.X, d.Y, d.Z}

@@ -31,6 +31,15 @@ func TestQAFirstTransferAfterAdmission(t *testing.T) {
 			s.selected.ClassID, s.selected.Xp = path.starter, 1800
 			s.knight = &route402{}
 			m := &courseMap{racial: true, knight: true, populationSecond: true}
+			// Only the second CT0 master is present. Both commands must use
+			// its own pages and the final link must match the intended class.
+			const script = "Script ElfHumanFighterChange1"
+			link := func(arg string) string { return `<a action="bypass -h ` + script + arg + `"></a>` }
+			g.fighters = map[int32]fighterMenu{30288: {fighterStep: fighterSteps[0], root: link(""), pages: map[string]string{
+				"30288-01.htm": link(" 30288-05.htm"), "30288-05.htm": link(" 4"),
+				"30288-11.htm": link(" 30288-12.htm"), "30288-12.htm": link(" 19"),
+			}}}
+			m.byID = map[int32][]*npc{30288: {{data: &npcData{ID: 30288, Type: "VillageMasterFighter"}}}}
 			if step := s.careerStep(m); step.npc != 0 || len(step.mobs) != 0 {
 				t.Fatal("early start", step)
 			}
@@ -63,8 +72,14 @@ func TestQAFirstTransferAfterAdmission(t *testing.T) {
 					}
 					s.journal[418] = 0
 				}
+				state := completeFirstPath(t, path.starter, firstPaths[path.starter])
+				ids := elvenItems[path.quest]
+				last := len(ids) - 1
 				var proof held
-				proof.ItemID, proof.Quantity, proof.EquippedSlot = [...]int32{1161, 1204, 1244, 1592, 1635}[i], 1, -1
+				proof.ItemID, proof.Quantity, proof.EquippedSlot = ids[last], state.items[last], -1
+				if proof.ItemID != [...]int32{1161, 1204, 1244, 1592, 1635}[i] {
+					t.Fatal("wrong proof", proof.ItemID)
+				}
 				s.bags[s.selected.ObjectID] = bag{proof}
 			}
 			a := qaActor{path: path, session: worldTrio{members: []*play{s}}}
@@ -82,8 +97,28 @@ func TestQAFirstTransferAfterAdmission(t *testing.T) {
 			if reason, err := a.reselectHunt(now); err != nil || reason != "protected" {
 				t.Fatal("transfer interrupted", reason, err)
 			}
-			if step := s.careerStep(m); step.npc != [...]int32{30066, 30066, 30290, 30500, 30499}[i] || len(step.commands) != 3 {
+			step := s.careerStep(m)
+			if step.npc != [...]int32{30288, 30288, 30290, 30500, 30499}[i] || len(step.commands) != 3 {
 				t.Fatal("master", step)
+			}
+			g.knightPages = map[string]string{"start": "present"}
+			start := [...]int32{30417, 30327, 30329, 30570, 30527}[i]
+			m.byID[start] = []*npc{{}}
+			if i >= 2 {
+				m.byID[step.npc] = []*npc{{}}
+			}
+			if err := a.firstRoute(g, m); err != nil {
+				t.Fatal(err)
+			}
+			if i < 2 {
+				page := [...]string{"30288-05.htm", "30288-12.htm"}[i]
+				if step.commands[1] != script+" "+page || step.commands[2] != script+[...]string{" 4", " 19"}[i] {
+					t.Fatal("wrong transfer command", step)
+				}
+				delete(g.fighters[30288].pages, page)
+				if a.firstRoute(g, m) == nil || s.careerStep(m).npc != 0 {
+					t.Fatal("missing class-specific final link")
+				}
 			}
 			s.selected.ClassID = path.first
 			a.snapshot()

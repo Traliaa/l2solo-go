@@ -127,10 +127,25 @@ func (s *play) careerDialog(cmd string) (bool, error) {
 		}
 		return true, s.showPage(n, page)
 	}
+	if name := pr.RevisitPage(int(n.data.ID), int(s.selected.ClassID), script, arg); name != "" {
+		if script == "DarkElfChange2" && s.activeSlot > 0 {
+			return true, s.showPage(n, s.game.stories["noquest"])
+		}
+		if page := pages[name]; page != "" {
+			return true, s.showPage(n, page)
+		}
+	}
 	return refuse()
 }
 
 func (s *play) careerTrial(id int, n *npc, e pr.Request, now time.Time) error {
+	return s.applyCareerTrial(id, n, e, now, nil)
+}
+
+func (s *play) applyCareerTrial(id int, n *npc, e pr.Request, now time.Time, credit *trialKill) error {
+	if credit != nil && (e.Kind != "onKill" || !delayedTrial(id) || credit.quest != id || credit.source != n || !credit.valid(s)) {
+		return errRefused
+	}
 	c := s.career
 	var slot *duelRegistration
 	locked := id == 230
@@ -160,10 +175,13 @@ func (s *play) careerTrial(id int, n *npc, e pr.Request, now time.Time) error {
 	e.Weapon = int(s.dutyHand())
 	e.Object, e.NPC = int(n.id), int(n.data.ID)
 	e.ScriptValue = c.flags[n]
+	if credit != nil {
+		credit.bind(s, &e)
+	}
 	if id == 230 {
 		slot = s.game.duels.bind(&e, p)
 	}
-	if slices.Contains(q.Summons, e.NPC) && e.Kind != "timer" && !s.careerOwns(n, id, now) {
+	if credit == nil && slices.Contains(q.Summons, e.NPC) && e.Kind != "timer" && !s.careerOwns(n, id, now) {
 		return nil
 	}
 	var r pr.Transition
@@ -184,7 +202,7 @@ func (s *play) careerTrial(id int, n *npc, e pr.Request, now time.Time) error {
 	}
 	changed := careerChanged(p, r, 0)
 	if changed {
-		err = s.persistCareer(id, p, r, 0)
+		err = s.persistCareerEvent(id, p, r, 0, credit, int32(e.Level))
 	}
 	if err != nil {
 		return err
@@ -294,7 +312,7 @@ func (s *play) careerSaga(id int, n *npc, e pr.Event) error {
 }
 
 func (s *play) careerHit(n *npc, now time.Time, hp int32, kill bool, pet int32) error {
-	if !s.ownsCharacter() {
+	if !s.ownsSessionCharacter() || !kill && s.health <= 0 {
 		return nil
 	}
 	kind := "onAttack"
@@ -302,7 +320,7 @@ func (s *play) careerHit(n *npc, now time.Time, hp int32, kill bool, pet int32) 
 		kind = "onKill"
 	}
 	for _, id := range s.careerQuests() {
-		if s.journal[id] <= 0 {
+		if s.journal[id] <= 0 || s.health <= 0 && !delayedTrial(id) {
 			continue
 		}
 		if q := s.game.careers.rules[id]; q != nil {
@@ -311,6 +329,10 @@ func (s *play) careerHit(n *npc, now time.Time, hp int32, kill bool, pet int32) 
 				ids = q.AddKillId
 			}
 			if !slices.Contains(ids, int(n.data.ID)) {
+				continue
+			}
+			if kill && delayedTrial(id) {
+				s.queueTrialKill(n, id, now, hp, pet, false)
 				continue
 			}
 			e := pr.Request{Kind: kind, HP: float64(hp), MaxHP: float64(n.maxHP), Pet: pet > 0, Summon: int(pet)}

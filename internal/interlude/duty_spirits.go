@@ -46,10 +46,10 @@ func (g *Game) spawnTemporaryLocked(d *npcData, where point, end time.Time) *npc
 }
 
 // Expired summons are always hidden. Keep only the registry entry for a
-// pending Zeruel hit, so careerOwns can still check its original timestamp.
+// pending trial hit, so careerOwns can still check its original timestamp.
 // Never wait for the combat lock while holding the registry lock.
 func (w *dutySpirits) expire(n *npc) {
-	if n.data != nil && n.data.ID == 27101 {
+	if n.trialSummon || n.data != nil && n.data.ID == 27101 {
 		if !n.mu.TryLock() {
 			return
 		}

@@ -40,11 +40,19 @@ func (p *gamePack) ensureTrialRecipes(root string) error {
 			return err
 		}
 	}
-	for _, spec := range []struct{ id, scroll, output, count int32 }{
-		{314, 3023, 3030, 1}, {315, 3024, 3139, 1}, {316, 3025, 3136, 5},
+	for _, spec := range []struct {
+		id, scroll, level int32
+		output            craftItem
+		materials         []craftItem
+	}{
+		{314, 3023, 1, craftItem{3030, 1}, []craftItem{{3273, 20}, {3274, 10}, {3275, 10}, {1458, 10}}},
+		{315, 3024, 1, craftItem{3139, 1}, []craftItem{{3138, 1}, {3134, 1}, {1458, 10}}},
+		{316, 3025, 2, craftItem{3136, 5}, []craftItem{{3137, 1}}},
 	} {
 		r := p.recipes[spec.id]
-		if r.Scroll != spec.scroll || p.scrolls[spec.scroll] != spec.id || r.Output != (craftItem{spec.output, spec.count}) || r.Chance != 100 || r.Level > dwarfCraftLimit(56) {
+		if r.ID != spec.id || r.Kind != "dwarven" || r.Scroll != spec.scroll || p.scrolls[spec.scroll] != spec.id ||
+			r.Output != spec.output || r.Chance != 100 || r.Level != spec.level || r.Cost.Name != "MP" || r.Cost.MP != 100 ||
+			!slices.Equal(r.Materials, spec.materials) {
 			return fmt.Errorf("invalid Warsmith trial recipe %d", spec.id)
 		}
 	}
@@ -265,7 +273,7 @@ func (s *play) recipeAction(op byte, id int32, scroll *held) error {
 	q := storage.New(tx)
 	switch op {
 	case 0x14:
-		if learned || len(ids) >= limit || scroll == nil || scroll.ItemID != r.Scroll {
+		if !r.canRegister(ids, limit, scroll) {
 			return s.send(packet{37})
 		}
 		if err = s.spend(ctx, q, scroll, 1); err == nil {
@@ -305,12 +313,7 @@ func (s *play) recipeAction(op byte, id int32, scroll *held) error {
 	if err = tx.Commit(); err != nil {
 		return err
 	}
-	if s.worldBot {
-		s.botBook = append([]int32{}, ids...)
-	}
-	if op == 0xaf {
-		s.mp -= r.Cost.MP
-	}
+	s.recipeCommitted(op, r, ids)
 	if op == 0x14 || op == 0xaf {
 		if err = s.loadBags(ctx); err != nil {
 			return err
@@ -330,22 +333,56 @@ func (s *play) recipeAction(op byte, id int32, scroll *held) error {
 	return s.send(msg)
 }
 
+// Publish session state only after the inventory transaction commits.
+func (s *play) recipeCommitted(op byte, r craftRecipe, ids []int32) {
+	if s.worldBot {
+		s.botBook = append([]int32{}, ids...)
+	}
+	if op == 0xaf {
+		s.mp -= r.Cost.MP
+	}
+}
+
+func (r craftRecipe) canRegister(ids []int32, limit int, scroll *held) bool {
+	return !slices.Contains(ids, r.ID) && len(ids) < limit && scroll != nil && scroll.ItemID == r.Scroll && scroll.Quantity > 0 && scroll.EquippedSlot < 0
+}
+
+type recipeDebit struct {
+	item   *held
+	amount int32
+}
+
 // Consume each object at most once. SpendStack and RemoveStack check the
 // original quantity, so stale inventory rolls back the entire attempt.
 func (s *play) payRecipe(ctx context.Context, q *storage.Queries, r craftRecipe) error {
+	debits, err := s.recipeDebits(r)
+	if err != nil {
+		return err
+	}
+	for _, d := range debits {
+		if err := s.spend(ctx, q, d.item, d.amount); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Validate every material and the resulting load before issuing any debit.
+func (s *play) recipeDebits(r craftRecipe) ([]recipeDebit, error) {
+	items := s.bag()
+	debits := make([]recipeDebit, 0, len(r.Materials))
 	need := map[int32]int64{}
 	for _, m := range r.Materials {
 		need[m.ID] += int64(m.Count)
 	}
-	slots := len(s.bag())
+	slots := len(items)
 	var weight int64
-	for _, v := range s.bag() {
+	for i := range items {
+		v := &items[i]
 		left := int64(v.Quantity)
 		if v.EquippedSlot < 0 && need[v.ItemID] > 0 {
 			take := min(left, need[v.ItemID])
-			if err := s.spend(ctx, q, &v, int32(take)); err != nil {
-				return err
-			}
+			debits = append(debits, recipeDebit{v, int32(take)})
 			need[v.ItemID] -= take
 			left -= take
 			if left == 0 {
@@ -356,7 +393,7 @@ func (s *play) payRecipe(ctx context.Context, q *storage.Queries, r craftRecipe)
 	}
 	for _, n := range need {
 		if n != 0 {
-			return errRefused
+			return nil, errRefused
 		}
 	}
 	d := s.game.defs[r.Output.ID]
@@ -368,7 +405,7 @@ func (s *play) payRecipe(ctx context.Context, q *storage.Queries, r craftRecipe)
 		limit = 100
 	}
 	if slots > limit || weight+int64(d.weight)*int64(r.Output.Count) > int64(s.base().maxLoad) {
-		return errRefused
+		return nil, errRefused
 	}
-	return nil
+	return debits, nil
 }

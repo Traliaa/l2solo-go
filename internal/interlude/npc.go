@@ -16,6 +16,7 @@ import (
 )
 
 type npcData struct {
+	cruma          bool
 	farm           *farmSupport
 	Race           string `xml:"race"`
 	elementDefence [6]int32
@@ -117,6 +118,7 @@ type npc struct {
 	flagClan    int32
 	soulBit     int32
 	dwarfOwner  int32
+	trialSummon bool
 	raid        *raidParty
 	moved       atomic.Pointer[point]
 	orimHit     bool // guarded by dutySpirits.mu

@@ -25,18 +25,38 @@ func TestWarsmithTrialsWithoutWarehouse(t *testing.T) {
 	}
 }
 
-func TestWarsmithTrialRecipes(t *testing.T) {
-	p := gamePack{recipes: map[int32]craftRecipe{}, scrolls: map[int32]int32{}}
+func trialRecipeFixture(p *gamePack) {
+	p.recipes = map[int32]craftRecipe{}
+	p.scrolls = map[int32]int32{}
 	for _, r := range []craftRecipe{
-		{ID: 314, Scroll: 3023, Level: 1, Chance: 100, Output: craftItem{3030, 1}},
-		{ID: 315, Scroll: 3024, Level: 1, Chance: 100, Output: craftItem{3139, 1}},
-		{ID: 316, Scroll: 3025, Level: 2, Chance: 100, Output: craftItem{3136, 5}},
+		{ID: 314, Scroll: 3023, Level: 1, Materials: []craftItem{{3273, 20}, {3274, 10}, {3275, 10}, {1458, 10}}, Output: craftItem{3030, 1}},
+		{ID: 315, Scroll: 3024, Level: 1, Materials: []craftItem{{3138, 1}, {3134, 1}, {1458, 10}}, Output: craftItem{3139, 1}},
+		{ID: 316, Scroll: 3025, Level: 2, Materials: []craftItem{{3137, 1}}, Output: craftItem{3136, 5}},
 	} {
+		r.Kind, r.Chance, r.Cost.Name, r.Cost.MP = "dwarven", 100, "MP", 100
 		p.recipes[r.ID] = r
 		p.scrolls[r.Scroll] = r.ID
 	}
+}
+
+func TestWarsmithTrialRecipes(t *testing.T) {
+	p := gamePack{}
+	trialRecipeFixture(&p)
 	if err := p.ensureTrialRecipes(""); err != nil {
 		t.Fatal(err)
+	}
+	for _, change := range []func(*craftRecipe){
+		func(r *craftRecipe) { r.Cost.MP-- },
+		func(r *craftRecipe) { r.Level++ },
+		func(r *craftRecipe) { r.Materials[2].Count-- },
+	} {
+		r := p.recipes[315]
+		change(&r)
+		p.recipes[315] = r
+		if p.ensureTrialRecipes("") == nil {
+			t.Fatal("accepted altered trial recipe", r)
+		}
+		trialRecipeFixture(&p)
 	}
 	delete(p.scrolls, 3024)
 	if err := p.ensureTrialRecipes(""); err == nil {

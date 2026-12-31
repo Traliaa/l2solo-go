@@ -76,6 +76,14 @@ func firstCombatSkill(class, skill, rank int32) bool {
 		return true
 	}
 	switch skill {
+	case 45:
+		return class == 4 && rank >= 1 && rank <= 9
+	case 92:
+		return class == 4 && rank >= 1 && rank <= 15
+	case 58:
+		return class == 19 && rank >= 4 && rank <= 18
+	case 70:
+		return class == 4 && rank >= 1 && rank <= 13 || class == 32 && rank >= 3 && rank <= 16
 	case 1229, 1105:
 		return class == 50 && rank >= 1 && rank <= 4
 	case 1016:
@@ -142,6 +150,9 @@ func firstCombatSkill(class, skill, rank int32) bool {
 
 // Only ranks from the first class's own XML tree can be bought before transfer.
 func firstBoonRank(class, id, rank int32) bool {
+	if id == 77 || id == 91 {
+		return rank == 2 && (class == 19 || class == 32)
+	}
 	if id == 1040 || id == 1068 {
 		return rank == 2 && (class == 15 || class == 29 || class == 42)
 	}
@@ -417,7 +428,7 @@ func inheritedProfessionLessons(root string) (map[int][]skillLearn, error) {
 			return nil, fmt.Errorf("unexpected tree %s", src.name)
 		}
 		for _, v := range doc.Trees[0].Skills {
-			if (src.id == 1 || src.id == 45) && v.ID != 216 && v.ID != 255 || src.id == 4 && v.ID != 28 && v.ID != 92 {
+			if (src.id == 1 || src.id == 45) && v.ID != 216 && v.ID != 255 || src.id == 4 && v.ID != 28 && v.ID != 45 && v.ID != 92 {
 				continue
 			}
 			if src.id == 7 && v.ID != 101 {
@@ -431,7 +442,7 @@ func inheritedProfessionLessons(root string) (map[int][]skillLearn, error) {
 			if (src.id == 19 || src.id == 22) && v.ID != 102 && v.ID != 101 && v.ID != 15 && v.ID != 28 {
 				continue
 			}
-			if firstMysticSpell(int32(src.id), v.ID, v.Level) || v.ID == 1016 || v.ID == 1013 || passiveLayouts[v.ID] != "" || elementalSpell(v.ID) || advancedModifier(v.ID) {
+			if src.id == 4 && v.ID == 45 || firstMysticSpell(int32(src.id), v.ID, v.Level) || v.ID == 1016 || v.ID == 1013 || passiveLayouts[v.ID] != "" || elementalSpell(v.ID) || advancedModifier(v.ID) {
 				if v.Required < 20 || v.Required >= 40 || v.Auto || !v.NPC || v.Cost <= 0 {
 					return nil, fmt.Errorf("unexpected lesson %d/%d for %s", v.ID, v.Level, src.name)
 				}

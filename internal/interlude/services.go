@@ -292,6 +292,9 @@ func (s *play) service(cmd string) error {
 			return s.trainingMenu(n)
 		}
 	case "Teleporter":
+		if n.data.ID == 30484 && action == crumaExit {
+			return s.crumaTravel(cmd)
+		}
 		if action == "showTeleports" || action == "showTeleports NORMAL" {
 			return s.gateMenu(n)
 		}
