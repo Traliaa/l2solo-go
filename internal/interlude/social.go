@@ -16,6 +16,7 @@ import (
 )
 
 type social struct {
+	publicPartyBusy bool
 	rotating        bool
 	nextGesture     time.Time
 	trioReplyAfter  time.Time
@@ -169,6 +170,9 @@ func (s *play) socialTick() error {
 				continue
 			}
 			if s.worldBot {
+				if s.hearPublicParty(msg) {
+					continue
+				}
 				s.trioChat(msg)
 				if len(msg) >= 9 && msg[0] == 0x4a && le.Uint32(msg[5:]) == 3 && s.game.bartzOrdersEnabled() {
 					_, rest := readText(msg[9:], 32)

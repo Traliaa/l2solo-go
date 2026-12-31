@@ -151,6 +151,11 @@ func TestBartzWitnessDelivery(t *testing.T) {
 
 func testBartzWitnessStorage(t *testing.T, g *Game) {
 	t.Helper()
+	runWitnessStorage(t, g, nil)
+}
+
+func runWitnessStorage(t *testing.T, g *Game, check func(a, b *play)) {
+	t.Helper()
 	t.Setenv(witnessFlag, "1")
 	runMeetupDuoStorage(t, g, func(t *testing.T, w *worldTrio) {
 		ctx := t.Context()
@@ -223,5 +228,8 @@ func testBartzWitnessStorage(t *testing.T, g *Game) {
 			t.Fatal("full HP or player recorded as officer", got)
 		}
 		t.Log("player skill 1011 healed the bot in combat, one private acknowledgement, no credit at full HP")
+		if check != nil {
+			check(a, b)
+		}
 	})
 }

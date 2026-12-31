@@ -23,6 +23,7 @@ func (t *huntingParty) pulse(now time.Time) error {
 		if err := s.syncNPCs(); err != nil {
 			return err
 		}
+		s.publicPartyBusy = t.trip != nil || t.raid.boss != nil || t.raid.mass != nil || t.raid.travel != nil || t.raid.plan != nil || t.raid.coalition != nil || t.raid.regroup != nil
 		if err := s.tick(now); err != nil {
 			return err
 		}
