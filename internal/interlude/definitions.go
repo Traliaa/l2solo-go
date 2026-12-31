@@ -51,3 +51,17 @@ func readDataXML(file string, out any) error {
 	}
 	return nil
 }
+
+// These definitions predate their use by the game. The verified v1 JSON
+// manifest keeps them under extra, while legacy XML packs use data.
+func readExtraDefinition(root, name string, out any) error {
+	path := filepath.Join(root, "data", name)
+	if definitionSuffix(path) == "" {
+		return readDataXML(path, out)
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "extra", name+".json"))
+	if err != nil {
+		return err
+	}
+	return gamedata.DecodeDefinition(raw, out)
+}

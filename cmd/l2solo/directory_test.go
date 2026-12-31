@@ -136,6 +136,8 @@ func testDirectory(t *testing.T, db *sql.DB) {
 		t.Fatal("missing HF5 server")
 	}
 
+	// Server control is independent of the preceding directory search burst.
+	h = a.handler(auth)
 	const start = `{"id":11,"running":true,"revision":0}`
 	call("observer", "/control", start, 403)
 	call("foreign", "/control", start, 403)

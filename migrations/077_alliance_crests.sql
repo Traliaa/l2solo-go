@@ -31,6 +31,8 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE ns text := 'world_'||NEW.id; r text;
 BEGIN
  FOR r IN SELECT rolname FROM pg_roles WHERE rolname IN ('sologin','l2solo_game') LOOP
+  -- 040 grants table-wide UPDATE on new worlds. Alliance records are immutable.
+  EXECUTE format('REVOKE UPDATE ON %I.interlude_alliances FROM %I',ns,r);
   EXECUTE format('GRANT SELECT,INSERT,DELETE ON %I.interlude_alliances TO %I',ns,r);
   EXECUTE format('GRANT SELECT,INSERT,UPDATE,DELETE ON %1$I.interlude_ally_penalties,%1$I.interlude_ally_crests TO %2$I',ns,r);
   EXECUTE format('GRANT UPDATE(alliance,imperium) ON %I.interlude_clans TO %I',ns,r);

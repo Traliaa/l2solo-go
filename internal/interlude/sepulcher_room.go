@@ -36,7 +36,7 @@ func (p *gamePack) loadFirstRoom(root string, d *dwarfPack) error {
 	var doc struct {
 		Rows []tombSpawn `xml:"spawn"`
 	}
-	if err := readDataXML(filepath.Join(root, "data/scripts/ai/areas/ImperialTomb/FourSepulchers/FourSepulchers.xml"), &doc); err != nil {
+	if err := readExtraDefinition(root, "scripts/ai/areas/ImperialTomb/FourSepulchers/FourSepulchers.xml", &doc); err != nil {
 		return err
 	}
 	for _, v := range doc.Rows {

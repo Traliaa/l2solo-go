@@ -134,6 +134,7 @@ func TestBartzGrowthPull(t *testing.T) {
 			now := time.Now()
 			n.data.Level = 2
 			s.selected.Xp = 100
+			s.visualLevel = s.base().level // Already at this level when the scenario starts.
 			alt := &npc{id: 72, point: point{spawnX + 90, spawnY, spawnZ}, data: &npcData{Type: "Monster", Level: 1, ID: 20002}, hp: 100, maxHP: 100}
 			alt.data.Reward.XP = 1000
 			alt.data.Stats.Defence.Physical = 50

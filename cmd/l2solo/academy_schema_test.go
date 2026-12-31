@@ -40,6 +40,8 @@ func testAcademyUpgrade(t *testing.T, db *sql.DB) {
 		t.Helper()
 		check("SELECT EXISTS(SELECT FROM pg_trigger WHERE tgrelid='public.game_servers'::regclass AND tgname='world_academy')")
 		for _, ns := range []string{"public", "world_201", "world_202", "world_203"} {
+			check(`SELECT count(*)=3 FROM information_schema.columns WHERE table_schema=$1 AND table_name='interlude_characters'
+ AND column_name IN ('current_hp','current_mp','current_cp') AND is_nullable='YES'`, ns)
 			check(`SELECT count(*)=8 AND bool_and(target.relnamespace=src.relnamespace)
  FROM pg_constraint k JOIN pg_class src ON src.oid=k.conrelid JOIN pg_class target ON target.oid=k.confrelid
  WHERE src.relnamespace=$1::text::regnamespace AND k.contype='f'

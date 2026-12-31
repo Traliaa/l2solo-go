@@ -81,7 +81,7 @@ func TestWorldWipeManifest(t *testing.T) {
 	create := regexp.MustCompile(`(?is)CREATE TABLE (?:IF NOT EXISTS )?(?:public\.)?interlude_([a-z_]+)\s*\((.*?)\n\);`)
 	fk := regexp.MustCompile(`(?i)REFERENCES (?:public\.)?interlude_([a-z_]+)`)
 	for _, file := range files {
-		if filepath.Base(file) > "073_bot_aid_memory.sql" {
+		if filepath.Base(file) > "081_world_wipe.sql" {
 			continue
 		}
 		for _, m := range create.FindAllStringSubmatch(read(file), -1) {
@@ -100,7 +100,7 @@ func TestWorldWipeManifest(t *testing.T) {
 			}
 		}
 	}
-	if strings.Count(names, "'") != 52 {
+	if strings.Count(names, "'") != 64 {
 		t.Fatal("unexpected manifest", names)
 	}
 	for _, table := range []string{"bot_errands", "bot_clan_issues", "bot_aid_memory"} {

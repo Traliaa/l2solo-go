@@ -104,9 +104,11 @@ def build(archive, target):
                     raise ValueError(f'import mismatch: {name}')
                 xml.unlink()
                 # These trees are imported for legacy XML packs. The shared
-                # JSON v1 manifest already verifies both under extra/.
+                # JSON v1 manifest already verifies these under extra/.
                 if name in ('stats/players/skillTrees/1stClass/HumanKnight.xml',
-                            'stats/players/skillTrees/2ndClass/Paladin.xml'):
+                            'stats/players/skillTrees/2ndClass/Paladin.xml',
+                            'Routes.xml', 'Doors.xml', 'zones/custom_script.xml',
+                            'scripts/ai/areas/ImperialTomb/FourSepulchers/FourSepulchers.xml'):
                     active = False
             dest = root/('data' if active else 'extra')/(name+'.json')
             dest.parent.mkdir(parents=True, exist_ok=True)

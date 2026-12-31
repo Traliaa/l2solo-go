@@ -33,7 +33,7 @@ func (d *dwarfPack) loadTombDoors(root string, extra map[int32]bool) error {
 			D      string `xml:"node4,attr"`
 		} `xml:"door"`
 	}
-	if err := readDataXML(filepath.Join(root, "data/Doors.xml"), &doc); err != nil {
+	if err := readExtraDefinition(root, "Doors.xml", &doc); err != nil {
 		return err
 	}
 	dir := filepath.Join(root, "data/scripts/ai/areas/ImperialTomb/FourSepulchers")

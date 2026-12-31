@@ -8,7 +8,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -39,7 +38,7 @@ func (p *gamePack) loadGoblets(root string, d *dwarfPack, pages map[string]strin
 			} `xml:"node"`
 		} `xml:"zone"`
 	}
-	if err := readDataXML(filepath.Join(root, "data/zones/custom_script.xml"), &doc); err != nil {
+	if err := readExtraDefinition(root, "zones/custom_script.xml", &doc); err != nil {
 		return err
 	}
 	// Great Sages is 200224, Judges is 200223 in FourSepulchers.java.

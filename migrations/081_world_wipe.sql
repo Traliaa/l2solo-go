@@ -26,7 +26,7 @@ CREATE INDEX world_wipe_source ON public.world_wipe_rows(backup_id,source_name);
 REVOKE ALL ON public.world_wipe_rows,public.world_wipe_history FROM PUBLIC;
 
 -- Fence only writers for the selected world. A relation lock on the shared
--- ground tables would stall unrelated worlds. Existing writers finish first
+-- ground and visit tables would stall unrelated worlds. Existing writers finish first
 -- or cause an immediate refusal. Updates moving a row must fence both sides.
 -- +goose StatementBegin
 CREATE FUNCTION public.world_wipe_guard() RETURNS trigger
@@ -34,19 +34,30 @@ LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
 DECLARE ns text;
 BEGIN
  IF TG_OP<>'INSERT' THEN
-  ns:=OLD.world_name;
+  IF TG_RELID='public.four_sepulchers'::regclass THEN
+   ns:=CASE WHEN OLD.server_id=1 THEN 'public' ELSE 'world_'||OLD.server_id END;
+  ELSE
+   ns:=OLD.world_name;
+  END IF;
   IF NOT pg_try_advisory_xact_lock_shared(751072,hashtext(ns)) THEN
    RAISE EXCEPTION 'World under maintenance';
   END IF;
  END IF;
  IF TG_OP='DELETE' THEN RETURN OLD; END IF;
- IF NOT pg_try_advisory_xact_lock_shared(751072,hashtext(NEW.world_name::text)) THEN
+ IF TG_RELID='public.four_sepulchers'::regclass THEN
+  ns:=CASE WHEN NEW.server_id=1 THEN 'public' ELSE 'world_'||NEW.server_id END;
+ ELSE
+  ns:=NEW.world_name;
+ END IF;
+ IF NOT pg_try_advisory_xact_lock_shared(751072,hashtext(ns)) THEN
   RAISE EXCEPTION 'World under maintenance';
  END IF;
  RETURN NEW;
 END $$;
 -- +goose StatementEnd
 REVOKE ALL ON FUNCTION public.world_wipe_guard() FROM PUBLIC;
+CREATE TRIGGER wipe_guard BEFORE INSERT OR UPDATE OR DELETE ON public.four_sepulchers
+ FOR EACH ROW EXECUTE FUNCTION public.world_wipe_guard();
 CREATE TRIGGER wipe_guard BEFORE INSERT OR UPDATE OR DELETE ON public.visible_loot
  FOR EACH ROW EXECUTE FUNCTION public.world_wipe_guard();
 CREATE TRIGGER wipe_guard BEFORE INSERT OR UPDATE OR DELETE ON public.solo_pickups
@@ -118,14 +129,17 @@ DECLARE
  names text[]:=ARRAY['characters','bags','items','quests','profession_vars','classes',
   'tutorial','training','recipes','fishing_championship','fishing_potion','skill_state',
   'raid_timers','dragons','adventure','sin_eaters','clans','members','castles','attackers',
-  'cabal','profession_pets','profession_pet_items','profession_pet_skills','shortcuts','warehouse_items'];
+  'cabal','profession_pets','profession_pet_items','profession_pet_skills','shortcuts','warehouse_items',
+  'alliances','ally_penalties','ally_crests','macros','academies','academy'];
  sources text[]:='{}';
  rels oid[]:='{}';
- shared_names text[]:=ARRAY['public.solo_pickups','public.visible_loot','public.spoil_corpses'];
+ -- Use one scope for preview, archive, deletion and both restore checks.
+ shared_names text[]:=ARRAY['public.solo_pickups','public.visible_loot','public.spoil_corpses','public.four_sepulchers'];
+ filters jsonb:='{}';
  extra text[]:='{}';
  registries text[]:=ARRAY['public.world_one_trio','public.world_one_starters','public.world_two_starters','public.world_one_qa'];
  src text; tab text; pred text; q text;
- rid oid; owner_id oid; n bigint; changed bigint; profile_revision bigint; prior_pause boolean; control_state jsonb;
+ visit_fk oid; rid oid; owner_id oid; n bigint; changed bigint; profile_revision bigint; prior_pause boolean; control_state jsonb;
  digest text; part jsonb; summary jsonb:='{}'; bad boolean;
  i integer; archive bigint; manager_pid integer;
 BEGIN
@@ -194,9 +208,6 @@ BEGIN
  -- Explicit parent-first order. Unknown tables, unexpected cascades,
  -- partitions, rewrite rules and untrusted owners must never be adopted.
  SELECT relowner INTO STRICT owner_id FROM pg_class WHERE oid='public.interlude_characters'::regclass;
- FOREACH tab IN ARRAY ARRAY['alliances','ally_penalties','ally_crests'] LOOP
-  IF to_regclass(format('%I.interlude_%s',ns,tab)) IS NOT NULL THEN names:=array_append(names,tab); END IF;
- END LOOP;
  FOREACH tab IN ARRAY names LOOP
   sources:=array_append(sources,format('%I.interlude_%s',ns,tab));
  END LOOP;
@@ -218,17 +229,26 @@ BEGIN
    RAISE EXCEPTION 'Unsupported world relation %',src;
   END IF;
   IF src=ANY(shared_names) THEN
+   filters:=filters||jsonb_build_object(src,CASE WHEN src='public.four_sepulchers'
+    THEN format('server_id=%s',p_id) ELSE format('world_name=%L',ns) END);
    EXECUTE format('LOCK TABLE ONLY %s IN ROW EXCLUSIVE MODE NOWAIT',src);
    IF NOT EXISTS(SELECT FROM pg_trigger WHERE tgrelid=rid AND tgname='wipe_guard'
     AND tgfoid='public.world_wipe_guard()'::regprocedure AND tgenabled='O') THEN
     RAISE EXCEPTION 'Missing world guard';
    END IF;
   ELSE
+   filters:=filters||jsonb_build_object(src,'true');
    EXECUTE format('LOCK TABLE ONLY %s IN SHARE ROW EXCLUSIVE MODE NOWAIT',src);
   END IF;
   IF src::regclass::oid<>rid THEN RAISE EXCEPTION 'World relation changed'; END IF;
   rels:=array_append(rels,rid);
  END LOOP;
+ -- Only the validated visit-to-server key may cross into the directory.
+ SELECT oid INTO STRICT visit_fk FROM pg_constraint
+ WHERE contype='f' AND convalidated AND conrelid='public.four_sepulchers'::regclass
+  AND confrelid='public.game_servers'::regclass
+  AND conkey=ARRAY[(SELECT attnum FROM pg_attribute WHERE attrelid='public.four_sepulchers'::regclass AND attname='server_id')]
+  AND confkey=ARRAY[(SELECT attnum FROM pg_attribute WHERE attrelid='public.game_servers'::regclass AND attname='id')];
  IF EXISTS(SELECT FROM pg_class WHERE relnamespace=ns::regnamespace
    AND relkind IN ('r','p','f') AND starts_with(relname,'interlude_')
    AND relname<>'interlude_gm_events' AND NOT oid=ANY(rels))
@@ -237,9 +257,10 @@ BEGIN
     AND tgfoid<>'public.world_wipe_guard()'::regprocedure)
   OR EXISTS(SELECT FROM pg_constraint WHERE contype='f' AND (
     (confrelid=ANY(rels) AND (NOT conrelid=ANY(rels) OR conrelid=ANY(ARRAY[
-     'public.solo_pickups'::regclass::oid,'public.spoil_corpses'::regclass::oid,'public.visible_loot'::regclass::oid])))
+     'public.solo_pickups'::regclass::oid,'public.spoil_corpses'::regclass::oid,
+     'public.visible_loot'::regclass::oid,'public.four_sepulchers'::regclass::oid])))
     OR (conrelid=ANY(rels) AND (NOT convalidated OR
-      (NOT confrelid=ANY(rels) AND confrelid<>'public.player_accounts'::regclass))))) THEN
+      (NOT confrelid=ANY(rels) AND confrelid<>'public.player_accounts'::regclass AND oid<>visit_fk))))) THEN
   RAISE EXCEPTION 'Unrecognized world dependency';
  END IF;
 
@@ -247,7 +268,7 @@ BEGIN
  -- hash leave the database. Per-row hashes preserve duplicate rows.
  characters:=0;
  FOREACH src IN ARRAY sources LOOP
-  pred:=CASE WHEN src=ANY(shared_names) THEN format('world_name=%L',ns) ELSE 'true' END;
+  pred:=filters->>src;
   q:=format('SELECT count(*),encode(sha256(coalesce(string_agg(h,''''::bytea ORDER BY h),''''::bytea)),''hex'')
     FROM (SELECT sha256(convert_to(to_jsonb(t)::text,''UTF8'')) h FROM ONLY %s t WHERE %s) z',src,pred);
   EXECUTE q INTO n,digest;
@@ -292,7 +313,7 @@ BEGIN
  -- Verify exact round-trip through each actual composite type, both when
  -- making the backup and again before recovery. Never trust a row count alone.
  FOREACH src IN ARRAY sources LOOP
-  pred:=CASE WHEN src=ANY(shared_names) THEN format('world_name=%L',ns) ELSE 'true' END;
+  pred:=filters->>src;
   IF p_restore IS NULL THEN
    EXECUTE format('INSERT INTO public.world_wipe_rows(backup_id,source_name,payload)
     SELECT $1,$2,to_jsonb(t) FROM ONLY %s t WHERE %s',src,pred) USING archive,src;
@@ -314,7 +335,7 @@ BEGIN
  IF p_restore IS NULL THEN
   FOR i IN REVERSE cardinality(sources)..1 LOOP
    src:=sources[i];
-   pred:=CASE WHEN src=ANY(shared_names) THEN format('world_name=%L',ns) ELSE 'true' END;
+   pred:=filters->>src;
    IF src='public.world_one_qa' THEN
     CONTINUE; -- ON DELETE SET NULL, followed by verification below.
    ELSIF src=ANY(registries) THEN
@@ -354,7 +375,7 @@ BEGIN
  -- service bindings. Fail closed if a newer schema transforms a value.
  IF p_restore IS NOT NULL THEN
   FOREACH src IN ARRAY sources LOOP
-   pred:=CASE WHEN src=ANY(shared_names) THEN format('world_name=%L',ns) ELSE 'true' END;
+   pred:=filters->>src;
    EXECUTE format('SELECT encode(sha256(coalesce(string_agg(h,''''::bytea ORDER BY h),''''::bytea)),''hex'')
     FROM (SELECT sha256(convert_to(to_jsonb(t)::text,''UTF8'')) h FROM ONLY %s t WHERE %s) z',src,pred)
     INTO digest;
@@ -524,6 +545,7 @@ DROP FUNCTION public.world_wipe_registry(text,text,boolean);
 ALTER TABLE IF EXISTS public.world_one_trio ALTER COLUMN actor SET NOT NULL;
 ALTER TABLE IF EXISTS public.world_one_starters ALTER COLUMN actor SET NOT NULL;
 ALTER TABLE IF EXISTS public.world_two_starters ALTER COLUMN actor SET NOT NULL;
+DROP TRIGGER wipe_guard ON public.four_sepulchers;
 DROP TRIGGER wipe_guard ON public.visible_loot;
 DROP TRIGGER wipe_guard ON public.solo_pickups;
 DROP TRIGGER wipe_guard ON public.spoil_corpses;

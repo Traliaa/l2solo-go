@@ -12,6 +12,12 @@ DECLARE ns text; role_name text;
 BEGIN
  FOR ns IN SELECT 'public' UNION ALL SELECT 'world_'||id FROM public.game_servers WHERE chronicle='interlude' AND id<>1 LOOP
   IF ns<>'public' THEN
+   -- 071 and 072 only altered the default world. Bring older instances
+   -- to the same nullable vitals format, without overwriting existing values.
+   EXECUTE format('ALTER TABLE %I.interlude_characters
+    ADD COLUMN IF NOT EXISTS current_mp double precision CHECK(current_mp BETWEEN 0 AND 2147483647),
+    ADD COLUMN IF NOT EXISTS current_hp double precision CHECK(current_hp BETWEEN 0 AND 2147483647),
+    ADD COLUMN IF NOT EXISTS current_cp double precision CHECK(current_cp BETWEEN 0 AND 2147483647)',ns);
    -- 069 creates missing clan tables; an older 050-only world can lack alliance.
    IF NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid=to_regclass(format('%I.interlude_clans',ns))
      AND attname='alliance' AND NOT attisdropped) THEN

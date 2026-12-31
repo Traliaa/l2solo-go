@@ -122,6 +122,7 @@ func TestQAVitalRegen(t *testing.T) {
 			s.selected.ClassID = 46
 		}
 		s.selected.Xp = level * 100
+		s.visualLevel = s.base().level // Already at this level when the scenario starts.
 		s.learned = []skillDefinition{qaVitalRank(t, int32(j+1))}
 		s.health, s.mp, s.mpPart = 20, 5, 0
 		now := s.writes.at
@@ -166,6 +167,7 @@ func TestQAVitalWakeDefence(t *testing.T) {
 			tpl.pSpeed, tpl.pAtk, tpl.reach = 300, 50, 100
 			s.game.classes[path.first] = tpl
 			s.selected.Xp, s.health = 2400, 30
+			s.visualLevel = s.base().level // Already at this level when the scenario starts.
 			s.learned = []skillDefinition{qaVitalRank(t, 1)}
 			from := position(s.selected)
 			mob := func(id, x int32) *npc {
