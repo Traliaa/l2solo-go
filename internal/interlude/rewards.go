@@ -27,7 +27,8 @@ type presence struct {
 	level int32
 }
 type participant struct {
-	world           *peerIndex // Fixed before publication for the lifetime of this session.
+	publicParty     *publicPartyRequest // One private request, guarded by Game.mu.
+	world           *peerIndex          // Fixed before publication for the lifetime of this session.
 	meat            atomic.Pointer[meatInbox]
 	formal          [3]atomic.Pointer[sealRun]
 	herbs           atomic.Pointer[sealRun]
