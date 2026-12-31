@@ -381,6 +381,9 @@ func testGiranJourney(t *testing.T, w *worldTrio, start point) {
 	t.Helper()
 	s := w.members[0]
 	now := time.Now()
+	if os.Getenv("TEST_TRIO_MARKET_TRIP") == "1" {
+		now = testMarketTripRefusals(t, w, now)
+	}
 	level := s.base().level
 	fee := w.g.gates[30001][0].cost(level, now)
 	transfer := len(w.g.gates[30003]) != 0

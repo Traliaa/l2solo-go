@@ -145,7 +145,7 @@ func (t *worldTrio) startResale(s *play, j *giranJourney, now time.Time) {
 		return
 	}
 	j.cargo.object = v.ObjectID
-	if _, lines := t.giranCargo(s, j, now); len(lines) != 1 {
+	if _, lines := t.giranCargo(s, j, now); len(lines) != 1 || !t.bookMarketTrip(s, j, lines, now) {
 		return
 	}
 	if m.trips == nil {

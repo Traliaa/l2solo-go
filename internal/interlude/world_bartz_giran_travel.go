@@ -17,6 +17,7 @@ type giranTravel struct {
 }
 
 type giranJourney struct {
+	booking      *marketTrip
 	cargo        goodsLine
 	party        *huntingParty
 	legs         []giranLeg
@@ -53,12 +54,15 @@ func (t *worldTrio) bartzGiranTravel(now time.Time) error {
 	m := &t.giranStalls.travel
 	enabled := !t.qa && bartzStallsEnabled(t.g) && os.Getenv("L2SOLO_BARTZ_GIRAN_TRAVEL") == "1"
 	for s, j := range m.trips {
-		if !s.ownsCharacter() {
+		if !s.ownsCharacter() || j.booking != nil && j.booking.owner != s.actor {
 			delete(m.trips, s)
 			continue
 		}
 		done := !enabled || !now.Before(j.until) || !slices.Contains(t.parties, j.party) || !giranSolo(j.party, s, now) ||
 			j.cargo.item != 0 && !t.resaleEnabled()
+		if !done && !t.marketTripReady(s, j, now) {
+			done = true
+		}
 		if !done {
 			var err error
 			done, err = t.giranStep(s, j, now)
@@ -125,8 +129,12 @@ func (t *worldTrio) bartzGiranTravel(now time.Time) error {
 		if m.trips == nil {
 			m.trips = map[*play]*giranJourney{}
 		}
+		j := &giranJourney{party: p, legs: legs, spot: spot, until: now.Add(5 * time.Minute), last: position(s.selected), stuck: now.Add(30 * time.Second), mode: mode}
+		if !t.bookMarketTrip(s, j, lines, now) {
+			continue
+		}
 		s.huntWalk = huntWalk{}
-		m.trips[s] = &giranJourney{party: p, legs: legs, spot: spot, until: now.Add(5 * time.Minute), last: position(s.selected), stuck: now.Add(30 * time.Second), mode: mode}
+		m.trips[s] = j
 		break
 	}
 	return nil
@@ -148,7 +156,7 @@ func (t *worldTrio) giranStep(s *play, j *giranJourney, now time.Time) (bool, er
 	if err := s.syncPeers(); err != nil {
 		return true, err
 	}
-	if !giranSolo(j.party, s, now) {
+	if !giranSolo(j.party, s, now) || !t.marketTripReady(s, j, now) {
 		return true, nil
 	}
 	s.publishPeer()
@@ -174,7 +182,7 @@ func (t *worldTrio) giranStep(s *play, j *giranJourney, now time.Time) (bool, er
 		// Recheck the exact NORMAL menu, stock and remaining budget at
 		// the counter. Never retry a rejected or uncertain teleport.
 		mode, lines := t.giranCargo(s, j, now)
-		if mode != j.mode || len(lines) == 0 || s.visible[leg.gate.id] != leg.gate || !j.canPay(s) {
+		if mode != j.mode || len(lines) == 0 || !j.reservedLots(lines) || s.visible[leg.gate.id] != leg.gate || !j.canPay(s) {
 			return true, nil
 		}
 		if err := s.visitGate(leg.gate, leg.index, now); err != nil {
@@ -212,8 +220,11 @@ func (t *worldTrio) giranStep(s *play, j *giranJourney, now time.Time) (bool, er
 		return true, nil
 	}
 	mode, lines := t.giranCargo(s, j, now)
-	if mode != j.mode || len(lines) == 0 {
+	if mode != j.mode || len(lines) == 0 || !j.reservedLots(lines) {
 		return true, nil
+	}
+	if j.booking != nil {
+		lines = slices.Clone(j.booking.rows)
 	}
 	return true, t.admitGiranStall(s, mode, lines, now)
 }
