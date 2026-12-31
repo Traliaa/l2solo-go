@@ -130,3 +130,43 @@ func TestOrdinaryProfessionGateFallback(t *testing.T) {
 		t.Fatal("gate not eligible for retry", n)
 	}
 }
+
+func TestOrdinaryOrcRouteScopeAndDeadline(t *testing.T) {
+	tile, err := parseRegion(flatMap(-200))
+	if err != nil {
+		t.Fatal(err)
+	}
+	geo := &region{tiles: map[[2]int32]*region{{18, 14}: tile}}
+	from := orcRaiderApproach[len(orcRaiderApproach)-2]
+	s := ordinaryOrcCareer(t, geo, from)
+	n := &npc{id: 71, data: &npcData{ID: 30570, Type: "Trainer"}, point: orcRaiderMentorLocation}
+	now := time.Now()
+	trip := &courseTrip{actor: s, target: n, profession: true, until: now.Add(8 * time.Minute),
+		orcRouteNext: len(orcRaiderApproach) - 2}
+	final := orcRaiderApproach[len(orcRaiderApproach)-1]
+	if at, ok := trip.orcProfessionWaypoint(n.point, now); !ok || at != final ||
+		!trip.orcRouteJoined || !trip.until.Equal(now.Add(12*time.Minute)) {
+		t.Fatal("road did not join", at, trip)
+	}
+	until := trip.until
+	if at, ok := trip.orcProfessionWaypoint(n.point, now.Add(time.Minute)); !ok || at != final || trip.until != until {
+		t.Fatal("route extended repeatedly", at, trip)
+	}
+	trip.back = true
+	if _, ok := trip.orcProfessionWaypoint(n.point, now); ok {
+		t.Fatal("returning trip redirected")
+	}
+	trip.back = false
+	trip.profession = false
+	if _, ok := trip.orcProfessionWaypoint(n.point, now); ok {
+		t.Fatal("unrelated trip redirected")
+	}
+	trip.profession = true
+	n.point.x++
+	if _, ok := trip.orcProfessionWaypoint(n.point, now); ok {
+		t.Fatal("different datapack NPC redirected")
+	}
+	if position(s.selected) != from || s.selected.Xp != 1900 || s.journal[414] != 0 || s.qaPilot {
+		t.Fatal("route mutated character or quest")
+	}
+}

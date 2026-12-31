@@ -355,15 +355,17 @@ func (s *play) walkProfessionLeg(to point, now time.Time, profession bool) error
 }
 
 type courseTrip struct {
-	ivoryWalk  []point
-	actor      *play
-	step       courseStep
-	target     *npc
-	until      time.Time
-	back       bool
-	last       point
-	stalled    time.Time
-	profession bool
+	ivoryWalk      []point
+	actor          *play
+	step           courseStep
+	target         *npc
+	until          time.Time
+	back           bool
+	last           point
+	stalled        time.Time
+	profession     bool
+	orcRouteNext   int
+	orcRouteJoined bool
 
 	// Diagnostic counts for this trip only. Neither indicates quest credit.
 	qaScans, qaSwitches int
@@ -741,6 +743,7 @@ func (t *huntingParty) continueCourse(now time.Time) error {
 		step := s.careerStep(t.campus)
 		if n := t.campus.find(s, step, now); !step.key && n != nil && (n != trip.target || !slices.Equal(step.commands, trip.step.commands)) {
 			trip.target, trip.step = n, step
+			trip.orcRouteNext, trip.orcRouteJoined = 0, false
 			trip.stalled = time.Time{}
 			trip.until = now.Add(8 * time.Minute)
 			return nil
