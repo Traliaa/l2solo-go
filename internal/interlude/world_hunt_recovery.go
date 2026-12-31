@@ -9,6 +9,7 @@ import (
 // Owned by the worldTrio loop. A rejected click must not repeat a costly
 // path search every tick for every member standing at the same obstacle.
 type huntWalk struct {
+	defense    *bartzFieldThreat
 	farm       *bartzFarmLeg
 	goal, from point
 	via        point

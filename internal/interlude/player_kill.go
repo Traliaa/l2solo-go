@@ -66,7 +66,11 @@ func (s *play) settlePlayerHit(attacker, victim *participant, generation uint64,
 	if damage >= 1 {
 		s.triggerMirage(attacker, now, rand.IntN)
 	}
+	before := s.health
 	out := s.takeDamageAt(damage, now)
+	if s.health < before && s.worldBot {
+		s.bartzFieldHit(attacker, facts, now)
+	}
 	if damage > 0 {
 		out = append(out, s.farmRetaliate(attacker, now)...)
 		out = append(out, s.farmRescue(now)...)

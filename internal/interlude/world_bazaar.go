@@ -3,6 +3,7 @@ package interlude
 import "time"
 
 type botBazaar struct {
+	meet                   *bazaarDesk
 	stock                  *stockBook
 	loaded                 bool
 	visit                  *marketVisit

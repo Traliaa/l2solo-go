@@ -313,7 +313,7 @@ func (s *play) updateLife(now time.Time) error {
 	}
 	changed := s.expireBoosts(now)
 	if s.actor != nil {
-		amount, cure, bleed := s.actor.shields.takeHealing()
+		amount, cure, bleed, cast := s.actor.shields.takeWitnessHealing()
 		if s.cureSlot("BLEEDING", bleed) {
 			changed = true
 		}
@@ -322,7 +322,11 @@ func (s *play) updateLife(now time.Time) error {
 		}
 		if amount > 0 && !s.blocksInstantRecovery(now) {
 			t, _, _ := s.attributes()
+			before := s.health
 			s.health = s.recoverHP(t.hp, s.healAmount(amount))
+			if cast != nil {
+				s.confirmWitness(cast, now, before, s.health, t.hp)
+			}
 			if err := s.send(s.vitals()); err != nil {
 				return err
 			}
@@ -341,8 +345,13 @@ func (s *play) updateLife(now time.Time) error {
 				continue
 			}
 			if incoming.recharge != nil {
+				before := float64(s.mp) + s.mpPart
 				if err := s.receiveRecharge(incoming.recharge, now); err != nil {
 					return err
+				}
+				if incoming.witness != nil {
+					caps, _, _ := s.attributes()
+					s.confirmWitness(incoming.witness, now, before, float64(s.mp)+s.mpPart, caps.mp)
 				}
 				continue
 			}
