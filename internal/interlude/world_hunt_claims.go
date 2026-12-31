@@ -35,6 +35,11 @@ func (w *worldTrio) huntIndex(offset int) int { return (w.huntTurn + offset) % l
 
 func (w *worldTrio) hunt(p *huntingParty, now time.Time) error {
 	old := p.huntingTarget()
+	if p.captain != nil {
+		if err := w.reviewCaptain(p, now); err != nil {
+			return err
+		}
+	}
 	p.claims = w.claims
 	err := p.pulse(now)
 	p.claims = nil

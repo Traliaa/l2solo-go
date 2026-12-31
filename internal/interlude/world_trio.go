@@ -375,6 +375,7 @@ func (t *worldTrio) refresh(ctx context.Context) error {
 }
 
 type huntingParty struct {
+	captain      *captainReview
 	raid         bartzRaid
 	growth       bartzGrowth
 	failedFields map[bartzFieldSector]time.Time
@@ -539,6 +540,7 @@ func (t *worldTrio) close() error {
 	return t.trim(0)
 }
 func (t *worldTrio) trim(n int) error {
+	losses := t.departingCaptains(n)
 	t.releaseDepartingRaidLoot(t.members[n:])
 	if n == 0 {
 		t.league.stop()
@@ -556,6 +558,9 @@ func (t *worldTrio) trim(n int) error {
 		}
 	}
 	t.g.mu.Lock()
+	for _, loss := range losses {
+		loss.inherit()
+	}
 	for _, s := range t.members[n:] {
 		delete(t.g.active, s.user)
 	}
