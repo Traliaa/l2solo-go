@@ -246,7 +246,7 @@ func TestBandageMotion(t *testing.T) {
 	}
 }
 
-// The teacher and XP curve are synthetic. Prices and levels come from
+// Without CT0 files use a synthetic XP curve and trainer. Prices and levels come from
 // OrcRaider/Destroyer and Artisan/Warsmith in the original CT0 trees.
 func TestBandageTraining(t *testing.T) {
 	checkQARecoveryTraining(t, 34, bandageSkill, [][3]int32{{20, 3400, 3700}, {46, 50000, 67000}})
@@ -272,9 +272,13 @@ func checkQARecoveryTraining(t *testing.T, id int32, skill func(*testing.T, int3
 			g.db, g.q, g.careers = db, storage.New(db), &careerPack{}
 			g.experience = g.classes[path.first].curve
 			n := &npc{id: 74, point: position(s.selected), data: &npcData{Type: "Trainer", ID: 90001}}
+			classes := []int32{path.first, path.second}
+			if qaDionTeacherFiles() {
+				n, classes = qaDionRecoveryTeacher(t, s)
+			}
 			s.visible = map[int32]*npc{n.id: n}
-			s.target, s.trainer = n.id, n.id
-			g.teachers = map[int32][]int32{n.data.ID: {path.first, path.second}}
+			s.target = n.id
+			g.teachers = map[int32][]int32{n.data.ID: classes}
 			exec("INSERT INTO interlude_characters VALUES(1,$1,$2,0,0)", s.user, path.first)
 			var tree []skillLearn
 			for j, row := range prices {
@@ -314,7 +318,13 @@ func checkQARecoveryTraining(t *testing.T, id int32, skill func(*testing.T, int3
 				s.trainer = 0
 				must(s.learn(request))
 				check(rank-1, price)
-				s.trainer = n.id
+				if s.serviceNPC() != n {
+					t.Fatal("unreachable teacher")
+				}
+				must(s.trainingMenu(n))
+				if s.trainer != n.id {
+					t.Fatal("training menu", class, n.data.ID)
+				}
 				exec("UPDATE pg_temp.interlude_characters SET xp=xp-1")
 				must(s.learn(request))
 				check(rank-1, price)
