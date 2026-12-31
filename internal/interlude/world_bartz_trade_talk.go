@@ -195,6 +195,18 @@ func (s *play) bartzTradeReply(q botQuestion, id int32, sender string) bool {
 			handled = true
 		}
 	}
+	if !handled && offers && os.Getenv("L2SOLO_BARTZ_COUNTER") == "1" {
+		if counter, ok := parseStallCounter(q.text); ok {
+			if v := player.view.Load(); old == nil || player.worldHunter || v == nil || v.dead {
+				return true
+			}
+			line = s.counterAnswer(old.offer, counter, q.at)
+			if line == "" {
+				return true
+			}
+			handled = true
+		}
+	}
 	total := false
 	if !handled && g.server.ID == 1 && os.Getenv("L2SOLO_BARTZ_TOTALS") == "1" {
 		line, handled = s.store.tradeTotal(q.text, old)
