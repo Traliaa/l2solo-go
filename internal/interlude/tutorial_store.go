@@ -26,6 +26,13 @@ func (s *play) resumeTutorial(ctx context.Context) error {
 		return err
 	}
 	s.quest = state
+	if state.Stage >= 3 && s.base().level < 6 {
+		memo, err := s.game.q.ReadTutorialMemo(ctx, storage.ReadTutorialMemoParams{ObjectID: s.selected.ObjectID, OwnerName: s.user})
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		s.tutorialMemo = memo
+	}
 	return nil
 }
 
@@ -56,6 +63,12 @@ func (s *play) transition(stage, take int32, gifts ...gift) error {
 	}
 	if changed != 1 {
 		return errors.New("tutorial state changed")
+	}
+	exchange := stage == 3 && take == 6353
+	if exchange {
+		if err := s.setTutorialReminder(ctx, q, stage); err != nil {
+			return err
+		}
 	}
 	if take != 0 {
 		n, e := q.TakeTutorialItem(ctx, storage.TakeTutorialItemParams{ObjectID: c.ObjectID, OwnerName: s.user, ItemID: take})
@@ -88,6 +101,9 @@ func (s *play) transition(stage, take int32, gifts ...gift) error {
 		return err
 	}
 	s.quest = next
+	if exchange {
+		s.tutorialMemo = 3
+	}
 	if master {
 		c.Sp, c.Xp = gain.Sp, gain.Xp
 	}
@@ -98,6 +114,17 @@ func (s *play) transition(stage, take int32, gifts ...gift) error {
 		return err
 	}
 	return s.send(s.bag().list(0), s.info())
+}
+
+func (s *play) setTutorialReminder(ctx context.Context, q *storage.Queries, stage int32) error {
+	n, err := q.SetTutorialReminder(ctx, storage.SetTutorialReminderParams{ObjectID: s.selected.ObjectID, OwnerName: s.user, Stage: stage})
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return errors.New("tutorial reminder state changed")
+	}
+	return nil
 }
 
 func (s *play) itemObject(id int32) int32 {

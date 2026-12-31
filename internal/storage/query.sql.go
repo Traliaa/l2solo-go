@@ -3520,6 +3520,24 @@ func (q *Queries) ReadTutorial(ctx context.Context, arg ReadTutorialParams) (Int
 	return i, err
 }
 
+const readTutorialMemo = `-- name: ReadTutorialMemo :one
+SELECT q.stage FROM interlude_quests q JOIN interlude_characters c ON c.object_id=q.character_id
+WHERE c.object_id=$1 AND c.owner_name=$2 AND q.quest_id=255
+`
+
+type ReadTutorialMemoParams struct {
+	ObjectID  int32  `json:"object_id"`
+	OwnerName string `json:"owner_name"`
+}
+
+// Q00255.ucMemo belongs to the tutorial script, not the visible journal.
+func (q *Queries) ReadTutorialMemo(ctx context.Context, arg ReadTutorialMemoParams) (int32, error) {
+	row := q.db.QueryRowContext(ctx, readTutorialMemo, arg.ObjectID, arg.OwnerName)
+	var stage int32
+	err := row.Scan(&stage)
+	return stage, err
+}
+
 const recordBotFight = `-- name: RecordBotFight :execrows
 INSERT INTO public.bot_olympiad(fight_day,winner,loser,winner_class,loser_class)
 VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING
@@ -4180,6 +4198,27 @@ func (q *Queries) SetShortcut(ctx context.Context, arg SetShortcutParams) (int64
 		arg.CharacterID,
 		arg.OwnerName,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const setTutorialReminder = `-- name: SetTutorialReminder :execrows
+INSERT INTO interlude_quests(character_id,quest_id,stage)
+SELECT c.object_id,255,3 FROM interlude_characters c JOIN interlude_tutorial t ON t.character_id=c.object_id
+WHERE c.object_id=$1 AND c.owner_name=$2 AND t.stage=$3 AND t.stage IN (3,4)
+ON CONFLICT(character_id,quest_id) DO UPDATE SET stage=3 WHERE interlude_quests.stage IN (3,4)
+`
+
+type SetTutorialReminderParams struct {
+	ObjectID  int32  `json:"object_id"`
+	OwnerName string `json:"owner_name"`
+	Stage     int32  `json:"stage"`
+}
+
+func (q *Queries) SetTutorialReminder(ctx context.Context, arg SetTutorialReminderParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setTutorialReminder, arg.ObjectID, arg.OwnerName, arg.Stage)
 	if err != nil {
 		return 0, err
 	}
