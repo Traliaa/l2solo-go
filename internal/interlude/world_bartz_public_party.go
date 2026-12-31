@@ -69,6 +69,9 @@ func (g *Game) publicPartyEnabled() bool {
 // the incoming slice to this exact player before the bot reads its inbox.
 func (s *play) queueWhisperLocked(to *participant, text string) bool {
 	g, a := s.game, s.actor
+	if handled, ok := s.storyWhisperLocked(to, text); handled {
+		return ok
+	}
 	msg := packet{0x4a}.ints(a.id, 2).text(a.name).text(text)
 	if to.worldHunter && g.publicPartyEnabled() {
 		if role, invite := publicPartyIntent(text); role != "" {

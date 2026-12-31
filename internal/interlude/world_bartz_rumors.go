@@ -19,9 +19,11 @@ type rumorClock struct {
 // Game.mu protects the session's 24 tales and each tree of receipts.
 // Keep no names, account keys, text or strong references to other sessions.
 type rumorTale struct {
-	at   time.Time
-	mana bool
-	ears []rumorEar
+	storyID     uint64
+	publicAfter time.Time
+	at          time.Time
+	mana        bool
+	ears        []rumorEar
 }
 
 type rumorEar struct {
@@ -89,6 +91,9 @@ func recordRumorLocked(h, b *participant, now time.Time, mana bool) {
 		return
 	}
 	r := &rumorTale{at: now, mana: mana}
+	if os.Getenv(storyFlag) == "1" {
+		r.storyID = storySequence.Add(1)
+	}
 	r.witness(b, now)
 	if len(book.tales) == 24 {
 		book.tales = book.tales[:23]
