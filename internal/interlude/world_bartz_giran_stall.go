@@ -7,6 +7,7 @@ import (
 )
 
 type bartzStallMarket struct {
+	street      streetDesk
 	square      squareBoard
 	neighbours  neighbourDesk
 	meet        bazaarDesk

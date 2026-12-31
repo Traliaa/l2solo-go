@@ -29,11 +29,16 @@ func (s *play) deskRole(now time.Time) deskRole {
 
 // Scores retain RecruitDesk.rank's distance and level penalties. CT0
 // has a single remaining seat, so a usable missing role comes first.
-func deskRank(team [2]deskRole, recruit deskRole, extra int32, distance float64) int {
+func deskBaseRank(extra int32, distance float64) int {
 	points := 27 - 14*int(extra)
 	if distance <= 900 {
 		points += 21
 	}
+	return points
+}
+
+func deskRank(team [2]deskRole, recruit deskRole, extra int32, distance float64) int {
+	points := deskBaseRank(extra, distance)
 	switch {
 	case recruit.healing && !team[0].healing && !team[1].healing:
 		points += 400
@@ -108,6 +113,13 @@ func (w *worldTrio) deskScore(p, single *huntingParty, team [2]deskRole, now tim
 	if w.g.journeyEnabled() && (len(w.g.journeyPath(to, from)) == 0 || len(w.g.journeyPath(position(mate.selected), from)) == 0) {
 		return 0, false
 	}
+	if w.captainEnabled() {
+		points := w.captainPriority(p, c, now)
+		if points < 0 {
+			return 0, false
+		}
+		return points + deskBaseRank(max(0, low-l, l-high), d) - 3*int(absDelta(a, l)), true
+	}
 	role := c.deskRole(now)
 	if !role.damage && !role.tank && !role.healing {
 		return 0, false
@@ -125,6 +137,10 @@ func (w *worldTrio) deskInvite(p, single *huntingParty, now time.Time) bool {
 		return false
 	}
 	lead, c := p.members[0].actor, single.members[0].actor
+	captain := w.captainEnabled()
+	if captain && (!w.captainRosterLocked(p, lead.roster()) || w.captainPriority(p, single.members[0], now) < 0) {
+		return false
+	}
 	for a := range g.chat {
 		if a != c && (a.id == c.id || strings.EqualFold(a.name, c.name)) {
 			return false
@@ -140,8 +156,15 @@ func (w *worldTrio) deskInvite(p, single *huntingParty, now time.Time) bool {
 	if c.roster() == nil || c.roster() != lead.roster() {
 		return false
 	}
+	if captain {
+		p.captainJoined(now)
+	}
 	p.members = append(p.members, single.members[0])
 	p.resetMarch()
+	if captain {
+		p.formation.captainGroup = c.roster()
+		p.formation.captainUntil = now.Add(2 * time.Second)
+	}
 	if g.journeyEnabled() {
 		p.formation.journey = &deskJourney{group: c.roster(), anchor: position(p.members[0].selected), until: now.Add(30 * time.Second)}
 	}
@@ -158,7 +181,7 @@ func (w *worldTrio) recruitHunters(now time.Time, occupied *huntingParty) {
 	for offset := range len(w.parties) {
 		i := (w.recruitDesk.turn + offset) % len(w.parties)
 		p := w.parties[i]
-		if p == nil || p == occupied {
+		if p == nil || p == occupied || p.captain != nil {
 			continue
 		}
 		switch len(p.members) {

@@ -36,6 +36,7 @@ func (t *worldTrio) market(now time.Time) error {
 		return err
 	}
 	t.squarePulse(now)
+	t.streetPulse(now)
 	if t.g.server.ID != 1 || !t.g.report.Warsmith || len(t.members) == 0 || now.Before(t.nextMarket) {
 		return nil
 	}

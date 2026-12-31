@@ -232,6 +232,9 @@ func testBartzPeerStorage(t *testing.T, g *Game) {
 	}
 	if moving {
 		testGiranJourney(t, &w, at)
+		if os.Getenv("TEST_TRIO_STREET") == "1" {
+			checkStreetStorage(t, &w)
+		}
 		if os.Getenv("TEST_TRIO_SQUARE") == "1" {
 			testSquareDelivery(t, &w, w.members[0])
 		}

@@ -4,6 +4,8 @@ import "time"
 
 // One deadline per pull, even if a different neutral mob wins the next scan.
 type huntFormation struct {
+	captainGroup           *partyRoster
+	captainUntil           time.Time
 	follow                 *deskFollow
 	journey                *deskJourney
 	spots                  [3]bartzSpot // one per world trio slot; reset with roster
