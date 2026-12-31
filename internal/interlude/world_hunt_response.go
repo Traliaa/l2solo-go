@@ -20,6 +20,9 @@ func (s *play) engageMob(n *npc, now time.Time) error {
 	if cast, err := s.attackWithSkill(now, n); cast || err != nil {
 		return err
 	}
+	if s.bartzSpellFlow(now, n) {
+		return nil
+	}
 	return s.processAt(s.ctx, click, now)
 }
 

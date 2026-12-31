@@ -258,6 +258,10 @@ func testClanPlansStorage(t *testing.T, w *worldTrio, guest *play, now time.Time
 	}
 	check(2, 0, 18000, 100000)
 	t.Log("mixed clan refused, rank 2 funded with 100000 treasury adena, two helmets conserved")
+	if os.Getenv("TEST_TRIO_CLAN_RECOVERY") == "1" {
+		t.Run("Recovery", func(t *testing.T) { testClanRecoveryStorage(t, w, now) })
+		check(2, 0, 18000, 100000)
+	}
 	mob := &npc{id: 810025, point: position(lead.selected), data: &npcData{ID: 20101, Type: "Monster", Level: 20}, hp: 300, maxHP: 300}
 	mob.x += 320
 	mob.data.Reward.XP = 900

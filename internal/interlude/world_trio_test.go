@@ -215,6 +215,14 @@ func TestWorldOneTrio(t *testing.T) {
 			testBartzClanRegularsStorage(t, g)
 			return
 		}
+		if os.Getenv("TEST_TRIO_NAVIGATOR") == "1" {
+			testBartzNavigatorStorage(t, g)
+			return
+		}
+		if os.Getenv("TEST_TRIO_SPELL_FLOW") == "1" {
+			testBartzSpellFlowStorage(t, g)
+			return
+		}
 		if os.Getenv("TEST_TRIO_ROUTE") == "1" {
 			testBartzRouteStorage(t, g)
 			return
