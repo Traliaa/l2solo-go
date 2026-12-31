@@ -404,6 +404,9 @@ type pendingPotion struct {
 	at   time.Time
 }
 type play struct {
+	// Optional session-local draw source for reproducible combat simulations.
+	// Live sessions keep the standard random source. No network configuration.
+	combatRoll   func(int32) int32
 	hidingNPC    *npc
 	forestActive bool
 	digUntil     time.Time
