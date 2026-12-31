@@ -59,12 +59,13 @@ func qaHuntersPack(t *testing.T, s *play, m *courseMap, n *npc) {
 		}
 		g.shops[id*100] = list
 		g.npcs[cellID(at)] = append(g.npcs[cellID(at)], shop)
-		m.stores = append(m.stores, townStore{shop, id * 100})
+		m.byID[id] = []*npc{shop}
 	}
 	if err := g.loadTaxes(dir); err != nil {
 		t.Fatal(err)
 	}
-	for _, shop := range m.stores {
+	for _, route := range qaHuntersShops {
+		shop := townStore{m.byID[route.id][0], route.id * 100}
 		if v := s.qaLocalOffer(shop, 1785, 15); v.price != 325 {
 			t.Fatal("CT0 ore", shop.list, v)
 		}
@@ -251,5 +252,41 @@ func TestQACGradeLakin(t *testing.T) {
 	must(db.QueryRowContext(ctx, "SELECT count(*) FILTER(WHERE object_id IN(2,3,4)),count(*) FROM interlude_items WHERE item_id=883").Scan(&old, &total))
 	if old != 3 || total != 3 {
 		t.Fatal("lost old rings", old, total)
+	}
+	// Use the original local merchant page and tax. An absent Onyx
+	// must leave the verified Hally fallback available.
+	shop, quote, _ := p.qaLakinVendor(s, 15)
+	if shop.vendor == nil || shop.vendor.data.ID != 31669 || quote.price != 325 {
+		t.Fatal("Onyx", shop.list, quote)
+	}
+	delete(m.byID, 31669)
+	backup, _, _ := p.qaLakinVendor(s, 15)
+	if backup.vendor == nil || backup.vendor.data.ID != 30301 {
+		t.Fatal("Hally")
+	}
+	m.byID[31669] = []*npc{shop.vendor}
+	s.visible = map[int32]*npc{shop.vendor.id: shop.vendor}
+	for i := 0; s.count(1785) < 15; i++ {
+		if i > 10 {
+			t.Fatal("ore loop", position(s.selected))
+		}
+		pulse(true)
+		if len(s.move.path) > 0 {
+			now = now.Add(time.Minute)
+			s.advance(now)
+		}
+	}
+	if s.count(57) != 43875 || s.count(1785) != 15 {
+		t.Fatal("ore payment", s.count(57), s.count(1785))
+	}
+	now = now.Add(time.Minute)
+	pulse(false)
+	if s.count(57) != 43875 || s.count(1785) != 15 {
+		t.Fatal("repeat payment")
+	}
+	must(s.recipeRequest(packet{0xaf}.ints(21)))
+	must(s.loadBags(ctx))
+	if s.count(1459) != 40 || s.count(1464) != 476 || s.count(1785) != 0 || s.mp != 0 {
+		t.Fatal("craft", s.count(1459), s.count(1464), s.count(1785), s.mp)
 	}
 }

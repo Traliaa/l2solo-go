@@ -48,21 +48,6 @@ func (t *huntingParty) qaFreeSource(n *npc, now time.Time) bool {
 	return n.hp > 0 && len(n.hate) == 0 && n.scriptedHate == 0
 }
 
-func (t *huntingParty) qaLakinVendor(s *play, need int32) (townStore, offer) {
-	var best qaOutfit
-	for _, shop := range t.campus.stores {
-		n := shop.vendor
-		if n == nil || n.data == nil || n.data.ID != 30301 && n.data.ID != 31669 || shop.list != n.data.ID*100 || distance3(qaLakinRoad[0], n.location()) > 2500 {
-			continue
-		}
-		v := qaOutfit{shop, s.qaLocalOffer(shop, 1785, need)}
-		if v.price > 0 && (best.vendor == nil || v.price < best.price || v.price == best.price && v.before(best)) {
-			best = v
-		}
-	}
-	return best.townStore, best.offer
-}
-
 // Reserve undiscounted later legs across the end of a discount window.
 // Soul Ore has to fit the ordinary 10% stock budget on arrival.
 func (t *huntingParty) qaLakinFare(s *play, start int, now time.Time) (*npc, int) {
@@ -96,7 +81,7 @@ func (t *huntingParty) qaLakinFare(s *play, start int, now time.Time) (*npc, int
 		}
 	}
 	if need := 15 - s.count(1785); need > 0 {
-		_, v := t.qaLakinVendor(s, need)
+		_, v, _ := t.qaLakinVendor(s, need)
 		left := s.count(57) - reserve
 		budget := left / 10
 		if s.bartzStock() {
@@ -141,10 +126,16 @@ func (t *huntingParty) qaLakinPulse(s *play, now time.Time) (bool, error) {
 		}
 		return busy, err
 	}
-	if from.x < 116800 || from.x > 127000 || from.y < 70000 || from.y > 82000 || from.z < -3400 || from.z > -1700 {
+	if from.x < 116000 || from.x > 127000 || from.y < 70000 || from.y > 82000 || from.z < -3400 || from.z > -1700 {
 		return false, nil
 	}
 	road := qaLakinRoad
+	if !q.lakinHome || distance3(from, road[0]) < 170 {
+		if busy, err := t.qaHuntersOre(s, now); busy || err != nil {
+			q.lakinHome, q.lakinField = false, false
+			return busy, err
+		}
+	}
 	target := t.qaLakinTarget(s, now)
 	// Do not walk back across the valley on every ordinary miss.
 	// The CT0 respawn delay is 25s. Allow one local search window,
