@@ -82,7 +82,7 @@ func (g *Game) nearbyHuntLine(from presence) string {
 
 // Caller holds Game.mu. Match the same online peer before and after the
 // map lookup so a reconnect cannot inherit another session's answer.
-func (s *play) nearbySenderLocked(q botQuestion, id int32, name string) *participant {
+func (s *play) mapSenderLocked(q botQuestion, id int32, name string) *participant {
 	g, b := s.game, s.actor
 	if id <= 0 || id == b.id || !b.worldHunter || b.here.Load() == nil || g.chat[b] == nil || g.chat[b] != s.inbox {
 		return nil
@@ -112,12 +112,17 @@ func (s *play) bartzNearbyReply(q botQuestion, id int32, sender string) bool {
 	default:
 		return false
 	}
+	return s.bartzMapReply(q, id, sender, g.nearbyHuntLine)
+}
+
+func (s *play) bartzMapReply(q botQuestion, id int32, sender string, answer func(presence) string) bool {
+	g := s.game
 	b := s.actor
 	if q.bot != b || !s.worldBot || s.qaPilot || s.localMapBot || !s.ownsCharacter() || !b.mapBot || q.at.Before(s.bartzReplyAfter) {
 		return true
 	}
 	g.mu.Lock()
-	h := s.nearbySenderLocked(q, id, sender)
+	h := s.mapSenderLocked(q, id, sender)
 	g.mu.Unlock()
 	if h == nil {
 		return true
@@ -126,11 +131,14 @@ func (s *play) bartzNearbyReply(q botQuestion, id int32, sender string) bool {
 	if from == nil || from.level <= 0 || from.level >= maximumPlayerLevel {
 		return true
 	}
-	line := g.nearbyHuntLine(*from)
+	line := "[Бот] " + answer(*from)
+	if len(utf16.Encode([]rune(line))) > 105 {
+		return true
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if s.nearbySenderLocked(q, id, sender) == h && h.here.Load() == from &&
-		g.partySend(h, packet{0x4a}.ints(b.id, 2).text(b.name).text("[Бот] "+line)) {
+	if s.mapSenderLocked(q, id, sender) == h && h.here.Load() == from &&
+		g.partySend(h, packet{0x4a}.ints(b.id, 2).text(b.name).text(line)) {
 		s.bartzReplyAfter = q.at.Add(1500 * time.Millisecond)
 	}
 	return true
