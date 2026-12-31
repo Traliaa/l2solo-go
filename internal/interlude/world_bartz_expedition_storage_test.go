@@ -261,6 +261,10 @@ func testClanPlansStorage(t *testing.T, w *worldTrio, guest *play, now time.Time
 		must(s.syncPeers())
 	}
 	now = now.Add(2 * time.Minute)
+	kit := os.Getenv("TEST_TRIO_CLAN_KIT") == "1"
+	if kit {
+		t.Setenv(clanKitFlag, "1")
+	}
 	if got, err := w.tryBartzClanGear(now); err != nil || got != p {
 		t.Fatal("gear transfer", err, w.bartzClanParty(p, now, false) == lead, len(w.peerLots(lead, now)), p.clanTeam(lead))
 	}
@@ -268,6 +272,9 @@ func testClanPlansStorage(t *testing.T, w *worldTrio, guest *play, now time.Time
 	must(w.g.db.QueryRowContext(ctx, "SELECT count(*),count(DISTINCT character_id) FROM interlude_items WHERE item_id=6105").Scan(&helmets, &owners))
 	if helmets != 2 || owners != 2 || lead.findItem(6105) == nil {
 		t.Fatal("helmet ownership", helmets, owners)
+	}
+	if kit {
+		testClanKitStorage(t, w, now)
 	}
 	check(2, 0, 18000, 100000)
 	t.Log("mixed clan refused, rank 2 funded with 100000 treasury adena, two helmets conserved")
