@@ -10,6 +10,7 @@ or host reboot. No world command, role creation or password change.
 
 import argparse
 import ctypes as C
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -99,17 +100,31 @@ def conninfo(proc):
         lib.PQconninfoFree(opts)
 
 
-def login_socket(supervisor, supervisor_unit):
+def group_processes(supervisor_unit):
     group = unit(supervisor_unit, "ControlGroup")
     require(
         group.startswith("/") and group != "/" and not group.startswith("//") and ".." not in group,
         "unexpected cgroup",
     )
     pids = (Path("/sys/fs/cgroup") / group[1:] / "cgroup.procs").read_text().split()
-    require(supervisor.name in pids, "supervisor outside service cgroup")
+    return [Path("/proc") / pid for pid in pids]
+
+
+def socket_ids(proc):
+    result = set()
+    for fd in (proc / "fd").iterdir():
+        link = os.readlink(fd)
+        if link.startswith("socket:["):
+            result.add(link[8:-1])
+    return result
+
+
+def login_socket(supervisor, supervisor_unit, expected=None):
+    processes = group_processes(supervisor_unit)
+    require(supervisor in processes, "supervisor outside service cgroup")
     sockets = set()
-    for pid in pids:
-        child = Path("/proc") / pid
+    workers = []
+    for child in processes:
         if (child / "cmdline").read_bytes().split(b"\0")[1:2] != [b"login-worker"]:
             continue
         require(
@@ -118,10 +133,10 @@ def login_socket(supervisor, supervisor_unit):
             and os.path.samefile(child / "exe", supervisor / "exe"),
             "unexpected login identity",
         )
-        for fd in (child / "fd").iterdir():
-            link = os.readlink(fd)
-            if link.startswith("socket:["):
-                sockets.add(link[8:-1])
+        workers.append(child)
+        sockets.update(socket_ids(child))
+    require(len(workers) == 1 and (expected is None or workers == [expected]),
+            "ambiguous login-worker identity")
     matches = []
     for line in Path("/proc/net/unix").read_text().splitlines()[1:]:
         f = line.split()
@@ -136,7 +151,7 @@ def login_socket(supervisor, supervisor_unit):
             and re.fullmatch(r"l2-%d-[0-9a-f]{16}" % uid, path.parent.name),
             "unexpected login socket",
         )
-        folder = supervisor / "root" / str(path.parent)[1:]
+        folder = workers[0] / "root" / str(path.parent)[1:]
         info = folder.lstat()
         require(
             folder.is_dir()
@@ -148,16 +163,23 @@ def login_socket(supervisor, supervisor_unit):
         )
         matches.append((str(path.parent), f[6]))
     require(len(matches) == 1, "cannot uniquely identify login worker")
+    if expected is not None:
+        inode = matches[0][1]
+        require(all(inode not in socket_ids(p) for p in processes if p != expected),
+                "login socket has multiple owners")
     return matches[0]
 
 
-def inspect(role, supervisor_unit="l2login.service"):
+def inspect(role, supervisor_unit="l2login.service", standby=False):
     require(role in ("l2solo_panel", "soloapp"), "dedicated panel role required")
     require(
         re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.@-]{0,245}\.service", supervisor_unit),
         "invalid supervisor unit",
     )
     panel = process("l2panel-web.service", (b"admin",))
+    if standby:
+        require(role == "l2solo_panel", "standby requires dedicated l2solo_panel")
+        return inspect_standby(role, supervisor_unit, panel)
     supervisor = process(
         supervisor_unit, (b"supervisor", b"supervisor-standby", b"login-server")
     )
@@ -193,7 +215,8 @@ BEGIN;
 SET LOCAL search_path=pg_catalog,pg_temp;
 SET LOCAL lock_timeout='2s';
 SET LOCAL statement_timeout='5s';
-SELECT set_config('l2solo.install_role', :'panel',true) AS role_setting,
+SELECT set_config('l2solo.install_manager', :'manager',true) AS manager_setting,
+       set_config('l2solo.install_role', :'panel',true) AS role_setting,
        set_config('l2solo.install_endpoint', (:'HOST'=:'expected_host' AND :'PORT'=:'expected_port')::text,true) AS endpoint_setting,
        set_config('l2solo.install_database', :'database',true) AS db_setting \\gset
 DO $$
@@ -229,6 +252,7 @@ BEGIN
   OR EXISTS(SELECT FROM pg_roles WHERE oid<>r AND NOT rolsuper AND pg_has_role(oid,r,'MEMBER'))
   OR NOT EXISTS(SELECT FROM pg_locks WHERE locktype='advisory' AND granted
      AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
+     AND (current_setting('l2solo.install_manager')='0' OR pid=current_setting('l2solo.install_manager')::integer)
      AND classid=751006 AND objid=2106 AND objsubid=2 AND mode='ExclusiveLock')
  THEN RAISE EXCEPTION 'Invalid migration owner, privileges, target database or manager'; END IF;
 END $$;
@@ -247,7 +271,7 @@ COMMIT;
 """
 
 
-def sql(role, target, text):
+def sql(role, target, text, manager=0):
     require(os.environ.get("PGSERVICE"), "set PGSERVICE for the migration owner")
     return subprocess.check_output(
         [
@@ -257,6 +281,8 @@ def sql(role, target, text):
             "ON_ERROR_STOP=1",
             "-v",
             "panel=" + role,
+            "-v",
+            "manager=" + str(manager),
             "-v",
             "database=" + target[2],
             "-v",
@@ -274,6 +300,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--role", choices=("soloapp", "l2solo_panel", "l2solo_web"), required=True)
     parser.add_argument("--supervisor-unit", default="l2login.service")
+    parser.add_argument("--standby-cgroup", action="store_true",
+                        help="verify two standbys and login-worker using local PostgreSQL peers")
     modes = parser.add_mutually_exclusive_group(required=True)
     for mode in ("enable", "check", "revoke"):
         modes.add_argument("--" + mode, action="store_true")
@@ -283,14 +311,16 @@ def main():
         sql(args.role, ("", "", ""), REVOKE)
         PROOF.unlink(missing_ok=True)
         return
-    proof, target = inspect(args.role, args.supervisor_unit)
-    owner = sql(args.role, target, PREFLIGHT + "ROLLBACK;")
+    proof, target = inspect(args.role, args.supervisor_unit, args.standby_cgroup)
+    manager = int(proof["ManagerPID"]) if args.standby_cgroup else 0
+    require(not args.standby_cgroup or manager > 1, "invalid manager backend")
+    owner = sql(args.role, target, PREFLIGHT + "ROLLBACK;", manager=manager)
     require(owner and "\n" not in owner, "unexpected migration owner")
     if args.check:
         print("World wipe prerequisites verified. No changes.")
         return
     require(
-        (proof, target) == inspect(args.role, args.supervisor_unit),
+        (proof, target) == inspect(args.role, args.supervisor_unit, args.standby_cgroup),
         "service identity changed during preflight",
     )
     proof["Owner"] = owner
@@ -304,13 +334,112 @@ def main():
             # waiting for a file that could not be installed.
             os.replace(f.name, PROOF)
             try:
-                sql(args.role, target, PREFLIGHT + GRANT)
+                sql(args.role, target, PREFLIGHT + GRANT, manager=manager)
             except BaseException:
                 # A lost COMMIT acknowledgement also invalidates local use.
                 PROOF.unlink(missing_ok=True)
                 raise
         finally:
             Path(f.name).unlink(missing_ok=True)
+
+
+# No environment, stdin, SQL text or credentials from the target services.
+# The owner service must connect directly to the same local PostgreSQL.
+SNAPSHOT = """
+BEGIN READ ONLY;
+SET LOCAL search_path=pg_catalog,pg_temp;
+SELECT json_build_object('target',json_build_array(:'HOST',:'PORT',current_database()),
+ 'sessions',json_agg(json_build_array(a.pid,a.usename,EXISTS(
+ SELECT FROM pg_locks l WHERE l.pid=a.pid AND l.locktype='advisory'
+ AND l.database=a.datid AND l.classid=751006 AND l.objid=2106 AND l.objsubid=2
+ AND l.mode='ExclusiveLock' AND l.granted))))
+ FROM pg_stat_activity a WHERE a.datname=current_database()
+ AND a.usename IN (:'panel','sologin','l2solo_game');
+ROLLBACK;
+"""
+
+
+def local_peers(host, port):
+    # Map the PostgreSQL end of each established connection to its client.
+    if host.startswith("/"):
+        peers = {}
+        for line in output("/usr/bin/ss", "-xHn").splitlines():
+            fields = line.split()
+            if len(fields) >= 8 and fields[:2] == ["u_str", "ESTAB"]:
+                if fields[4] == str(Path(host) / (".s.PGSQL." + port)):
+                    peers[fields[5]] = fields[7]
+        return peers
+    require(host == "127.0.0.1", "direct local PostgreSQL required")
+    endpoint = "0100007F:%04X" % int(port)
+    pairs = {}
+    for line in Path("/proc/net/tcp").read_text().splitlines()[1:]:
+        f = line.split()
+        if f[3] == "01" and f[9] != "0":
+            pairs[f[1], f[2]] = f[9]
+    return {ino: pairs[b, a] for (a, b), ino in pairs.items()
+            if a == endpoint and b.startswith("0100007F:") and (b, a) in pairs}
+
+
+def backend_client(pid, peers):
+    backend = Path("/proc") / str(pid)
+    require((backend / "exe").readlink().name == "postgres"
+            and os.path.samefile(backend / "ns/net", "/proc/self/ns/net"),
+            "cannot verify local PostgreSQL backend")
+    clients = {peers[fd] for fd in socket_ids(backend) if fd in peers}
+    require(len(clients) == 1, "ambiguous database peer")
+    return clients.pop()
+
+
+def bind_sessions(role, sessions, clients, panel, standbys, login):
+    managers = [(pid, user) for pid, user, locked in sessions if locked]
+    require(len(managers) == 1 and managers[0][1] in ("sologin", "l2solo_game"),
+            "missing or ambiguous game lease")
+    manager, game = managers[0]
+    elected = [p for p in standbys if clients[manager] in socket_ids(p)]
+    require(len(elected) == 1, "lease outside standby pair")
+    panel_fds = socket_ids(panel)
+    panel_clients = {clients[pid] for pid, user, _ in sessions if user == role}
+    require(panel_clients and panel_clients <= panel_fds, "panel DB role must be exclusive")
+    game_fds = {clients[pid] for pid, user, _ in sessions if user == game and pid != manager}
+    require(game_fds & socket_ids(login), "login-worker has no verified DB connection")
+    return elected[0], manager
+
+
+def inspect_standby(role, name, panel):
+    require(unit(name, "ActiveState") == "active" and unit(name, "MainPID") == "0",
+            "expected active service with MainPID=0")
+    procs = group_processes(name)
+    commands = {p: (p / "cmdline").read_bytes().split(b"\0")[1:2] for p in procs}
+    standbys = [p for p in procs if commands[p] == [b"supervisor-standby"]]
+    workers = [p for p in procs if commands[p] == [b"login-worker"]]
+    require(len(standbys) == 2 and len(workers) == 1, "unexpected standby topology")
+    login = workers[0]
+    uid = login.stat().st_uid
+    panel_uid = panel.stat().st_uid
+    require(uid != 0 and uid != panel_uid, "dedicated panel OS user required")
+    for proc in standbys + workers:
+        require(proc.stat().st_uid == uid
+                and os.path.samefile(proc / "exe", login / "exe")
+                and os.path.samefile(proc / "ns/net", "/proc/self/ns/net"),
+                "unexpected standby identity")
+    for peer, command in (("l2world.service", b"observer"), ("l2portal.service", b"portal")):
+        if unit(peer, "LoadState") != "not-found":
+            require(process(peer, (command,)).stat().st_uid != panel_uid,
+                    "dedicated panel OS user required")
+    snapshot = json.loads(sql(role, ("", "", ""), SNAPSHOT))
+    host, port, db = target = tuple(snapshot["target"])
+    sessions = snapshot["sessions"] or []
+    peers = local_peers(host, port)
+    clients = {pid: backend_client(pid, peers) for pid, _, _ in sessions}
+    supervisor, manager = bind_sessions(role, sessions, clients, panel, standbys, login)
+    folder, inode = login_socket(supervisor, name, login)
+    digest = hashlib.sha256(f"{host}:{port}/{db}".encode()).hexdigest()[:16]
+    require(Path(folder).name == f"l2-{uid}-{digest}", "worker DB endpoint mismatch")
+    require(unit(name, "MainPID") == "0" and unit("l2panel-web.service", "MainPID") == panel.name,
+            "service restarted during inspection")
+    return dict(Role=role, Database=db, Directory=folder, Inode=inode,
+                ManagerPID=manager, Supervisor=supervisor.name, Worker=login.name,
+                Panel=panel.name), target
 
 
 if __name__ == "__main__":

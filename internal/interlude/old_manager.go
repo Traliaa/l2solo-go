@@ -253,9 +253,10 @@ func (m *managerState) event(x *dwarfStep) {
 			m.advance(13)
 		}
 	case "32047-33.htm":
-		if c == 7 {
+		switch c {
+		case 7:
 			m.advance(8)
-		} else if c == 8 {
+		case 8:
 			m.advance(9)
 			x.page = "32047-34.htm"
 		}

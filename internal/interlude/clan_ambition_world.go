@@ -11,7 +11,7 @@ import (
 
 // Membership is persisted for offline players too. Do not replace an
 // independent completed quest or a leader's progress in a different run.
-func (p *clanTrial) shareAmbition(ctx context.Context, tx *sql.Tx) error {
+func (p *clanTrial) shareAmbition(ctx context.Context, tx *sql.Tx) (retErr error) {
 	if !p.chief() {
 		return errRefused
 	}
@@ -34,7 +34,7 @@ func (p *clanTrial) shareAmbition(ctx context.Context, tx *sql.Tx) error {
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { retErr = errors.Join(retErr, rows.Close()) }()
 	p.notify = make(map[int32]bool)
 	for rows.Next() {
 		var id int32
@@ -196,10 +196,11 @@ func (s *play) ambitionKill(n *npc, r ambitionRule) error {
 	if err != nil {
 		return err
 	}
-	if spawn == 30765 {
+	switch spawn {
+	case 30765:
 		c := s.trialSpawn(30765, n.location(), s.commandTime().Add(3*time.Minute))
 		s.trialSay(c, "Curse of the gods on the one that defiles the property of the empire!")
-	} else if spawn == 27179 {
+	case 27179:
 		s.trialSpawn(spawn, position(s.selected), time.Time{})
 	}
 	if granted {

@@ -4,6 +4,7 @@ package interlude
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -110,14 +111,14 @@ func (s *play) enlistWithAcademy(ctx context.Context, q *storage.Queries, tx *sq
 	return err
 }
 
-func (s *play) academyRoster(ctx context.Context, clan int32) (string, map[int32]bool, error) {
+func (s *play) academyRoster(ctx context.Context, clan int32) (unit string, members map[int32]bool, retErr error) {
 	rows, err := s.game.db.QueryContext(ctx, `SELECT unit.name,coalesce(a.apprentice,0)
  FROM interlude_academies unit LEFT JOIN interlude_members m ON m.clan=unit.clan
  LEFT JOIN interlude_academy a ON a.apprentice=m.member WHERE unit.clan=$1`, clan)
 	if err != nil {
 		return "", nil, err
 	}
-	defer rows.Close()
+	defer func() { retErr = errors.Join(retErr, rows.Close()) }()
 	pupils := map[int32]bool{}
 	var name string
 	for rows.Next() {

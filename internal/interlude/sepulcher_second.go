@@ -79,7 +79,7 @@ func (s *play) checkBeetles(r *tombRoom, now time.Time) error {
 				continue
 			}
 			from := n.location()
-			to := point{n.point.x + rand.Int32N(801) - 400, n.point.y + rand.Int32N(801) - 400, n.point.z}
+			to := point{n.x + rand.Int32N(801) - 400, n.y + rand.Int32N(801) - 400, n.z}
 			if distance3(from, n.point) < 600 && r.zone.includes(to) && !s.game.dwarves.blocksTomb(r, from, to, now) && s.game.geo.canMoveToTarget(from, to, geoPolicy{avoidObstructed: true}) {
 				n.moved.Store(&to)
 			}

@@ -28,6 +28,8 @@ BEGIN
    EXECUTE format('CREATE INDEX interlude_clans_ally ON %I.interlude_clans(alliance) WHERE alliance<>0',ns);
   END IF;
   FOR role_name IN SELECT rolname FROM pg_roles WHERE rolname IN ('sologin','l2solo_game') LOOP
+   -- Existing column-level grants do not cover the vitals added in 071–072.
+   EXECUTE format('GRANT UPDATE(current_hp,current_mp,current_cp) ON %I.interlude_characters TO %I',ns,role_name);
    EXECUTE format('GRANT SELECT,INSERT ON %I.interlude_alliances TO %I',ns,role_name);
   END LOOP;
  END LOOP;

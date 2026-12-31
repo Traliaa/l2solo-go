@@ -191,10 +191,11 @@ func (x *dwarfStep) allianceProof() {
 		}
 		switch {
 		case x.stage == 1 && !x.has(3837):
-			if x.action == "30759-03.htm" {
+			switch x.action {
+			case "30759-03.htm":
 				x.stage = 2
 				v.Phase = 2
-			} else if x.action == "talk" {
+			case "talk":
 				x.page = "30759-01.htm"
 			}
 		case x.stage == 2:

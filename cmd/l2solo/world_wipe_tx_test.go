@@ -74,7 +74,7 @@ func TestWorldWipeManifest(t *testing.T) {
 		return strings.Split(string(b), "-- +goose Down")[0]
 	}
 	wipe := read("../../migrations/081_world_wipe.sql")
-	names := regexp.MustCompile("(?s)names text\\[\\]:=ARRAY\\[(.*?)\\];").FindString(wipe)
+	names := regexp.MustCompile(`(?s)names text\[\]:=ARRAY\[(.*?)\];`).FindString(wipe)
 	if strings.Contains(names, "gm_events") || strings.Contains(wipe, "TRUNCATE ") || strings.Contains(wipe, "RESTART IDENTITY") {
 		t.Fatal("unsafe wipe scope")
 	}

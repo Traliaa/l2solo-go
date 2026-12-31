@@ -1,5 +1,7 @@
 """Offline checks. No systemd, socket access, grants or connections."""
 
+import hashlib
+import json
 import re
 import runpy
 import sys
@@ -163,6 +165,113 @@ class WorldWipeInstallation(unittest.TestCase):
                 'GRANT EXECUTE ON FUNCTION public.world_wipe(integer,integer,text,text) TO :"panel";'
             ],
         )
+
+
+class StandbyInstallation(unittest.TestCase):
+    def setUp(self):
+        self.panel, self.active, self.waiting, self.login = [
+            Path("/proc") / str(i) for i in range(10, 14)
+        ]
+        self.role = "l2solo_panel"
+        self.sessions = [[100, "l2solo_game", True], [101, "l2solo_game", False],
+                         [102, self.role, False]]
+        self.clients = {100: "1", 101: "2", 102: "3"}
+        self.fds = {self.active: {"1"}, self.waiting: set(),
+                    self.login: {"2"}, self.panel: {"3"}}
+
+    def bind(self):
+        with patch.dict(functions, socket_ids=self.fds.__getitem__):
+            return install["bind_sessions"](
+                self.role, self.sessions, self.clients, self.panel,
+                [self.waiting, self.active], self.login
+            )
+
+    def test_manager_pinned_in_preflight(self):
+        sql = Mock(return_value="owner")
+        observed = ({"ManagerPID": 123}, ("127.0.0.1", "5432", "solo"))
+        with patch.dict(functions, inspect=Mock(return_value=observed), sql=sql), patch(
+            "os.geteuid", return_value=0
+        ), patch.object(sys, "argv", ["test", "--role", self.role, "--standby-cgroup", "--check"]):
+            install["main"]()
+        self.assertEqual(sql.call_args.kwargs["manager"], 123)
+        self.assertIn("pid=current_setting('l2solo.install_manager')::integer", sql.call_args.args[2])
+
+    def test_exact_owner(self):
+        self.assertEqual(self.bind(), (self.active, 100))
+        self.fds[self.waiting].add("1")
+        with self.assertRaisesRegex(RuntimeError, "standby pair"):
+            self.bind()
+        self.fds[self.waiting].clear()
+        self.fds[self.active].clear()
+        with self.assertRaisesRegex(RuntimeError, "standby pair"):
+            self.bind()
+
+    def test_idle_worker_and_shared_panel(self):
+        self.sessions.append([103, self.role, False])
+        self.clients[103] = "4"
+        with self.assertRaisesRegex(RuntimeError, "exclusive"):
+            self.bind()
+        self.sessions.pop()
+        self.fds[self.login].clear()
+        with self.assertRaisesRegex(RuntimeError, "no verified DB"):
+            self.bind()
+
+    def test_duplicate_or_missing_lock(self):
+        for locked in (True, False):
+            self.sessions[0][2] = self.sessions[1][2] = locked
+            with self.assertRaisesRegex(RuntimeError, "lease"):
+                self.bind()
+
+    def test_local_clients(self):
+        sample = "u_str ESTAB 0 0 /run/postgresql/.s.PGSQL.5432 30 * 40\n"
+        with patch.dict(functions, output=Mock(return_value=sample)):
+            self.assertEqual(install["local_peers"]("/run/postgresql", "5432"), {"30":"40"})
+            self.assertFalse(install["local_peers"]("/run/postgresql", "5433"))
+        tcp = ("header\n0: 0100007F:1538 0100007F:FFFF 01 x x x x x 30\n"
+               "1: 0100007F:FFFF 0100007F:1538 01 x x x x x 40\n")
+        with patch.object(Path, "read_text", return_value=tcp):
+            self.assertEqual(install["local_peers"]("127.0.0.1", "5432"), {"30":"40"})
+        with self.assertRaisesRegex(RuntimeError, "local PostgreSQL"):
+            install["local_peers"]("db", "5432")
+
+    def test_topology_without_service_secrets(self):
+        target = ["127.0.0.1", "5432", "solo"]
+        digest = hashlib.sha256(b"127.0.0.1:5432/solo").hexdigest()[:16]
+        folder = "/run/l2-42-" + digest
+        group = [self.waiting, self.login, self.active]
+
+        def cmdline(path):
+            self.assertEqual(path.name, "cmdline")
+            return b"solo\0" + (b"login-worker" if path.parent == self.login
+                                else b"supervisor-standby") + b"\0"
+
+        def unit(name, field):
+            return {"ActiveState": "active", "LoadState": "not-found",
+                    "MainPID": "10" if name == "l2panel-web.service" else "0"}[field]
+
+        def snapshot(*args):
+            self.assertEqual(args[2], install["SNAPSHOT"])
+            return json.dumps(dict(target=target, sessions=self.sessions))
+
+        socket = Mock(return_value=(folder, "777"))
+        with patch.dict(
+            functions, sql=snapshot, process=Mock(return_value=self.panel),
+            unit=unit, group_processes=Mock(return_value=group), login_socket=socket,
+            socket_ids=self.fds.__getitem__, local_peers=Mock(return_value={}),
+            backend_client=lambda pid, _: self.clients[pid],
+            conninfo=Mock(side_effect=AssertionError("service environment")),
+        ), patch.object(Path, "read_bytes", cmdline), patch.object(
+            Path, "stat", lambda p: Mock(st_uid=41 if p == self.panel else 42)
+        ), patch("os.path.samefile", return_value=True):
+            proof, _ = install["inspect"](self.role, "l2login.service", True)
+            self.assertEqual(proof["ManagerPID"], 100)
+            socket.assert_called_once_with(self.active, "l2login.service", self.login)
+            socket.return_value = (folder + "0", "777")
+            with self.assertRaisesRegex(RuntimeError, "endpoint mismatch"):
+                install["inspect"](self.role, "l2login.service", True)
+            group.append(Path("/proc/99"))
+            with self.assertRaisesRegex(RuntimeError, "topology"):
+                install["inspect"](self.role, "l2login.service", True)
 
 
 if __name__ == "__main__":

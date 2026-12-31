@@ -1176,7 +1176,11 @@ func TestGludioVictoryAtCapture(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer db.Close()
+			defer func() {
+				if e := db.Close(); e != nil {
+					t.Error(e)
+				}
+			}()
 			// Keep the temporary siege tables on one connection across capture and reload.
 			db.SetMaxOpenConns(1)
 			const winner, other int32 = 1, 2

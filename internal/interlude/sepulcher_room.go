@@ -85,7 +85,7 @@ func (p *gamePack) loadFirstRoom(root string, d *dwarfPack) error {
 				if (def.ID == 18120 || def.ID == 18132 || def.ID == 18133 || def.ID == 18137 || def.ID == 18141) && (def.Reward.XP <= 0 || def.Reward.SP <= 0) {
 					return fmt.Errorf("missing tomb reward %d", def.ID)
 				}
-				if def.Type != "Monster" || (def.Level != 81 && !(def.ID == 18256 && def.Level == 85)) || !finitePositive(def.Stats.HP.Value) || !finitePositive(def.Stats.Defence.Magic) || !finitePositive(def.Stats.Defence.Physical) || !finitePositive(a.Power) || a.Speed <= 0 {
+				if def.Type != "Monster" || (def.Level != 81 && (def.ID != 18256 || def.Level != 85)) || !finitePositive(def.Stats.HP.Value) || !finitePositive(def.Stats.Defence.Magic) || !finitePositive(def.Stats.Defence.Physical) || !finitePositive(a.Power) || a.Speed <= 0 {
 					return fmt.Errorf("invalid tomb monster %d", def.ID)
 				}
 				def.armed, err = p.monsterArmed(root, def.Equipment.RightHand)
