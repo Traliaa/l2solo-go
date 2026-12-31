@@ -8,6 +8,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"l2solo/internal/storage"
 )
 
 // A qualified Warsmith is the starting condition. No consumables, weapons,
@@ -15,7 +17,7 @@ import (
 func prepareCrumaSmith(t *testing.T, s *play, root string) {
 	t.Helper()
 	g := s.game
-	s.selected.Name = qaPaths[4].name
+
 	b := g.classes[57]
 	b.maxLoad = 30000
 	g.classes[57] = b
@@ -40,7 +42,13 @@ func prepareCrumaSmith(t *testing.T, s *play, root string) {
 		if _, err := g.db.ExecContext(s.ctx, "INSERT INTO interlude_training(character_id,skill_id,skill_level) VALUES($1,$2,$3)", s.selected.ObjectID, pre.id, pre.rank); err != nil {
 			t.Fatal(err)
 		}
-		s.learned = append(s.learned, skillDefinition{ID: pre.id, DisplayLevel: pre.rank, Mode: "P"})
+	}
+	rows, err := g.q.LearnedSkills(s.ctx, storage.LearnedSkillsParams{OwnerName: s.user, ObjectID: s.actor.id})
+	if err != nil || len(rows) != 2 {
+		t.Fatal("starting training", err)
+	}
+	for _, row := range rows {
+		s.learned = append(s.learned, skillDefinition{ID: row.SkillID, DisplayLevel: row.SkillLevel, Mode: "P"})
 	}
 }
 

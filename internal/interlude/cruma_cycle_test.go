@@ -77,7 +77,7 @@ func runCrumaHunt(t *testing.T, root string, d *npcData, mode string) {
 		recipe = prepareCrumaLoot(t, root, s, n, mode)
 	}
 	if mode == "craft" {
-		prepareCrumaSmith(t, s, root)
+		s.selected.Name = path.name
 	}
 	slots := 0
 	s.combatRoll = func(k int32) int32 {
@@ -97,6 +97,9 @@ func runCrumaHunt(t *testing.T, root string, d *npcData, mode string) {
 	}
 	s.enter()
 	t.Cleanup(s.leave)
+	if mode == "craft" {
+		prepareCrumaSmith(t, s, root)
+	}
 	s.publishPeer()
 	a := qaActor{path: path}
 	a.session.members = []*play{s}
