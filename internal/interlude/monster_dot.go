@@ -168,6 +168,9 @@ func (s *play) beginMonsterCast(n *npc, now time.Time, roll func(int32) int32, p
 		if pet != nil && w.area <= 0 {
 			continue
 		}
+		if !s.fieldControlAllowed(n, w, from, to, roll) {
+			continue
+		}
 		if msg := s.startMonsterCast(n, w, now, from, to, pet); msg != nil {
 			return msg
 		}
@@ -300,7 +303,8 @@ func (s *play) finishMonsterDot(n *npc, now time.Time, roll func(int32) int32, c
 	}
 	// Skill.applyEffects decides the continuous part first. Instant effects
 	// run independently and may kill the recipient before the DoT is installed.
-	landed := n.acceptDebuff(w, t, s.game.mods, now, roll)
+	// Skill.applyEffects rejects hostile effects on invulnerable targets at impact.
+	landed := !s.invincible(now) && n.acceptDebuff(w, t, s.game.mods, now, roll)
 	if w.power > 0 && !w.directPhysical() {
 		out = append(out, s.raidMagicHit(n, t, now, roll)...)
 	} else if w.power > 0 {

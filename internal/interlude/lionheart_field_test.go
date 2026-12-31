@@ -57,6 +57,7 @@ func TestLionheartFieldCT0(t *testing.T) {
 			t.Fatal("missing NPC skill", tc)
 		}
 	}
+	t.Run("Excuro", func(t *testing.T) { checkExcuro(t, data[20214]) })
 	shock := lab.dots[[2]int32{4073, 4}]
 	if shock.cost != 0 || shock.power != 139 || shock.reuse != 6000 || shock.levelBonus != 1 {
 		t.Fatal("Shock", shock)

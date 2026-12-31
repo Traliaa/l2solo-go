@@ -67,7 +67,7 @@ jobs:
               dest.write_bytes(raw)
           PY
           set -o pipefail
-          go test -v -count=1 -run '^TestLionheartFieldCT0$' ./internal/interlude | sed -E 's/^ +lionheart_field_test.go:([0-9]+): /::error file=internal\/interlude\/lionheart_field_test.go,line=\1::/'
+          go test -v -count=1 -run '^TestLionheartFieldCT0$' ./internal/interlude | sed -E 's/^ +(lionheart_field|excuro)_test.go:([0-9]+): /::error file=internal\/interlude\/\1_test.go,line=\2::/'
       - name: Test release gate
         run: python3 -m unittest discover -s ops
       - name: Build deployment binary with embedded Svelte
