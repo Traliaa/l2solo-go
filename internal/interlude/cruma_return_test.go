@@ -333,12 +333,18 @@ func checkDionReturn(t *testing.T, first *play, reader *sql.DB, root string, dat
 					hits++
 				}
 			}
-			if hits < 2 || target.hp != 0 || !target.revive.After(now) || draws != 10 || s.count(1805) != 1 || s.selected.Xp != xp+4056 || s.selected.Sp != sp+264 {
-				t.Fatal("eastern Excuro", hits, target.hp, draws, s.count(1805), s.selected.Xp-xp, s.selected.Sp-sp, s.health)
+			// The killing tick publishes the commit to the participant.
+			// Disconnect before the next life tick copies it into selected.
+			award := s.actor.progress.Load()
+			var savedXP int64
+			var savedSP int32
+			must(reader.QueryRowContext(ctx, "SELECT xp,sp FROM interlude_characters WHERE object_id=$1 AND owner_name=$2", id.id, s.user).Scan(&savedXP, &savedSP))
+			if hits < 2 || target.hp != 0 || !target.revive.After(now) || draws != 10 || s.count(1805) != 1 || award == nil || award.Xp != savedXP || award.Sp != savedSP || savedXP != xp+4056 || savedSP != sp+264 {
+				t.Fatal("eastern Excuro", hits, target.hp, draws, s.count(1805), savedXP-xp, savedSP-sp, s.health)
 			}
 			reconnect()
-			if s.count(1805) != 1 {
-				t.Fatal("lost scroll")
+			if s.count(1805) != 1 || s.selected.Xp != savedXP || s.selected.Sp != savedSP {
+				t.Fatal("lost reward", s.count(1805), s.selected.Xp-xp, s.selected.Sp-sp)
 			}
 			must(s.smithCraft())
 			reconnect()
