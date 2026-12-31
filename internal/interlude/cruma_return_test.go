@@ -166,12 +166,12 @@ func checkDionReturn(t *testing.T, first *play, reader *sql.DB, root string, dat
 		t.Helper()
 		must(a.session.close())
 		verify()
-		before := position(s.selected)
+		before, scrolls := position(s.selected), s.count(1805)
 		must(a.session.open(ctx, []trioID{id}))
 		s = a.session.members[0]
 		s.combatRoll = first.combatRoll
-		if distance3(before, position(s.selected)) > 6 || s.count(57) != balance || s.craftRank() != 4 || s.count(1805) != 0 {
-			t.Fatal("return reentry", before, position(s.selected), s.count(57), s.craftRank())
+		if distance3(before, position(s.selected)) > 6 || s.count(57) != balance || s.craftRank() != 4 || s.count(1805) != scrolls {
+			t.Fatal("return reentry", before, position(s.selected), s.count(57), s.craftRank(), s.count(1805), scrolls)
 		}
 		a.party = huntingParty{members: a.session.members, campus: &campus}
 		a.party.qaAnchor(s)
@@ -274,6 +274,8 @@ func checkDionReturn(t *testing.T, first *play, reader *sql.DB, root string, dat
 			t.Fatal("lost outbound", s.selected.QaDionLeg, s.qaTravel.trishaTurn, s.qaTravel.crumaNext)
 		}
 	}
+	xp, sp := s.selected.Xp, s.selected.Sp
+	draws := 0
 	townStart := position(s.selected)
 	walked, paid, entered, insideWalk := false, false, false, false
 	for i := 0; i < 1100; i++ {
@@ -309,11 +311,54 @@ func checkDionReturn(t *testing.T, first *play, reader *sql.DB, root string, dat
 		case entered && !insideWalk && distance3(pos, ponti.point) > 500:
 			insideWalk = true
 			reconnect()
+			// Same x1 XML group and boundary as prepareCrumaLoot. This time
+			// the recipe candidate succeeds after the initial miss before death.
+			s.dropRoll = func() float64 {
+				draws++
+				if draws == 10 {
+					return .000392
+				}
+				return .999999
+			}
 		}
 		if s.count(57) != balance {
 			t.Fatal("duplicate fare", s.count(57), balance)
 		}
 		if insideWalk && s.qaTravel.crumaField && s.target == target.id && target.hp < hp {
+			hits := 1
+			for j := 0; j < 450 && target.hp > 0; j++ {
+				prev := target.hp
+				tick()
+				if target.hp < prev {
+					hits++
+				}
+			}
+			// The killing tick publishes the commit to the participant.
+			// Disconnect before the next life tick copies it into selected.
+			award := s.actor.progress.Load()
+			var savedXP int64
+			var savedSP int32
+			must(reader.QueryRowContext(ctx, "SELECT xp,sp FROM interlude_characters WHERE object_id=$1 AND owner_name=$2", id.id, s.user).Scan(&savedXP, &savedSP))
+			if hits < 2 || target.hp != 0 || !target.revive.After(now) || draws != 10 || s.count(1805) != 1 || award == nil || award.Xp != savedXP || award.Sp != savedSP || savedXP != xp+4056 || savedSP != sp+264 {
+				t.Fatal("eastern Excuro", hits, target.hp, draws, s.count(1805), savedXP-xp, savedSP-sp, s.health)
+			}
+			reconnect()
+			if s.count(1805) != 1 || s.selected.Xp != savedXP || s.selected.Sp != savedSP {
+				t.Fatal("lost reward", s.count(1805), s.selected.Xp-xp, s.selected.Sp-sp)
+			}
+			must(s.smithCraft())
+			if s.count(1805) != 0 || len(s.botBook) != 1 || s.botBook[0] != 21 {
+				t.Fatal("first registration", s.count(1805), s.botBook, s.shopIdle(), s.qaCRecipe().ID)
+			}
+			reconnect()
+			must(s.smithCraft())
+			var books, scrolls int
+			must(reader.QueryRowContext(ctx, `SELECT
+ (SELECT count(*) FROM interlude_recipes WHERE character_id=$1 AND recipe_id=21),
+ (SELECT coalesce(sum(quantity),0) FROM interlude_items WHERE character_id=$1 AND item_id=1805)`, id.id).Scan(&books, &scrolls))
+			if books != 1 || scrolls != 0 || s.count(1805) != 0 || s.count(1464) != 0 || len(s.botBook) != 1 || s.botBook[0] != 21 || s.selected.Xp != xp+4056 || s.selected.Sp != sp+264 {
+				t.Fatal("recipe after return", books, scrolls, s.botBook, s.selected.Xp-xp, s.selected.Sp-sp)
+			}
 			must(a.session.close())
 			verify()
 			return
