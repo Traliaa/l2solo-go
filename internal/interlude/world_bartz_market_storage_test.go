@@ -382,7 +382,8 @@ func testGiranJourney(t *testing.T, w *worldTrio, start point) {
 	s := w.members[0]
 	now := time.Now()
 	if os.Getenv("TEST_TRIO_MARKET_TRIP") == "1" {
-		now = testMarketTripRefusals(t, w, now)
+		// Finish simulated retry windows at real time, before the movement clock starts.
+		now = testMarketTripRefusals(t, w, now.Add(-6*time.Minute))
 	}
 	level := s.base().level
 	fee := w.g.gates[30001][0].cost(level, now)
