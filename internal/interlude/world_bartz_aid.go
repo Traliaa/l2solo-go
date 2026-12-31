@@ -37,6 +37,7 @@ type aidChoice struct {
 	critical, attacked, medic bool
 	score                     float64
 	order                     int
+	returnHelp                aidReturnChoice
 }
 
 func (c aidChoice) preferred(old aidChoice) bool {
@@ -49,6 +50,8 @@ func (c aidChoice) preferred(old aidChoice) bool {
 		return c.attacked
 	case c.score != old.score:
 		return c.score < old.score
+	case c.returnHelp.rank != old.returnHelp.rank:
+		return c.returnHelp.rank > old.returnHelp.rank
 	case c.medic != old.medic:
 		return c.medic
 	default:
@@ -150,6 +153,9 @@ func (t *huntingParty) bartzPatient(now time.Time) aidChoice {
 				}
 			}
 			c := aidChoice{caster: s, patient: a, critical: ratio < .34, attacked: ratio < .52 && s.aidThreat(a), medic: medic, score: aidScore(v, ratio)}
+			if !a.mapBot {
+				c.returnHelp = s.aidReturnChoice(r, a, now)
+			}
 			for _, w := range spells {
 				if a != s.actor && distance >= float64(w.reach) {
 					continue
@@ -169,6 +175,12 @@ func (t *huntingParty) bartzHeal(now time.Time) (bool, error) {
 	if best.patient == nil {
 		return false, nil
 	}
+	if !best.returnHelp.valid(best.caster, best.patient, now) {
+		return false, nil
+	}
 	err := best.caster.partySkill(now, best.patient.id, best.skill)
+	if err == nil && len(best.caster.pending) > 0 && best.returnHelp.rank == 2 {
+		best.returnHelp.consume(best.caster.game, best.patient)
+	}
 	return len(best.caster.pending) > 0, err
 }
