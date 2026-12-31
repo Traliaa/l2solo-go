@@ -32,6 +32,10 @@ func testBartzPeerStorage(t *testing.T, g *Game) {
 		t.Setenv("L2SOLO_BARTZ_PRICE_HISTORY", "1")
 	}
 	compete := os.Getenv("TEST_TRIO_COMPETITION") == "1"
+	if os.Getenv("TEST_TRIO_GIRAN_SALE") == "1" {
+		t.Setenv("L2SOLO_BARTZ_CHAT", "1")
+		t.Setenv("L2SOLO_BARTZ_GIRAN_SALE", "1")
+	}
 	survey := os.Getenv("TEST_TRIO_SURVEY") == "1"
 	if survey {
 		t.Setenv("L2SOLO_BARTZ_GIRAN_SURVEY", "1")
@@ -579,12 +583,18 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 		if rival.store == nil || rival.store.lines[0].price != base+step {
 			t.Fatal("rival quote", rival.store)
 		}
+		if os.Getenv("TEST_TRIO_GIRAN_SALE") == "1" {
+			checkSaleInbox(t, buyer, seller, "")
+		}
 		must(seller.syncPeers())
 		now = now.Add(91 * time.Second)
 		must(w.market(now))
 		price := base + 2*step
 		if seller.store == nil || seller.store.lines[0].price != price || seller.store == buyer.viewedStore {
 			t.Fatal("updated quote", seller.store)
+		}
+		if os.Getenv("TEST_TRIO_GIRAN_SALE") == "1" {
+			checkSaleInbox(t, buyer, seller, "[Бот] Скидка на зелье здоровья, теперь по 88 аден. Осталось 10 шт.")
 		}
 		order(10, base)
 		if seller.count(57) != 50000 {
