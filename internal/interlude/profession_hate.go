@@ -126,10 +126,11 @@ func (s *play) hateImpact(n *npc, w *attackSkill, now time.Time, roll func(int) 
 		return
 	}
 	attr := 1.
-	if w.id == 223 {
+	switch w.id {
+	case 223:
 		power := s.attackPower(w)
 		attr = n.elementBonus(&power, now)
-	} else if w.id == 367 {
+	case 367:
 		attr = s.spellAttribute(n, w, now)
 	}
 	n.mu.Lock()

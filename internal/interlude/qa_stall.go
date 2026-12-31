@@ -22,7 +22,7 @@ func (w *qaPursuit) sample(now time.Time, target int32, distance float64) {
 }
 
 func (w qaPursuit) confirmed(now time.Time, target int32, attempt int) bool {
-	return target != 0 && target == w.target && now == w.last && now.Sub(w.since) >= time.Minute &&
+	return target != 0 && target == w.target && now.Equal(w.last) && now.Sub(w.since) >= time.Minute &&
 		attempt > 0 && attempt < qaLimit
 }
 
@@ -59,7 +59,7 @@ func (w *qaStall) sample(now time.Time, idle bool, focus, rejected int32) {
 }
 
 func (w qaStall) confirmed(now time.Time, focus int32, attempt int) bool {
-	if attempt < 1 || attempt >= qaLimit || w.last != now || w.since.IsZero() || now.Sub(w.since) < time.Minute {
+	if attempt < 1 || attempt >= qaLimit || !w.last.Equal(now) || w.since.IsZero() || now.Sub(w.since) < time.Minute {
 		return false
 	}
 	if focus == 0 && !w.empty.IsZero() && now.Sub(w.empty) >= time.Minute {

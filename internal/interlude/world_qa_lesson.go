@@ -231,7 +231,7 @@ func (s *play) qaSelfSkill(now time.Time, t template) int32 {
 		if d.ID == 262 && s.health < t.hp*.55 && qaHolyBlessing(t, d) {
 			return d.ID
 		}
-		if !w.selfOnly() || !qaStarterLesson(t.class, d.ID) && !(d.ID == 45 && qaFirstLesson(t.class, d.ID)) {
+		if !w.selfOnly() || !qaStarterLesson(t.class, d.ID) && (d.ID != 45 || !qaFirstLesson(t.class, d.ID)) {
 			continue
 		}
 		if d.ID == 45 || d.ID == 58 {

@@ -75,7 +75,7 @@ func TestQABathisDirectTarget(t *testing.T) {
 	check(near)
 	far.hp = 100
 	for range 9 {
-		s.knight.saved.State = s.knight.saved.State.Kill(20775, 9)
+		s.knight.saved.State = s.knight.saved.Kill(20775, 9)
 	}
 	if m.qaKnightTarget(trip, now) != lost {
 		t.Fatal("reacquired after quota")
