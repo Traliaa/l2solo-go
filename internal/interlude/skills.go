@@ -151,6 +151,8 @@ type skillDefinition struct {
 	} `xml:"table"`
 	Effects []struct {
 		weaknessFields
+		Type           string `xml:"type"`
+		Heal           string `xml:"heal"`
 		Full           string `xml:"fullLethal"`
 		Half           string `xml:"halfLethal"`
 		FieldNPC       string `xml:"npcId"`
@@ -372,6 +374,7 @@ func (t template) skillList() packet {
 }
 
 type attackSkill struct {
+	roarPercent                                                                 int32
 	hot                                                                         float64
 	wrathPower                                                                  int32
 	cpPercent                                                                   int32
@@ -444,6 +447,9 @@ func (d skillDefinition) resolveAttack(rank int32) (*attackSkill, error) {
 		}
 	} else if fighterSelf(d.ID) {
 		effect = "Buff"
+		if d.ID == 121 {
+			effect = "MaxHp"
+		}
 		if d.ID == 445 {
 			effect = "TriggerSkillByDamageReceived"
 		}
@@ -713,7 +719,7 @@ func (d skillDefinition) resolveAttack(rank int32) (*attackSkill, error) {
 	if w.id == 42 && (len(d.Effects) != 2 || d.Effects[1].Name != "ConsumeBody") {
 		return nil, fmt.Errorf("invalid sweeper")
 	}
-	if w.id != 1151 && !recoverySkill(w.id) && !greaterHeal(w.id) && !threatControl(w.id) && w.id != 28 && w.id != 342 && w.id != 341 && !chargeDefence(w.id) && !careerChant(w.id) && !lethalSkill(w.id) && !energySkill(w.id) && !hateAura(w.id) && !areaInstant(w.id) && w.id != 1417 && !channelMagic(w.id) && !seedSpell(w.id) && w.curse == nil && (len(d.Effects) == 0 || d.Effects[0].Name != effect || w.id != 42 && w.id != 287 && len(d.Effects) != 1) {
+	if w.id != 1151 && !recoverySkill(w.id) && !greaterHeal(w.id) && !threatControl(w.id) && w.id != 28 && w.id != 342 && w.id != 341 && !chargeDefence(w.id) && !careerChant(w.id) && !lethalSkill(w.id) && !energySkill(w.id) && !hateAura(w.id) && !areaInstant(w.id) && w.id != 1417 && !channelMagic(w.id) && !seedSpell(w.id) && w.curse == nil && (len(d.Effects) == 0 || d.Effects[0].Name != effect || w.id != 42 && w.id != 287 && w.id != 121 && len(d.Effects) != 1) {
 		return nil, fmt.Errorf("invalid effect for skill %d", d.ID)
 	}
 	for dst, key := range params {
@@ -748,6 +754,40 @@ func (d skillDefinition) resolveAttack(rank int32) (*attackSkill, error) {
 	}
 	w.cleansable = d.Debuff == "true" && d.CanDispel != "false"
 	return w, nil
+}
+
+// CT0 0.1.27 Battle Roar grants maximum HP without automatic healing.
+// The separate HealPercent effect uses the same percentage at every rank.
+func (d skillDefinition) bindBattleRoar(w *attackSkill, p map[*int32]string) error {
+	bad := fmt.Errorf("invalid Battle Roar rank %d", w.rank)
+	if d.ID != 121 || d.Ranks != "6" || w.rank < 1 || w.rank > 6 || d.Mode != "A2" || d.TargetKind != "SELF" ||
+		d.MagicKind != "" || d.RawInitial != "" || d.Reagent != "" || d.HPConsume != "" || d.Conditions.Using.Kind != "" ||
+		d.Group != "MAX_HP_UP" || d.Lifetime != "600" || d.Priority != "#abnormalLevels" || len(d.SelfEffects) != 0 || len(d.Effects) != 2 {
+		return bad
+	}
+	buff, heal := d.Effects[0], d.Effects[1]
+	if buff.Name != "MaxHp" || buff.Type != "PER" || buff.Heal != "false" || buff.Power != "#power" ||
+		heal.Name != "HealPercent" || heal.Power != "#amount" {
+		return bad
+	}
+	d.DisplayLevel = w.rank
+	priority, err := d.scalar(d.Priority)
+	if err != nil || priority != float64(w.rank) {
+		return bad
+	}
+	power, err := d.scalar(buff.Power)
+	if err != nil || power <= 0 || power > 100 || power != float64(int32(power)) {
+		return bad
+	}
+	amount, err := d.scalar(heal.Power)
+	if err != nil || amount != power {
+		return bad
+	}
+	delete(p, &w.power)
+	delete(p, &w.reach)
+	w.roarPercent = int32(amount)
+	w.modifier = &attackModifier{group: d.Group, priority: w.rank, duration: 600 * time.Second, factor: 1 + power/100}
+	return nil
 }
 
 // Resolve only the CT0 starting levels. Unrelated skills can have nonnumeric

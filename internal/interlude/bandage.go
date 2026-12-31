@@ -9,7 +9,7 @@ import (
 // Explicit deselection and movement abort the current cast. The
 // skill-specific cooldown already started and must survive the abort.
 func (s *play) cancelPendingAction() {
-	if len(s.pending) == 1 && s.pending[0].spell != nil && s.pending[0].spell.id == 34 {
+	if len(s.pending) == 1 && s.pending[0].spell != nil && (s.pending[0].spell.id == 34 || s.pending[0].spell.id == 121) {
 		s.ready = time.Time{}
 	}
 	s.pending = nil

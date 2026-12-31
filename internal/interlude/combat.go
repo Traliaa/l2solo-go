@@ -252,7 +252,7 @@ func (s *play) tickWithNPCs(now time.Time, observe func(*play, time.Time) error)
 			}
 			continue
 		}
-		if h.spell != nil && (h.spell.modifier != nil || h.spell.id == 1409 || h.spell.id == 1324) {
+		if h.spell != nil && !(h.spell.id == 121 && h.support != nil) && (h.spell.modifier != nil || h.spell.id == 1409 || h.spell.id == 1324) {
 			if err := s.modifierImpact(now, h, rand.IntN(100)); err != nil {
 				return err
 			}

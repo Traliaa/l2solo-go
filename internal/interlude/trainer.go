@@ -144,6 +144,11 @@ func mysticSpellUpgrade(class int32, v skillLearn) bool {
 	return firstMysticSpell(class, v.ID, v.Level)
 }
 
+func battleRoarLesson(class int32, v skillLearn) bool {
+	return v.ID == 121 && v.NPC && !v.Auto && v.Cost > 0 && len(v.Books) == 0 &&
+		v.Level == v.Def.DisplayLevel && battleRoarRank(class, v.Def) && v.Required == v.Def.Attack.magicLevel
+}
+
 // A nil rank map lists supported lessons for the GM catalog without
 // restricting the learner to the next rank or a minimum character level.
 func (s *play) lessons(t template, known map[int32]int32) []skillLearn {
@@ -164,6 +169,10 @@ func (s *play) lessons(t template, known map[int32]int32) []skillLearn {
 		}
 		// Only offer ranks whose effects are executable. Never charge for a placeholder.
 		switch v.ID {
+		case 121:
+			if s.game.careers == nil || !battleRoarLesson(t.class, v) {
+				continue
+			}
 		case 34:
 			if s.game.careers == nil || !bandageLesson(t.class, v) {
 				continue
@@ -435,7 +444,7 @@ func (s *play) learn(b []byte) error {
 			switch v.ID {
 			case 190, 260:
 				requiresPrevious = requiresPrevious || c.ClassID == 46
-			case 34, 45, 58, 70, 77, 91, 92, 148, 172, 262, 1105, 1229, 1251, 1045, 1268, 1016, 1040, 1068, 1126, 15, 28, 100, 112, 191, 223, 245, 248, 255, 285, 302, 312, 320, 1368, 1031, 1069, 1172, 1201, 1151, 1380, 1395, 1398, 1159, 1231, 1217, 1219, 1013, 1020, 1401, 1402:
+			case 34, 45, 58, 70, 77, 91, 92, 121, 148, 172, 262, 1105, 1229, 1251, 1045, 1268, 1016, 1040, 1068, 1126, 15, 28, 100, 112, 191, 223, 245, 248, 255, 285, 302, 312, 320, 1368, 1031, 1069, 1172, 1201, 1151, 1380, 1395, 1398, 1159, 1231, 1217, 1219, 1013, 1020, 1401, 1402:
 				requiresPrevious = true
 			}
 			if requiresPrevious && v.Level > 1 {

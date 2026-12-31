@@ -8,10 +8,13 @@ import (
 )
 
 func fighterSelf(id int32) bool {
-	return id == 34 || id == 112 || id == 445 || chargeDefence(id) || id == 440 || fighterSpirit(id) || detectWeakness(id) || id == 78 || id == 297 || id == 451 || id == 461
+	return id == 34 || id == 121 || id == 112 || id == 445 || chargeDefence(id) || id == 440 || fighterSpirit(id) || detectWeakness(id) || id == 78 || id == 297 || id == 451 || id == 461
 }
 
 func (d skillDefinition) bindFighterSelf(w *attackSkill, p map[*int32]string) error {
+	if d.ID == 121 {
+		return d.bindBattleRoar(w, p)
+	}
 	if chargeDefence(d.ID) {
 		return d.bindChargeDefence(w, p)
 	}
@@ -153,7 +156,7 @@ func (s *play) castFighterSelf(now time.Time, t template, w *attackSkill) error 
 	if err := s.stopAttack(); err != nil {
 		return err
 	}
-	if w.id == 34 && (len(s.move.path)+len(s.move.remaining)+len(s.move.clickTail) > 0) {
+	if (w.id == 34 || w.id == 121) && (len(s.move.path)+len(s.move.remaining)+len(s.move.clickTail) > 0) {
 		if err := s.send(s.stopMoving()); err != nil {
 			return err
 		}
@@ -171,10 +174,10 @@ func (s *play) castFighterSelf(now time.Time, t template, w *attackSkill) error 
 	s.mp -= w.initial
 	s.startReuse(w.id, w.rank, now, reuse)
 	s.ready = now.Add(time.Duration(ms) * time.Millisecond)
-	// Keep Bandage visible to ordinary movement and cast cancellation
+	// Keep Bandage and Battle Roar visible to ordinary movement and cast cancellation
 	// through both phases, even if the player changes selection.
 	var self *attackSkill
-	if w.id == 34 {
+	if w.id == 34 || w.id == 121 {
 		self = w
 	}
 	s.pending = []impact{{spell: self, at: s.ready.Add(-400 * time.Millisecond), support: func(time.Time) error {
@@ -209,6 +212,9 @@ func (s *play) castFighterSelf(now time.Time, t template, w *attackSkill) error 
 					}
 				}
 			} else {
+				if w.id == 121 {
+					s.battleRoarHeal(w)
+				}
 				buff := w.buff(at)
 				// Abnormal duration has its own roll, independent of reuse.
 				if chance > 0 && float64(rand.IntN(100)) < chance {
@@ -221,7 +227,7 @@ func (s *play) castFighterSelf(now time.Time, t template, w *attackSkill) error 
 				}
 			}
 			status := s.mana()
-			if w.hpCost > 0 {
+			if w.hpCost > 0 || w.id == 121 {
 				status = s.vitals()
 			}
 			return s.send(status, s.penaltyStatus(), s.effects(at), s.info())

@@ -46,6 +46,9 @@ func qaFirstLesson(class, id int32) bool {
 		}
 		return qaStrikeForClass(class, id) || id == 112 || id == 147 || id == 153 || id == 191 || id == 217 || id == 232
 	case 45, 56, 46, 57:
+		if id == 121 {
+			return class == 45 || class == 46
+		}
 		return qaStrikeForClass(class, id) || id == 34 || id == 148 || id == 100 || id == 211 || id == 212 || id == 227 || id == 231 ||
 			id == 205 && (class == 56 || class == 57) || id == 257 && (class == 45 || class == 46)
 	}
@@ -60,6 +63,9 @@ func (s *play) qaShieldEquipped() bool {
 
 func (s *play) qaLessonFits(v skillLearn) bool {
 	switch v.ID {
+	case 121:
+		t := s.base()
+		return qaFirstLesson(t.class, v.ID) && battleRoarLesson(t.class, v) && t.level >= v.Required && float64(v.Def.Attack.cost) <= t.mp*.75
 	case 34:
 		t := s.base()
 		return qaFirstLesson(t.class, v.ID) && bandageLesson(t.class, v) && t.level >= v.Required && float64(v.Def.Attack.cost) <= t.mp*.75
@@ -229,6 +235,12 @@ func qaHolyBlessing(t template, d skillDefinition) bool {
 func (s *play) qaSelfSkill(now time.Time, t template) int32 {
 	var aura, heal int32
 	for _, d := range t.skills {
+		if d.ID == 121 {
+			if s.qaBattleRoarReady(now, t, d) {
+				return d.ID
+			}
+			continue
+		}
 		if d.ID == 34 {
 			if s.qaBandageReady(now, t, d) {
 				return d.ID
