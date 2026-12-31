@@ -133,6 +133,9 @@ func (s *play) confirmWitness(c *witnessCast, now time.Time, before, after, limi
 		}
 		return
 	}
+	if b.standing == nil && g.standingEnabled() {
+		b.standing = &bartzStanding{links: book.links}
+	}
 	if now.Before(book.thanks) || now.Before(s.bartzReplyAfter) || now.Before(s.trioReplyAfter) {
 		return
 	}
