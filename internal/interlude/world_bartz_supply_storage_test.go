@@ -98,6 +98,10 @@ func verifyRaidKitStorage(t *testing.T, w *worldTrio, now time.Time, guards int)
 
 func testClanFundStorage(t *testing.T, w *worldTrio, guest *play, now time.Time) {
 	t.Helper()
+	if os.Getenv("TEST_TRIO_CLAN_ROLES") == "1" {
+		testClanRolesStorage(t, w, now)
+		return
+	}
 	t.Setenv(clanBudgetFlag, os.Getenv("TEST_TRIO_CLAN_BUDGET"))
 	p := w.parties[0]
 	lead, member := p.members[0], p.members[1]
