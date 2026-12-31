@@ -166,12 +166,12 @@ func checkDionReturn(t *testing.T, first *play, reader *sql.DB, root string, dat
 		t.Helper()
 		must(a.session.close())
 		verify()
-		before := position(s.selected)
+		before, scrolls := position(s.selected), s.count(1805)
 		must(a.session.open(ctx, []trioID{id}))
 		s = a.session.members[0]
 		s.combatRoll = first.combatRoll
-		if distance3(before, position(s.selected)) > 6 || s.count(57) != balance || s.craftRank() != 4 || s.count(1805) != 0 {
-			t.Fatal("return reentry", before, position(s.selected), s.count(57), s.craftRank())
+		if distance3(before, position(s.selected)) > 6 || s.count(57) != balance || s.craftRank() != 4 || s.count(1805) != scrolls {
+			t.Fatal("return reentry", before, position(s.selected), s.count(57), s.craftRank(), s.count(1805), scrolls)
 		}
 		a.party = huntingParty{members: a.session.members, campus: &campus}
 		a.party.qaAnchor(s)
@@ -347,6 +347,9 @@ func checkDionReturn(t *testing.T, first *play, reader *sql.DB, root string, dat
 				t.Fatal("lost reward", s.count(1805), s.selected.Xp-xp, s.selected.Sp-sp)
 			}
 			must(s.smithCraft())
+			if s.count(1805) != 0 || len(s.botBook) != 1 || s.botBook[0] != 21 {
+				t.Fatal("first registration", s.count(1805), s.botBook, s.shopIdle(), s.qaCRecipe().ID)
+			}
 			reconnect()
 			must(s.smithCraft())
 			var books, scrolls int
