@@ -59,7 +59,7 @@ jobs:
           root = Path(os.environ["QA_CONTROL_DATA"])
           files = {f"dist/game/data/stats/{kind}/{lo:05}-{lo+99:05}.xml"
                    for kind, starts in [("skills", [4000,4100,4200,4300,4400,4500,4600,4700,4900,5100]),
-                                        ("npcs", [20100,20200,20600,20700,20800])]
+                                        ("npcs", [20100,20200,20600,20700,20800,21000])]
                    for lo in starts}
           for key, raw in reference.read_files({k: (g, d) for k, g, d in reference.catalog() if k in files}):
               dest = root / Path(key).relative_to("dist/game")

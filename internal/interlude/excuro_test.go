@@ -36,6 +36,22 @@ func checkExcuro(t *testing.T, data *npcData) {
 			if s.beginMonsterDot(n, now, reject) != nil || n.magic != nil {
 				t.Fatal("failed slot spent MP or triggered cooldown")
 			}
+			neverSlot := func(k int32) int32 {
+				if k == 10000 {
+					t.Fatal("slot roll before eligibility")
+				}
+				return 0
+			}
+			n.curses = map[string]appliedCurse{"SILENCE_PHYSICAL": {until: now.Add(time.Second)}}
+			if s.beginMonsterDot(n, now, neverSlot) != nil {
+				t.Fatal("physical mute")
+			}
+			n.curses = nil
+			n.magic = &monsterMagic{mp: 28}
+			if s.beginMonsterDot(n, now, neverSlot) != nil {
+				t.Fatal("MP equals cost")
+			}
+			n.magic = nil
 			if mode == "shortMP" {
 				n.magic = &monsterMagic{mp: 34}
 				if s.beginMonsterDot(n, now, roll) != nil || n.magic.mp != 34 || len(n.magic.cooldowns) != 0 {
@@ -102,5 +118,51 @@ func checkExcuro(t *testing.T, data *npcData) {
 				t.Fatal("no resumed attack", err)
 			}
 		})
+	}
+}
+
+func checkFieldSlots(t *testing.T, data map[int32]*npcData) {
+	s := qaMidHunter(t, qaPaths[3])
+	s.health = 100
+	for _, tc := range []struct {
+		id, skill, dist, draw int32
+		ok                    bool
+	}{
+		{20213, 4073, 30, -1, true}, // no matching named slot
+		{20218, 4073, 30, 999, true}, {20218, 4073, 30, 1000, false},
+		{20219, 4046, 30, 1999, true}, // LowHP is not HighHP in AttackableAI
+		{20219, 4047, 30, -1, true},
+		{20222, 4047, 30, -1, false}, // Type alone is insufficient
+		{21035, 4072, 150, 999, true}, {21035, 4072, 151, 999, false},
+	} {
+		n := &npc{data: data[tc.id], hp: 100, maxHP: 100}
+		if n.data == nil {
+			t.Fatal(tc)
+		}
+		var w *attackSkill
+		for _, list := range n.data.dotSkills {
+			for _, spell := range list {
+				if spell.id == tc.skill {
+					w = spell
+				}
+			}
+		}
+		if w == nil {
+			t.Fatal("missing", tc)
+		}
+		draws := 0
+		ok := s.fieldControlAllowed(n, w, point{}, point{x: tc.dist}, func(k int32) int32 {
+			if k != 10000 || tc.draw < 0 {
+				t.Fatal("unexpected roll", tc, k)
+			}
+			draws++
+			return tc.draw
+		})
+		if ok != tc.ok || (tc.draw >= 0 && draws != 1) {
+			t.Fatal(tc, ok, draws)
+		}
+		if tc.id == 20222 && s.lionheartHelps(n, lionheartSkill(t, 1).Attack) {
+			t.Fatal("blocked Torfe hold")
+		}
 	}
 }

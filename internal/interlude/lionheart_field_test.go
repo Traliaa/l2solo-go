@@ -16,7 +16,7 @@ func TestLionheartFieldCT0(t *testing.T) {
 	}
 	lab := gamePack{npcs: cells{}}
 	data := map[int32]*npcData{}
-	for _, lo := range []int{20100, 20200, 20600, 20700, 20800} {
+	for _, lo := range []int{20100, 20200, 20600, 20700, 20800, 21000} {
 		rows, err := readXMLNPCBatch(filepath.Join(root, "data/stats/npcs", fmt.Sprintf("%05d-%05d.xml", lo, lo+99)))
 		if err != nil {
 			t.Fatal(err)
@@ -57,6 +57,7 @@ func TestLionheartFieldCT0(t *testing.T) {
 			t.Fatal("missing NPC skill", tc)
 		}
 	}
+	t.Run("FieldSlots", func(t *testing.T) { checkFieldSlots(t, data) })
 	t.Run("Excuro", func(t *testing.T) { checkExcuro(t, data[20214]) })
 	shock := lab.dots[[2]int32{4073, 4}]
 	if shock.cost != 0 || shock.power != 139 || shock.reuse != 6000 || shock.levelBonus != 1 {

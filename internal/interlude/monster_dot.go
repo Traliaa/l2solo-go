@@ -159,8 +159,20 @@ func (s *play) beginMonsterCast(n *npc, now time.Time, roll func(int32) int32, p
 		if n.curses["SILENCE_ALL"].npcCurse != nil || !monsterDotSpecs[w.id].magic && now.Before(n.curses["SILENCE_PHYSICAL"].until) || monsterDotSpecs[w.id].magic && n.curses["SILENCE"].npcCurse != nil {
 			continue
 		}
-		if w.id == 4120 && s.game.npcWeaponKind(n) != "BOW" {
-			continue
+		// AttackableAI.checkSkillCastConditions runs before the slot roll.
+		// Physical mute blocks non-static magic as well as physical skills.
+		if fieldControlSkill(w.id) {
+			if now.Before(n.curses["SILENCE_PHYSICAL"].until) {
+				continue
+			}
+			mp := n.data.maxMonsterMP(s.game.mods)
+			if n.magic != nil {
+				n.magic.recover(now, mp, n.data.Stats.HP.MPRegen)
+				mp = n.magic.mp
+			}
+			if float64(w.cost) >= mp {
+				continue
+			}
 		}
 		if w.reach > 0 && distance3(from, to) >= float64(w.reach) || n.magic != nil && now.Before(n.magic.cooldowns[w.id]) {
 			continue

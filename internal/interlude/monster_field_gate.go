@@ -5,14 +5,23 @@ import (
 	"strings"
 )
 
+func fieldControlSkill(id int32) bool {
+	switch id {
+	case 4046, 4047, 4072, 4073, 4075, 4118, 4120:
+		return true
+	}
+	return false
+}
+
 // CT0 AttackableAI.findParameterizedSkillSlot and passesParameterizedGates.
 // The NPC's named skill parameters share the XML collection with pet skills.
 // Check the first matching slot, independent of XML order.
 func (s *play) fieldControlAllowed(n *npc, w *attackSkill, from, to point, roll func(int32) int32) bool {
-	switch w.id {
-	case 4046, 4047, 4072, 4073, 4075, 4118, 4120:
-	default:
+	if !fieldControlSkill(w.id) {
 		return true
+	}
+	if w.id == 4120 && s.game.npcWeaponKind(n) != "BOW" {
+		return false
 	}
 	slot := 7
 	for _, ref := range n.data.PetSkills {
