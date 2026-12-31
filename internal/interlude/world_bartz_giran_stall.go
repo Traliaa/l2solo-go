@@ -7,6 +7,7 @@ import (
 )
 
 type bartzStallMarket struct {
+	neighbours  neighbourDesk
 	meet        bazaarDesk
 	sale        giranSale
 	shotChecked time.Time
@@ -172,6 +173,7 @@ func (s *play) openBartzStall(mode byte, lines []goodsLine) error {
 func (t *worldTrio) bartzStalls(now time.Time) error {
 	m := &t.giranStalls
 	m.meet.pulse(t, now)
+	m.neighbours.expire(t.g, now)
 	m.sale.expire(now)
 	t.expireGiranBooks(now)
 	enabled := !t.qa && bartzStallsEnabled(t.g)
@@ -234,14 +236,18 @@ func (t *worldTrio) bartzStalls(now time.Time) error {
 		// The hunting tick, including inbox delivery, is suspended for
 		// seated traders. Never process another message during settlement.
 		if len(s.inbox) > 0 && s.bartzTradeTalkEnabled() {
+			if t.neighboursEnabled() {
+				s.bazaar.neighbours = &m.neighbours
+			}
 			if !t.qa && os.Getenv("L2SOLO_BARTZ_BAZAAR") == "1" {
 				s.bazaar.meet = &m.meet
 			}
-			if err := s.socialTick(); err != nil {
-				s.bazaar.meet = nil
+			err := s.socialTick()
+			s.bazaar.neighbours = nil
+			s.bazaar.meet = nil
+			if err != nil {
 				return err
 			}
-			s.bazaar.meet = nil
 		}
 		if t.peerTrade.pending == nil {
 			select {
@@ -262,6 +268,7 @@ func (t *worldTrio) bartzStalls(now time.Time) error {
 			return err
 		}
 	}
+	t.neighbourPulse(now)
 	if now.Before(m.next) || len(m.active) >= 120 {
 		return nil
 	}
