@@ -1,0 +1,401 @@
+diff --git a/docs/LEVEL50_AUDIT_20261231.md b/docs/LEVEL50_AUDIT_20261231.md
+index 0705cf7bb8ac453e354b5644cf5084c49fbd40bd..62d0d944dcd007a3bc5f7ea64cc4183c51ea1174 100644
+--- a/docs/LEVEL50_AUDIT_20261231.md
++++ b/docs/LEVEL50_AUDIT_20261231.md
+@@ -51,7 +51,7 @@
+ 
+ На срезе 875e4ba в облегчённой выборке прошли 19 проверок. К 12 проверкам восстановления, XML и смежных навыков добавлены TestQAKnightFirstSpellRanks, TestQAElfAuraUpgrade, TestQAShieldStun, TestQAStingTraining, TestQAStingReady, TestQAArrowTraining и TestQAPaladinTraining. Дополнительная проба выбора Shield Stun в двух режимах требовала видимости. Без рельефа выбор Bartz вернул отказ. На 20_22.l2j с видимой целью в 20 единицах проверены обе ветви до вызова partySkill, его исполнение в пробе заменено записью ID. Это локальная модификация стенда, в тест репозитория не входит.
+ 
+-**Дальше — Battle Roar 121.** OrcRaider.xml и Destroyer.xml задают ранги 1–3 на 28/40/49 за 11000/33000/82000 SP. В 00100-00199.xml расход 13/18/22 MP, MAX_HP_UP на 600 с, базовый откат 600000 мс. MaxHp.java применяет множитель, при heal=false не добавляет HP напрямую. HealPercent.java отдельно ограничивает восстановление доступным пределом. Для 10/15/20% следует проверить порядок применения в CT0, отсутствие второго лечения, повтор, снятие эффекта и ограничение текущего HP. Реализация и приёмка этого навыка остаются открыты.
++**Battle Roar 121 (Orc Raider / Destroyer, ветка реализации).** По CT0 00100-00199.xml и деревьям OrcRaider/Destroyer привязаны ранги 1–6: 28/40/49/58/64/70, SP 11000/33000/82000/181000/400000/720000, MP 13/18/22/27/30/33, cast 1500 мс, reuse 600000 мс, MAX_HP_UP 600 с, MaxHp PER 10/15/20/25/30/35% (heal=false) + HealPercent 10/15/20/25/30/35%. В коде 121 добавлен в fighterSelf/bindFighterSelf/resolveAttack: instant HealPercent применяется через recoverHP по текущему cap до применения нового MaxHp, затем ставится MAX_HP_UP бафф; при замене/рекате старый MAX_HP_UP снимается и HP ограничивается до нового cap до старта нового баффа, expiry тоже ограничивает HP. Добавлены проверки в `checkFighterSelf` и `TestBattleRoarHealClampAndRecast` (локально `go test ./internal/interlude -run TestBattleRoarHealClampAndRecast -count=1` пройден). Полный make check/CI и прогон profession_training_test на реальном datapack в этом срезе не выполнялись.
+ 
+ ### Поправки к классификации
+ 
+diff --git a/docs/PROGRESS.md b/docs/PROGRESS.md
+index b297f92354c21373da56c81ac55024a45c6243b6..e9039292160ee736f69078d6be0db19178f84870 100644
+--- a/docs/PROGRESS.md
++++ b/docs/PROGRESS.md
+@@ -2449,6 +2449,8 @@ TestQADwarfClosingRecovery. На расстоянии 845 до первой ат
+ - ae67300. Ранее QA пропускали №148 и при низком HP ждали стоя. Сверены CT0 00100-00199.xml, по четыре ранга до 50 для OrcRaider/Destroyer и Artisan/Warsmith, ConditionPlayerState.RESTING и Formulas.calcHpRegen/calcMpRegen. Теперь при существующей одиночной остановке ниже 40% HP обученный пилот использует ChangeWaitType2. Проверяются движение, бой, контроль, периодические эффекты, занятость, принадлежность персонажа и чужая посадка. Вставание при достижении порога или потере безопасности. Выполняется штатный тик, прямой прибавки в QA нет. TestQAVitalTraining, Rest и Regen. Для обоих навыков добавлена проверка предыдущего ранга в БД на случай устаревшей сессии.
+ - Локально 11 адресных проверок в извлечённом окружении, включая две разовые сверки XML и регрессии TestQASmithShotTraining и TestQADivineHeal. Временный PostgreSQL 17, таблицы pg_temp, штатные sqlc LockFighterTraining, LearnedSkills, TrainSkill, SpendSP. Подменены транспорт и часть окружающего мира, преподаватель и кривая XP синтетические. Первый стенд без кривой XP исправлен до повтора. Перечитывание навыков проверено без перезапуска клиента. Срез 4f7160e включает main 739b506. Риски для наблюдения — реальное число безопасных пауз, расход SP относительно боевых навыков, смена цели и угроза во время отдыха. Откат в обратном порядке, сохранённые навыки требуют поддерживающей версии сервера. Прогресс игроков не менялся. Следующий кандидат — проверка Battle Roar 121 у Orc Raider / Destroyer, включая изменение предела HP и снятие эффекта.
+ 
++- Battle Roar 121 (Orc Raider/Destroyer, ветка `fix/ct0-battle-roar-20261231`, без коммита/пуша). По CT0 `00100-00199.xml` и деревьям `OrcRaider.xml`/`Destroyer.xml` реализованы ранги 1–6 (28/40/49/58/64/70, SP 11000/33000/82000/181000/400000/720000, MP 13/18/22/27/30/33, hit 1500 мс, reuse 600000 мс, abnormal MAX_HP_UP 600 с): MaxHp PER 10/15/20/25/30/35% (`heal=false`) + HealPercent 10/15/20/25/30/35%. Код: `fighterSelf`/`bindFighterSelf`/`resolveAttack` принимают 121 как self-buff с двумя эффектами; HealPercent применяется через `recoverHP` по текущему cap (старый MAX_HP_UP ещё активен), затем применяется новый MAX_HP_UP; `applyModifier`/`limitAfterChant`/`chantCaps` учитывают 121 и clamp HP при замене/рекате/expiry. Тесты: добавлен `TestBattleRoarHealClampAndRecast`, расширен `checkFighterSelf`, class 45/46 extras в `profession_training_test.go`. Проверено локально: `go test ./internal/interlude -run TestBattleRoarHealClampAndRecast -count=1`. Не проверялось: полный `make check`/CI, `profession_training_test` на реальном CT0 datapack, боевой клиент/501.
++
+ ### 31 декабря 2026. Повторная проверка движения, отмены и угрозы
+ 
+ - На a22e65f CI 52882819620 выявил ошибку инициализации встроенного поля hate в тесте. Исправлено в 2553a2c. Сокращённая локальная структура NPC эту ошибку не обнаруживала.
+diff --git a/internal/interlude/attack_modifier.go b/internal/interlude/attack_modifier.go
+index c5594768b146d0cff39dd3f9a1c0ad43dedb1ded..ee04711c41c39c6d3889f032133cfb0843e0bcf9 100644
+--- a/internal/interlude/attack_modifier.go
++++ b/internal/interlude/attack_modifier.go
+@@ -30,6 +30,9 @@ func modifierStat(id int32) string {
+ 	if detectWeakness(id) {
+ 		return "attackTrait"
+ 	}
++	if id == 121 {
++		return "maxHp"
++	}
+ 	if id == 112 {
+ 		return "bowDefence"
+ 	}
+diff --git a/internal/interlude/battle_roar_test.go b/internal/interlude/battle_roar_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..d597162e37a0c6ddf16544a8495ea91e61d37c65
+--- /dev/null
++++ b/internal/interlude/battle_roar_test.go
+@@ -0,0 +1,73 @@
++package interlude
++
++import (
++	"math"
++	"testing"
++	"time"
++)
++
++func TestBattleRoarHealClampAndRecast(t *testing.T) {
++	d := skillDefinition{ID: 121, DisplayID: 121, DisplayLevel: 1, Attack: &attackSkill{id: 121, rank: 1, magicLevel: 28, hit: 1500, reuse: 600000, cost: 13, battleRoarHeal: 10, modifier: &attackModifier{duration: 10 * time.Minute, priority: 1, group: "MAX_HP_UP", factor: 1.10}}}
++	a := spellFixture(t, d, 0)
++	a.mp = 500
++	tpl := a.base()
++	a.health = tpl.hp * 0.5
++	now := time.Now()
++
++	if err := a.castFighterSelf(now, tpl, d.Attack); err != nil {
++		t.Fatal(err)
++	}
++	for len(a.pending) > 0 {
++		h := a.pending[0]
++		a.pending = a.pending[1:]
++		if err := h.support(h.at); err != nil {
++			t.Fatal(err)
++		}
++	}
++	tpl2 := a.base()
++	wantMax := tpl.hp * 1.10
++	if math.Abs(tpl2.hp-wantMax) > 1e-6 {
++		t.Fatal("max hp", tpl2.hp, wantMax)
++	}
++	wantHeal := tpl.hp*0.5 + tpl.hp*0.10
++	if math.Abs(a.health-wantHeal) > 1e-6 {
++		t.Fatal("heal", a.health, wantHeal)
++	}
++
++	// Recast higher rank: heal uses pre-buff max HP and cap while old buff active.
++	w2 := &attackSkill{id: 121, rank: 2, magicLevel: 40, hit: 1500, reuse: 600000, cost: 18, battleRoarHeal: 15, modifier: &attackModifier{duration: 10 * time.Minute, priority: 2, group: "MAX_HP_UP", factor: 1.15}}
++	a.ready = time.Time{}
++	a.skillReuse = map[int32]time.Time{}
++	if err := a.castFighterSelf(now.Add(time.Second), a.base(), w2); err != nil {
++		t.Fatal(err)
++	}
++	for len(a.pending) > 0 {
++		h := a.pending[0]
++		a.pending = a.pending[1:]
++		if err := h.support(h.at); err != nil {
++			t.Fatal(err)
++		}
++	}
++	// old cap was 1.10*base; current was wantHeal (600 when base 1000-like scaled not guaranteed)
++	// compute from actual base
++	baseHP := tpl.hp
++	wantHeal2 := wantHeal + baseHP*1.10*0.15
++	if wantHeal2 > baseHP*1.10 {
++		wantHeal2 = baseHP * 1.10
++	}
++	if math.Abs(a.base().hp-baseHP*1.15) > 1e-6 {
++		t.Fatal("recast max", a.base().hp, baseHP*1.15)
++	}
++	if math.Abs(a.health-wantHeal2) > 1e-6 {
++		t.Fatal("recast heal", a.health, wantHeal2)
++	}
++
++	// Expiry clamps when over cap.
++	a.health = a.base().hp
++	if !a.expireBoosts(a.boosts[121].until) {
++		t.Fatal("expire")
++	}
++	if math.Abs(a.health-baseHP) > 1e-6 {
++		t.Fatal("clamped", a.health, baseHP)
++	}
++}
+diff --git a/internal/interlude/career_chants.go b/internal/interlude/career_chants.go
+index d034aec94090a3533e98f8224bbfafbadcbf6d60..8dafa05f237dad4ac428d8c0a1f140d9085c6c59 100644
+--- a/internal/interlude/career_chants.go
++++ b/internal/interlude/career_chants.go
+@@ -201,6 +201,9 @@ func (t *template) chantCaps(b map[int32]herbEffect) {
+ 	if h, ok := b[1045]; ok {
+ 		t.hp *= h.amount
+ 	}
++	if h, ok := b[121]; ok {
++		t.hp *= h.amount
++	}
+ 	if h, ok := b[5189]; ok {
+ 		t.hp *= h.amount
+ 	}
+@@ -223,7 +226,7 @@ func (s *play) limitAfterChant(id int32) {
+ 		return
+ 	}
+ 	switch id {
+-	case 1045, 1363, 1414, 1356, 5189:
++	case 1045, 121, 1363, 1414, 1356, 5189:
+ 		s.health = min(s.health, s.base().hp)
+ 	case 1413, 5190:
+ 		if capMP := s.base().mp; float64(s.mp)+s.mpPart > capMP {
+diff --git a/internal/interlude/modifier_combat.go b/internal/interlude/modifier_combat.go
+index 833b3c3c0df39fde3572c13c4a8cc358ac6b43b5..518d039e917c582b3b5e7f81709d583991a1e398 100644
+--- a/internal/interlude/modifier_combat.go
++++ b/internal/interlude/modifier_combat.go
+@@ -222,6 +222,11 @@ func (s *play) applyModifier(now time.Time, b herbEffect) bool {
+ 		replaced = key
+ 		delete(s.boosts, key)
+ 	}
++	maxHP := b.group == "MAX_HP_UP" || b.stat == "maxHp"
++	// Max HP buffs clamp on exit before a replacement starts.
++	if replaced != 0 && maxHP {
++		s.limitAfterChant(replaced)
++	}
+ 	if seedSpell(b.id) {
+ 		s.seeds.add(b.id, b.until)
+ 	}
+@@ -241,7 +246,7 @@ func (s *play) applyModifier(now time.Time, b herbEffect) bool {
+ 		t, _, _ := s.attributes()
+ 		s.matchCP = min(s.matchCP, int32(t.cp))
+ 	}
+-	if replaced != b.id {
++	if replaced != 0 && !maxHP {
+ 		s.limitAfterChant(replaced)
+ 	}
+ 	return true
+diff --git a/internal/interlude/profession_fighter_self.go b/internal/interlude/profession_fighter_self.go
+index 96f74f9bf6c3e88ff22841c8013b9cdacb289282..ad75a8afa8a16c978b9a9da3ab26338a8f29b27c 100644
+--- a/internal/interlude/profession_fighter_self.go
++++ b/internal/interlude/profession_fighter_self.go
+@@ -8,7 +8,7 @@ import (
+ )
+ 
+ func fighterSelf(id int32) bool {
+-	return id == 34 || id == 112 || id == 445 || chargeDefence(id) || id == 440 || fighterSpirit(id) || detectWeakness(id) || id == 78 || id == 297 || id == 451 || id == 461
++	return id == 34 || id == 112 || id == 121 || id == 445 || chargeDefence(id) || id == 440 || fighterSpirit(id) || detectWeakness(id) || id == 78 || id == 297 || id == 451 || id == 461
+ }
+ 
+ func (d skillDefinition) bindFighterSelf(w *attackSkill, p map[*int32]string) error {
+@@ -26,12 +26,41 @@ func (d skillDefinition) bindFighterSelf(w *attackSkill, p map[*int32]string) er
+ 	if d.ID == 112 {
+ 		limit = 4
+ 	}
+-	if w.rank < 1 || w.rank > limit || d.TargetKind != "SELF" || d.MagicKind != "" || len(d.Effects) != 1 || d.Reagent != "" {
++	if d.ID == 121 {
++		limit = 6
++	}
++	if w.rank < 1 || w.rank > limit || d.TargetKind != "SELF" || d.MagicKind != "" || d.Reagent != "" {
++		return bad
++	}
++	if d.ID != 121 && len(d.Effects) != 1 {
+ 		return bad
+ 	}
+ 	delete(p, &w.reach)
+ 	delete(p, &w.power)
+ 	d.DisplayLevel = w.rank
++	if d.ID == 121 {
++		if d.Mode != "A2" || d.Ranks != "6" || d.RawInitial != "" || d.Conditions.Using.Kind != "" || len(d.SelfEffects) > 0 || len(d.Effects) != 2 || d.Group != "MAX_HP_UP" || d.Lifetime != "600" || d.Hit != 1500 || d.Delay != 600000 {
++			return bad
++		}
++		if d.Effects[0].Name != "MaxHp" || d.Effects[0].Type != "PER" || d.Effects[0].Heal != "false" || d.Effects[1].Name != "HealPercent" {
++			return bad
++		}
++		priority, err := d.scalar(d.Priority)
++		if err != nil || priority != float64(w.rank) {
++			return bad
++		}
++		power, err := d.scalar(d.Effects[0].Power)
++		if err != nil || power != float64(5+5*w.rank) {
++			return bad
++		}
++		heal, err := d.scalar(d.Effects[1].Power)
++		if err != nil || heal != power {
++			return bad
++		}
++		w.battleRoarHeal = int32(heal)
++		w.modifier = &attackModifier{duration: 10 * time.Minute, priority: w.rank, group: d.Group, factor: 1 + power/100}
++		return nil
++	}
+ 	e := d.Effects[0]
+ 	if d.ID == 34 {
+ 		if d.Mode != "A1" || d.Ranks != "3" || d.RawInitial != "" || d.Conditions.Using.Kind != "" || len(d.SelfEffects) > 0 || e.Name != "DispelBySlot" || e.Dispel != "#dispelAbnormals" {
+@@ -209,6 +238,10 @@ func (s *play) castFighterSelf(now time.Time, t template, w *attackSkill) error
+ 					}
+ 				}
+ 			} else {
++				if w.id == 121 && w.battleRoarHeal > 0 {
++					t, _, _ := s.attributes()
++					s.health = s.recoverHP(t.hp, t.hp*float64(w.battleRoarHeal)/100)
++				}
+ 				buff := w.buff(at)
+ 				// Abnormal duration has its own roll, independent of reuse.
+ 				if chance > 0 && float64(rand.IntN(100)) < chance {
+@@ -221,7 +254,7 @@ func (s *play) castFighterSelf(now time.Time, t template, w *attackSkill) error
+ 				}
+ 			}
+ 			status := s.mana()
+-			if w.hpCost > 0 {
++			if w.hpCost > 0 || w.id == 121 {
+ 				status = s.vitals()
+ 			}
+ 			return s.send(status, s.penaltyStatus(), s.effects(at), s.info())
+diff --git a/internal/interlude/profession_strike_test.go b/internal/interlude/profession_strike_test.go
+index d1cbdbec40436964e469cb8fbb35ccab0f86186b..22126b05dc73c9e23cf41e25b8677b4ae1746b7b 100644
+--- a/internal/interlude/profession_strike_test.go
++++ b/internal/interlude/profession_strike_test.go
+@@ -2,6 +2,7 @@ package interlude
+ 
+ import (
+ 	"fmt"
++	"math"
+ 	"slices"
+ 	"testing"
+ 	"time"
+@@ -415,6 +416,11 @@ func checkFighterSelf(t *testing.T, d skillDefinition) {
+ 	}
+ 	equipTestWeapon(a, itemDef{weaponType: kind, stats: map[string]int32{"pAtk": 50, "pAtkSpd": 325, "critRate": 10}})
+ 	before, _, _ := a.attributes()
++	hpBefore := a.health
++	if d.ID == 121 {
++		a.health = before.hp * 0.5
++		hpBefore = a.health
++	}
+ 	castShield(t, a, now)
+ 	for range 2 {
+ 		if len(a.pending) != 1 || a.pending[0].support == nil {
+@@ -436,6 +442,18 @@ func checkFighterSelf(t *testing.T, d skillDefinition) {
+ 		}
+ 	}
+ 	switch d.ID {
++	case 121:
++		wantMax := before.hp * (1 + float64(5+5*d.DisplayLevel)/100)
++		if math.Abs(after.hp-wantMax) > 1e-6 {
++			t.Fatal("battle roar max hp", d.DisplayLevel, before.hp, after.hp, wantMax)
++		}
++		wantHeal := min(wantMax, hpBefore+before.hp*float64(5+5*d.DisplayLevel)/100)
++		if math.Abs(a.health-wantHeal) > 1e-6 {
++			t.Fatal("battle roar heal", d.DisplayLevel, hpBefore, a.health, wantHeal)
++		}
++		if a.boosts[121].group != "MAX_HP_UP" || a.boosts[121].stat != "maxHp" || a.boosts[121].priority != d.DisplayLevel {
++			t.Fatal("battle roar buff", a.boosts[121])
++		}
+ 	case 355, 356, 357:
+ 		if d.Attack.cost != 36 || d.Attack.reuse != 120000 || d.Attack.hit != 2000 || !a.boosts[d.ID].until.Equal(a.ready.Add(120*time.Second)) {
+ 			t.Fatal("focus cast parameters", d.ID)
+diff --git a/internal/interlude/profession_training.go b/internal/interlude/profession_training.go
+index 0d7faee15566f134263df90ec43a726ed898880f..3546c961ff4746612f29104b1b3d6ab33837e89e 100644
+--- a/internal/interlude/profession_training.go
++++ b/internal/interlude/profession_training.go
+@@ -78,6 +78,8 @@ func firstCombatSkill(class, skill, rank int32) bool {
+ 	switch skill {
+ 	case 34:
+ 		return rank == 1 && (class == 45 || class == 54 || class == 56)
++	case 121:
++		return rank == 1 && class == 45
+ 	case 45:
+ 		return class == 4 && rank >= 1 && rank <= 9
+ 	case 92:
+diff --git a/internal/interlude/profession_training_test.go b/internal/interlude/profession_training_test.go
+index d6703b2efbbced9721f36041704f4cb1a2492ed7..837f3182f8dfd171b44713efc1883bc672fb0dc1 100644
+--- a/internal/interlude/profession_training_test.go
++++ b/internal/interlude/profession_training_test.go
+@@ -189,12 +189,12 @@ func checkProfessionTraining(t *testing.T, p gamePack) {
+ 			}
+ 			extras := map[int32][]struct{ skill, book, price int32 }{
+ 				90: {{438, 8877, 80000000}, {341, 0, 21340000}, {350, 0, 21340000}}, 91: {{342, 0, 21340000}, {439, 0, 80000000}, {350, 0, 21340000}}, 99: {{341, 0, 21340000}, {351, 0, 21340000}}, 106: {{342, 0, 21340000}, {351, 0, 21340000}},
+-				92: {{354, 0, 14670000}, {131, 0, 49000}}, 101: {{446, 0, 80000000}, {355, 0, 16000000}, {356, 0, 16000000}}, 108: {{447, 0, 80000000}, {355, 0, 16000000}, {357, 0, 16000000}}, 93: {{445, 0, 80000000}, {356, 0, 16000000}, {357, 0, 16000000}, {4, 0, 3400}, {111, 0, 11000}}, 102: {{354, 0, 14670000}, {369, 0, 21340000}, {413, 0, 264000}}, 109: {{354, 0, 14670000}, {369, 0, 21340000}, {414, 0, 220000}}, 1: {{75, 0, 18000}, {287, 0, 31000}, {78, 0, 3700}, {245, 0, 1200}}, 45: {{287, 0, 17000}, {245, 0, 1100}}, 9: {{24, 0, 22000}}, 24: {{24, 0, 17000}}, 21: {{407, 0, 220000}}, 34: {{84, 0, 170000}, {408, 0, 170000}}, 89: {{361, 0, 12250000}, {347, 0, 12800000}}, 113: {{362, 0, 13000000}, {347, 0, 16000000}},
++				92: {{354, 0, 14670000}, {131, 0, 49000}}, 101: {{446, 0, 80000000}, {355, 0, 16000000}, {356, 0, 16000000}}, 108: {{447, 0, 80000000}, {355, 0, 16000000}, {357, 0, 16000000}}, 93: {{445, 0, 80000000}, {356, 0, 16000000}, {357, 0, 16000000}, {4, 0, 3400}, {111, 0, 11000}}, 102: {{354, 0, 14670000}, {369, 0, 21340000}, {413, 0, 264000}}, 109: {{354, 0, 14670000}, {369, 0, 21340000}, {414, 0, 220000}}, 1: {{75, 0, 18000}, {287, 0, 31000}, {78, 0, 3700}, {245, 0, 1200}}, 45: {{287, 0, 17000}, {245, 0, 1100}, {121, 0, 11000}}, 9: {{24, 0, 22000}}, 24: {{24, 0, 17000}}, 21: {{407, 0, 220000}}, 34: {{84, 0, 170000}, {408, 0, 170000}}, 89: {{361, 0, 12250000}, {347, 0, 12800000}}, 113: {{362, 0, 13000000}, {347, 0, 16000000}},
+ 				2:   {{287, 0, 31000}, {87, 0, 33000}, {104, 0, 43000}, {80, 0, 100000}, {88, 0, 153000}, {78, 0, 3700}, {297, 0, 320000}, {451, 0, 250000}, {260, 0, 11000}, {1, 0, 11000}, {190, 0, 11000}, {8, 0, 33000}, {5, 0, 14000}, {6, 0, 11000}, {7, 0, 22000}, {9, 0, 12000}, {261, 0, 44000}},
+ 				47:  {{83, 0, 5300}, {76, 0, 17000}, {95, 0, 5300}, {50, 0, 10000}, {54, 0, 3300}, {284, 0, 13000}},
+ 				48:  {{83, 0, 5300}, {76, 0, 17000}, {109, 0, 60000}, {282, 0, 39000}, {292, 0, 780000}, {298, 0, 400000}, {425, 0, 2000000}, {420, 0, 223000}, {423, 0, 223000}, {81, 0, 170000}, {95, 0, 5300}, {461, 0, 264000}, {281, 0, 13000}, {280, 0, 13000}, {50, 0, 10000}, {54, 0, 3300}, {284, 0, 13000}, {17, 0, 17000}, {35, 0, 36000}},
+ 				100: {{437, 0, 80000000}},
+-				46:  {{94, 0, 5300}, {139, 0, 17000}, {176, 0, 17000}, {287, 0, 17000}, {420, 0, 181000}, {423, 0, 181000}, {36, 0, 11000}},
++				46:  {{94, 0, 5300}, {139, 0, 17000}, {176, 0, 17000}, {287, 0, 17000}, {420, 0, 181000}, {423, 0, 181000}, {36, 0, 11000}, {121, 0, 11000}},
+ 				3:   {{130, 0, 55000}, {287, 0, 31000}, {36, 0, 13000}, {48, 0, 13000}, {452, 0, 154000}, {286, 0, 46000}, {116, 0, 46000}},
+ 				5:   {{82, 0, 4700}, {406, 0, 141000}, {18, 0, 12000}, {404, 0, 141000}, {97, 0, 125000}},
+ 				6:   {{18, 0, 10000}},
+@@ -564,12 +564,21 @@ func checkProfessionTraining(t *testing.T, p gamePack) {
+ 						t.Fatal("missing fighter skill", x.skill)
+ 					}
+ 					checkFighterSelf(t, s.learned[idx])
+-					price := map[int32]int32{78: 35000, 297: 800000, 451: 490000, 461: 500000}[x.skill]
+-					must(s.process(ctx, packet{0x6c}.ints(x.skill, 2, 0)))
+-					if s.selected.Sp != before-x.price-price {
+-						t.Fatal("fighter rank 2", x.skill)
++					if x.skill == 121 {
++						if id == 46 {
++							for rank, price := range []int32{33000, 82000, 181000, 400000, 720000} {
++								must(s.process(ctx, packet{0x6c}.ints(x.skill, int32(rank+2), 0)))
++								spent += price
++							}
++						}
++					} else {
++						price := map[int32]int32{78: 35000, 297: 800000, 451: 490000, 461: 500000}[x.skill]
++						must(s.process(ctx, packet{0x6c}.ints(x.skill, 2, 0)))
++						if s.selected.Sp != before-x.price-price {
++							t.Fatal("fighter rank 2", x.skill)
++						}
++						spent += price
+ 					}
+-					spent += price
+ 				}
+ 				if x.skill == 8 || x.skill == 50 {
+ 					prices := []int32{35000, 65000, 133000, 190000, 440000, 620000}
+diff --git a/internal/interlude/skills.go b/internal/interlude/skills.go
+index 96bd2bd899af581bc624d951ae05fb5041e109aa..c93fc223836a02a49b85766806710098076497b5 100644
+--- a/internal/interlude/skills.go
++++ b/internal/interlude/skills.go
+@@ -182,6 +182,8 @@ type skillDefinition struct {
+ 		Charge         string `xml:"charge"`
+ 		EnergyCrit     string `xml:"criticalChance"`
+ 		Power          string `xml:"power"`
++		Type           string `xml:"type"`
++		Heal           string `xml:"heal"`
+ 		Add            struct {
+ 			Stat   string `xml:"stat,attr"`
+ 			Nested string `xml:"value"`
+@@ -398,6 +400,7 @@ type attackSkill struct {
+ 	curse                                                                       *npcCurse
+ 	heal, drain, blow                                                           float64
+ 	modifier                                                                    *attackModifier
++	battleRoarHeal                                                              int32
+ 	activation, levelBonus                                                      int32
+ 	id, rank, magicLevel, power, initial, cost, reach, hit, cool, reuse, escape int32
+ 	weapons                                                                     []string
+@@ -450,6 +453,9 @@ func (d skillDefinition) resolveAttack(rank int32) (*attackSkill, error) {
+ 		if d.ID == 440 {
+ 			effect = "CpHeal"
+ 		}
++		if d.ID == 121 {
++			effect = "MaxHp"
++		}
+ 		if d.ID == 287 || d.ID == 112 {
+ 			effect = "DefenceTrait"
+ 		}
+@@ -713,7 +719,10 @@ func (d skillDefinition) resolveAttack(rank int32) (*attackSkill, error) {
+ 	if w.id == 42 && (len(d.Effects) != 2 || d.Effects[1].Name != "ConsumeBody") {
+ 		return nil, fmt.Errorf("invalid sweeper")
+ 	}
+-	if w.id != 1151 && !recoverySkill(w.id) && !greaterHeal(w.id) && !threatControl(w.id) && w.id != 28 && w.id != 342 && w.id != 341 && !chargeDefence(w.id) && !careerChant(w.id) && !lethalSkill(w.id) && !energySkill(w.id) && !hateAura(w.id) && !areaInstant(w.id) && w.id != 1417 && !channelMagic(w.id) && !seedSpell(w.id) && w.curse == nil && (len(d.Effects) == 0 || d.Effects[0].Name != effect || w.id != 42 && w.id != 287 && len(d.Effects) != 1) {
++	if w.id == 121 && (len(d.Effects) != 2 || d.Effects[0].Name != "MaxHp" || d.Effects[1].Name != "HealPercent") {
++		return nil, fmt.Errorf("invalid battle roar effects %d", d.ID)
++	}
++	if w.id != 1151 && !recoverySkill(w.id) && !greaterHeal(w.id) && !threatControl(w.id) && w.id != 28 && w.id != 342 && w.id != 341 && !chargeDefence(w.id) && !careerChant(w.id) && !lethalSkill(w.id) && !energySkill(w.id) && !hateAura(w.id) && !areaInstant(w.id) && w.id != 1417 && !channelMagic(w.id) && !seedSpell(w.id) && w.curse == nil && (len(d.Effects) == 0 || d.Effects[0].Name != effect || w.id != 42 && w.id != 287 && w.id != 121 && len(d.Effects) != 1) {
+ 		return nil, fmt.Errorf("invalid effect for skill %d", d.ID)
+ 	}
+ 	for dst, key := range params {
+diff --git a/internal/interlude/trainer.go b/internal/interlude/trainer.go
+index 8284984bb8a250d871e1cdc5e5dbedeb2f0ba554..349011fbf4f8e7573d8744d79dfb905d9699d609 100644
+--- a/internal/interlude/trainer.go
++++ b/internal/interlude/trainer.go
+@@ -435,7 +435,7 @@ func (s *play) learn(b []byte) error {
+ 			switch v.ID {
+ 			case 190, 260:
+ 				requiresPrevious = requiresPrevious || c.ClassID == 46
+-			case 34, 45, 58, 70, 77, 91, 92, 148, 172, 262, 1105, 1229, 1251, 1045, 1268, 1016, 1040, 1068, 1126, 15, 28, 100, 112, 191, 223, 245, 248, 255, 285, 302, 312, 320, 1368, 1031, 1069, 1172, 1201, 1151, 1380, 1395, 1398, 1159, 1231, 1217, 1219, 1013, 1020, 1401, 1402:
++			case 34, 45, 58, 70, 77, 91, 92, 121, 148, 172, 262, 1105, 1229, 1251, 1045, 1268, 1016, 1040, 1068, 1126, 15, 28, 100, 112, 191, 223, 245, 248, 255, 285, 302, 312, 320, 1368, 1031, 1069, 1172, 1201, 1151, 1380, 1395, 1398, 1159, 1231, 1217, 1219, 1013, 1020, 1401, 1402:
+ 				requiresPrevious = true
+ 			}
+ 			if requiresPrevious && v.Level > 1 {

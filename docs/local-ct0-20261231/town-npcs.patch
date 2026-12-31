@@ -1,0 +1,628 @@
+diff --git a/internal/interlude/game.go b/internal/interlude/game.go
+index 6c67552c93f72cf7abd385a0c4562ba10edc8a59..22a5175f668f08862540fba1bbc1c63393941563 100644
+--- a/internal/interlude/game.go
++++ b/internal/interlude/game.go
+@@ -518,6 +518,16 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
+ 		if err := s.syncPartyLoot(); err != nil {
+ 			return err
+ 		}
++		// CT0 ValidatePosition ignores the old map while teleporting.
++		// Creature.moveToLocation also rejects input until Appearing.
++		if a := s.arrival; a != nil && !a.ready && s.commandTime().Before(a.deadline) {
++			switch b[0] {
++			case 0x48:
++				return nil
++			case 0x01:
++				return s.send(packet{37})
++			}
++		}
+ 		// Release a rotation even when a new state blocks other actions.
+ 		if b[0] == 0x4b {
+ 			return s.finishRotation(b)
+@@ -544,7 +554,10 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
+ 		if s.actor != nil && s.health <= 0 && b[0] == 0xc5 && s.partyOffer != nil {
+ 			return s.answerPartyRaise(b)
+ 		}
+-		if s.actor != nil && s.health <= 0 && b[0] != 0x46 && b[0] != 0x0f {
++		// CT0 Appearing completes an outstanding teleport even if the player
++		// died during map loading. Keep all other dead-player restrictions.
++		appearing := s.arrival != nil && len(b) == 1 && b[0] == 0x30
++		if s.actor != nil && s.health <= 0 && b[0] != 0x46 && b[0] != 0x0f && !appearing {
+ 			return s.rejectInventory(b, "dead")
+ 		}
+ 		if s.actor != nil && s.actor.goods != nil {
+@@ -876,7 +889,7 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
+ 			}
+ 			return s.send(s.movement(b, s.commandTime())...)
+ 		case 0x30:
+-			if s.arrival != nil && len(b) == 1 {
++			if appearing {
+ 				s.arrival.ready = true
+ 			}
+ 			s.advance(time.Now())
+diff --git a/internal/interlude/gate.go b/internal/interlude/gate.go
+index 4fd3c9044068cf92fbdbe79e8d4d02f3a602d315..bfa36706b6d1518ea0cb98864975d936f2408b91 100644
+--- a/internal/interlude/gate.go
++++ b/internal/interlude/gate.go
+@@ -125,6 +125,11 @@ func (s *play) teleportPacket(id int32, at point) packet {
+ 		// routeReader polls syncNPCs even without another client command.
+ 		s.arrival.deadline = s.commandTime().Add(time.Minute)
+ 		s.arrival.ready = false
++		// Drop follow/approach intentions from the old map as well as its path.
++		// Keep dirty: a town restart still needs to persist the new position.
++		s.move = motion{dirty: s.move.dirty}
++		s.shieldWalk, s.closingOn, s.closingSpell = nil, nil, nil
++		s.picking, s.approaching, s.target = 0, 0, 0
+ 		clear(s.visible)
+ 		s.observed = nil
+ 		s.hp = nil
+diff --git a/internal/interlude/npc.go b/internal/interlude/npc.go
+index 3a2242d97cf0a9e0de184d34a4b8e275afd82293..38b6bb7eadd19f202bf0c573ef93c1602db0c180 100644
+--- a/internal/interlude/npc.go
++++ b/internal/interlude/npc.go
+@@ -118,6 +118,7 @@ type npc struct {
+ 	soulBit     int32
+ 	dwarfOwner  int32
+ 	raid        *raidParty
++	walkTown    *townWalk
+ 	moved       atomic.Pointer[point]
+ 	orimHit     bool // guarded by dutySpirits.mu
+ 	battle
+@@ -462,6 +463,10 @@ func (p *gamePack) loadSpawnSet(root string, include func(int32) bool, missing m
+ 		}
+ 	}
+ 	var preDwarf map[int32]bool
++	routes, err := loadTownRoutes(dir)
++	if err != nil {
++		return err
++	}
+ 	water, err := loadSpawnWater(dir)
+ 	if err != nil {
+ 		return err
+@@ -484,6 +489,7 @@ func (p *gamePack) loadSpawnSet(root string, include func(int32) bool, missing m
+ 	weapons := map[int32]bool{}
+ 	if missing == nil {
+ 		p.npcs = cells{}
++		p.townWalkers = nil
+ 	} else {
+ 		files, err = definitionGlob(filepath.Join(dir, "spawns", "*", "*.xml"))
+ 		if err != nil {
+@@ -708,6 +714,10 @@ func (p *gamePack) loadSpawnSet(root string, include func(int32) bool, missing m
+ 							continue
+ 						}
+ 						if !n.monster() && !field {
++							if w := routes.walker(d.ID, n.point); w != nil {
++								n.walkTown = w
++								p.townWalkers = append(p.townWalkers, n)
++							}
+ 							n.alignTownFloor(p.geo, towns, water)
+ 						}
+ 					} else if len(group.Zone.Nodes) > 0 {
+@@ -775,6 +785,10 @@ func (n *npc) infoGear(m *statMods, gear [2]int32) packet {
+ 	speed := max(d.Stats.Attack.Speed, 1)
+ 	dex := m.dexAt(d.Stats.Dex)
+ 	atk := int32(math.Round(float64(speed) * dex))
++	var running byte
++	if n.walkTown != nil {
++		running = 1
++	}
+ 	pos, heading := n.pose()
+ 	walk := d.Stats.Walk.Speed
+ 	if d.fractionalWalk != 0 {
+@@ -782,7 +796,7 @@ func (n *npc) infoGear(m *statMods, gear [2]int32) packet {
+ 		walk = int32(math.Round(d.fractionalWalk))
+ 	}
+ 	p := packet{0x16}.ints(n.id, id+1000000, attackable, pos.x, pos.y, pos.z, heading, 0, 333, atk, d.Stats.Run.Speed, walk, 0, 0, 0, 0, 0, 0)
+-	p = p.doubles(dex, float64(float32(1.1*float64(atk)/float64(speed))), d.Radius.Value, d.Height.Value).ints(gear[0], gear[1], 0).bytes(1, 0, 0, 0, 0).text("").text(d.Title)
++	p = p.doubles(dex, float64(float32(1.1*float64(atk)/float64(speed))), d.Radius.Value, d.Height.Value).ints(gear[0], gear[1], 0).bytes(1, running, 0, 0, 0).text("").text(d.Title)
+ 	return p.zero(34).doubles(d.Radius.Value, d.Height.Value).zero(8)
+ }
+ func (n *npc) inPeriod(night bool) bool {
+@@ -793,7 +807,7 @@ func (n *npc) inPeriod(night bool) bool {
+ }
+ 
+ func (s *play) syncNPCs() error {
+-	if !s.inside || len(s.game.npcs) == 0 {
++	if !s.inside || len(s.game.npcs) == 0 && s.arrival == nil {
+ 		return nil
+ 	}
+ 	now := s.commandTime()
+@@ -821,6 +835,17 @@ func (s *play) syncNPCs() error {
+ 		ghosts = s.game.visibleCatches(ghosts, time.Now())
+ 	}
+ 	ghosts = s.nearbyFlags(ghosts)
++	for _, n := range s.game.townWalkers {
++		if !n.inPeriod(night) {
++			continue
++		}
++		if len(n.walkTown.stops) > 0 || nearCell(k, cellID(n.location())) {
++			n.stepTown(s.game.geo, now)
++		}
++		if nearCell(k, cellID(n.location())) {
++			ghosts = append(ghosts, n)
++		}
++	}
+ 	if s.visible != nil && s.cell == k {
+ 		// A temporary spirit elsewhere must not invalidate every player's view.
+ 		nearby := 0
+@@ -900,7 +925,7 @@ func (s *play) syncNPCs() error {
+ 		if s.game.wing != nil && s.game.wing.mimyu == n {
+ 			return
+ 		}
+-		if n.monster() || !n.inPeriod(night) {
++		if n.walkTown != nil || n.monster() || !n.inPeriod(night) {
+ 			return
+ 		}
+ 		next[n.id] = n
+diff --git a/internal/interlude/pack.go b/internal/interlude/pack.go
+index aa2b6461e1c7d4c3345a352c26bec8a1b829c447..b21bbdfe7ad2726c8149bcc4bdc0e3968cc3aff3 100644
+--- a/internal/interlude/pack.go
++++ b/internal/interlude/pack.go
+@@ -152,18 +152,19 @@ type gamePack struct {
+ 	levian           map[int]string
+ 	stories
+ 	services
+-	tutorial   map[string]string
+-	restart    restartMap
+-	mobiles    []*npc
+-	bonus      hitBonus
+-	mods       *statMods
+-	npcs       cells
+-	defs       itemDefs
+-	kits       map[int32]json.RawMessage
+-	classes    roster
+-	geo        *region
+-	experience *experienceData
+-	report     PackReport
++	tutorial    map[string]string
++	restart     restartMap
++	townWalkers []*npc
++	mobiles     []*npc
++	bonus       hitBonus
++	mods        *statMods
++	npcs        cells
++	defs        itemDefs
++	kits        map[int32]json.RawMessage
++	classes     roster
++	geo         *region
++	experience  *experienceData
++	report      PackReport
+ }
+ 
+ // CheckPack uses the same loader as ListenGame, without opening a socket or database.
+diff --git a/internal/interlude/town_arrival_test.go b/internal/interlude/town_arrival_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..706c9e332adc060df89f2cd4542de74bfe9d861f
+--- /dev/null
++++ b/internal/interlude/town_arrival_test.go
+@@ -0,0 +1,112 @@
++package interlude
++
++import (
++	"testing"
++	"time"
++)
++
++// Fixed NPC positions from 0.1.27 *NPCs.xml. Each arrival uses the centre of
++// a NORMAL route with the sampled walkable Z plus the CT0 teleport offset.
++func TestTownGateReturns(t *testing.T) {
++	gates := []struct {
++		id             int32
++		spawn, arrival point
++	}{
++		{30134, point{9670, 15537, -4568}, point{9709, 15566, -4563}},       // DarkElfVillage
++		{30059, point{15631, 142885, -2704}, point{15671, 142994, -2699}},   // Dion
++		{30540, point{115072, -178176, -880}, point{115120, -178224, -891}}, // DwarvenVillage
++		{30146, point{46926, 51511, -2976}, point{46890, 51531, -2971}},     // ElvenVillage
++		{30320, point{-80752, 149776, -3044}, point{-80749, 149834, -3035}}, // GludinVillage
++		{30256, point{-12736, 122816, -3114}, point{-12694, 122776, -3107}}, // Gludio
++		{31275, point{147966, -55228, -2728}, point{148024, -55281, -2723}}, // Goddard
++		{30233, point{117129, 76917, -2689}, point{117110, 76883, -2691}},   // Hunters
++		{30899, point{111386, 219413, -3536}, point{111455, 219400, -3539}}, // Heine
++		{30576, point{-45264, -112512, -240}, point{-45186, -112459, -235}}, // OrcVillage
++		{30177, point{82992, 53171, -1492}, point{82971, 53207, -1483}},     // Oren
++		{31320, point{43824, -47664, -800}, point{43835, -47749, -787}},     // Rune
++		{31699, point{38384, -48064, -1151}, point{38316, -48216, -1147}},   // Rune
++		{31698, point{38208, -48048, 899}, point{38303, -48040, 901}},       // Rune
++		{31964, point{87048, -143448, -1293}, point{87478, -142297, -1324}}, // Schuttgart
++		{30006, point{-84108, 244604, -3728}, point{-84141, 244623, -3723}}, // TalkingIsland
++	}
++	w := &arrivalSink{seen: map[int32]int{}}
++	s := &play{inside: true, selected: &character{ObjectID: 1}, game: &Game{}, stream: &stream{Conn: w}}
++	s.actor = &participant{}
++	s.health = 100
++	s.game.npcs = make(cells)
++	for _, g := range gates {
++		n := &npc{id: g.id, point: g.spawn, data: &npcData{ID: g.id, Type: "Teleporter"}}
++		key := cellID(g.spawn)
++		s.game.npcs[key] = append(s.game.npcs[key], n)
++	}
++	must := func(err error) {
++		t.Helper()
++		if err != nil {
++			t.Fatal(err)
++		}
++	}
++	// Reverse the trip too, including a same-cell reload and Rune's two floors.
++	for step := range 2 * len(gates) {
++		g := gates[min(step, 2*len(gates)-1-step)]
++		clear(w.seen)
++		at := g.arrival
++		s.selected.PosX, s.selected.PosY, s.selected.PosZ = at.x, at.y, at.z
++		s.move = motion{dirty: true, remaining: []point{{1, 2, 3}}}
++		s.shieldWalk = &shieldApproach{}
++		must(s.send(s.teleportPacket(1, at)))
++		must(s.syncNPCs())
++		if s.shieldWalk != nil || len(s.move.remaining) != 0 || !s.move.dirty {
++			t.Fatal("old route or lost save", g.id)
++		}
++		must(s.process(t.Context(), packet{1}.ints(at.x+4000, at.y, at.z, at.x, at.y, at.z, 1)))
++		must(s.syncNPCs())
++		if len(w.seen) != 0 || len(s.visible) != 0 || position(s.selected) != at {
++			t.Fatal("premature view", g.id)
++		}
++		must(s.process(t.Context(), packet{0x30}))
++		must(s.syncNPCs())
++		must(s.syncNPCs())
++		if w.seen[g.id] != 1 || s.visible[g.id] == nil || s.arrival != nil {
++			t.Fatal("missing gate", g.id, w.seen)
++		}
++		for _, other := range gates {
++			expected := 0
++			if nearCell(cellID(at), cellID(other.spawn)) {
++				expected = 1
++			}
++			if w.seen[other.id] != expected {
++				t.Fatal(g.id, other.id, w.seen)
++			}
++		}
++	}
++}
++
++func TestTownPendingMovement(t *testing.T) {
++	w := new(packetSink)
++	s := &play{inside: true, selected: &character{ObjectID: 1, PosX: -12736, PosY: 122816, PosZ: -3114}, game: &Game{}, stream: &stream{Conn: w}}
++	s.teleportPacket(1, position(s.selected))
++	validate := packet{0x48}.ints(-84108, 244604, -3728, 0, 0)
++	send := func(b packet) {
++		t.Helper()
++		if err := s.process(t.Context(), b); err != nil {
++			t.Fatal(err)
++		}
++	}
++	send(validate)
++	if w.buf.Len() != 0 {
++		t.Fatal("old map position accepted during teleport")
++	}
++	send(packet{1}.ints(-84108, 244604, -3728, -12736, 122816, -3114, 1))
++	if w.buf.Len() != 3 || w.buf.Bytes()[2] != 37 {
++		t.Fatal("expected only ActionFailed", w.buf.Bytes())
++	}
++	w.buf.Reset()
++	s.arrival.deadline = time.Now().Add(-time.Second)
++	if err := s.syncNPCs(); err != nil {
++		t.Fatal(err)
++	}
++	send(validate)
++	if s.arrival != nil || w.buf.Len() < 3 || w.buf.Bytes()[2] != 0x61 {
++		t.Fatal("watchdog did not restore position checks")
++	}
++}
+diff --git a/internal/interlude/town_return_test.go b/internal/interlude/town_return_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..1fd1e95d0a8e60411704d81aff5113464a4d38c5
+--- /dev/null
++++ b/internal/interlude/town_return_test.go
+@@ -0,0 +1,107 @@
++package interlude
++
++import "testing"
++
++// Sparse regression samples from 0.1.27. Reuse the sampled centre layers
++// across a synthetic block, without loading a region file or the game pack.
++func TestTownInteriorLayers(t *testing.T) {
++	tile := new(region)
++	geo := &region{tiles: map[[2]int32]*region{}}
++	for _, tc := range []struct {
++		id                     int32
++		at                     point
++		heading, nearest, want int32
++		layers                 []int16
++	}{
++		// Aden warehouse. All nine cells have the same lower floor.
++		{30844, point{148155, 26254, -2217}, 0, -2184, -2184, []int16{-1560, -2184}},
++		// Giran shop. Only the roof is present in the centre cell.
++		{30097, point{79599, 145522, -3494}, 0, -2936, -3494, []int16{-2936}},
++		{30080, point{83396, 147904, -3404}, 16384, -3400, -3404, []int16{-3400}},
++		// Starter helpers: the authored floor can be under a roof or above another walkable level.
++		{30009, point{-71424, 258336, -3104}, 42000, -3104, -3104, []int16{-2544, -3104}},
++		{30019, point{-91036, 248044, -3560}, 6000, -3560, -3560, []int16{-2232, -3008, -3560}},
++		{30400, point{46112, 41200, -3504}, 17000, -3504, -3504, []int16{-3504}},
++		{30131, point{28384, 11056, -4232}, 32000, -4232, -4232, []int16{-2496, -4232}},
++		{30575, point{-56736, -113680, -672}, 0, -672, -672, []int16{1960, -672}},
++		{30530, point{108567, -173994, -408}, 38000, -408, -408, []int16{-408, -552}},
++		// Preserve the two Rune floors and the Heine interior even with a higher surface.
++		{31699, point{38384, -48064, -1151}, 49000, -1152, -1151, []int16{896, -1152}},
++		{31698, point{38208, -48048, 899}, 0, 896, 899, []int16{1200, 896, -1152}},
++		{30894, point{109627, 220168, -3520}, 0, -3216, -3520, []int16{-3216}},
++		// Ivory Tower NPCs share XY. Never collapse them onto a single layer.
++		{30727, point{85336, 16194, -3664}, 49152, -3672, -3664, []int16{8600, -1248, -1768, -2288, -2800, -3672}},
++		{30716, point{85336, 16194, -2799}, 59500, -2800, -2799, []int16{8600, -1248, -1768, -2288, -2800, -3672}},
++		{30719, point{85336, 16194, -2285}, 59500, -2288, -2285, []int16{8600, -1248, -1768, -2288, -2800, -3672}},
++		{30722, point{85336, 16194, -1769}, 59500, -1768, -1769, []int16{8600, -1248, -1768, -2288, -2800, -3672}},
++	} {
++		p := tc.at
++		geo.tiles[[2]int32{20 + (p.x >> 15), 18 + (p.y >> 15)}] = tile
++		tile.data = []byte{2}
++		for range 64 {
++			tile.data = append(tile.data, byte(len(tc.layers)))
++			for _, z := range tc.layers {
++				tile.data = cell(tile.data, z, 15)
++			}
++		}
++		if h, ok := geo.nearest(p); !ok || h.z != tc.nearest {
++			t.Fatal(tc.id, h, ok)
++		}
++		bounds := []xy{{p.x - 64, p.y - 64}, {p.x + 64, p.y + 64}}
++		town := spawnZone{Shape: "Cuboid", territory: territory{Min: -5000, Max: 0, Nodes: bounds}}
++		water := spawnZone{Shape: "Cuboid", territory: territory{Min: 1, Max: 50, Nodes: bounds}}
++		n := &npc{id: 42, data: &npcData{ID: tc.id, Type: "Folk"}, point: p, heading: tc.heading}
++		n.alignTownFloor(geo, []spawnZone{town}, []spawnZone{water})
++		p.z = tc.want
++		msg := n.info(nil)
++		if n.point != p || msg[0] != 0x16 || readPoint(msg[13:]) != p || int32(le.Uint32(msg[25:])) != tc.heading {
++			t.Fatal(tc.id, n.point)
++		}
++	}
++}
++
++func TestIvoryTowerReturnAppearing(t *testing.T) {
++	w := &arrivalSink{seen: map[int32]int{}}
++	s := &play{inside: true, selected: &character{ObjectID: 1}, game: &Game{}, stream: &stream{Conn: w}}
++	s.actor = &participant{}
++	s.health = 100
++	s.game.npcs = make(cells)
++	for id, p := range map[int32]point{30162: {84814, 15886, -4291}, 30727: {85336, 16194, -3664}, 30722: {85336, 16194, -1769}} {
++		n := &npc{id: id, data: &npcData{ID: id, Type: "Folk"}, point: p}
++		k := cellID(p)
++		s.game.npcs[k] = append(s.game.npcs[k], n)
++	}
++	must := func(err error) {
++		t.Helper()
++		if err != nil {
++			t.Fatal(err)
++		}
++	}
++	// XML destinations of Verona and Merian. Simulate only the committed
++	// position and packet boundary, not the gate menu or its fee transaction.
++	for i, at := range []point{{85399, 16197, -3674}, {85399, 16197, -1771}, {84915, 15969, -4289}, {85399, 16197, -3674}} {
++		clear(w.seen)
++		s.selected.PosX, s.selected.PosY, s.selected.PosZ = at.x, at.y, at.z
++		must(s.send(s.teleportPacket(1, at)))
++		must(s.syncNPCs())
++		if i == 3 {
++			s.health = 0
++		}
++		must(s.process(t.Context(), packet{0x30, 0}))
++		must(s.syncNPCs())
++		if len(w.seen) != 0 || s.arrival == nil {
++			t.Fatal("premature snapshot", i)
++		}
++		must(s.process(t.Context(), packet{0x30}))
++		must(s.syncNPCs())
++		must(s.process(t.Context(), packet{0x30}))
++		must(s.syncNPCs())
++		if s.arrival != nil || w.seen[30727] != 1 || w.seen[30162] != []int{1, 0, 1, 1}[i] || w.seen[30722] != []int{1, 1, 0, 1}[i] {
++			t.Fatal(i, w.seen)
++		}
++		s.target = 30727
++		if (s.serviceNPC() != nil) != (i == 0) {
++			t.Fatal("wrong floor or dead interaction", i)
++		}
++	}
++}
+diff --git a/internal/interlude/town_walk.go b/internal/interlude/town_walk.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..127436576586f5af8cf71dc388e0e86df7f391e9
+--- /dev/null
++++ b/internal/interlude/town_walk.go
+@@ -0,0 +1,150 @@
++package interlude
++
++import (
++	"errors"
++	"math/rand/v2"
++	"os"
++	"path/filepath"
++	"time"
++)
++
++// CT0 TownPets and WalkingManager. Match routes against authored coordinates,
++// before any small correction to the visible spawn floor.
++type townStart struct {
++	id int32
++	at point
++}
++type townStop struct {
++	X     int32 `xml:"X,attr"`
++	Y     int32 `xml:"Y,attr"`
++	Z     int32 `xml:"Z,attr"`
++	Delay int   `xml:"delay,attr"`
++	Run   bool  `xml:"run,attr"`
++}
++type townRoutes map[townStart][]townStop
++
++func loadTownRoutes(dir string) (townRoutes, error) {
++	var doc struct {
++		Routes []struct {
++			Name    string `xml:"name,attr"`
++			Repeat  bool   `xml:"repeat,attr"`
++			Style   string `xml:"repeatStyle,attr"`
++			Targets []struct {
++				ID int32 `xml:"id,attr"`
++				X  int32 `xml:"spawnX,attr"`
++				Y  int32 `xml:"spawnY,attr"`
++				Z  int32 `xml:"spawnZ,attr"`
++			} `xml:"target"`
++			Stops []townStop `xml:"point"`
++		} `xml:"route"`
++	}
++	if err := readDataXML(filepath.Join(dir, "Routes.xml"), &doc); err != nil {
++		if errors.Is(err, os.ErrNotExist) {
++			return nil, nil
++		}
++		return nil, err
++	}
++	routes := townRoutes{}
++	for _, r := range doc.Routes {
++		if r.Name != "running_boy" {
++			continue
++		}
++		if !r.Repeat || r.Style != "back" || len(r.Stops) < 2 {
++			return nil, errors.New("invalid running_boy route")
++		}
++		for _, p := range r.Stops {
++			if !p.Run || p.Delay < 0 {
++				return nil, errors.New("invalid running_boy stop")
++			}
++		}
++		for _, t := range r.Targets {
++			routes[townStart{t.ID, point{t.X, t.Y, t.Z}}] = r.Stops
++		}
++	}
++	return routes, nil
++}
++
++type townWalk struct {
++	stops      []townStop
++	index, dir int
++	next, last time.Time
++	path       []point
++}
++
++func (r townRoutes) walker(id int32, at point) *townWalk {
++	switch id {
++	case 31202, 31203, 31204, 31205, 31206, 31207, 31208, 31209, 31266, 31593, 31606, 31609, 31625, 31630, 31703, 31704, 31758, 31955:
++		return &townWalk{}
++	}
++	if stops := r[townStart{id, at}]; len(stops) >= 2 {
++		return &townWalk{stops: stops, dir: 1}
++	}
++	return nil
++}
++func (w *townWalk) arrived(now time.Time) {
++	w.next = now.Add(time.Duration(w.stops[w.index].Delay)*time.Second + 100*time.Millisecond)
++	if w.index+w.dir < 0 || w.index+w.dir >= len(w.stops) {
++		w.dir = -w.dir
++	}
++	w.index += w.dir
++}
++
++// Nearby sessions drive one shared clock under npc.mu. Never catch up a
++// long idle interval by jumping across cells when a player returns.
++func (n *npc) stepTown(g *region, now time.Time) {
++	n.mu.Lock()
++	defer n.mu.Unlock()
++	w := n.walkTown
++	pet := len(w.stops) == 0
++	if w.last.IsZero() {
++		w.last = now
++		if pet {
++			w.next = now.Add(5 * time.Second)
++		}
++		return
++	}
++	elapsed := now.Sub(w.last)
++	if elapsed < 250*time.Millisecond {
++		return
++	}
++	w.last = now
++	from := n.location()
++	if !now.Before(w.next) && len(w.path) == 0 {
++		var to point
++		if pet {
++			w.next = now.Add(5 * time.Second)
++			to = g.getValidLocation(from, point{n.point.x + rand.Int32N(101) - 50, n.point.y + rand.Int32N(101) - 50, from.z}, geoPolicy{pathfinding: true})
++			if distance3(from, to) <= 20 || absDelta(from.z, to.z) > maxStep {
++				return
++			}
++		} else {
++			p := w.stops[w.index]
++			to = point{p.X, p.Y, p.Z}
++			if from.x == to.x && from.y == to.y {
++				w.arrived(now)
++				return
++			}
++			var ok bool
++			to, ok = g.trace(from, to, geoPolicy{pathfinding: true}, true)
++			if !ok || distance3(from, to) > 3000 {
++				w.next = now.Add(time.Second)
++				return
++			}
++		}
++		w.path = g.segment(from, to)
++	}
++	if len(w.path) == 0 {
++		return
++	}
++	step := min(len(w.path)-1, max(1, int(float64(n.data.Stats.Run.Speed)*min(elapsed, time.Second).Seconds())))
++	at := w.path[step]
++	n.face(from, at)
++	n.moved.Store(&at)
++	w.path = w.path[step:]
++	if len(w.path) == 1 {
++		w.path = nil
++		if !pet {
++			w.arrived(now)
++		}
++	}
++}
+diff --git a/internal/interlude/town_walk_test.go b/internal/interlude/town_walk_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..7ca46c0332aee2c750ce5679e7bf417735e04585
+--- /dev/null
++++ b/internal/interlude/town_walk_test.go
+@@ -0,0 +1,30 @@
++package interlude
++
++import (
++	"testing"
++	"time"
++)
++
++func TestTownWalkPairs(t *testing.T) {
++	r := townRoutes{}
++	for _, pair := range [][2]int32{{30828, 31204}, {30731, 31202}, {30827, 31203}, {31608, 31609}, {31701, 31703}, {31702, 31704}, {30831, 31207}, {31067, 31209}, {30830, 31206}, {31309, 31266}, {31592, 31593}} {
++		if r.walker(pair[0], point{}) != nil || r.walker(pair[1], point{}) == nil {
++			t.Fatal(pair)
++		}
++	}
++	a := point{100, 100, 0}
++	r[townStart{32070, a}] = []townStop{{X: 120, Y: 100, Delay: 5, Run: true}, {X: 160, Y: 100, Run: true}}
++	if r.walker(32072, a) != nil || r.walker(32070, point{100, 100, 1}) != nil {
++		t.Fatal("route must match ID and original XYZ")
++	}
++	n := &npc{point: a, data: &npcData{}, walkTown: r.walker(32070, a)}
++	n.data.Stats.Run.Speed = 40
++	g := &region{tiles: map[[2]int32]*region{{20, 18}: {data: []byte{0, 0, 0}}}}
++	now := time.Unix(1, 0)
++	for _, tc := range [][2]int{{0, 100}, {500, 120}, {5500, 120}, {6000, 140}, {6000, 140}, {6500, 160}, {7000, 140}, {7500, 120}} {
++		n.stepTown(g, now.Add(time.Duration(tc[0])*time.Millisecond))
++		if n.location().x != int32(tc[1]) || n.point != a {
++			t.Fatal(tc, n.location())
++		}
++	}
++}
+diff --git a/scripts/import-ct0.py b/scripts/import-ct0.py
+index d12c3d5788ec005a2c24a83d4c220fb649b5dae9..316fd7af75e7f224fa66ede8f490c77fe4292265 100644
+--- a/scripts/import-ct0.py
++++ b/scripts/import-ct0.py
+@@ -65,7 +65,7 @@ allowed = re.compile(
+     r"html/fisherman/3157[0247]\.htm|"
+     r"scripts/ai/areas/BeastFarm/Tunatun/31537\.html|"
+     r"scripts/ai/others/Abercrombie/31555-0[179]\.html|"
+-    r"SkillLearn\.xml|MerchantPriceConfig\.xml|zones/(?:custom_town|water|custom_water)\.xml|buylists/\d+\.xml|teleporters/town/\d+\.xml|html/teleporter/teleports\.htm|html/trainer/\d+-noteach\.htm|"
++    r"Routes\.xml|SkillLearn\.xml|MerchantPriceConfig\.xml|zones/(?:custom_town|water|custom_water)\.xml|buylists/\d+\.xml|teleporters/town/\d+\.xml|html/teleporter/teleports\.htm|html/trainer/\d+-noteach\.htm|"
+     r"scripts/quests/(?:Q00999_T0Tutorial/\d{5}-\d{2}a?|Q00255_Tutorial/tutorial_(?:09|11|15))\.htm|"
+     r"scripts/quests/Q00401_PathOfTheWarrior/(?:30010-(?:0[1-9]|1[0-3]|02b)|30253-(?:0[1-5]|03b))\.htm|"
+     r"scripts/quests/Q00403_PathOfTheRogue/(?:30379-(?:0[1-9]|1[01]|02a)|30425-0[1-8])\.htm|"

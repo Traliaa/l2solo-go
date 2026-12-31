@@ -1,0 +1,3010 @@
+diff --git a/internal/interlude/bait_quests.go b/internal/interlude/bait_quests.go
+index 4c6e3e2db166a767815c71d99d504f9ac8045dfc..42be350e7972fa50add7ae066ed7ed77ec02d059 100644
+--- a/internal/interlude/bait_quests.go
++++ b/internal/interlude/bait_quests.go
+@@ -145,6 +145,15 @@ func (x *dwarfStep) baitQuest(r *baitRoute) {
+ // Publish a fresh identity for each collection so an in-flight party kill
+ // cannot credit a later run after cancellation.
+ func (a *participant) rememberCollection(q, stage int32) {
++	if q == 619 {
++		if stage == 1 {
++			// A recipe exchange leaves the current hunt active.
++			a.relics.CompareAndSwap(nil, &sealRun{stage: stage})
++		} else {
++			a.relics.Store(nil)
++		}
++		return
++	}
+ 	if q == 103 {
+ 		var run *sealRun
+ 		if stage > 0 {
+diff --git a/internal/interlude/combat.go b/internal/interlude/combat.go
+index 74cae911645c5bd156a7044d015f588c647ac558..6ad6e8f40e937de7fb3c9ea82e9663e3e0a884c5 100644
+--- a/internal/interlude/combat.go
++++ b/internal/interlude/combat.go
+@@ -135,6 +135,11 @@ func (s *play) tick(now time.Time) error {
+ // A local owner may supply its own NPC observer. Network sessions always
+ // follow the per-connection status and packet path.
+ func (s *play) tickWithNPCs(now time.Time, observe func(*play, time.Time) error) error {
++	if s.actor != nil && s.game != nil && s.game.sepulcherEntry.stage != nil {
++		if err := s.tickTomb(now); err != nil {
++			return err
++		}
++	}
+ 	if s.energy.expire(now) {
+ 		if err := s.send(s.penaltyStatus()); err != nil {
+ 			return err
+diff --git a/internal/interlude/dwarf_pack.go b/internal/interlude/dwarf_pack.go
+index 7040e9062266606d39c041e52e68df508bc5a242..a09dd9ed81986131a3d5432df903e684b9973bb8 100644
+--- a/internal/interlude/dwarf_pack.go
++++ b/internal/interlude/dwarf_pack.go
+@@ -25,6 +25,7 @@ var dwarfQuests = []dwarfQuest{
+ 	{112, 30572, "Q00112_WalkOfFate"},
+ 	{113, 31979, "Q00113_StatusOfTheBeaconTower"},
+ 	{114, 32041, "Q00114_ResurrectionOfAnOldManager"},
++	{619, 31538, "Q00619_RelicsOfTheOldEmpire"},
+ 	{620, 31453, "Q00620_FourGoblets"},
+ 	{119, 31453, "Q00119_LastImperialPrince"},
+ 	{120, managerStone, "Q00120_PavelsLastResearch"},
+@@ -88,7 +89,13 @@ var dwarfQuests = []dwarfQuest{
+ }
+ 
+ type dwarfPack struct {
++	secondRoom  [4][]tombSpawn
++	tombDoors   [4][6]tombDoor
++	gatePages   map[int32]string
++	noTombKey   string
++	firstRoom   [4][]tombSpawn
+ 	sepulchers  [4]territory
++	managers    map[int32]map[string]string
+ 	hellmann    *raidParty
+ 	babies      map[int32]*petTemplate
+ 	petManagers map[int32]bool
+@@ -162,7 +169,13 @@ func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
+ 		if err != nil {
+ 			return err
+ 		}
+-		if len(files) != map[int32]int{11: 9, 12: 9, 13: 5, 14: 5, 15: 9, 16: 23, 17: 23, 18: 9, 19: 7, 20: 12, 21: 44, 22: 77, 23: 55, 24: 69, 25: 80, 27: 12, 28: 12, 29: 12, 30: 12, 31: 25, 32: 25, 33: 19, 34: 20, 35: 13, 36: 10, 37: 24, 38: 22, 39: 12, 42: 15, 43: 15, 44: 15, 45: 22, 46: 22, 47: 22, 48: 22, 49: 22, 50: 7, 51: 7, 52: 7, 53: 7, 101: 18, 102: 18, 103: 17, 104: 9, 105: 9, 106: 11, 112: 6, 113: 6, 114: 106, 620: 29, 119: 16, 120: 177, 121: 6, 348: 98, 234: 58, 235: 34, 241: 59, 242: 37, 246: 15, 247: 12, 373: 57, 216: 52, 221: 109, 225: 54, 231: 40, 99: 72, 100: 72, 605: 28, 611: 28, 609: 13, 615: 13, 624: 7}[q.id] {
++		if q.id == 620 {
++			files, err = p.loadSepulcherManagers(root, d, files, extraNPCs)
++			if err != nil {
++				return err
++			}
++		}
++		if len(files) != map[int32]int{11: 9, 12: 9, 13: 5, 14: 5, 15: 9, 16: 23, 17: 23, 18: 9, 19: 7, 20: 12, 21: 44, 22: 77, 23: 55, 24: 69, 25: 80, 27: 12, 28: 12, 29: 12, 30: 12, 31: 25, 32: 25, 33: 19, 34: 20, 35: 13, 36: 10, 37: 24, 38: 22, 39: 12, 42: 15, 43: 15, 44: 15, 45: 22, 46: 22, 47: 22, 48: 22, 49: 22, 50: 7, 51: 7, 52: 7, 53: 7, 101: 18, 102: 18, 103: 17, 104: 9, 105: 9, 106: 11, 112: 6, 113: 6, 114: 106, 619: 9, 620: 29, 119: 16, 120: 177, 121: 6, 348: 98, 234: 58, 235: 34, 241: 59, 242: 37, 246: 15, 247: 12, 373: 57, 216: 52, 221: 109, 225: 54, 231: 40, 99: 72, 100: 72, 605: 28, 611: 28, 609: 13, 615: 13, 624: 7}[q.id] {
+ 			return fmt.Errorf("incomplete dwarf pages %d: %d", q.id, len(files))
+ 		}
+ 		for _, f := range files {
+@@ -186,7 +199,11 @@ func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
+ 			}
+ 			pages[name] = h
+ 		}
+-		if q.id == 620 {
++		if q.id == 619 {
++			if err := p.loadRelics(root, q, pages, extraNPCs); err != nil {
++				return err
++			}
++		} else if q.id == 620 {
+ 			extraNPCs[31453] = true
+ 			if err := p.loadGoblets(root, d, pages, q.name); err != nil {
+ 				return err
+@@ -433,6 +450,11 @@ func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
+ 			return err
+ 		}
+ 	}
++	if len(d.managers) > 0 {
++		if err := d.loadTombDoors(root, extraNPCs); err != nil {
++			return err
++		}
++	}
+ 	if err := p.appendProfessionSpawns(root, extraNPCs); err != nil {
+ 		return err
+ 	}
+@@ -447,6 +469,15 @@ func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
+ 			if id == abercrombie && d.pages[18] != nil {
+ 				n.data.pages = map[int]string{0: d.abercrombie[0]}
+ 			}
++			if h := d.gatePages[id]; h != "" {
++				if !d.sepulchers[(id-31925)/5].includes(n.point) {
++					return fmt.Errorf("misplaced sepulcher gatekeeper %d", id)
++				}
++				n.data.pages = map[int]string{0: h}
++			}
++			if h := d.managers[id]; h != nil {
++				n.data.pages = map[int]string{0: h[""]}
++			}
+ 			if pages, ok := d.alliance[id]; ok {
+ 				n.data.pages = map[int]string{0: pages[1]}
+ 			}
+@@ -546,6 +577,16 @@ func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
+ 		}
+ 	}
+ 	missing := map[int32]bool{}
++	for id := range d.gatePages {
++		if !seen[id] {
++			missing[id] = true
++		}
++	}
++	for id := range d.managers {
++		if !seen[id] {
++			missing[id] = true
++		}
++	}
+ 	for _, talk := range d.talks {
+ 		for id := range talk {
+ 			if !seen[id] && d.summons[id] == nil {
+@@ -570,6 +611,13 @@ func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
+ 			return fmt.Errorf("missing forest skull monsters: day=%t night=%t", day, night)
+ 		}
+ 	}
++	if d.pages[619] != nil {
++		for _, id := range []int32{21798, 21799, 21800} {
++			if !seen[id] {
++				missing[id] = true
++			}
++		}
++	}
+ 	for mob, q := range villageKills {
+ 		if d.pages[q] != nil && !seen[mob] {
+ 			missing[mob] = true
+diff --git a/internal/interlude/dwarf_session.go b/internal/interlude/dwarf_session.go
+index 9dd6975f145c612b5383465dbc1fa159b6daa5fb..471d539967e1663f2638f1ac16834dc9c52cc51d 100644
+--- a/internal/interlude/dwarf_session.go
++++ b/internal/interlude/dwarf_session.go
+@@ -147,6 +147,18 @@ func (s *play) dwarfDialog(cmd string) (bool, error) {
+ 	if n == nil || !s.ownsCharacter() || n != s.pageSource || !hasBypass(s.page, cmd) {
+ 		return false, nil
+ 	}
++	if cmd == tombGateCommand && s.game.dwarves.gatePages[n.data.ID] != "" {
++		return true, s.openTombGate(n, s.commandTime())
++	}
++	if pages := s.game.dwarves.managers[n.data.ID]; pages != nil {
++		switch cmd {
++		case "Script":
++			return true, s.showPage(n, pages["quest"])
++		case tombEnter:
++			return true, s.enterTomb(n, pages)
++		}
++		return false, nil
++	}
+ 	if n.data.ID == 30556 && n != s.game.currentToma(time.Now()) {
+ 		return true, s.send(packet{37})
+ 	}
+@@ -321,6 +333,11 @@ func (s *play) dwarfKill(n *npc, spoiled bool) error {
+ 			return nil
+ 		}
+ 	}
++	if n.tomb == nil && relicMob(n.data.ID) && s.game.dwarves != nil && s.game.dwarves.pages[619] != nil {
++		if err := s.relicKill(n); err != nil {
++			return err
++		}
++	}
+ 	if item := sepulcherGoblet(n.data.ID); item != 0 && s.game.dwarves != nil && s.game.dwarves.pages[620] != nil {
+ 		return s.awardGoblets(item)
+ 	}
+@@ -447,6 +464,8 @@ func (x *dwarfStep) resolve() {
+ 		x.page = x.action
+ 	}
+ 	switch x.q {
++	case 619:
++		x.relicsOfEmpire()
+ 	case 620:
+ 		x.fourGoblets()
+ 	case 119:
+@@ -540,6 +559,8 @@ func (x *dwarfStep) cleanup() {
+ 	for id := range x.items {
+ 		var remove bool
+ 		switch x.q {
++		case 619:
++			remove = id == 7254
+ 		case 620:
+ 			remove = id >= 7255 && id <= 7259 || id == 7261
+ 		case 119:
+diff --git a/internal/interlude/four_goblets.go b/internal/interlude/four_goblets.go
+index a7a41f641be586ee877ad0e576805d44b1779fff..80142c9b83ae6ed35ca35f1371fbf59c6db37741 100644
+--- a/internal/interlude/four_goblets.go
++++ b/internal/interlude/four_goblets.go
+@@ -58,6 +58,11 @@ func (p *gamePack) loadGoblets(root string, d *dwarfPack, pages map[string]strin
+ 			return fmt.Errorf("invalid sepulcher zone %d", id)
+ 		}
+ 	}
++	if len(d.managers) > 0 {
++		if err := p.loadFirstRoom(root, d); err != nil {
++			return err
++		}
++	}
+ 	return p.northernItems(root, 7255, 7256, 7257, 7258, 7259, 7261, 7262)
+ }
+ 
+diff --git a/internal/interlude/game.go b/internal/interlude/game.go
+index 34d54c7627c7e8042aca3f1fbbfc4715c3d21a6c..70020c836e88d9da1a72bd36ad7a36e80ef1bf5d 100644
+--- a/internal/interlude/game.go
++++ b/internal/interlude/game.go
+@@ -35,6 +35,7 @@ type Game struct {
+ 	gmPractice    bool
+ 	olympiadLimit int32
+ 	matchmaking
++	sepulcherEntry    tombEntry
+ 	partyGuard        sync.RWMutex // publishes all membership changes before a kill is split
+ 	wolves            wolfWorld
+ 	duels             duelRegistry
+@@ -125,6 +126,10 @@ func ListenGame(ctx context.Context, bind string, db *sql.DB, row storage.Interl
+ 	}
+ 	if row.ID > 0 && row.ID <= 255 && int(row.Port) == ln.Addr().(*net.TCPAddr).Port {
+ 		g := &Game{autoLoot: true, gmPractice: os.Getenv("CT0_GM_MATCH_TEST") == "1" && ln.Addr().(*net.TCPAddr).IP.IsLoopback(), olympiadLimit: limit, db: db, gamePack: pack, reference: midnight(time.Now()), ln: ln, q: q, server: row, pending: make(map[string]pass), active: make(map[string]bool)}
++		if err := g.initTombs(probe, time.Now()); err != nil {
++			_ = ln.Close()
++			return nil, err
++		}
+ 		if pack.fishing != nil && pack.fishing.angling != nil && pack.fishing.angling.contest {
+ 			if err := g.startContest(ctx); err != nil {
+ 				_ = ln.Close()
+diff --git a/internal/interlude/gate.go b/internal/interlude/gate.go
+index 6566d8822963e4559e81e2c502f1cfa29ae4096e..8c52a9d8be8916f4a9ffff094bb010355548bbd4 100644
+--- a/internal/interlude/gate.go
++++ b/internal/interlude/gate.go
+@@ -96,6 +96,10 @@ func (s *play) travelTo(at point, fee int32) error {
+ 	if err != nil {
+ 		return s.exchangeResult(err)
+ 	}
++	return s.finishTravel(at)
++}
++func (s *play) finishTravel(at point) error {
++	c := s.selected
+ 	c.PosX, c.PosY, c.PosZ, c.Heading = at.x, at.y, at.z, 0
+ 	s.move = motion{}
+ 	s.target, s.picking, s.approaching = 0, 0, 0
+diff --git a/internal/interlude/life.go b/internal/interlude/life.go
+index 482b63022f8883f41759a8cb17faf677e6e657ea..825ccb406cf5f804d1882d7e2050276fb81ee2d9 100644
+--- a/internal/interlude/life.go
++++ b/internal/interlude/life.go
+@@ -10,14 +10,16 @@ import (
+ const regenPeriod = 3 * time.Second
+ 
+ type life struct {
+-	gmPending   *gmProposal
+-	reviveOffer bool
+-	partyOffer  *partyRaise
+-	visualLevel int32
+-	paceWalk    bool
+-	huntWatch   huntWatch
+-	hero        bool
+-	arenaStatus string
++	tombView     *tombRoom
++	tombDoorOpen bool
++	gmPending    *gmProposal
++	reviveOffer  bool
++	partyOffer   *partyRaise
++	visualLevel  int32
++	paceWalk     bool
++	huntWatch    huntWatch
++	hero         bool
++	arenaStatus  string
+ 	retailState
+ 	seeds                 seedWindows
+ 	sparePeers            map[int32]knownPeer
+@@ -229,6 +231,13 @@ func (s *play) leave() {
+ 		s.game.visibility.publish(s.actor, nil)
+ 		s.actor.meat.Store(nil)
+ 		s.actor.here.Store(nil)
++		if s.game.sepulcherEntry.stage != nil {
++			s.actor.tombMove.Lock()
++			if s.actor.tombMoving {
++				s.move = motion{}
++			}
++			s.actor.tombMove.Unlock()
++		}
+ 		s.game.mu.Lock()
+ 		s.actor.cancelTrade()
+ 		s.game.endMatchLocked(s.actor, s.actor.match.Load())
+diff --git a/internal/interlude/monster.go b/internal/interlude/monster.go
+index e650c50cca7a508be052a283fb37d4150ae04a8e..008770a8a115b6c559d1771fd9d75e39051d0397 100644
+--- a/internal/interlude/monster.go
++++ b/internal/interlude/monster.go
+@@ -123,6 +123,9 @@ func (s *play) landCombined(n *npc, now time.Time, damage int32, overHit bool, a
+ 	return s.landResolved(n, now, damage, overHit, applied, pet, dragon, life, noLethal)
+ }
+ func (s *play) landResolved(n *npc, now time.Time, damage int32, overHit bool, applied *int32, pet int32, dragon dragonHit, life *monsterMagic, lethal lethalResult) error {
++	if n.tomb != nil && !s.inTombWith(n, now) {
++		return nil
++	}
+ 	if n.forestPeriod != "" && !n.inPeriod(gameMinutes(s.game.reference, now) < 360) {
+ 		return nil
+ 	}
+@@ -520,6 +523,13 @@ func (s *play) landResolved(n *npc, now time.Time, damage int32, overHit bool, a
+ 		}
+ 		return s.tutorialKill(n, tutorialDrop)
+ 	}
++	if n.tomb != nil {
++		grant, err := s.awardTomb(n, now, shares, drops, corpse)
++		if err = settle(err); err != nil {
++			return err
++		}
++		return s.publishRelic(grant)
++	}
+ 	// Tutorial progress and its XP must stay in the same transaction.
+ 	if s.career == nil && !hasPet && death == nil && s.writes != nil && !firstKill && len(shares) > 0 {
+ 		s.writes.kills = append(s.writes.kills, pendingKill{n, shares, settle, drops, corpse})
+diff --git a/internal/interlude/movement.go b/internal/interlude/movement.go
+index 443e156116d2262f17a49563c3c3824a33588fa4..07407a085675ce1471c13dcbd1e4ea445a8fb731 100644
+--- a/internal/interlude/movement.go
++++ b/internal/interlude/movement.go
+@@ -38,6 +38,11 @@ func (s *play) advance(now time.Time) {
+ 	}
+ 	last := len(s.move.path) - 1
+ 	p := s.move.path[min(i, last)]
++	if s.tombBlocks(position(s.selected), p, now) {
++		s.move.path = nil
++		s.move.remaining = nil
++		return
++	}
+ 	s.selected.PosX, s.selected.PosY, s.selected.PosZ = p.x, p.y, p.z
+ 	if i >= last {
+ 		s.move.path = nil
+@@ -113,6 +118,13 @@ func (s *play) savePosition(ctx context.Context) error {
+ 	if s.mount == 12621 {
+ 		return nil
+ 	}
++	if s.actor != nil && s.game.sepulcherEntry.stage != nil {
++		s.actor.tombMove.Lock()
++		defer s.actor.tombMove.Unlock()
++		if s.actor.tombMoving {
++			return nil
++		}
++	}
+ 	s.advance(time.Now())
+ 	s.move.path = nil
+ 	s.move.remaining = nil
+@@ -220,7 +232,7 @@ func (s *play) nextSegment(now time.Time) packet {
+ 			s.move.remaining = nil
+ 			return nil
+ 		}
+-		if len(path) == 0 || s.castleBlocks(path) {
++		if len(path) == 0 || s.castleBlocks(path) || s.tombBlocks(from, path[len(path)-1], now) {
+ 			continue
+ 		}
+ 		angle := math.Atan2(float64(dest.y-from.y), float64(dest.x-from.x))
+diff --git a/internal/interlude/northern_delivery.go b/internal/interlude/northern_delivery.go
+index 5fb6507b99ca15d3f970a9e1cf078697dbcfcf60..c36c79d81567e364fd60b578e37a98ef921ae82d 100644
+--- a/internal/interlude/northern_delivery.go
++++ b/internal/interlude/northern_delivery.go
+@@ -12,7 +12,7 @@ var northernRoutes = map[int32]northernRoute{
+ 
+ func northernQuest(id int32) bool {
+ 	_, ok := northernRoutes[id]
+-	return ok || id == 114 || id >= 119 && id <= 121 || id == 620
++	return ok || id == 114 || id >= 119 && id <= 121 || id == 619 || id == 620
+ }
+ 
+ func (p *gamePack) loadNorthern(root string, q dwarfQuest, pages map[string]string, extra map[int32]bool) error {
+diff --git a/internal/interlude/northern_filter_test.go b/internal/interlude/northern_filter_test.go
+index dddbdaa47958fee8bd334d6e0211fe2e3dee685f..25a45a449a4f3cecfbee95aed9dc0aaf28b2445f 100644
+--- a/internal/interlude/northern_filter_test.go
++++ b/internal/interlude/northern_filter_test.go
+@@ -21,7 +21,7 @@ func TestNorthernQuestPackModes(t *testing.T) {
+ 			}
+ 			continue
+ 		}
+-		for _, id := range []int32{112, 113, 114, 119, 120, 121, 620} {
++		for _, id := range []int32{112, 113, 114, 119, 120, 121, 619, 620} {
+ 			root := t.TempDir()
+ 			for _, q := range dwarfQuests {
+ 				if q.id == id {
+diff --git a/internal/interlude/npc.go b/internal/interlude/npc.go
+index 324d5f34e1a6b4a8341415c47b46359940c6988e..cbec80831d1f5e83209fa0b0b566d2dcba44b727 100644
+--- a/internal/interlude/npc.go
++++ b/internal/interlude/npc.go
+@@ -104,6 +104,7 @@ type npcData struct {
+ 	} `xml:"collision>height"`
+ }
+ type npc struct {
++	tomb         *tombRoom
+ 	forestPeriod string
+ 
+ 	fieldOwner  int32
+diff --git a/internal/interlude/party_rewards.go b/internal/interlude/party_rewards.go
+index 1af1c7f355155eebe99e3c11d51f89d263a88228..1ad5df1741c26dbcdf7e04dcd20d089e61b8b54c 100644
+--- a/internal/interlude/party_rewards.go
++++ b/internal/interlude/party_rewards.go
+@@ -18,6 +18,9 @@ func (n *npc) partyShares(r *partyRoster, total int64, finisher *participant, ex
+ 	var over bool
+ 	var members []share
+ 	for _, a := range r.members {
++		if n.tomb != nil && !n.tomb.eligible(a) {
++			continue
++		}
+ 		d := n.damage[a]
+ 
+ 		p := a.here.Load()
+diff --git a/internal/interlude/relics.go b/internal/interlude/relics.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..78031c839df99df99d5b7c4ed52a9f2077707c7c
+--- /dev/null
++++ b/internal/interlude/relics.go
+@@ -0,0 +1,233 @@
++// Adapted from CT0 0.1.27 Q00619_RelicsOfTheOldEmpire and Quest.java.
++package interlude
++
++import (
++	"context"
++	"database/sql"
++	"errors"
++	"fmt"
++	"time"
++
++	"l2solo/internal/storage"
++)
++
++var relicRecipes = []int32{6881, 6883, 6885, 6887, 6891, 6893, 6895, 6897, 6899, 7580}
++
++func relicMob(id int32) bool {
++	return id >= 21396 && id <= 21434 || id >= 21798 && id <= 21800 || id >= 18120 && id <= 18256
++}
++
++func (p *gamePack) loadRelics(root string, q dwarfQuest, pages map[string]string, extra map[int32]bool) error {
++	for _, i := range []int32{1, 2, 3, 4, 6, 7, 8, 9, 10} {
++		if pages[wolfFile(q.start, i)] == "" {
++			return fmt.Errorf("missing relic page %d", i)
++		}
++	}
++	for _, link := range [][2]int32{{1, 3}, {4, 8}, {4, 9}, {4, 10}, {6, 8}, {6, 10}, {7, 8}, {7, 10}} {
++		if !hasBypass(pages[wolfFile(q.start, link[0])], "Script "+q.name+" "+wolfFile(q.start, link[1])) {
++			return fmt.Errorf("missing relic link %v", link)
++		}
++	}
++	extra[q.start] = true
++	// Only static ImperialTomb.xml spawns. The encounter owns 18120–18256.
++	for id := int32(21396); id <= 21434; id++ {
++		if id != 21419 && id != 21433 {
++			extra[id] = true
++		}
++	}
++	for id := int32(21798); id <= 21800; id++ {
++		extra[id] = true
++	}
++	return p.northernItems(root, append([]int32{7254, 7075}, relicRecipes...)...)
++}
++
++func (x *dwarfStep) relicsOfEmpire() {
++	x.page = ""
++	if x.n != 31538 {
++		return
++	}
++	if x.stage == 0 {
++		if x.level < 74 {
++			x.page = "31538-02.htm"
++			return
++		}
++		switch x.action {
++		case "talk":
++			x.page = "31538-01.htm"
++		case "31538-03.htm":
++			x.stage, x.page = 1, x.action
++		}
++		return
++	}
++	if x.stage != 1 {
++		return
++	}
++	switch x.action {
++	case "talk":
++		switch {
++		case x.count(7254) >= 1000:
++			x.page = "31538-04.htm"
++		case x.has(7075):
++			x.page = "31538-06.htm"
++		default:
++			x.page = "31538-07.htm"
++		}
++	case "31538-08.htm":
++		x.page = x.action
++	case "31538-09.htm":
++		if x.count(7254) < 1000 {
++			x.page = "31538-06.htm"
++			return
++		}
++		x.delta[7254] -= 1000
++		x.swap(relicRecipes[x.roll(len(relicRecipes))])
++		x.page = x.action
++	case "31538-10.htm":
++		x.stage, x.page = 0, x.action
++	}
++}
++
++// Java draws first and checks the chosen player's distance afterwards.
++// A distant winner does not give the killer a second chance.
++func (s *play) relicRecipient(group *partyRoster) sealCandidate {
++	var pool []sealCandidate
++	if run := s.actor.relics.Load(); run != nil {
++		c := sealCandidate{s.actor, run}
++		if group == nil {
++			return c
++		}
++		pool = append(pool, c, c, c)
++	}
++	if group != nil {
++		for _, a := range group.members {
++			if a != s.actor && a.roster() == group {
++				if run := a.relics.Load(); run != nil {
++					pool = append(pool, sealCandidate{a, run})
++				}
++			}
++		}
++	}
++	if len(pool) == 0 {
++		return sealCandidate{}
++	}
++	return pool[s.pathRoll(len(pool))]
++}
++
++func relicDrops(roll int) []int32 {
++	if roll < 30 {
++		return []int32{7254, 7075}
++	}
++	return []int32{7254}
++}
++
++type relicGrant struct {
++	a     *participant
++	count int
++}
++
++func (s *play) planRelic(n *npc) (*relicGrant, func(context.Context, *storage.Queries) error) {
++	if !s.ownsCharacter() {
++		return nil, nil
++	}
++	group := s.actor.roster()
++	c := s.relicRecipient(group)
++	a := c.a
++	if a == nil || n.tomb != nil && !n.tomb.eligible(a) {
++		return nil, nil
++	}
++	at := n.location()
++	eligible := func() bool {
++		if a.relics.Load() != c.run || a.roster() != group || s.actor.roster() != group {
++			return false
++		}
++		here := a.here.Load()
++		if here == nil {
++			return false
++		}
++		from := here.point
++		if a == s.actor {
++			from = position(s.selected)
++		}
++		return distance3(from, at) <= float64(1500+a.questRadius+int(n.data.Radius.Value))
++	}
++	if !eligible() {
++		return nil, nil
++	}
++	grant := &relicGrant{a: a}
++	return grant, func(ctx context.Context, q *storage.Queries) error {
++		stage, err := lockTombStage(ctx, q, a, 619)
++		if err != nil {
++			return err
++		}
++		if stage != 1 || !eligible() {
++			return nil
++		}
++		stock, err := q.LockMarketBag(ctx, a.id)
++		if err != nil {
++			return err
++		}
++		slots := len(stock)
++		for _, id := range relicDrops(s.pathRoll(100)) {
++			var obj int32
++			for _, v := range stock {
++				if v.ItemID == id && v.EquippedSlot < 0 {
++					obj = v.ObjectID
++					break
++				}
++			}
++			if obj != 0 {
++				_, err = q.AddInterludeStack(ctx, storage.AddInterludeStackParams{OwnerName: a.owner, CharacterID: a.id, ObjectID: obj, ItemID: id, Amount: 1})
++			} else {
++				if err := a.checkQuestSlots(ctx, q, slots+1); err != nil {
++					if errors.Is(err, errRefused) {
++						continue
++					}
++					return err
++				}
++				_, err = q.StoreInterludeLoot(ctx, storage.StoreInterludeLootParams{OwnerName: a.owner, ObjectID: a.id, TemplateID: id, Amount: 1})
++				slots++
++			}
++			if err != nil {
++				return err
++			}
++			grant.count++
++		}
++		if !eligible() {
++			return errRefused
++		}
++		return nil
++	}
++}
++
++func (s *play) relicKill(n *npc) error {
++	grant, write := s.planRelic(n)
++	if write == nil {
++		return nil
++	}
++	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
++	defer cancel()
++	err := s.commitExchange(ctx, func(ctx context.Context, q *storage.Queries, _ *sql.Tx) error { return write(ctx, q) })
++	if errors.Is(err, errRefused) {
++		return nil
++	}
++	if err != nil {
++		return err
++	}
++	return s.publishRelic(grant)
++}
++func (s *play) publishRelic(grant *relicGrant) error {
++	if grant == nil || grant.count == 0 {
++		return nil
++	}
++	a := grant.a
++	a.lootDirty.Store(true)
++	s.game.mu.Lock()
++	for range grant.count {
++		s.game.partySend(a, packet{0x98}.ints(0).text("ItemSound.quest_itemget").zero(24))
++	}
++	s.game.mu.Unlock()
++	if a == s.actor {
++		return s.syncPartyLoot()
++	}
++	return nil
++}
+diff --git a/internal/interlude/relics_test.go b/internal/interlude/relics_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..ea2c876bf8d5cfd4dc770675aaa96a5cc60f6c5b
+--- /dev/null
++++ b/internal/interlude/relics_test.go
+@@ -0,0 +1,156 @@
++package interlude
++
++import (
++	"slices"
++	"testing"
++)
++
++func TestRelicExchangeAndExit(t *testing.T) {
++	x := dwarfStep{q: 619, n: 31538, level: 73, action: "31538-03.htm", items: map[int32]int32{}, delta: map[int32]int32{}}
++	x.resolve()
++	if x.stage != 0 || x.page != "31538-02.htm" {
++		t.Fatal(x)
++	}
++	x.level = 74
++	x.resolve()
++	if x.stage != 1 || !x.fullBag() || !dwarfClass(619, 53) {
++		t.Fatal(x)
++	}
++	x.resolve()
++	if x.page != "" || x.stage != 1 {
++		t.Fatal("duplicate start", x)
++	}
++	x.action = "talk"
++	x.resolve()
++	if x.page != "31538-07.htm" {
++		t.Fatal(x)
++	}
++	x.items[7075], x.items[7254] = 2, 999
++	x.resolve()
++	if x.page != "31538-06.htm" {
++		t.Fatal(x)
++	}
++	x.action = "31538-09.htm"
++	x.resolve()
++	if len(x.delta) != 0 || x.page != "31538-06.htm" {
++		t.Fatal(x)
++	}
++	for i, id := range []int32{6881, 6883, 6885, 6887, 6891, 6893, 6895, 6897, 6899, 7580} {
++		x.items[7254] = 1000
++		x.delta = map[int32]int32{}
++		x.action = "talk"
++		x.resolve()
++		if x.page != "31538-04.htm" {
++			t.Fatal(x)
++		}
++		x.action = "31538-09.htm"
++		x.roll = func(n int) int {
++			if n != 10 {
++				t.Fatal(n)
++			}
++			return i
++		}
++		x.resolve()
++		x.resolve()
++		if x.stage != 1 || x.delta[id] != 1 || x.count(7254) != 0 || x.count(7075) != 2 || len(x.delta) != 2 {
++			t.Fatal(id, x)
++		}
++	}
++	for _, action := range []string{"abort", "31538-10.htm"} {
++		x.stage, x.action = 1, action
++		x.delta = map[int32]int32{}
++		x.items[7256] = 1
++		x.resolve()
++		x.cleanup()
++		if x.stage != 0 || x.count(7254) != 0 || x.count(7075) != 2 || x.count(7256) != 1 {
++			t.Fatal(x)
++		}
++		x.action = "31538-03.htm"
++		x.resolve()
++		if x.stage != 1 {
++			t.Fatal("cannot restart", x)
++		}
++	}
++}
++
++func TestRelicHuntBounds(t *testing.T) {
++	for _, id := range []int32{18120, 18256, 21396, 21434, 21798, 21800} {
++		if !relicMob(id) || relicMob(id-1) && relicMob(id+1) {
++			t.Fatal(id)
++		}
++	}
++	for _, id := range []int32{18119, 18257, 21395, 21435, 21797, 21801, 25346} {
++		if relicMob(id) {
++			t.Fatal(id)
++		}
++	}
++	if !slices.Equal(relicDrops(29), []int32{7254, 7075}) || !slices.Equal(relicDrops(30), []int32{7254}) {
++		t.Fatal("pass chance")
++	}
++}
++
++func TestRelicPartyDraw(t *testing.T) {
++	a, b := &participant{id: 1}, &participant{id: 2}
++	s := &play{}
++	s.actor = a
++	a.rememberCollection(619, 1)
++	if s.relicRecipient(nil).a != a {
++		t.Fatal("solo")
++	}
++	group := &partyRoster{members: []*participant{b, a}}
++	a.party.Store(group)
++	b.party.Store(group)
++	b.rememberCollection(619, 1)
++	b.here.Store(&presence{point: point{x: 2000}})
++	for i, want := range []*participant{a, a, a, b} {
++		s.pathDraw = func(n int) int {
++			if n != 4 {
++				t.Fatal(n)
++			}
++			return i
++		}
++		if s.relicRecipient(group).a != want {
++			t.Fatal(i)
++		}
++	}
++	old := b.relics.Load()
++	b.rememberCollection(619, 1)
++	if b.relics.Load() != old {
++		t.Fatal("exchange interrupted hunt")
++	}
++	b.rememberCollection(619, 0)
++	a.rememberCollection(619, 0)
++	if s.relicRecipient(group).a != nil {
++		t.Fatal("cancelled member selected")
++	}
++	b.rememberCollection(619, 1)
++	s.pathDraw = func(n int) int {
++		if n != 1 {
++			t.Fatal(n)
++		}
++		return 0
++	}
++	if c := s.relicRecipient(group); c.a != b || c.run == old {
++		t.Fatal("stale run")
++	}
++	b.party.Store(nil)
++	if s.relicRecipient(group).a != nil {
++		t.Fatal("left party")
++	}
++}
++
++func TestGhostOfAdventurerChoices(t *testing.T) {
++	s, _ := peerPair(t)
++	n := &npc{id: 707, data: &npcData{ID: 31538}, point: position(s.selected)}
++	s.visible = map[int32]*npc{n.id: n}
++	s.game.dwarves = &dwarfPack{talks: map[int32]map[int32]bool{14: {31538: true}, 619: {31538: true}}}
++	s.journal[14] = 1
++	s.target, s.pageSource, s.page = n.id, n, `<a action="bypass Script">`
++	handled, err := s.dwarfDialog("Script")
++	if err != nil || !handled || !hasBypass(s.page, "Script Q00014_WhereaboutsOfTheArchaeologist talk") || !hasBypass(s.page, "Script Q00619_RelicsOfTheOldEmpire talk") {
++		t.Fatal(err, s.page)
++	}
++	if handled, _ := s.dwarfDialog("Script Q00619_RelicsOfTheOldEmpire 31538-09.htm"); handled {
++		t.Fatal("exchange without offer")
++	}
++}
+diff --git a/internal/interlude/rewards.go b/internal/interlude/rewards.go
+index 9aea5d95902753c03c43a52282fe9fa9d09f8a2c..95e46e5936d58eaaa8ea39378802330e9d51c13f 100644
+--- a/internal/interlude/rewards.go
++++ b/internal/interlude/rewards.go
+@@ -27,10 +27,13 @@ type presence struct {
+ 	level int32
+ }
+ type participant struct {
++	tombMove        sync.Mutex
++	tombMoving      bool
+ 	meat            atomic.Pointer[meatInbox]
+ 	formal          [3]atomic.Pointer[sealRun]
+ 	herbs           atomic.Pointer[sealRun]
+ 	fangs, invaders atomic.Pointer[sealRun]
++	relics          atomic.Pointer[sealRun]
+ 	craftsman       atomic.Pointer[sealRun]
+ 	questRadius     int
+ 	questDwarf      bool
+@@ -89,7 +92,7 @@ func (n *npc) splitRated(finisher *participant, excess int32, rates rewardRates)
+ 	var total, highest int64
+ 	for a, damage := range n.damage {
+ 		p := a.here.Load()
+-		if damage <= 1 || p == nil || distance3(n.location(), p.point) > 1500 {
++		if damage <= 1 || p == nil || n.tomb != nil && !n.tomb.eligible(a) || distance3(n.location(), p.point) > 1500 {
+ 			continue
+ 		}
+ 		total += damage
+@@ -140,15 +143,15 @@ func (n *npc) splitRated(finisher *participant, excess int32, rates rewardRates)
+ 	for _, r := range parties {
+ 		var credit int64
+ 		for _, a := range r.members {
+-			if d := n.damage[a]; d > 1 {
++			if d := n.damage[a]; d > 1 && (n.tomb == nil || n.tomb.eligible(a)) {
+ 				credit += d
+ 			}
+ 		}
+-		if credit > highest {
++		if credit > highest && (n.tomb == nil || n.tomb.eligible(r.members[0])) {
+ 			owner = r.members[0].id
+ 			highest = credit
+ 		}
+-		if view := r.members[0].looters.Load(); view != nil {
++		if view := r.members[0].looters.Load(); view != nil && n.tomb == nil {
+ 			r = &view.pool
+ 		}
+ 		if !slices.Contains(pools, r) {
+@@ -163,7 +166,10 @@ func (s *play) award(shares []share, firstKill bool, death *storage.CommitRaidDe
+ 	return s.awardKill(shares, firstKill, death, nil, nil)
+ }
+ func (s *play) awardKill(shares []share, firstKill bool, death *storage.CommitRaidDeathParams, drops []*pile, corpse *spoilRecord) error {
+-	if death == nil && len(shares) == 0 && !firstKill && len(drops) == 0 && corpse == nil {
++	return s.commitKill(shares, firstKill, death, drops, corpse, nil)
++}
++func (s *play) commitKill(shares []share, firstKill bool, death *storage.CommitRaidDeathParams, drops []*pile, corpse *spoilRecord, event *tombKill) error {
++	if event == nil && death == nil && len(shares) == 0 && !firstKill && len(drops) == 0 && corpse == nil {
+ 		return nil
+ 	}
+ 	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
+@@ -224,11 +230,22 @@ func (s *play) awardKill(shares []share, firstKill bool, death *storage.CommitRa
+ 	if err = saveKillDrops(ctx, q, drops); err != nil {
+ 		return err
+ 	}
++	if event != nil {
++		if err = event.write(ctx, q, tx, s.game.server.ID); err != nil {
++			return err
++		}
++	}
+ 	if err = tx.Commit(); err != nil {
+-		if len(drops) == 0 && corpse == nil {
++		var committed bool
++		var probeErr error
++		switch {
++		case event != nil:
++			committed, probeErr = event.r.committed(ctx, s.game, event.next)
++		case len(drops) > 0 || corpse != nil:
++			committed, probeErr = s.game.killCommitted(ctx, drops, corpse)
++		default:
+ 			return err
+ 		}
+-		committed, probeErr := s.game.killCommitted(ctx, drops, corpse)
+ 		if probeErr != nil {
+ 			return errors.Join(errKillUnknown, err, probeErr)
+ 		}
+diff --git a/internal/interlude/sepulcher_award.go b/internal/interlude/sepulcher_award.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..2fbf38b060c96e6bfaff274dfc4cf5ec91756785
+--- /dev/null
++++ b/internal/interlude/sepulcher_award.go
+@@ -0,0 +1,86 @@
++package interlude
++
++import (
++	"context"
++	"database/sql"
++	"encoding/json"
++	"errors"
++	"slices"
++	"time"
++
++	"l2solo/internal/storage"
++)
++
++// Immutable after publication, including while the combat lock is held.
++func (r *tombRoom) eligible(a *participant) bool {
++	h := a.here.Load()
++	return h != nil && slices.Contains(r.members, a.id) && r.zone.includes(h.point)
++}
++
++type tombKill struct {
++	r     *tombRoom
++	next  tombRecord
++	relic func(context.Context, *storage.Queries) error
++}
++
++func (k *tombKill) write(ctx context.Context, q *storage.Queries, tx *sql.Tx, server int32) error {
++	if k.relic != nil {
++		if err := k.relic(ctx, q); err != nil {
++			return err
++		}
++	}
++	return k.r.save(ctx, tx, server, k.next)
++}
++
++// A kill without drops still has a durable witness. Wait for a pending
++// UPDATE to finish, then distinguish a rollback from a different visit.
++func (r *tombRoom) committed(parent context.Context, g *Game, next tombRecord) (bool, error) {
++	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 3*time.Second)
++	defer cancel()
++	raw, err := json.Marshal(next)
++	if err != nil {
++		return false, err
++	}
++	var rev int
++	var same bool
++	err = g.db.QueryRowContext(ctx, `SELECT revision,visit=$4::jsonb FROM public.four_sepulchers
++ WHERE server_id=$1 AND manager=$2 AND expires_ms=$3 FOR UPDATE`, g.server.ID, r.hall+31921, r.until.UnixMilli(), string(raw)).Scan(&rev, &same)
++	if err != nil {
++		return false, err
++	}
++	return r.outcome(rev, same)
++}
++func (r *tombRoom) outcome(rev int, same bool) (bool, error) {
++	if rev == r.rev {
++		return false, nil
++	}
++	if rev == r.rev+1 && same {
++		return true, nil
++	}
++	return false, errors.New("ambiguous tomb revision")
++}
++
++func (s *play) awardTomb(n *npc, now time.Time, shares []share, drops []*pile, corpse *spoilRecord) (*relicGrant, error) {
++	r := n.tomb
++	r.mu.Lock()
++	defer r.mu.Unlock()
++	next, ok := r.transition(n, now)
++	if !ok || !s.inTombWith(n, now) {
++		return nil, errRefused
++	}
++	var grant *relicGrant
++	event := &tombKill{r: r, next: next}
++	if relicMob(n.data.ID) && s.game.dwarves.pages[619] != nil {
++		grant, event.relic = s.planRelic(n)
++	}
++	if err := s.commitKill(shares, false, nil, drops, corpse, event); err != nil {
++		return nil, err
++	}
++	if grant != nil && grant.count > 0 {
++		grant.a.lootDirty.Store(true)
++	}
++	r.state = next
++	r.rev++
++	s.game.syncTombNPCs(r, now)
++	return grant, nil
++}
+diff --git a/internal/interlude/sepulcher_award_test.go b/internal/interlude/sepulcher_award_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..69acda1ca3da7128ad3002c0352286a1ca9c1571
+--- /dev/null
++++ b/internal/interlude/sepulcher_award_test.go
+@@ -0,0 +1,71 @@
++package interlude
++
++import (
++	"context"
++	"database/sql"
++	"database/sql/driver"
++	"errors"
++	"strings"
++	"testing"
++
++	"l2solo/internal/storage"
++)
++
++type tombDriver struct {
++	driver.Connector
++	conn *tombConn
++}
++
++func (d tombDriver) Connect(context.Context) (driver.Conn, error) { return d.conn, nil }
++
++type tombConn struct {
++	driver.Conn
++	fail                       bool
++	writes, commits, rollbacks int
++}
++
++func (c *tombConn) Begin() (driver.Tx, error) { return c, nil }
++func (c *tombConn) Close() error              { return nil }
++func (c *tombConn) Commit() error             { c.commits++; return nil }
++func (c *tombConn) Rollback() error           { c.rollbacks++; return nil }
++func (c *tombConn) ExecContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Result, error) {
++	if !strings.Contains(query, "UPDATE public.four_sepulchers") {
++		return nil, errors.New("unexpected statement")
++	}
++	c.writes++
++	if c.fail {
++		return driver.RowsAffected(0), nil
++	}
++	return driver.RowsAffected(1), nil
++}
++
++func TestTombKillRollback(t *testing.T) {
++	for _, fail := range []bool{false, true} {
++		c := &tombConn{fail: fail}
++		db := sql.OpenDB(tombDriver{conn: c})
++		s := &play{ctx: t.Context(), game: &Game{db: db, q: storage.New(db)}}
++		called := false
++		k := &tombKill{r: &tombRoom{}, relic: func(context.Context, *storage.Queries) error { called = true; return nil }}
++		err := s.commitKill(nil, false, nil, nil, nil, k)
++		if closeErr := db.Close(); closeErr != nil {
++			t.Fatal(closeErr)
++		}
++		if !called || c.writes != 1 || c.commits+c.rollbacks != 1 || fail && (c.rollbacks != 1 || !errors.Is(err, errRefused)) || !fail && (c.commits != 1 || err != nil) {
++			t.Fatal(c, err)
++		}
++	}
++}
++func TestTombKillCommitWitness(t *testing.T) {
++	r := &tombRoom{rev: 4}
++	if ok, err := r.outcome(4, false); ok || err != nil {
++		t.Fatal("rollback")
++	}
++	if ok, err := r.outcome(5, true); !ok || err != nil {
++		t.Fatal("committed")
++	}
++	for _, rev := range []int{3, 5, 6} {
++		if ok, err := r.outcome(rev, false); ok || err == nil {
++			t.Fatal("ambiguous revision", rev)
++		}
++	}
++}
+diff --git a/internal/interlude/sepulcher_doors.go b/internal/interlude/sepulcher_doors.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..6944240afbc92c682510d7eb19f1dc458dedb360
+--- /dev/null
++++ b/internal/interlude/sepulcher_doors.go
+@@ -0,0 +1,252 @@
++package interlude
++
++import (
++	"context"
++	"errors"
++	"fmt"
++	"path/filepath"
++	"strings"
++	"time"
++
++	"l2solo/internal/storage"
++)
++
++const tombGateCommand = "Script FourSepulchers OPEN_GATE"
++
++type tombDoor struct {
++	id, hp int32
++	shape  territory
++}
++
++var tombFirstGate = [4]int32{25150012, 25150002, 25150032, 25150022}
++
++func (d *dwarfPack) loadTombDoors(root string, extra map[int32]bool) error {
++	var doc struct {
++		Doors []struct {
++			ID     int32  `xml:"id,attr"`
++			HP     int32  `xml:"baseHpMax,attr"`
++			Height int32  `xml:"height,attr"`
++			Z      int32  `xml:"nodeZ,attr"`
++			A      string `xml:"node1,attr"`
++			B      string `xml:"node2,attr"`
++			C      string `xml:"node3,attr"`
++			D      string `xml:"node4,attr"`
++		} `xml:"door"`
++	}
++	if err := readDataXML(filepath.Join(root, "data/Doors.xml"), &doc); err != nil {
++		return err
++	}
++	dir := filepath.Join(root, "data/scripts/ai/areas/ImperialTomb/FourSepulchers")
++	d.gatePages = map[int32]string{}
++	for hall, first := range tombFirstGate {
++		for _, v := range doc.Doors {
++			slot := int(v.ID - first + 1)
++			if slot < 0 || slot >= len(d.tombDoors[hall]) {
++				continue
++			}
++			shape := territory{Min: v.Z, Max: v.Z + v.Height}
++			for _, node := range []string{v.A, v.B, v.C, v.D} {
++				var p xy
++				if _, err := fmt.Sscanf(node, "%d,%d", &p.X, &p.Y); err != nil {
++					return err
++				}
++				shape.Nodes = append(shape.Nodes, p)
++			}
++			if v.HP <= 0 || v.Height <= 0 || d.tombDoors[hall][slot].id != 0 {
++				return fmt.Errorf("invalid tomb door %d", v.ID)
++			}
++			d.tombDoors[hall][slot] = tombDoor{id: v.ID, hp: v.HP, shape: shape}
++		}
++		for _, gate := range d.tombDoors[hall] {
++			if gate.id == 0 {
++				return fmt.Errorf("missing tomb door in hall %d", hall+1)
++			}
++		}
++		id := int32(31925 + hall*5)
++		page, err := pathHTML(filepath.Join(dir, fmt.Sprintf("%d.html", id)))
++		if err != nil {
++			return err
++		}
++		if !hasBypass(page, tombGateCommand) {
++			return fmt.Errorf("invalid gatekeeper %d", id)
++		}
++		extra[id] = true
++		d.gatePages[id] = page
++	}
++	page, err := pathHTML(filepath.Join(dir, "Gatekeeper-no.html"))
++	if err != nil {
++		return err
++	}
++	d.noTombKey = page
++	return nil
++}
++
++func (d tombDoor) object() int32 { return 0x2b000000 + (d.id - 25150000) }
++func (d tombDoor) info(open bool) packet {
++	closed := int32(1)
++	if open {
++		closed = 0
++	}
++	return packet{0x4c}.ints(d.object(), d.id, 0, 1, closed, d.hp, d.hp, 0, 0)
++}
++func (d tombDoor) status(open bool) packet {
++	closed := int32(1)
++	if open {
++		closed = 0
++	}
++	return packet{0x4d}.ints(d.object(), closed, 0, 0, d.id, d.hp, d.hp)
++}
++func (r *tombRoom) gateOpen(now time.Time) bool {
++	return now.Before(r.until) && now.UnixMilli() < r.gateUntil.Load()
++}
++
++func (s *play) syncTombDoors(r *tombRoom, now time.Time) error {
++	var out []packet
++	if s.tombView != r {
++		if old := s.tombView; old != nil {
++			for _, d := range s.game.dwarves.tombDoors[old.hall] {
++				out = append(out, packet{0x12}.ints(d.object(), 0))
++			}
++		}
++		s.tombView = r
++		if r != nil {
++			s.tombDoorOpen = r.gateOpen(now)
++			for i, d := range s.game.dwarves.tombDoors[r.hall] {
++				out = append(out, d.info(i == 1 && s.tombDoorOpen))
++			}
++		}
++	} else if r != nil && r.gateOpen(now) != s.tombDoorOpen {
++		s.tombDoorOpen = r.gateOpen(now)
++		out = append(out, s.game.dwarves.tombDoors[r.hall][1].status(s.tombDoorOpen))
++	}
++	if len(out) == 0 {
++		return nil
++	}
++	return s.send(out...)
++}
++
++// Intersect the actual door quadrilateral with a 3D segment, including
++// long movements whose endpoints are both outside the door.
++func (d tombDoor) blocks(a, b point) bool {
++	z := d.shape
++	if max(a.z, b.z) < z.Min || min(a.z, b.z) > z.Max || len(z.Nodes) != 4 {
++		return false
++	}
++	if z.includes(b) {
++		return true
++	}
++	if z.includes(a) {
++		// If the door closes on the actor, allow retreat to the nearer side.
++		var x, y int32
++		for _, v := range z.Nodes {
++			x += v.X
++			y += v.Y
++		}
++		if absDelta(z.Nodes[0].X, z.Nodes[2].X) < absDelta(z.Nodes[0].Y, z.Nodes[2].Y) {
++			return (a.x < x/4) != (b.x < x/4)
++		}
++		return (a.y < y/4) != (b.y < y/4)
++	}
++	dx, dy := float64(b.x-a.x), float64(b.y-a.y)
++	for i, p := range z.Nodes {
++		q := z.Nodes[(i+1)%4]
++		ex, ey := float64(q.X-p.X), float64(q.Y-p.Y)
++		den := dx*ey - dy*ex
++		if den == 0 {
++			continue
++		}
++		x, y := float64(p.X-a.x), float64(p.Y-a.y)
++		t, u := (x*ey-y*ex)/den, (x*dy-y*dx)/den
++		height := float64(a.z) + t*float64(b.z-a.z)
++		if t >= 0 && t <= 1 && u >= 0 && u <= 1 && height >= float64(z.Min) && height <= float64(z.Max) {
++			return true
++		}
++	}
++	return false
++}
++func (d *dwarfPack) blocksTomb(r *tombRoom, a, b point, now time.Time) bool {
++	for i, gate := range d.tombDoors[r.hall] {
++		if i == 1 && r.gateOpen(now) {
++			continue
++		}
++		if gate.blocks(a, b) {
++			return true
++		}
++	}
++	return false
++}
++func (s *play) tombBlocks(a, b point, now time.Time) bool {
++	if s.game == nil || s.actor == nil || s.game.sepulcherEntry.stage == nil {
++		return false
++	}
++	r := s.game.sepulcherEntry.roomFor(s.actor, now)
++	return r != nil && s.game.dwarves.blocksTomb(r, a, b, now)
++}
++
++var errNoTombKey = errors.New("missing chapel key")
++
++func (a *participant) useTombKey(ctx context.Context, q *storage.Queries) error {
++	stage, err := lockTombStage(ctx, q, a, 620)
++	if err != nil {
++		return err
++	}
++	if !tombQuestOK(stage, true) {
++		return errRefused
++	}
++	stock, err := q.LockMarketBag(ctx, a.id)
++	if err != nil {
++		return err
++	}
++	found := false
++	for _, v := range stock {
++		if v.ItemID != 7260 || v.EquippedSlot != -1 || v.Quantity <= 0 {
++			continue
++		}
++		count, err := q.RemoveStack(ctx, storage.RemoveStackParams{OwnerName: a.owner, ObjectID: a.id, ObjectID_2: v.ObjectID, ItemID: v.ItemID, Quantity: v.Quantity})
++		if err != nil {
++			return err
++		}
++		if count != 1 {
++			return errRefused
++		}
++		found = true
++	}
++	if !found {
++		return errNoTombKey
++	}
++	return nil
++}
++
++func (s *play) openTombGate(n *npc, now time.Time) error {
++	g := s.game
++	r := g.sepulcherEntry.roomFor(s.actor, now)
++	if r == nil || n.data.ID != int32(31925+r.hall*5) || s.page != g.dwarves.gatePages[n.data.ID] || !r.zone.includes(position(s.selected)) || !r.zone.includes(n.location()) || s.tombBlocks(position(s.selected), n.location(), now) {
++		return s.send(packet{37})
++	}
++	s.page = ""
++	s.pageSource = nil
++	if !tombQuestOK(s.journal[620], true) {
++		return s.showPage(n, g.stories["noquest"])
++	}
++	err := s.unlockTomb(r, now)
++	if errors.Is(err, errNoTombKey) {
++		return s.showPage(n, strings.ReplaceAll(g.dwarves.noTombKey, "%npcname%", n.data.Name))
++	}
++	if err != nil {
++		return s.exchangeResult(err)
++	}
++	return s.syncTombDoors(r, now)
++}
++func (s *play) unlockTomb(r *tombRoom, now time.Time) error {
++	r.mu.Lock()
++	defer r.mu.Unlock()
++	if !now.Before(r.until) || r.state.Second.GateUntil != 0 {
++		return errRefused
++	}
++	if !r.state.Taken {
++		return errNoTombKey
++	}
++	next := r.state
++	next.Second.GateUntil = now.Add(15 * time.Second).UnixMilli()
++	return s.persistTomb(r, next, now, s.actor.useTombKey)
++}
+diff --git a/internal/interlude/sepulcher_entry.go b/internal/interlude/sepulcher_entry.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..96deb82b06218f5abbc68bf8cf42d224382b9c55
+--- /dev/null
++++ b/internal/interlude/sepulcher_entry.go
+@@ -0,0 +1,420 @@
++// Adapted from CT0 0.1.27 FourSepulchers.tryEnter, ed70be1.
++package interlude
++
++import (
++	"cmp"
++	"context"
++	"database/sql"
++	"errors"
++	"fmt"
++	"math"
++	"path/filepath"
++	"slices"
++	"strings"
++	"sync"
++	"time"
++
++	"l2solo/internal/storage"
++)
++
++const tombEnter = "Script FourSepulchers ENTER"
++
++// Old imports have only the 29 Nameless Spirit pages. Never publish a
++// partially imported manager set or route its pages through the Spirit.
++func (p *gamePack) loadSepulcherManagers(root string, d *dwarfPack, files []string, extra map[int32]bool) ([]string, error) {
++	var spirit []string
++	d.managers = make(map[int32]map[string]string)
++	for _, file := range files {
++		name := filepath.Base(file)
++		if !strings.HasPrefix(name, "3192") {
++			spirit = append(spirit, file)
++			continue
++		}
++		var id int32
++		if _, err := fmt.Sscanf(name, "%d-01.htm", &id); err != nil || id < 31921 || id > 31924 || name != wolfFile(id, 1) {
++			return nil, fmt.Errorf("invalid sepulcher page %s", name)
++		}
++		quest, err := pathHTML(file)
++		if err != nil {
++			return nil, err
++		}
++		pages := map[string]string{"quest": quest}
++		for _, suffix := range []string{"", "-FULL", "-NE", "-NL", "-NS", "-OK", "-SE", "-SP"} {
++			h, err := pathHTML(filepath.Join(root, "data/scripts/ai/areas/ImperialTomb/FourSepulchers", fmt.Sprintf("%d%s.html", id, suffix)))
++			if err != nil {
++				return nil, err
++			}
++			pages[suffix] = h
++		}
++		if !hasBypass(quest, tombEnter) || !hasBypass(pages[""], "Script") {
++			return nil, fmt.Errorf("invalid manager links %d", id)
++		}
++		d.managers[id] = pages
++		extra[id] = true
++	}
++	if len(d.managers) == 0 {
++		return spirit, nil
++	}
++	if len(d.managers) != 4 {
++		return nil, errors.New("incomplete sepulcher managers")
++	}
++	return spirit, p.northernItems(root, 7075, 7260, 7261)
++}
++
++type tombVisit struct {
++	tx      *sql.Tx
++	room    *tombRoom
++	manager int32
++	expires time.Time
++	actors  []*participant
++}
++
++// The encounter must reserve its hall and persist the group transfer in
++// this same transaction. No encounter installed means no paid admission.
++type tombEntry struct {
++	stage  func(context.Context, *storage.Queries, tombVisit) error
++	mu     sync.Mutex
++	rooms  [4]*tombRoom
++	claims [4]*tombClaim
++}
++
++type tombClaim struct {
++	until time.Time
++	ids   []int32
++}
++
++// Reserve by character ID, not session pointer. Independent parties can
++// enter different halls without keeping any mutex across database calls.
++func (e *tombEntry) claim(now time.Time, v tombVisit) *tombClaim {
++	e.mu.Lock()
++	defer e.mu.Unlock()
++	hall := int(v.manager - 31921)
++	if hall < 0 || hall >= len(e.claims) || len(v.actors) == 0 || !now.Before(v.expires) {
++		return nil
++	}
++	c := &tombClaim{until: v.expires}
++	for _, a := range v.actors {
++		for i, old := range e.claims {
++			if old != nil && now.Before(old.until) && (i == hall || slices.Contains(old.ids, a.id)) {
++				return nil
++			}
++		}
++		c.ids = append(c.ids, a.id)
++	}
++	e.claims[hall] = c
++	return c
++}
++
++func (e *tombEntry) release(id int32, c *tombClaim) {
++	e.mu.Lock()
++	defer e.mu.Unlock()
++	if e.claims[id-31921] == c {
++		e.claims[id-31921] = nil
++	}
++}
++
++func tombQuestOK(stage int32, leader bool) bool {
++	return stage == 1 || stage == 2 || !leader && stage == -1
++}
++
++func tombCheck(now time.Time, leader *participant, r *partyRoster, occupied bool) string {
++	switch {
++	case r == nil || len(r.members) == 0:
++		return "-SP"
++	case r.members[0] != leader:
++		return "-NL"
++	case occupied:
++		return "-FULL"
++	case len(r.members) < 4:
++		return "-SP"
++	case now.UTC().Minute() < 55:
++		return "-NE"
++	}
++	return ""
++}
++
++func tombNear(leader, a *participant, from point) bool {
++	h := a.here.Load()
++	return h != nil && (a == leader || distance3(from, h.point) <= float64(700+leader.questRadius+a.questRadius))
++}
++
++type tombCost struct {
++	actor      *participant
++	pass, used storage.InterludeItem
++	keys       []storage.InterludeItem
++	brooch     bool
++}
++
++func tombPrice(a *participant, stock []storage.InterludeItem) (tombCost, int) {
++	c := tombCost{actor: a}
++	for _, v := range stock {
++		if v.EquippedSlot != -1 || v.Quantity <= 0 {
++			continue
++		}
++		switch v.ItemID {
++		case 7075:
++			if c.pass.ObjectID == 0 {
++				c.pass = v
++			}
++		case 7260:
++			c.keys = append(c.keys, v)
++		case 7261:
++			c.used = v
++		case 7262:
++			c.brooch = true
++		}
++	}
++	slots := len(stock) - len(c.keys)
++	if c.pass.Quantity == 1 {
++		slots--
++	}
++	if !c.brooch && c.used.ObjectID == 0 {
++		slots++
++	}
++	return c, slots
++}
++
++func (c tombCost) pay(ctx context.Context, q *storage.Queries) error {
++	a, v := c.actor, c.pass
++	if v.ObjectID == 0 || v.Quantity <= 0 {
++		return errRefused
++	}
++	var count int64
++	var err error
++	if v.Quantity > 1 {
++		count, err = q.SpendStack(ctx, storage.SpendStackParams{OwnerName: a.owner, ObjectID: a.id, ObjectID_2: v.ObjectID, ItemID: 7075, Quantity: v.Quantity, Amount: 1})
++	} else {
++		count, err = q.RemoveStack(ctx, storage.RemoveStackParams{OwnerName: a.owner, ObjectID: a.id, ObjectID_2: v.ObjectID, ItemID: 7075, Quantity: 1})
++	}
++	if err != nil {
++		return err
++	}
++	if count != 1 {
++		return errRefused
++	}
++	for _, key := range c.keys {
++		n, err := q.RemoveStack(ctx, storage.RemoveStackParams{OwnerName: a.owner, ObjectID: a.id, ObjectID_2: key.ObjectID, ItemID: 7260, Quantity: key.Quantity})
++		if err != nil {
++			return err
++		}
++		if n != 1 {
++			return errRefused
++		}
++	}
++	if c.brooch {
++		return nil
++	}
++	if c.used.ObjectID == 0 {
++		_, err = q.StoreInterludeLoot(ctx, storage.StoreInterludeLootParams{OwnerName: a.owner, ObjectID: a.id, TemplateID: 7261, Amount: 1})
++	} else {
++		if c.used.Quantity == math.MaxInt32 {
++			return errRefused
++		}
++		_, err = q.AddInterludeStack(ctx, storage.AddInterludeStackParams{OwnerName: a.owner, CharacterID: a.id, ObjectID: c.used.ObjectID, ItemID: 7261, Amount: 1})
++	}
++	return err
++}
++
++var errTombTaken = errors.New("sepulcher already reserved")
++
++// Run only inside the admission transaction. Return the reservation even
++// on failure so the caller releases it after rollback, never before.
++func (e *tombEntry) prepare(ctx context.Context, q *storage.Queries, now time.Time, v tombVisit, costs []tombCost) (*tombClaim, error) {
++	if e.stage == nil || len(costs) != len(v.actors) {
++		return nil, errRefused
++	}
++	for i, c := range costs {
++		if c.actor != v.actors[i] || c.pass.ObjectID == 0 {
++			return nil, errRefused
++		}
++	}
++	claim := e.claim(now, v)
++	if claim == nil {
++		return nil, errTombTaken
++	}
++	if err := e.stage(ctx, q, v); err != nil {
++		return claim, err
++	}
++	for _, cost := range costs {
++		if err := cost.pay(ctx, q); err != nil {
++			return claim, err
++		}
++	}
++	return claim, nil
++}
++
++func (g *Game) tombOccupied(zone territory) bool {
++	g.mu.Lock()
++	defer g.mu.Unlock()
++	for a := range g.chat {
++		if h := a.here.Load(); h != nil && zone.includes(h.point) {
++			return true
++		}
++	}
++	return false
++}
++
++func (s *play) enterTomb(n *npc, pages map[string]string) error {
++	id := n.data.ID
++	if id < 31921 || id > 31924 || s.page != pages["quest"] {
++		return s.send(packet{37})
++	}
++	// Consume this exact dialog even when the request fails.
++	s.page = ""
++	s.pageSource = nil
++	if !tombQuestOK(s.journal[620], true) {
++		return s.showPage(n, s.game.stories["noquest"])
++	}
++	entry := &s.game.sepulcherEntry
++	now := s.commandTime()
++	hall := id - 31921
++	group := s.actor.roster()
++	zone := s.game.dwarves.sepulchers[hall]
++	if reason := tombCheck(now, s.actor, group, s.game.tombOccupied(zone)); reason != "" {
++		return s.showPage(n, pages[reason])
++	}
++	visit := newTombVisit(id, now)
++	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
++	defer cancel()
++	var failure string
++	var member string
++	var claim *tombClaim
++	var staged bool
++	ordered := slices.Clone(group.members)
++	slices.SortFunc(ordered, func(a, b *participant) int { return cmp.Compare(a.id, b.id) })
++	for i, a := range ordered {
++		if i > 0 && ordered[i-1].id == a.id {
++			return s.send(packet{37})
++		}
++	}
++	// Serialize stale position flushes with commit and publication, not
++	// with network writes. Independent parties lock disjoint actor sets.
++	if entry.stage != nil {
++		for _, a := range ordered {
++			a.tombMove.Lock()
++		}
++	}
++	rolledBack, err := s.tryExchange(ctx, func(ctx context.Context, q *storage.Queries, tx *sql.Tx) error {
++		visit.tx = tx
++		var costs []tombCost
++		from := position(s.selected)
++		for _, a := range ordered {
++			if a.roster() != group || a.here.Load() == nil {
++				return errRefused
++			}
++			stage, err := lockTombStage(ctx, q, a, 620)
++			if err != nil {
++				return err
++			}
++			if !tombQuestOK(stage, a == s.actor) {
++				failure, member = "-NS", a.name
++				return errRefused
++			}
++			stock, err := q.LockMarketBag(ctx, a.id)
++			if err != nil {
++				return err
++			}
++			cost, slots := tombPrice(a, stock)
++			if cost.pass.ObjectID == 0 {
++				failure, member = "-SE", a.name
++				return errRefused
++			}
++			if a == s.actor {
++				t, _, _ := s.attributes()
++				if tombOverloaded(stock, s.game.defs, t.maxLoad) {
++					failure = "weight"
++					return errRefused
++				}
++			}
++			if !tombNear(s.actor, a, from) {
++				continue
++			}
++			if slots > len(stock) {
++				if err := a.checkQuestSlots(ctx, q, slots); err != nil {
++					return err
++				}
++			}
++			costs = append(costs, cost)
++			visit.actors = append(visit.actors, a)
++		}
++		var err error
++		claim, err = entry.prepare(ctx, q, now, visit, costs)
++		if errors.Is(err, errTombTaken) {
++			failure = "-FULL"
++			return errRefused
++		}
++		if err != nil {
++			return err
++		}
++		if end := s.commandTime(); end.Before(now) || !end.Before(now.Truncate(time.Hour).Add(time.Hour)) {
++			failure = "-NE"
++			return errRefused
++		}
++		for _, a := range ordered {
++			if a.roster() != group || a.here.Load() == nil || tombNear(s.actor, a, from) != slices.Contains(visit.actors, a) {
++				return errRefused
++			}
++		}
++		staged = true
++		return nil
++	})
++	if staged && !rolledBack && err != nil && entry.stage != nil {
++		// Resolve a lost Commit response against the same primary after the
++		// admission lock has drained. Never retry payment on a read error.
++		if committed, checkErr := s.game.tombCommitted(ctx, visit); checkErr == nil {
++			if committed {
++				err = nil
++			} else {
++				rolledBack = true
++			}
++		}
++	}
++	if entry.stage != nil {
++		if staged && !rolledBack {
++			for _, a := range visit.actors {
++				a.tombMoving = true
++			}
++			if err == nil {
++				entry.publish(visit.room)
++			}
++		}
++		for _, a := range ordered {
++			a.tombMove.Unlock()
++		}
++	}
++	// A lost Commit reply cannot authorize a second payment.
++	if claim != nil && (!staged || rolledBack) {
++		entry.release(id, claim)
++	}
++	if err != nil {
++		if !errors.Is(err, errRefused) {
++			return err
++		}
++		if failure == "weight" {
++			return s.send(packet{0x64}.ints(1118, 0))
++		}
++		if failure != "" {
++			return s.showPage(n, strings.ReplaceAll(pages[failure], "%member%", member))
++		}
++		return s.send(packet{37})
++	}
++	for _, a := range visit.actors {
++		a.lootDirty.Store(true)
++	}
++	return s.showPage(n, pages["-OK"])
++}
++
++func tombOverloaded(stock []storage.InterludeItem, defs itemDefs, maxLoad int32) bool {
++	left := (int64(maxLoad)*4 + 4) / 5
++	for _, v := range stock {
++		d, ok := defs[v.ItemID]
++		if !ok || d.weight < 0 || v.Quantity <= 0 {
++			return true
++		}
++		left -= int64(v.Quantity) * int64(d.weight)
++		if left <= 0 {
++			return true
++		}
++	}
++	return left <= 0
++}
+diff --git a/internal/interlude/sepulcher_entry_test.go b/internal/interlude/sepulcher_entry_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..d276c0a7d669acb65c54341af91311ee2d672132
+--- /dev/null
++++ b/internal/interlude/sepulcher_entry_test.go
+@@ -0,0 +1,184 @@
++package interlude
++
++import (
++	"context"
++	"database/sql"
++	"database/sql/driver"
++	"errors"
++	"strings"
++	"testing"
++	"time"
++
++	"l2solo/internal/storage"
++)
++
++func TestTombEntryRules(t *testing.T) {
++	a, b := &participant{id: 1}, &participant{id: 2}
++	r := &partyRoster{members: []*participant{a, b, {id: 3}, {id: 4}}}
++	now := time.Date(2026, 1, 1, 23, 55, 0, 0, time.UTC)
++	for _, tc := range []struct {
++		offset time.Duration
++		leader *participant
++		r      *partyRoster
++		busy   bool
++		want   string
++	}{
++		{0, a, nil, false, "-SP"}, {0, b, r, false, "-NL"}, {0, a, r, true, "-FULL"}, {0, a, &partyRoster{members: r.members[:3]}, false, "-SP"},
++		{-time.Nanosecond, a, r, false, "-NE"}, {0, a, r, false, ""}, {5*time.Minute - time.Nanosecond, a, r, false, ""}, {5 * time.Minute, a, r, false, "-NE"},
++	} {
++		if got := tombCheck(now.Add(tc.offset), tc.leader, tc.r, tc.busy); got != tc.want {
++			t.Fatal(tc, got)
++		}
++	}
++	for _, stage := range []int32{-1, 0, 1, 2, 3} {
++		if tombQuestOK(stage, true) != (stage == 1 || stage == 2) || tombQuestOK(stage, false) != (stage == 1 || stage == 2 || stage == -1) {
++			t.Fatal(stage)
++		}
++	}
++	a.questRadius, b.questRadius = 10, 5
++	b.here.Store(&presence{point: point{z: 715}})
++	if !tombNear(a, b, point{}) {
++		t.Fatal("range boundary")
++	}
++	b.here.Store(&presence{point: point{z: 716}})
++	if tombNear(a, b, point{}) {
++		t.Fatal("out of range")
++	}
++}
++
++func TestTombClaimReplay(t *testing.T) {
++	var entry tombEntry
++	now := time.Now()
++	v := tombVisit{manager: 31921, expires: now.Add(50 * time.Minute), actors: []*participant{{id: 1}, {id: 2}}}
++	first := entry.claim(now, v)
++	if first == nil || entry.claim(now, v) != nil {
++		t.Fatal("duplicate admission")
++	}
++	other := v
++	other.manager = 31922
++	other.actors = []*participant{{id: 2}}
++	if entry.claim(now, other) != nil {
++		t.Fatal("relogin double payment")
++	}
++	other.actors = []*participant{{id: 3}}
++	if entry.claim(now, other) == nil {
++		t.Fatal("independent hall blocked")
++	}
++	entry.release(v.manager, first)
++	if entry.claim(now, v) == nil {
++		t.Fatal("rollback blocked retry")
++	}
++	entry.release(v.manager, first)
++	if entry.claim(now, v) != nil {
++		t.Fatal("late rollback cleared newer visit")
++	}
++	next := v
++	next.expires = v.expires.Add(time.Hour)
++	if entry.claim(v.expires, next) == nil {
++		t.Fatal("expired claim")
++	}
++}
++
++type tombExec struct {
++	storage.DBTX
++	calls []string
++	stale bool
++}
++
++func (e *tombExec) ExecContext(_ context.Context, query string, _ ...any) (sql.Result, error) {
++	e.calls = append(e.calls, strings.Fields(query)[2])
++	if e.stale {
++		return driver.RowsAffected(0), nil
++	}
++	return driver.RowsAffected(1), nil
++}
++
++func TestTombPrice(t *testing.T) {
++	a := &participant{id: 9}
++	stock := []storage.InterludeItem{
++		{ObjectID: 10, ItemID: 7075, Quantity: 2, EquippedSlot: -1},
++		{ObjectID: 11, ItemID: 7260, Quantity: 3, EquippedSlot: -1},
++		{ObjectID: 12, ItemID: 7262, Quantity: 1, EquippedSlot: -1},
++	}
++	c, slots := tombPrice(a, stock)
++	if slots != 2 || !c.brooch || len(c.keys) != 1 {
++		t.Fatal(c, slots)
++	}
++	db := &tombExec{}
++	if err := c.pay(t.Context(), storage.New(db)); err != nil || strings.Join(db.calls, ",") != "SpendStack,RemoveStack" {
++		t.Fatal(db.calls, err)
++	}
++	db.calls = nil
++	db.stale = true
++	if err := c.pay(t.Context(), storage.New(db)); !errors.Is(err, errRefused) || len(db.calls) != 1 {
++		t.Fatal(db.calls, err)
++	}
++	stock[0].Quantity = 1
++	c, slots = tombPrice(a, stock[:2])
++	if slots != 1 || c.brooch || c.used.ObjectID != 0 {
++		t.Fatal(c, slots)
++	}
++	c, _ = tombPrice(a, stock[1:])
++	if err := c.pay(t.Context(), nil); !errors.Is(err, errRefused) {
++		t.Fatal("missing pass")
++	}
++	defs := itemDefs{7075: {weight: 1}}
++	stock[0].Quantity = 79
++	if tombOverloaded(stock[:1], defs, 100) {
++		t.Fatal("below threshold")
++	}
++	stock[0].Quantity++
++	if !tombOverloaded(stock[:1], defs, 100) {
++		t.Fatal("80 percent")
++	}
++}
++
++func TestTombDialogSource(t *testing.T) {
++	s, _ := peerPair(t)
++	n := &npc{id: 707, data: &npcData{ID: 31921}, point: position(s.selected)}
++	s.visible = map[int32]*npc{n.id: n}
++	pages := map[string]string{"quest": `<a action="bypass -h Script FourSepulchers ENTER">`, "-SP": "party"}
++	s.game.dwarves = &dwarfPack{managers: map[int32]map[string]string{31921: pages}}
++	s.target, s.pageSource, s.page = n.id, n, `<a action="bypass Script">`
++	s.journal[620] = 1
++	if ok, _ := s.dwarfDialog(tombEnter); ok {
++		t.Fatal("unauthorized bypass")
++	}
++	for _, cmd := range []string{"Script", tombEnter} {
++		if ok, err := s.dwarfDialog(cmd); err != nil || !ok {
++			t.Fatal(cmd, err)
++		}
++	}
++	if s.page != pages["-SP"] {
++		t.Fatal(s.page)
++	}
++	if ok, _ := s.dwarfDialog(tombEnter); ok {
++		t.Fatal("replayed bypass")
++	}
++}
++
++func TestTombPaymentRequiresEncounter(t *testing.T) {
++	var entry tombEntry
++	db := &tombExec{}
++	q := storage.New(db)
++	now := time.Now()
++	a := &participant{id: 1}
++	visit := tombVisit{manager: 31921, actors: []*participant{a}, expires: now.Add(50 * time.Minute)}
++	cost := []tombCost{{actor: a, pass: storage.InterludeItem{ObjectID: 10, ItemID: 7075, Quantity: 1, EquippedSlot: -1}, brooch: true}}
++	if c, err := entry.prepare(t.Context(), q, now, visit, cost); c != nil || !errors.Is(err, errRefused) || len(db.calls) != 0 {
++		t.Fatal("charged without encounter", err)
++	}
++	entry.stage = func(context.Context, *storage.Queries, tombVisit) error { return context.DeadlineExceeded }
++	c, err := entry.prepare(t.Context(), q, now, visit, cost)
++	if c == nil || !errors.Is(err, context.DeadlineExceeded) || len(db.calls) != 0 {
++		t.Fatal("charged on failed handoff", err)
++	}
++	entry.release(visit.manager, c)
++	entry.stage = func(context.Context, *storage.Queries, tombVisit) error { return nil }
++	if _, err = entry.prepare(t.Context(), q, now, visit, cost); err != nil || len(db.calls) != 1 || db.calls[0] != "RemoveStack" {
++		t.Fatal(err, db.calls)
++	}
++	if _, err = entry.prepare(t.Context(), q, now, visit, cost); !errors.Is(err, errTombTaken) || len(db.calls) != 1 {
++		t.Fatal("repeated payment", err, db.calls)
++	}
++}
+diff --git a/internal/interlude/sepulcher_live.go b/internal/interlude/sepulcher_live.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..5c5e53c1f61691d741880c2c12e9cf65a52db1c1
+--- /dev/null
++++ b/internal/interlude/sepulcher_live.go
+@@ -0,0 +1,276 @@
++package interlude
++
++import (
++	"context"
++	"database/sql"
++	"errors"
++	"math"
++	"math/rand/v2"
++	"slices"
++	"time"
++
++	"l2solo/internal/storage"
++)
++
++// Called on restoration before accepting connections, or under r.mu.
++// Never hold the shared temporary spawn lock during persistence.
++func (g *Game) syncTombNPCs(r *tombRoom, now time.Time) {
++	r.gateUntil.Store(r.state.Second.GateUntil)
++	if !now.Before(r.until) || now.UnixMilli() < r.state.Opens {
++		return
++	}
++	w := &g.spirits
++	w.mu.Lock()
++	defer w.mu.Unlock()
++	spawn := func(id int32, at point, heading int32) *npc {
++		n := g.spawnTemporaryLocked(g.dwarves.summons[id], at, r.until)
++		n.heading = heading
++		n.tomb = r
++		return n
++	}
++	if !r.state.Opened {
++		if r.box == nil {
++			heading := int32(32768)
++			if r.hall >= 2 {
++				heading = 49152
++			}
++			r.box = spawn(31468, tombBoxes[r.hall], heading)
++		}
++		return
++	}
++	if r.box != nil && (r.state.Second.GateUntil == 0 || r.state.Second.Round > 0) {
++		delete(w.live, r.box)
++		r.box = nil
++	}
++	for i, v := range g.dwarves.firstRoom[r.hall] {
++		if r.state.Dead&(1<<i) == 0 && r.mobs[i] == nil {
++			r.mobs[i] = spawn(v.ID, v.at(), v.Heading)
++		}
++	}
++	if r.state.Second.GateUntil != 0 {
++		g.syncSecond(r, spawn)
++		return
++	}
++	if r.state.Taken {
++		if r.key != nil {
++			delete(w.live, r.key)
++			r.key = nil
++		}
++	} else if k := r.state.Key; k != nil && r.key == nil {
++		r.key = spawn(31467, point{k[0], k[1], k[2]}, 0)
++	}
++}
++
++func (e *tombEntry) roomFor(a *participant, now time.Time) *tombRoom {
++	e.mu.Lock()
++	defer e.mu.Unlock()
++	for i, c := range e.claims {
++		r := e.rooms[i]
++		if r != nil && !now.Before(r.until) {
++			e.rooms[i] = nil
++			continue
++		}
++		if r != nil && c != nil && c.until.Equal(r.until) && slices.Contains(c.ids, a.id) {
++			return r
++		}
++	}
++	return nil
++}
++
++// Only the owning session changes its position and sends TeleportToLocation.
++// A reconnect loads its saved position instead of replaying the old transfer.
++func (r *tombRoom) arrive(g *Game, a *participant, now time.Time) (point, bool) {
++	r.mu.Lock()
++	defer r.mu.Unlock()
++	if !now.Before(r.until) {
++		return point{}, false
++	}
++	at, ok := r.pending[a]
++	delete(r.pending, a)
++	if !r.state.Opened && r.box == nil {
++		g.syncTombNPCs(r, now)
++	}
++	return at, ok
++}
++func (s *play) tickTomb(now time.Time) error {
++	g := s.game
++	r := g.sepulcherEntry.roomFor(s.actor, now)
++	if r != nil {
++		if at, ok := r.arrive(g, s.actor, now); ok {
++			if err := s.stopAttack(); err != nil {
++				return err
++			}
++			s.pending = nil
++			s.pageSource = nil
++			s.actor.tombMove.Lock()
++			s.actor.tombMoving = false
++			s.actor.tombMove.Unlock()
++			return s.finishTravel(at)
++		}
++	}
++	if r != s.tombView && s.tombView != nil {
++		if err := s.syncTombDoors(nil, now); err != nil {
++			return err
++		}
++	}
++	here := position(s.selected)
++	for i, z := range g.dwarves.sepulchers {
++		if !z.includes(here) {
++			continue
++		}
++		if r != nil && i == r.hall {
++			if err := s.checkBeetles(r, now); err != nil {
++				return err
++			}
++			return s.syncTombDoors(r, now)
++		}
++		// Expiry also covers logging in after the last participant disconnected.
++		choices := g.restart.town(here, s.base().race)
++		if len(choices) == 0 {
++			return errors.New("no tomb exit town")
++		}
++		if err := s.stopAttack(); err != nil {
++			return err
++		}
++		s.pending = nil
++		s.pageSource = nil
++		return s.travelTo(choices[rand.IntN(len(choices))], 0)
++	}
++	return nil
++}
++
++func (r *tombRoom) transition(n *npc, now time.Time) (tombRecord, bool) {
++	next := r.state
++	if n == nil || n.tomb != r || !now.Before(r.until) || now.UnixMilli() < next.Opens {
++		return next, false
++	}
++	switch {
++	case n == r.box && !next.Opened:
++		next.Opened = true
++	case n == r.box && next.Second.GateUntil != 0 && next.Second.Round == 0:
++		next.Second.Round = 1
++		next.Second.Check = now.Add(5 * time.Second).UnixMilli()
++	case n == r.key && next.Second.Ready && !next.Second.Taken:
++		next.Second.Taken = true
++	case n == r.key && next.Key != nil && !next.Taken:
++		next.Taken = true
++	default:
++		if slot := slices.Index(r.beetles[:], n); slot >= 0 {
++			return next.beetleDeath(n, slot, now)
++		}
++		i := slices.Index(r.mobs[:], n)
++		if !next.Opened || i < 0 || next.Dead&(1<<i) != 0 {
++			return next, false
++		}
++		next.Dead |= 1 << i
++		if n.data.ID == 18120 {
++			at := n.location()
++			next.Key = &[3]int32{at.x, at.y, at.z}
++		}
++	}
++	return next, true
++}
++
++func (a *participant) receiveTombKey(ctx context.Context, q *storage.Queries) error {
++	stage, err := lockTombStage(ctx, q, a, 620)
++	if err != nil {
++		return err
++	}
++	if !tombQuestOK(stage, false) {
++		return errRefused
++	}
++	stock, err := q.LockMarketBag(ctx, a.id)
++	if err != nil {
++		return err
++	}
++	for _, v := range stock {
++		if v.ItemID != 7260 {
++			continue
++		}
++		if v.Quantity <= 0 || v.Quantity == math.MaxInt32 || v.EquippedSlot != -1 {
++			return errRefused
++		}
++		_, err = q.AddInterludeStack(ctx, storage.AddInterludeStackParams{OwnerName: a.owner, CharacterID: a.id, ObjectID: v.ObjectID, ItemID: 7260, Amount: 1})
++		return err
++	}
++	if err := a.checkQuestSlots(ctx, q, len(stock)+1); err != nil {
++		return err
++	}
++	_, err = q.StoreInterludeLoot(ctx, storage.StoreInterludeLootParams{OwnerName: a.owner, ObjectID: a.id, TemplateID: 7260, Amount: 1})
++	return err
++}
++
++func (s *play) tombChest(n *npc, now time.Time) error {
++	if !s.ownsCharacter() || s.serviceNPC() != n {
++		return s.send(packet{37})
++	}
++	if err := s.applyTombEvent(n, now); err != nil {
++		return s.exchangeResult(err)
++	}
++	return s.send(packet{37})
++}
++func (s *play) inTombWith(n *npc, now time.Time) bool {
++	r := n.tomb
++	if r == nil || s.actor == nil || s.game.sepulcherEntry.roomFor(s.actor, now) != r {
++		return false
++	}
++	zone := s.game.dwarves.sepulchers[r.hall]
++	return zone.includes(position(s.selected)) && zone.includes(n.location()) && !s.game.dwarves.blocksTomb(r, position(s.selected), n.location(), now)
++}
++
++func (s *play) applyTombEvent(n *npc, now time.Time) error {
++	r := n.tomb
++	if !s.inTombWith(n, now) {
++		return errRefused
++	}
++	r.mu.Lock()
++	defer r.mu.Unlock()
++	next, ok := r.transition(n, now)
++	if !ok {
++		return errRefused
++	}
++	key := n == r.key
++	var write func(context.Context, *storage.Queries) error
++	if key {
++		write = s.actor.receiveTombKey
++	}
++	return s.persistTomb(r, next, now, write)
++}
++
++// Caller holds the hall lock. Update the inventory and the revision together.
++func (s *play) persistTomb(r *tombRoom, next tombRecord, now time.Time, write func(context.Context, *storage.Queries) error) error {
++	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
++	defer cancel()
++	staged := false
++	_, err := s.tryExchange(ctx, func(ctx context.Context, q *storage.Queries, tx *sql.Tx) error {
++		if write != nil {
++			if err := write(ctx, q); err != nil {
++				return err
++			}
++		}
++		if err := r.save(ctx, tx, s.game.server.ID, next); err != nil {
++			return err
++		}
++		staged = true
++		return nil
++	})
++	if err != nil {
++		if !staged {
++			return err
++		}
++		ok, probe := r.committed(ctx, s.game, next)
++		if probe != nil {
++			return errors.Join(errKillUnknown, err, probe)
++		}
++		if !ok {
++			return err
++		}
++	}
++	r.state = next
++	r.rev++
++	s.game.syncTombNPCs(r, now)
++	if write != nil {
++		s.actor.lootDirty.Store(true)
++	}
++	return nil
++}
+diff --git a/internal/interlude/sepulcher_room.go b/internal/interlude/sepulcher_room.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..99c22a035b685d09e95f6d9d1c887fdfee2fabfa
+--- /dev/null
++++ b/internal/interlude/sepulcher_room.go
+@@ -0,0 +1,337 @@
++// CT0 FourSepulchers.java and FourSepulchers.xml, ed70be1.
++package interlude
++
++import (
++	"context"
++	"database/sql"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"math/rand/v2"
++	"path/filepath"
++	"slices"
++	"sync"
++	"sync/atomic"
++	"time"
++
++	"l2solo/internal/storage"
++)
++
++var tombStarts = [4]point{{181632, -85587, -7218}, {179963, -88978, -7218}, {173217, -86132, -7218}, {175608, -82296, -7218}}
++var tombBoxes = [4]point{{182074, -85579, -7216}, {180375, -88968, -7216}, {173218, -85703, -7216}, {175601, -81905, -7216}}
++
++type tombSpawn struct {
++	Hall    int   `xml:"sepulcherId,attr"`
++	Wave    int   `xml:"wave,attr"`
++	ID      int32 `xml:"npcId,attr"`
++	X       int32 `xml:"x,attr"`
++	Y       int32 `xml:"y,attr"`
++	Z       int32 `xml:"z,attr"`
++	Heading int32 `xml:"heading,attr"`
++}
++
++func (v tombSpawn) at() point { return point{v.X, v.Y, v.Z} }
++
++func (p *gamePack) loadFirstRoom(root string, d *dwarfPack) error {
++	var doc struct {
++		Rows []tombSpawn `xml:"spawn"`
++	}
++	if err := readDataXML(filepath.Join(root, "data/scripts/ai/areas/ImperialTomb/FourSepulchers/FourSepulchers.xml"), &doc); err != nil {
++		return err
++	}
++	for _, v := range doc.Rows {
++		if v.Wave != 1 && v.Wave != 2 {
++			continue
++		}
++		i := v.Hall - 1
++		if i < 0 || i >= 4 || !d.sepulchers[i].includes(v.at()) || v.Heading < 0 || v.Heading > 65535 {
++			return fmt.Errorf("invalid first room spawn %+v", v)
++		}
++		if v.Wave == 2 {
++			if v.ID != 18141 {
++				return fmt.Errorf("invalid beetle %d", v.ID)
++			}
++			d.secondRoom[i] = append(d.secondRoom[i], v)
++			continue
++		}
++		d.firstRoom[i] = append(d.firstRoom[i], v)
++	}
++	for i, wave := range d.firstRoom {
++		counts := map[int32]int{}
++		for _, v := range wave {
++			counts[v.ID]++
++		}
++		if len(d.secondRoom[i]) != 10 || !d.sepulchers[i].includes(tombSecondBoxes[i]) || len(wave) != 15 || counts[18120] != 1 || counts[18132] != 4 || counts[18133] != 4 || counts[18137] != 6 || !d.sepulchers[i].includes(tombStarts[i]) || !d.sepulchers[i].includes(tombBoxes[i]) {
++			return fmt.Errorf("invalid first room %d", i+1)
++		}
++	}
++	for _, batch := range []string{"18100-18199.xml", "31400-31499.xml"} {
++		defs, err := readXMLNPCBatch(filepath.Join(root, "data/stats/npcs", batch))
++		if err != nil {
++			return err
++		}
++		for _, def := range defs {
++			switch def.ID {
++			case 18120, 18132, 18133, 18137, 18141:
++				// XML supplies acquire XP/SP without an ordinary drop group.
++				a := def.Stats.Attack
++				if def.Type != "Monster" || def.Level != 81 || def.Reward.XP <= 0 || def.Reward.SP <= 0 || !finitePositive(def.Stats.HP.Value) || !finitePositive(def.Stats.Defence.Magic) || !finitePositive(def.Stats.Defence.Physical) || !finitePositive(a.Power) || a.Speed <= 0 {
++					return fmt.Errorf("invalid tomb monster %d", def.ID)
++				}
++				def.armed, err = p.monsterArmed(root, def.Equipment.RightHand)
++				if err != nil {
++					return err
++				}
++			case 31467, 31468:
++				if def.Type != "Folk" {
++					return fmt.Errorf("invalid tomb chest %d", def.ID)
++				}
++			default:
++				continue
++			}
++			d.summons[def.ID] = def
++		}
++	}
++	for _, id := range []int32{18120, 18132, 18133, 18137, 18141, 31467, 31468} {
++		if d.summons[id] == nil {
++			return fmt.Errorf("missing tomb npc %d", id)
++		}
++	}
++	return nil
++}
++
++// Membership is immutable for a visit. Dead is a mask in XML spawn order.
++// Store timestamps and the actual key chest position, never live pointers.
++type tombRecord struct {
++	Second  tombSecond
++	Members []int32
++	Opens   int64
++	Opened  bool
++	Dead    uint16
++	Key     *[3]int32
++	Taken   bool
++}
++type tombRoom struct {
++	spawnRound int
++	beetles    [10]*npc
++	gateUntil  atomic.Int64
++	members    []int32
++	zone       territory
++	mu         sync.Mutex
++	hall       int
++	until      time.Time
++	rev        int
++	state      tombRecord
++	pending    map[*participant]point
++	box, key   *npc
++	mobs       [15]*npc
++}
++
++func newTombVisit(id int32, now time.Time) tombVisit {
++	// Java delays by a whole number of minutes, retaining seconds.
++	opens := now.Add(time.Duration(60-now.UTC().Minute()) * time.Minute)
++	until := now.Add(50 * time.Minute).Truncate(time.Millisecond)
++	r := &tombRoom{hall: int(id - 31921), until: until, pending: map[*participant]point{}, state: tombRecord{Opens: opens.UnixMilli()}}
++	return tombVisit{manager: id, expires: until, room: r}
++}
++
++func (e *tombEntry) publish(r *tombRoom) {
++	e.mu.Lock()
++	defer e.mu.Unlock()
++	r.members = slices.Clone(r.state.Members)
++	e.rooms[r.hall] = r
++}
++
++func (g *Game) tombLanding(i int) (point, error) {
++	origin := tombStarts[i]
++	if g.geo == nil {
++		return point{}, errRefused
++	}
++	if _, ok := g.geo.entrySurface(origin); !ok {
++		return point{}, errRefused
++	}
++	for range 32 {
++		at := point{origin.x + rand.Int32N(161) - 80, origin.y + rand.Int32N(161) - 80, origin.z}
++		if distance3(origin, at) > 80 || !g.geo.canMoveToTarget(origin, at, geoPolicy{avoidObstructed: true, pathfinding: true}) {
++			continue
++		}
++		if z, ok := g.geo.entrySurface(at); ok {
++			at.z = z.z
++			if g.dwarves.sepulchers[i].includes(at) {
++				return at, nil
++			}
++		}
++	}
++	return origin, nil
++}
++
++func (g *Game) stageTomb(ctx context.Context, q *storage.Queries, v tombVisit) error {
++	r := v.room
++	if r == nil || v.tx == nil || len(v.actors) == 0 || g.server.ID <= 0 || r.hall < 0 || r.hall >= 4 || int(v.manager) != 31921+r.hall || !v.expires.Equal(r.until) {
++		return errRefused
++	}
++	for _, a := range v.actors {
++		at, err := g.tombLanding(r.hall)
++		if err != nil {
++			return err
++		}
++		r.zone = g.dwarves.sepulchers[r.hall]
++		r.pending[a] = at
++		r.state.Members = append(r.state.Members, a.id)
++		n, err := q.SaveInterludePosition(ctx, storage.SaveInterludePositionParams{OwnerName: a.owner, ObjectID: a.id, PosX: at.x, PosY: at.y, PosZ: at.z})
++		if err != nil {
++			return err
++		}
++		if n != 1 {
++			return errRefused
++		}
++	}
++	if !r.valid(g.dwarves) {
++		return errRefused
++	}
++	raw, err := json.Marshal(r.state)
++	if err != nil {
++		return err
++	}
++	// Only admission is serialized per world. Check all four durable rosters
++	// after acquiring the lock, including visits held by a previous process.
++	if _, err = v.tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(620, $1::integer)", g.server.ID); err != nil {
++		return err
++	}
++	res, err := v.tx.ExecContext(ctx, `INSERT INTO public.four_sepulchers AS f(server_id,manager,expires_ms,visit)
++ SELECT $1,$2,$3,$4::jsonb WHERE NOT EXISTS (
++ SELECT FROM public.four_sepulchers x WHERE x.server_id=$1 AND x.expires_ms>extract(epoch FROM clock_timestamp())*1000
++ AND (x.manager=$2 OR EXISTS (SELECT FROM jsonb_array_elements(x.visit->'Members') m(id)
++ WHERE ($4::jsonb->'Members') @> jsonb_build_array(m.id))))
++ ON CONFLICT(server_id,manager) DO UPDATE SET expires_ms=excluded.expires_ms,visit=excluded.visit,revision=0
++ WHERE f.expires_ms<=extract(epoch FROM clock_timestamp())*1000`, g.server.ID, v.manager, r.until.UnixMilli(), string(raw))
++	if err != nil {
++		return err
++	}
++	n, err := res.RowsAffected()
++	if err != nil {
++		return err
++	}
++	if n != 1 {
++		return errTombTaken
++	}
++	return nil
++}
++
++// Deliberately unreachable in production until the remaining waves, doors
++// and final exit are available. No operator flag can bypass this barrier.
++const tombScenarioComplete = false
++
++func (g *Game) initTombs(ctx context.Context, now time.Time) (err error) {
++	if g.dwarves == nil || len(g.dwarves.managers) != 4 || !tombScenarioComplete {
++		return nil
++	}
++	e := &g.sepulcherEntry
++	rows, err := g.db.QueryContext(ctx, `SELECT manager,expires_ms,revision,visit FROM public.four_sepulchers
++ WHERE server_id=$1 AND expires_ms>$2 ORDER BY manager`, g.server.ID, now.UnixMilli())
++	if err != nil {
++		return err
++	}
++	defer func() { err = errors.Join(err, rows.Close()) }()
++	for rows.Next() {
++		var manager int32
++		var end int64
++		var raw []byte
++		r := &tombRoom{}
++		if err := rows.Scan(&manager, &end, &r.rev, &raw); err != nil {
++			return err
++		}
++		r.hall = int(manager - 31921)
++		r.until = time.UnixMilli(end)
++		if err := json.Unmarshal(raw, &r.state); err != nil {
++			return err
++		}
++		if !r.valid(g.dwarves) || e.claim(now, r.visit()) == nil {
++			return errors.New("invalid or conflicting tomb visit")
++		}
++		r.zone = g.dwarves.sepulchers[r.hall]
++		e.publish(r)
++		g.syncTombNPCs(r, now)
++	}
++	if err := rows.Err(); err != nil {
++		return err
++	}
++	e.stage = g.stageTomb
++	return nil
++}
++func (r *tombRoom) visit() tombVisit {
++	v := tombVisit{manager: int32(r.hall + 31921), expires: r.until}
++	for _, id := range r.state.Members {
++		v.actors = append(v.actors, &participant{id: id})
++	}
++	return v
++}
++func (r *tombRoom) valid(d *dwarfPack) bool {
++	st := r.state
++	if r.hall < 0 || r.hall >= 4 || len(st.Members) == 0 || len(st.Members) > 9 || st.Opens <= 0 || st.Opens >= r.until.UnixMilli() || st.Dead >= 1<<15 || !st.Opened && st.Dead != 0 || st.Taken && st.Key == nil {
++		return false
++	}
++	start := r.until.Add(-50 * time.Minute)
++	if start.UTC().Minute() < 55 || st.Opens != start.Add(time.Duration(60-start.UTC().Minute())*time.Minute).UnixMilli() || len(d.firstRoom[r.hall]) != 15 {
++		return false
++	}
++	for i, id := range st.Members {
++		if id <= 0 || slices.Contains(st.Members[:i], id) {
++			return false
++		}
++	}
++	for i, v := range d.firstRoom[r.hall] {
++		if v.ID == 18120 && (st.Dead&(1<<i) != 0) != (st.Key != nil) {
++			return false
++		}
++	}
++	if !st.validSecond(r.until, d, r.hall) {
++		return false
++	}
++	return st.Key == nil || d.sepulchers[r.hall].includes(point{st.Key[0], st.Key[1], st.Key[2]})
++}
++
++// Per-hall lock held by caller. CAS rejects a delayed event from an older
++// visit even if another party now occupies this hall.
++func (r *tombRoom) save(ctx context.Context, tx *sql.Tx, server int32, next tombRecord) error {
++	raw, err := json.Marshal(next)
++	if err != nil {
++		return err
++	}
++	res, err := tx.ExecContext(ctx, `UPDATE public.four_sepulchers SET revision=revision+1,visit=$1::jsonb
++ WHERE server_id=$2 AND manager=$3 AND revision=$4 AND expires_ms=$5
++ AND expires_ms>extract(epoch FROM clock_timestamp())*1000`, string(raw), server, 31921+r.hall, r.rev, r.until.UnixMilli())
++	if err != nil {
++		return err
++	}
++	n, err := res.RowsAffected()
++	if err != nil {
++		return err
++	}
++	if n != 1 {
++		return errRefused
++	}
++	return nil
++}
++
++func (g *Game) tombCommitted(parent context.Context, v tombVisit) (bool, error) {
++	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 2*time.Second)
++	defer cancel()
++	tx, err := g.db.BeginTx(ctx, nil)
++	if err != nil {
++		return false, err
++	}
++	defer func() { _ = tx.Rollback() }()
++	if _, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(620, $1::integer)", g.server.ID); err != nil {
++		return false, err
++	}
++	raw, err := json.Marshal(v.room.state.Members)
++	if err != nil {
++		return false, err
++	}
++	var committed bool
++	err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT FROM public.four_sepulchers
++ WHERE server_id=$1 AND manager=$2 AND expires_ms=$3 AND visit->'Members'=$4::jsonb)`,
++		g.server.ID, v.manager, v.expires.UnixMilli(), string(raw)).Scan(&committed)
++	return committed, err
++}
+diff --git a/internal/interlude/sepulcher_room_test.go b/internal/interlude/sepulcher_room_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..57167220672238fe717b3395d8596847631075ec
+--- /dev/null
++++ b/internal/interlude/sepulcher_room_test.go
+@@ -0,0 +1,213 @@
++package interlude
++
++import (
++	"encoding/json"
++	"testing"
++	"time"
++)
++
++func tombFixture() *Game {
++	d := &dwarfPack{summons: map[int32]*npcData{}}
++	for _, id := range []int32{31467, 31468, 18120, 18132} {
++		def := &npcData{ID: id, Type: "Folk"}
++		if id < 30000 {
++			def.Type = "Monster"
++			def.Stats.HP.Value = 100
++		}
++		d.summons[id] = def
++	}
++	for i, p := range tombBoxes {
++		x, y := p.x, p.y
++		d.sepulchers[i] = territory{Min: -7300, Max: -7100, Nodes: []xy{{x - 600, y - 600}, {x + 600, y - 600}, {x + 600, y + 600}, {x - 600, y + 600}}}
++		for j := range 15 {
++			id := int32(18132)
++			if j == 0 {
++				id = 18120
++			}
++			d.firstRoom[i] = append(d.firstRoom[i], tombSpawn{ID: id, X: x + int32(j), Y: y, Z: p.z})
++		}
++	}
++	return &Game{gamePack: gamePack{dwarves: d}}
++}
++
++func TestTombClockAndTransfer(t *testing.T) {
++	now := time.Date(2026, 1, 1, 23, 55, 42, 0, time.UTC)
++	g := tombFixture()
++	g.dwarves.managers = map[int32]map[string]string{31921: {}, 31922: {}, 31923: {}, 31924: {}}
++	if err := g.initTombs(t.Context(), now); err != nil || g.sepulcherEntry.stage != nil {
++		t.Fatal("incomplete scenario enabled", err)
++	}
++	e := &g.sepulcherEntry
++	for i := range 4 {
++		v := newTombVisit(31921+int32(i), now)
++		r := v.room
++		a := &participant{id: int32(i + 1)}
++		v.actors = []*participant{a}
++		r.state.Members = []int32{a.id}
++		r.pending[a] = tombStarts[i]
++		if e.claim(now, v) == nil {
++			t.Fatal(i)
++		}
++		e.publish(r)
++		if e.roomFor(a, now) != r || !r.until.Equal(now.Add(50*time.Minute)) {
++			t.Fatal("wrong room", i)
++		}
++		if at, ok := r.arrive(g, a, now); !ok || at != tombStarts[i] {
++			t.Fatal(at, ok)
++		}
++		if _, ok := r.arrive(g, a, now); ok {
++			t.Fatal("second transfer")
++		}
++		reconnect := &participant{id: a.id}
++		if e.roomFor(reconnect, now) != r {
++			t.Fatal("lost membership")
++		}
++		if _, ok := r.arrive(g, reconnect, now); ok {
++			t.Fatal("replayed after reconnect")
++		}
++		start := now.Add(5 * time.Minute)
++		g.syncTombNPCs(r, start.Add(-time.Millisecond))
++		if r.box != nil {
++			t.Fatal("early chest")
++		}
++		g.syncTombNPCs(r, start)
++		first := r.box
++		g.syncTombNPCs(r, start)
++		if first == nil || r.box != first || first.location() != tombBoxes[i] {
++			t.Fatal("chest", i)
++		}
++	}
++	if len(g.spirits.snapshot(now.Add(6*time.Minute))) != 4 {
++		t.Fatal("room isolation")
++	}
++	end := now.Add(50 * time.Minute)
++	if len(g.spirits.snapshot(end)) != 0 || e.roomFor(&participant{id: 1}, end) != nil {
++		t.Fatal("expired room")
++	}
++}
++
++func TestTombFirstWaveRestore(t *testing.T) {
++	now := time.Date(2026, 1, 1, 12, 59, 0, 0, time.UTC)
++	g := tombFixture()
++	r := newTombVisit(31921, now).room
++	r.state.Members = []int32{1, 2, 3, 4}
++	now = now.Add(time.Minute)
++	g.syncTombNPCs(r, now)
++	advance := func(n *npc) {
++		t.Helper()
++		next, ok := r.transition(n, now)
++		if !ok {
++			t.Fatal("transition refused")
++		}
++		r.state = next
++		g.syncTombNPCs(r, now)
++		if _, ok := r.transition(n, now); ok {
++			t.Fatal("duplicate event")
++		}
++	}
++	advance(r.box)
++	if len(g.spirits.snapshot(now)) != 15 {
++		t.Fatal("first wave")
++	}
++	if _, ok := r.transition(&npc{tomb: r, data: g.dwarves.summons[18120]}, now); ok {
++		t.Fatal("foreign spawn")
++	}
++	if _, ok := r.transition(r.mobs[0], r.until); ok {
++		t.Fatal("late kill")
++	}
++	advance(r.mobs[1])
++	if r.key != nil {
++		t.Fatal("non-officer key")
++	}
++	advance(r.mobs[0])
++	if r.key == nil || r.key.location() != r.mobs[0].location() {
++		t.Fatal("officer chest")
++	}
++	old := r.key
++	restore := func() {
++		t.Helper()
++		raw, err := json.Marshal(r.state)
++		if err != nil {
++			t.Fatal(err)
++		}
++		r = &tombRoom{hall: r.hall, until: r.until}
++		g = tombFixture()
++		if err := json.Unmarshal(raw, &r.state); err != nil || !r.valid(g.dwarves) {
++			t.Fatal("invalid snapshot", err)
++		}
++		g.syncTombNPCs(r, now)
++	}
++	restore()
++	if r.mobs[0] != nil || r.mobs[1] != nil || r.key == nil || len(g.spirits.snapshot(now)) != 14 {
++		t.Fatal("resurrection or missing key")
++	}
++	if _, ok := r.transition(old, now); ok {
++		t.Fatal("stale chest")
++	}
++	advance(r.key)
++	restore()
++	if !r.state.Taken || r.key != nil || len(g.spirits.snapshot(now)) != 13 {
++		t.Fatal("key replay")
++	}
++	r.state.Members = []int32{1, 1}
++	if r.valid(g.dwarves) {
++		t.Fatal("duplicate member")
++	}
++}
++
++func TestTombContendedClaim(t *testing.T) {
++	var e tombEntry
++	now := time.Now()
++	v := newTombVisit(31921, now)
++	v.actors = []*participant{{id: 1}}
++	start := make(chan struct{})
++	result := make(chan bool, 2)
++	for range 2 {
++		go func() { <-start; result <- e.claim(now, v) != nil }()
++	}
++	close(start)
++	a, b := <-result, <-result
++	if a == b {
++		t.Fatal("expected exactly one reservation")
++	}
++}
++
++func TestTombDisconnectBeforeTransfer(t *testing.T) {
++	s, _ := peerPair(t)
++	s.game.sepulcherEntry.stage = s.game.stageTomb
++	s.actor.tombMoving = true
++	s.move.dirty = true
++	if err := s.savePosition(t.Context()); err != nil {
++		t.Fatal(err)
++	}
++	s.leave()
++	if s.move.dirty {
++		t.Fatal("logout would save stale position")
++	}
++}
++
++func TestTombRejectCrossHallAndLateHits(t *testing.T) {
++	g := tombFixture()
++	now := time.Date(2026, 1, 1, 12, 59, 0, 0, time.UTC)
++	a := &participant{id: 1}
++	s := &play{game: g, selected: &character{PosX: tombBoxes[0].x, PosY: tombBoxes[0].y, PosZ: tombBoxes[0].z}}
++	s.actor = a
++	v := newTombVisit(31921, now)
++	v.actors = []*participant{a}
++	if g.sepulcherEntry.claim(now, v) == nil {
++		t.Fatal("claim")
++	}
++	g.sepulcherEntry.publish(v.room)
++	n := &npc{point: tombBoxes[0], tomb: v.room}
++	if !s.inTombWith(n, now) {
++		t.Fatal("own room")
++	}
++	n.point = tombBoxes[1]
++	if s.inTombWith(n, now) {
++		t.Fatal("monster outside room")
++	}
++	n.point = tombBoxes[0]
++	if s.inTombWith(n, v.expires) {
++		t.Fatal("expired hit")
++	}
++}
+diff --git a/internal/interlude/sepulcher_second.go b/internal/interlude/sepulcher_second.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..c25b32d5984b381fdc5ebbf09931ac68c203ce66
+--- /dev/null
++++ b/internal/interlude/sepulcher_second.go
+@@ -0,0 +1,117 @@
++package interlude
++
++import (
++	"math/rand/v2"
++	"time"
++)
++
++// CT0 FourSepulchers.WAVE_DEFEATED_CHECK only tracks the second
++// wave, even when some first-room opponents survived the officer.
++var tombSecondBoxes = [4]point{{183868, -85577, -7216}, {182151, -88962, -7216}, {173206, -83929, -7216}, {175619, -80094, -7216}}
++
++const allBeetles = 1<<10 - 1
++
++type tombSecond struct {
++	GateUntil    int64
++	Round        int
++	Dead         uint16
++	Check        int64
++	Last         [3]int32
++	Ready, Taken bool
++}
++
++func (st tombRecord) validSecond(end time.Time, d *dwarfPack, i int) bool {
++	b := st.Second
++	if b.GateUntil == 0 {
++		return b == (tombSecond{})
++	}
++	if !st.Taken || b.GateUntil < st.Opens+15000 || b.GateUntil > end.UnixMilli()+15000 || len(d.secondRoom[i]) != 10 {
++		return false
++	}
++	if b.Round == 0 {
++		return b == (tombSecond{GateUntil: b.GateUntil})
++	}
++	if b.Round < 1 || b.Dead > allBeetles || b.Check < b.GateUntil-10000 || b.Ready && b.Dead != allBeetles || b.Taken && !b.Ready {
++		return false
++	}
++	return b.Dead != allBeetles || d.sepulchers[i].includes(point{b.Last[0], b.Last[1], b.Last[2]})
++}
++func (st tombRecord) beetleDeath(n *npc, slot int, now time.Time) (tombRecord, bool) {
++	b := &st.Second
++	if b.Round == 0 || b.Ready || b.Dead&(1<<slot) != 0 {
++		return st, false
++	}
++	b.Dead |= 1 << slot
++	if b.Dead == allBeetles {
++		at := n.location()
++		b.Last = [3]int32{at.x, at.y, at.z}
++		// Skip polls that would have seen a living opponent.
++		if ms := now.UnixMilli(); ms > b.Check {
++			b.Check += ((ms - b.Check + 4999) / 5000) * 5000
++		}
++	}
++	return st, true
++}
++
++func (st tombRecord) poll(now time.Time, repeat func() bool) (tombRecord, bool) {
++	b := &st.Second
++	if b.Round == 0 || b.Ready || b.Dead != allBeetles || now.UnixMilli() < b.Check {
++		return st, false
++	}
++	if repeat() {
++		*b = tombSecond{GateUntil: b.GateUntil, Round: b.Round + 1, Check: now.Add(5 * time.Second).UnixMilli()}
++	} else {
++		b.Ready = true
++	}
++	return st, true
++}
++
++func (s *play) checkBeetles(r *tombRoom, now time.Time) error {
++	r.mu.Lock()
++	defer r.mu.Unlock()
++	if !now.Before(r.until) {
++		return nil
++	}
++	next, ok := r.state.poll(now, func() bool { return rand.IntN(2) == 0 })
++	if !ok {
++		return nil
++	}
++	if err := s.persistTomb(r, next, now, nil); err != nil {
++		return err
++	}
++	return nil
++}
++
++// Under both r.mu and the temporary NPC lock. Never re-use a pointer
++// from a previous wave, including when a late hit was already queued.
++func (g *Game) syncSecond(r *tombRoom, spawn func(int32, point, int32) *npc) {
++	b := r.state.Second
++	if b.Round == 0 {
++		if r.box == nil {
++			heading := int32(32768)
++			if r.hall >= 2 {
++				heading = 49152
++			}
++			r.box = spawn(31468, tombSecondBoxes[r.hall], heading)
++		}
++		return
++	}
++	if r.spawnRound != b.Round {
++		for i, n := range r.beetles {
++			delete(g.spirits.live, n)
++			r.beetles[i] = nil
++		}
++		r.spawnRound = b.Round
++	}
++	for i, v := range g.dwarves.secondRoom[r.hall] {
++		if b.Dead&(1<<i) == 0 && r.beetles[i] == nil {
++			r.beetles[i] = spawn(v.ID, v.at(), v.Heading)
++		}
++	}
++	if b.Taken && r.key != nil {
++		delete(g.spirits.live, r.key)
++		r.key = nil
++	} else if b.Ready && !b.Taken && r.key == nil {
++		r.key = spawn(31467, point{b.Last[0], b.Last[1], b.Last[2]}, 0)
++	}
++}
+diff --git a/internal/interlude/social.go b/internal/interlude/social.go
+index c62b491dfb1f4e99ffaf012db1ee23a1b9ebc3e1..17b04986a79524296f3f2974cb0d4eef91d010e3 100644
+--- a/internal/interlude/social.go
++++ b/internal/interlude/social.go
+@@ -224,6 +224,9 @@ func (s *play) talk(n *npc, page int) error {
+ 	if n == nil || n.monster() || n.id != s.target || distance3(position(s.selected), n.location()) > 250 {
+ 		return s.send(packet{37})
+ 	}
++	if n.tomb != nil {
++		return s.tombChest(n, s.commandTime())
++	}
+ 	if (n.data.ID == 35100 || n.data.ID == 35102) && s.game.gludio != nil {
+ 		return s.defencePage(n)
+ 	}
+diff --git a/internal/interlude/story.go b/internal/interlude/story.go
+index 583fc07352fc5772b587611773f06c9698dee73a..6f1080d3756032549ed2f1325f38590296cca462 100644
+--- a/internal/interlude/story.go
++++ b/internal/interlude/story.go
+@@ -65,7 +65,7 @@ func (p *gamePack) loadStories(root string) error {
+ }
+ 
+ func (s *play) resumeStories(ctx context.Context) error {
+-	if s.game.stories == nil {
++	if s.game.stories == nil && s.game.dwarves == nil {
+ 		return nil
+ 	}
+ 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+@@ -129,7 +129,7 @@ func (s *play) resumeStories(ctx context.Context) error {
+ 						s.maestroAccepted = r.Stage == 101
+ 					}
+ 					stage := dwarfCond(q.id, r.Stage)
+-					if stage < -1 || stage > map[int32]int32{11: 2, 12: 2, 13: 1, 14: 1, 15: 2, 16: 6, 17: 5, 18: 2, 19: 1, 20: 2, 21: 7, 22: 16, 23: 10, 24: 11, 25: 18, 27: 2, 28: 2, 29: 2, 30: 2, 31: 7, 32: 8, 33: 5, 34: 6, 35: 4, 36: 3, 37: 7, 38: 7, 39: 5, 42: 5, 43: 5, 44: 5, 45: 6, 46: 6, 47: 6, 48: 6, 49: 6, 50: 2, 51: 2, 52: 2, 53: 2, 101: 5, 102: 6, 103: 8, 104: 3, 105: 4, 106: 4, 112: 1, 113: 1, 114: 27, 620: 2, 119: 2, 120: 25, 121: 1, 348: 24, 234: 10, 235: 8, 241: 21, 242: 11, 246: 6, 247: 2, 373: 1, 216: 6, 221: 9, 225: 19, 231: 2, 99: 20, 100: 20, 605: 2, 611: 2, 609: 3, 615: 3, 624: 2, 631: 2}[q.id] {
++					if stage < -1 || stage > map[int32]int32{11: 2, 12: 2, 13: 1, 14: 1, 15: 2, 16: 6, 17: 5, 18: 2, 19: 1, 20: 2, 21: 7, 22: 16, 23: 10, 24: 11, 25: 18, 27: 2, 28: 2, 29: 2, 30: 2, 31: 7, 32: 8, 33: 5, 34: 6, 35: 4, 36: 3, 37: 7, 38: 7, 39: 5, 42: 5, 43: 5, 44: 5, 45: 6, 46: 6, 47: 6, 48: 6, 49: 6, 50: 2, 51: 2, 52: 2, 53: 2, 101: 5, 102: 6, 103: 8, 104: 3, 105: 4, 106: 4, 112: 1, 113: 1, 114: 27, 619: 1, 620: 2, 119: 2, 120: 25, 121: 1, 348: 24, 234: 10, 235: 8, 241: 21, 242: 11, 246: 6, 247: 2, 373: 1, 216: 6, 221: 9, 225: 19, 231: 2, 99: 20, 100: 20, 605: 2, 611: 2, 609: 3, 615: 3, 624: 2, 631: 2}[q.id] {
+ 						return fmt.Errorf("invalid dwarf stage %d/%d", q.id, stage)
+ 					}
+ 					s.journal[q.id] = stage
+@@ -137,7 +137,7 @@ func (s *play) resumeStories(ctx context.Context) error {
+ 						s.publishMeatQuest()
+ 					}
+ 					s.rememberDestiny(q.id, r.Stage)
+-					if q.id == 103 || q.id == 38 || q.id == 39 || q.id == 32 || q.id >= 34 && q.id <= 36 || q.id >= 50 && q.id <= 53 {
++					if q.id == 619 || q.id == 103 || q.id == 38 || q.id == 39 || q.id == 32 || q.id >= 34 && q.id <= 36 || q.id >= 50 && q.id <= 53 {
+ 						s.actor.rememberCollection(q.id, stage)
+ 					}
+ 				}
+diff --git a/migrations/075_four_sepulchers.sql b/migrations/075_four_sepulchers.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..1d8e11d8bb87010c66b6221e38b74e0e6aac3b4a
+--- /dev/null
++++ b/migrations/075_four_sepulchers.sql
+@@ -0,0 +1,31 @@
++-- +goose Up
++SET LOCAL lock_timeout='3s';
++-- At most four rows per world. Character IDs are local to server_id.
++CREATE TABLE public.four_sepulchers (
++ server_id integer NOT NULL REFERENCES public.game_servers(id) ON DELETE CASCADE,
++ manager integer NOT NULL CHECK (manager BETWEEN 31921 AND 31924),
++ expires_ms bigint NOT NULL CHECK (expires_ms > 0),
++ revision integer NOT NULL DEFAULT 0 CHECK (revision >= 0),
++ visit jsonb NOT NULL CHECK (jsonb_typeof(visit->'Members') = 'array' AND visit ? 'Members'),
++ PRIMARY KEY(server_id,manager)
++);
++-- +goose StatementBegin
++DO $$
++DECLARE role_name text;
++BEGIN
++ FOR role_name IN SELECT rolname FROM pg_roles WHERE rolname IN ('sologin','l2solo_game') LOOP
++  EXECUTE format('GRANT SELECT,INSERT,UPDATE ON public.four_sepulchers TO %I',role_name);
++ END LOOP;
++END $$;
++-- +goose StatementEnd
++
++-- +goose Down
++-- +goose StatementBegin
++DO $$
++BEGIN
++ IF EXISTS (SELECT FROM public.four_sepulchers WHERE expires_ms > extract(epoch FROM clock_timestamp())*1000) THEN
++  RAISE EXCEPTION 'Four Sepulchers visit still active';
++ END IF;
++END $$;
++-- +goose StatementEnd
++DROP TABLE public.four_sepulchers;
+diff --git a/scripts/import-ct0.py b/scripts/import-ct0.py
+index a839af11875dccf9ed13989f1f17f31318637fc2..6e025d53f8472050cd6db25b8c8587d695a6107e 100644
+--- a/scripts/import-ct0.py
++++ b/scripts/import-ct0.py
+@@ -69,6 +69,11 @@ allowed = re.compile(
+     r"scripts/quests/Q00106_ForgottenTruth/(?:30358-0[02-7]|30133-0[1-4])\.htm|"
+     r"scripts/quests/Q00112_WalkOfFate/(?:30572-0[0-3]|32017-0[12])\.htm|"
+     r"scripts/quests/Q00113_StatusOfTheBeaconTower/(?:31979-0[0-3]|32016-0[12])\.htm|"
++    r"scripts/quests/Q00619_RelicsOfTheOldEmpire/31538-(?:0[1-46-9]|10)\.htm|"
++    r"scripts/quests/Q00620_FourGoblets/3192[1-4]-01\.htm|"
++    r"Doors\.xml|scripts/ai/areas/ImperialTomb/FourSepulchers/(?:31925|31930|31935|31940|Gatekeeper-no)\.html|"
++    r"scripts/ai/areas/ImperialTomb/FourSepulchers/FourSepulchers\.xml|"
++    r"scripts/ai/areas/ImperialTomb/FourSepulchers/3192[1-4](?:-(?:FULL|NE|NL|NS|OK|SE|SP))?\.html|"
+     r"scripts/quests/Q00620_FourGoblets/31453-[0-9]{2}a?\.htm|zones/custom_script\.xml|"
+     r"scripts/quests/Q00119_LastImperialPrince/(?:31453|32009)-[0-9]{2}[ab]?\.htm|"
+     r"scripts/ai/areas/ImperialTomb/FourSepulchers/31453\.html|"
