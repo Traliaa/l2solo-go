@@ -15,12 +15,16 @@ func (f *bartzClanPledge) guardClear() bool {
 }
 
 func (f *bartzClanPledge) clanSafe() bool {
-	l, d, r := f.leader, f.donor, f.roster
+	return f.clanMembersSafe([]*play{f.leader, f.donor})
+}
+
+func (f *bartzClanPledge) clanMembersSafe(sessions []*play) bool {
+	l, r := f.leader, f.roster
 	g := l.game
 	if g.server.ID != 1 || r == nil || len(r.members) != 3 || r.members[0] != l.actor {
 		return false
 	}
-	for _, s := range []*play{l, d} {
+	for _, s := range sessions {
 		if !s.bartzClanFree(f.now) || s.selected.PkKills != 0 || s.actor.pkChanged.Load() || s.actor.field.Load() != nil ||
 			s.seat != nil || s.spectator.group != nil || s.closingSpell != nil || len(s.move.clickTail) != 0 || s.quote != nil {
 			return false
@@ -37,7 +41,7 @@ func (f *bartzClanPledge) clanSafe() bool {
 		}
 	}
 	g.mu.Unlock()
-	for _, s := range []*play{l, d} {
+	for _, s := range sessions {
 		for _, n := range s.visible {
 			if n == nil || n.data == nil {
 				return false
