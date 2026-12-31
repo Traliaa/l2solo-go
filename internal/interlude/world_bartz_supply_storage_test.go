@@ -98,7 +98,14 @@ func verifyRaidKitStorage(t *testing.T, w *worldTrio, now time.Time, guards int)
 
 func testClanFundStorage(t *testing.T, w *worldTrio, guest *play, now time.Time) {
 	t.Helper()
+	if os.Getenv("TEST_TRIO_CLAN_ROLES") == "1" {
+		testClanRolesStorage(t, w, now)
+		return
+	}
 	t.Setenv(clanBudgetFlag, os.Getenv("TEST_TRIO_CLAN_BUDGET"))
+	if os.Getenv("TEST_TRIO_CLAN_CREW") == "1" {
+		now = testClanCrewStorage(t, w, guest, now)
+	}
 	p := w.parties[0]
 	lead, member := p.members[0], p.members[1]
 	if got, err := w.tryBartzClanRecruit(now); err != nil || got != p || member.actor.clan.id != lead.actor.id || member.actor.clan.leader {

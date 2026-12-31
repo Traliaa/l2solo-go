@@ -156,7 +156,11 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 			exec("INSERT INTO interlude_members(member,clan) VALUES ($1,$2)", id, leader)
 		}
 		if buy && i != 3 {
-			exec("INSERT INTO interlude_items(character_id,item_id,quantity,equipped_slot) VALUES ($1,1,1,7),($1,57,100000,-1)", id)
+			cash := 100000
+			if os.Getenv("TEST_TRIO_URGENT") == "1" {
+				cash = 12070
+			}
+			exec("INSERT INTO interlude_items(character_id,item_id,quantity,equipped_slot) VALUES ($1,1,1,7),($1,57,$2,-1)", id, cash)
 		} else if kit && i != 3 {
 			exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,1,1),($1,1060,20),($1,1835,100),($1,2509,100)", id)
 		}
@@ -327,6 +331,9 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 	}
 	if route {
 		now = testRaidGatePayment(t, &w, r, now)
+	}
+	if os.Getenv("TEST_TRIO_STALL_TIMEOUT") == "1" {
+		now = checkRaidStallTimeout(t, &w, r, now)
 	}
 	joined, walking := false, false
 	var trail []point

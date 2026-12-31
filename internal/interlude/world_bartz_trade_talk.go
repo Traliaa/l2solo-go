@@ -152,7 +152,8 @@ func (s *play) bartzTradeReply(q botQuestion, id int32, sender string) bool {
 	if player == nil || q.player != nil && player != q.player {
 		return true
 	}
-	if s.tradeWaitReplyLocked(player, look, key, q.at) || s.walletReplyLocked(player, key, q.at) {
+	if s.tradeWaitReplyLocked(player, look, key, q.at) || s.walletReplyLocked(player, key, q.at) ||
+		s.marketLinkReplyLocked(player, q.text, q.at) {
 		return true
 	}
 	var old *bartzTradeQuestion
@@ -178,6 +179,30 @@ func (s *play) bartzTradeReply(q botQuestion, id int32, sender string) bool {
 			line, valid = s.confirmOffer(old.offer, q.at)
 			if !valid {
 				old.offer = bartzLastOffer{}
+			}
+			handled = true
+		}
+	}
+	if !handled && offers && s.store.mode == 1 && os.Getenv("L2SOLO_BARTZ_PEER_BALANCE") == "1" {
+		if amount, ok := peerBalanceAmount(q.text); ok {
+			if v := player.view.Load(); old == nil || player.worldHunter || v == nil || v.dead {
+				return true
+			}
+			line = s.peerBalanceAnswer(old.offer, amount, q.at)
+			if line == "" {
+				return true
+			}
+			handled = true
+		}
+	}
+	if !handled && offers && os.Getenv("L2SOLO_BARTZ_COUNTER") == "1" {
+		if counter, ok := parseStallCounter(q.text); ok {
+			if v := player.view.Load(); old == nil || player.worldHunter || v == nil || v.dead {
+				return true
+			}
+			line = s.counterAnswer(old.offer, counter, q.at)
+			if line == "" {
+				return true
 			}
 			handled = true
 		}

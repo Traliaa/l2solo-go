@@ -219,6 +219,18 @@ func TestWorldOneTrio(t *testing.T) {
 			testBartzNavigatorStorage(t, g)
 			return
 		}
+		if os.Getenv("TEST_TRIO_SPELL_FLOW") == "1" {
+			testBartzSpellFlowStorage(t, g)
+			return
+		}
+		if os.Getenv("TEST_TRIO_URGENT") == "1" {
+			testBartzUrgentStorage(t, g)
+			return
+		}
+		if os.Getenv("TEST_TRIO_STALL_TIMEOUT") == "1" {
+			testBartzStallTimeoutStorage(t, g)
+			return
+		}
 		if os.Getenv("TEST_TRIO_ROUTE") == "1" {
 			testBartzRouteStorage(t, g)
 			return

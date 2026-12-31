@@ -2,6 +2,7 @@ package interlude
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -417,7 +418,21 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 	if visitor {
 		t.Setenv("L2SOLO_BARTZ_TRADE_WAIT", "1")
 	}
-	if tradeTalk || visitor {
+	link := os.Getenv("TEST_TRIO_MARKET_LINK") == "1"
+	if link {
+		t.Setenv("L2SOLO_BARTZ_MARKET_LINK", "1")
+	}
+	balance := os.Getenv("TEST_TRIO_PEER_BALANCE") == "1"
+	if balance {
+		t.Setenv("L2SOLO_BARTZ_LAST_OFFER", "1")
+		t.Setenv("L2SOLO_BARTZ_PEER_BALANCE", "1")
+	}
+	counter := os.Getenv("TEST_TRIO_COUNTER") == "1"
+	if counter {
+		t.Setenv("L2SOLO_BARTZ_LAST_OFFER", "1")
+		t.Setenv("L2SOLO_BARTZ_COUNTER", "1")
+	}
+	if tradeTalk || visitor || link || balance || counter {
 		t.Setenv("L2SOLO_BARTZ_CHAT", "1")
 		t.Setenv("L2SOLO_BARTZ_TRADETALK", "1")
 	}
@@ -430,7 +445,7 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 	if checkPayment {
 		t.Setenv("L2SOLO_BARTZ_STALL_AUDIT", "1")
 	}
-	after := os.Getenv("TEST_TRIO_AFTER") == "1" || shift || checkPayment || visitor
+	after := os.Getenv("TEST_TRIO_AFTER") == "1" || shift || checkPayment || visitor || counter
 	if after {
 		t.Setenv("L2SOLO_BARTZ_GIRAN_AFTER", "1")
 	}
@@ -502,6 +517,29 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 			t.Fatal("total opened or changed the trade window")
 		}
 	}
+	if counter {
+		askTotal("почём хилки?", "осталось 10 шт.")
+		quote := seller.tradeQuestions[0]
+		if bid {
+			askTotal("Возьмёшь по 9 аден?", "Слишком дорого. Покупаю по 8 аден за штуку.")
+		} else {
+			askTotal("Отдашь по 8?", "Слишком дёшево. Продаю по 9 аден за штуку.")
+		}
+		if seller.tradeQuestions[0] != quote || buyer.viewedStore != nil {
+			t.Fatal("counter changed quote")
+		}
+	}
+	if balance {
+		askTotal("почём хилки?", "осталось 10 шт. по 9 аден")
+		quote := seller.tradeQuestions[0]
+		askTotal("Хватит 85 аден?", "Не хватает 5 аден. Стоимость — 90 аден.")
+		if seller.tradeQuestions[0] != quote || buyer.viewedStore != nil {
+			t.Fatal("balance changed quote")
+		}
+	}
+	if link {
+		askTotal("Ссылка на хилки?", fmt.Sprintf("(лот %d), 10 шт. по 9 аден.", obj))
+	}
 	if visitor {
 		original := buyer.selected.PosX
 		buyer.selected.PosX = seller.selected.PosX + 151
@@ -526,6 +564,24 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 		askTotal("за всё?", want)
 	}
 	view()
+	if counter {
+		menu := seller.store
+		wrong := int32(8)
+		if bid {
+			wrong = 9
+		}
+		balances := func() [4]int32 {
+			return [4]int32{seller.count(57), buyer.count(57), seller.count(1060), buyer.count(1060)}
+		}
+		before := balances()
+		order(4, wrong)
+		must(seller.loadBags(t.Context()))
+		must(buyer.loadBags(t.Context()))
+		if seller.store != menu || menu.lines[0].qty != 10 || menu.lines[0].price == wrong || book.fills != 0 || balances() != before || buyer.viewedStore != nil {
+			t.Fatal("customer counterprice accepted")
+		}
+		view()
+	}
 	if checkPayment {
 		testStallAuditRollback(t, w, seller, buyer, bid, order)
 		if book.fills != 0 || book.spent != 0 || book.receipts != 0 {
@@ -712,10 +768,18 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 	if seller.store == nil || seller.store.lines[0].qty != 6 || buyer.count(1060) != 4 {
 		t.Fatal("partial fill", seller.store, buyer.count(1060))
 	}
-	if totals {
+	switch {
+	case balance:
+		askTotal("Проверить сумму 90", "Осталось только 6 шт. вместо 10.")
+	case link:
+		askTotal(fmt.Sprintf("(лот %d)", obj), fmt.Sprintf("(лот %d), 6 шт. по 9 аден.", obj))
+		if seller.tradeQuestions[0].player != nil || seller.walletTalk != nil {
+			t.Fatal("link changed dialogue")
+		}
+	case totals:
 		askTotal("за всё?", "Продаю 6 шт. по 9 аден, итого 54 адены.")
 		askTotal("сколько за 4?", "итого 36 аден.")
-	} else if tradeTalk {
+	case tradeTalk:
 		testTradeWhisper(t, w, seller, buyer, now, "почём хилки?", "Продаю зелье здоровья, осталось 6 шт. по 9 аден")
 	}
 	order(4, 9)
@@ -734,6 +798,14 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 		t.Fatal("sellout", seller.store, seller.sitting, seller.count(1060), buyer.count(1060), seller.count(57), buyer.count(57))
 	}
 	audit("ask", 9, 2)
+	if link {
+		seller.bartzReplyAfter = time.Time{}
+		before := len(buyer.inbox)
+		seller.hearQuestion(packet{0x4a}.ints(buyer.actor.id, 2).text(buyer.actor.name).text(fmt.Sprintf("(лот %d)", obj)))
+		if len(buyer.inbox) != before || !seller.bartzReplyAfter.IsZero() {
+			t.Fatal("closed stall confirmed link")
+		}
+	}
 	if tradeTalk && seller.tradeQuestions[0].player != nil {
 		t.Fatal("closed ask kept dialogue")
 	}

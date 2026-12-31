@@ -150,6 +150,11 @@ func testGearCustomer(t *testing.T, w *worldTrio, trader *play, owned, price int
 
 func testRaidSupplies(t *testing.T, w *worldTrio, r *raidParty, now time.Time) {
 	t.Helper()
+	wantCash, wantShots := int32(99850), int32(50)
+	urgent := os.Getenv("TEST_TRIO_URGENT") == "1"
+	if urgent {
+		wantCash, wantShots = 12000, 10
+	}
 	until := now.Add(15 * time.Second)
 	for ; now.Before(until); now = now.Add(200 * time.Millisecond) {
 		if err := w.partyTick(now); err != nil {
@@ -173,11 +178,19 @@ func testRaidSupplies(t *testing.T, w *worldTrio, r *raidParty, now time.Time) {
 			if bartzMage(s.selected.ClassID) {
 				charge = 2509
 			}
+			if urgent {
+				if err := s.buyRaidSupplies(now); err != nil {
+					t.Fatal(err)
+				}
+				if s.count(charge) != wantShots || s.count(1060) != 5 || s.raidMerchant().lines != 0 {
+					t.Fatal("unexpected repeat order or inventory", s.user)
+				}
+			}
 			var cash, potions, shots int32
 			err := w.g.db.QueryRowContext(t.Context(), `SELECT coalesce(sum(quantity) FILTER (WHERE item_id=57),0),
 			coalesce(sum(quantity) FILTER (WHERE item_id=1060),0),coalesce(sum(quantity) FILTER (WHERE item_id=$2),0)
 			FROM interlude_items WHERE character_id=$1`, s.actor.id, charge).Scan(&cash, &potions, &shots)
-			if err != nil || cash != 99850 || potions != 5 || shots != 50 || s.count(57) != cash {
+			if err != nil || cash != wantCash || potions != 5 || shots != wantShots || s.count(57) != cash {
 				t.Fatal("raid supplies", s.user, err, cash, potions, shots)
 			}
 		}
@@ -186,7 +199,7 @@ func testRaidSupplies(t *testing.T, w *worldTrio, r *raidParty, now time.Time) {
 	if r.down.Load() {
 		t.Fatal("respawn not released")
 	}
-	t.Log("paid 150 each for five potions and 50 charges, waited until scheduled respawn")
+	t.Logf("paid for five potions and %d charges each, %d adena left before scheduled respawn", wantShots, wantCash)
 }
 
 func testClanPlansStorage(t *testing.T, w *worldTrio, guest *play, now time.Time) {
@@ -271,6 +284,9 @@ func testClanPlansStorage(t *testing.T, w *worldTrio, guest *play, now time.Time
 	now = now.Add(2 * time.Minute)
 	if os.Getenv("TEST_TRIO_CLAN_SIEGE_WINDOW") == "1" {
 		now = testClanSiegeWindowStorage(t, w, mob, now)
+	}
+	if os.Getenv("TEST_TRIO_CLAN_REVIEW") == "1" {
+		now = testClanReviewStorage(t, w, mob, now)
 	}
 	if got, err := w.tryBartzClanExpedition(now); err != nil || got != p || p.focus != mob || w.claims[mob] != p {
 		t.Fatal("clan hunt", err, p.priority(mob, now))
