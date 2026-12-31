@@ -23,6 +23,7 @@ type bartzClanClock struct {
 }
 
 type bartzClanPlans struct {
+	reviews                    map[int32]bartzClanReview
 	schedule                   bartzSupplySchedule
 	treasury, gear, expedition bartzClanClock
 	run                        *bartzClanRun

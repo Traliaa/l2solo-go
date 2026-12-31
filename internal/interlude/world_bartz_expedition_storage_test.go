@@ -272,6 +272,9 @@ func testClanPlansStorage(t *testing.T, w *worldTrio, guest *play, now time.Time
 	if os.Getenv("TEST_TRIO_CLAN_SIEGE_WINDOW") == "1" {
 		now = testClanSiegeWindowStorage(t, w, mob, now)
 	}
+	if os.Getenv("TEST_TRIO_CLAN_REVIEW") == "1" {
+		now = testClanReviewStorage(t, w, mob, now)
+	}
 	if got, err := w.tryBartzClanExpedition(now); err != nil || got != p || p.focus != mob || w.claims[mob] != p {
 		t.Fatal("clan hunt", err, p.priority(mob, now))
 	}
