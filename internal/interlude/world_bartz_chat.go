@@ -72,6 +72,9 @@ func (s *play) bartzLine(text string) string {
 // The bot's world loop owns its cooldown. Unlike SoloBots.chat's per-pair
 // clock, one shared limit per bot also bounds a burst from many speakers.
 func (s *play) bartzReply(q botQuestion, id int32, sender string, private bool) bool {
+	if s.bartzStandingReply(q, id, sender, private) {
+		return true
+	}
 	if private && s.bartzTradeTalkEnabled() && s.bartzTradeReply(q, id, sender) {
 		return true
 	}
