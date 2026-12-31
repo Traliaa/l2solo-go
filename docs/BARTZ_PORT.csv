@@ -21,7 +21,7 @@
 "CircleClan.java","89f8b8283dc9f59eee69e20927d753850d6f18324863cf910bfa7bc50d1d020d","partial","world_bartz_clan_recruit.go, world_bartz_guild_recruit.go"
 "CircleInvite.java","a9c293cfbf13c4c8f2e63898b6fb09c95f0c679266d5f6dcf4869ade48f8aafa","partial","world_bartz_clan_routine.go"
 "CircleLife.java","59a422829a387e74f7dca41c49826ffdcc3df32cb903c3c936ceb08f7138b636","partial","world_bartz_clan_guard.go"
-"CircleReview.java","e2e458e2adbb012a8f7e8c2a3fad79ba77117d4116c65ad6a8a8c83accf0c138","pending",
+"CircleReview.java","e2e458e2adbb012a8f7e8c2a3fad79ba77117d4116c65ad6a8a8c83accf0c138","partial","world_bartz_clan_review.go"
 "ClanBudget.java","de8cb50b8c4db63dd5e810fe80cfcca49251bd4d265229ab7d53c25aa56f2709","partial","world_bartz_clan_growth.go + world_bartz_clan_fund.go"
 "ClanChat.java","f9cb06357c6b18bf3b3fa6e1a98d3931ef7ed27f46673becb876c09cb7e85e15","partial","world_bartz_clan_chat.go"
 "ClanEscort.java","214d255b2c5cd28dfb9cd5c23de7b3918111856607490480fe83535f5e33aa9c","partial","world_bartz_clan_escort.go"
@@ -86,7 +86,7 @@
 "HuntPact.java","ae2faaef17bbd8e6001bf81d9a7d7983dee3f5d463f4f07c081518bf24f32de2","partial","world_bartz_pact.go, party.go"
 "HuntRange.java","f02de0bbf30ab22bd5129397cfb5080165309653cd987098e18844961d4dcc76","partial","world_bartz_hunt.go"
 "HuntTalk.java","6df4fe4d5abf48de55de68c8295d872dc8618b14f88aa2c26ea9f3603f8e5464","partial","world_bartz_talk.go, world_bartz_resources.go"
-"HuntTempo.java","7f0f5b5bd2332c690a0123421bf39377ca10dd89d29a0b5b3baf94bc52c676e1","pending",
+"HuntTempo.java","7f0f5b5bd2332c690a0123421bf39377ca10dd89d29a0b5b3baf94bc52c676e1","partial","world_bartz_raid_buy.go"
 "HuntTerms.java","7a7f7467fe00db5629a87b4c1b51098697cba77befb28842935a633602c8f5ad","partial","world_bartz_terms.go"
 "KitChoice.java","f37d7c5852dab4882d827011eee5ea43b86b49e178f28aab17f5f637f2b60ff7","partial","world_bartz_kit.go, world_supply.go"
 "KitGuard.java","5da8d147ff676a6dbe84165225a77514f8cbd07db294eca09721b7a633e6bcd2","partial","world_bartz_kit.go, world_gear.go"
@@ -122,7 +122,7 @@
 "PartyMemory.java","9e7847d04858d7cc4eb3378d190aa493539461cacd8278713a5e1da5f690fcf8","partial","world_bartz_memory.go"
 "PartySpacing.java","07705fc72c795eb84ae0c3312649ca0076df7ebc19ee038f84c0e181a5f8e197","partial","world_bartz_spacing.go, world_trio_hunt.go"
 "PartyTalk.java","4f479cdb9dee32a71fedf830e58cbd71b8cea473decb234f470e51a5157965b5","partial","world_bartz_orders_assist.go, social.go"
-"PeerAds.java","143046097e09412224f9fc0b4d781b170ca5cb53cb776e46a08d9ace134f6181","pending",
+"PeerAds.java","143046097e09412224f9fc0b4d781b170ca5cb53cb776e46a08d9ace134f6181","partial","world_bartz_peer_balance.go"
 "PeerMarket.java","df03105b8e0d8168a6471fb6e2ff704a8209ea11b811901e0ebcdccecafb9919","partial","world_bartz_peer.go, world_bartz_peer_match.go"
 "PeerStock.java","99e980ae02006687b30a4ebeabb0fe02345bc68f41a7e6f1ca30d3551704dc44","partial","world_bartz_peer_match.go"
 "Persona.java","239f33a12606946e5861d77d0d3401e6ef426e9e11e8c80ed98cf6ffcbbc8715","pending",

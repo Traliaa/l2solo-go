@@ -16,12 +16,39 @@ type raidCart struct {
 	items  [3]offer // potion, shots, arrows
 	lines  int
 	total  int64
+	urgent bool
+}
+
+// HuntTempo.urgent counts ten usable attacks. Keep CT0's lower trigger
+// (fewer than five), and only shrink a cart that exceeded the cash limit.
+func (c *raidCart) limitShots(cost, budget int32) {
+	if c.items[1].count == 0 {
+		return
+	}
+	var price int64
+	for _, v := range c.items {
+		price += int64(v.price) * int64(v.count)
+	}
+	if price > int64(budget) {
+		c.items[1].count -= (50 - 10) * cost
+		c.urgent = true
+	}
 }
 
 func (s *play) raidOrder(n *npc, list int32, offers []offer) raidCart {
 	var cart raidCart
 	if len(offers) > 1900 {
 		return cart
+	}
+	urgent := os.Getenv("L2SOLO_BARTZ_URGENT") == "1" && os.Getenv("L2SOLO_BARTZ_RAID_BUY") == "1" &&
+		(os.Getenv("L2SOLO_BARTZ_RAID") == "1" || os.Getenv("L2SOLO_BARTZ_MASS") == "1") && s.game.server.ID == 1 &&
+		s.worldBot && !s.localMapBot && !s.qaPilot && s.ownsCharacter() && s.actor.mapBot
+	if urgent {
+		for _, v := range s.bag() {
+			if v.CharacterID != s.actor.id || v.ObjectID <= 0 || v.Quantity <= 0 || v.def.weight < 0 || v.EquippedSlot == 7 && v.Quantity != 1 {
+				return cart
+			}
+		}
 	}
 	budget := min(s.count(57)/10, s.count(57)-max(stockReserve(s.base().level), 12000))
 	if budget <= 0 {
@@ -75,7 +102,15 @@ func (s *play) raidOrder(n *npc, list int32, offers []offer) raidCart {
 			v.count = 5
 		case charges < 5 && s.usableCharge(v.id, pouch.kind) == pouch.cost:
 			line = 1
-			v.count = (50-charges)*pouch.cost - s.count(v.id)%pouch.cost
+			stock := s.count(v.id)
+			if urgent {
+				// Only the stack receiving the purchase can complete a partial shot.
+				stock = 0
+				if stack := s.receivingStack(v.id); stack != nil {
+					stock = stack.Quantity
+				}
+			}
+			v.count = (50-charges)*pouch.cost - stock%pouch.cost
 		case bow && arrows < 5 && d.arrow && d.grade == grade:
 			line = 2
 			v.count = 50 - arrows
@@ -87,6 +122,9 @@ func (s *play) raidOrder(n *npc, list int32, offers []offer) raidCart {
 			cart.items[line] = v
 		}
 	}
+	if urgent {
+		cart.limitShots(pouch.cost, budget)
+	}
 	slots := len(s.bag())
 	limit := 80
 	if dwarfCraftLimit(s.selected.ClassID) > 0 {
@@ -95,6 +133,9 @@ func (s *play) raidOrder(n *npc, list int32, offers []offer) raidCart {
 	left := int64(s.base().maxLoad)
 	for _, v := range s.bag() {
 		left -= int64(v.Quantity) * int64(v.def.weight)
+		if left < 0 {
+			return raidCart{}
+		}
 	}
 	for _, v := range cart.items {
 		if v.count == 0 {
@@ -117,7 +158,7 @@ func (s *play) raidOrder(n *npc, list int32, offers []offer) raidCart {
 }
 
 func (s *play) raidMerchant() raidCart {
-	var best raidCart
+	var best, small, full raidCart
 	from := position(s.selected)
 	for _, n := range s.visible {
 		if n == nil || n.data == nil || n.data.Type != "Merchant" || n.monster() {
@@ -135,12 +176,37 @@ func (s *play) raidMerchant() raidCart {
 			if c.lines == 0 {
 				continue
 			}
-			if c.lines > best.lines || c.lines == best.lines && (c.total < best.total || c.total == best.total && (n.id < best.vendor.id || n.id == best.vendor.id && list < best.list)) {
+			if c.urgent {
+				if c.preferRaidOrder(small) {
+					small = c
+				}
+				continue
+			}
+			if c.items[1].count > 0 && c.preferRaidOrder(full) {
+				full = c
+			}
+			if c.preferRaidOrder(best) {
 				best = c
 			}
 		}
 	}
+	if small.lines > 0 {
+		if full.lines > 0 {
+			return full
+		}
+		return small
+	}
 	return best
+}
+
+func (c raidCart) preferRaidOrder(other raidCart) bool {
+	if c.lines != other.lines {
+		return c.lines > other.lines
+	}
+	if c.total != other.total {
+		return c.total < other.total
+	}
+	return c.vendor.id < other.vendor.id || c.vendor.id == other.vendor.id && c.list < other.list
 }
 
 func (s *play) buyRaidSupplies(now time.Time) error {
