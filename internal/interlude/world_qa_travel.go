@@ -12,6 +12,8 @@ type qaTravel struct {
 	lakinRetry              time.Time
 	dionPaid, dionReturn    bool
 	crumaMoving, crumaHome  bool
+	crumaField              bool
+	crumaWait               time.Time
 	crumaNext, crumaRetry   time.Time
 	holyRetry, supplyPickup time.Time
 	holyRecall              time.Time

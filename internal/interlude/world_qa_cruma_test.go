@@ -20,7 +20,7 @@ func TestQACGradeCrumaWalk(t *testing.T) {
 	if !geo.qaCrumaOpen() {
 		t.Fatal("broken round trip")
 	}
-	for _, start := range crumaLandings {
+	for landing, start := range crumaLandings {
 		s, m, _ := qaRingHunt(t)
 		s.game.geo = geo
 		target := &npc{id: 74, data: &npcData{Type: "Monster", Level: 41, ID: 20214}, point: point{20545, 116704, -12131}, hp: 100, maxHP: 100}
@@ -90,6 +90,42 @@ func TestQACGradeCrumaWalk(t *testing.T) {
 		if p.home != target.point || !now.Before(p.nextField) {
 			t.Fatal("kept previous field", p.home)
 		}
+		// A failed drop should leave the party hunting in this room for
+		// one respawn, without claiming the dead or contested monster.
+		target.hp = 0
+		miss := now
+		wait := func(at time.Time) {
+			t.Helper()
+			if busy, e := p.qaCrumaPulse(s, at); busy || e != nil || s.qaTravel.crumaHome || len(s.move.path) != 0 || !p.nextField.Equal(miss.Add(45*time.Second)) || p.claims[target] == p {
+				t.Fatal("premature retreat or reserved spawn", at, busy, e, p.nextField)
+			}
+		}
+		wait(miss)
+		wait(miss.Add(34 * time.Second))
+		target.hp = 100
+		now = miss.Add(35 * time.Second)
+		if busy, e := p.qaCrumaPulse(s, now); busy || e != nil || p.home != target.point || !p.nextField.Equal(now.Add(10*time.Second)) {
+			t.Fatal("missed respawn", busy, e, p.home)
+		}
+		target.hp = 0
+		miss = now.Add(time.Minute)
+		wait(miss)
+		target.hp = 100
+		p.claims = huntClaims{target: &huntingParty{}}
+		wait(miss.Add(35 * time.Second))
+		if landing == 0 {
+			now = miss.Add(45 * time.Second)
+		} else {
+			// Learning the recipe ends the wait immediately.
+			s.botBook = []int32{21}
+			now = miss.Add(36 * time.Second)
+		}
+		step(false)
+		if !s.qaTravel.crumaHome || s.qaTravel.crumaField || !s.qaTravel.crumaWait.IsZero() {
+			t.Fatal("wait extended")
+		}
+		p.claims = nil
+
 		// Registration is covered by TestQACGradeSupply. Reconstruct the
 		// return from the book alone with no session-local route state.
 		s.botBook = []int32{21}

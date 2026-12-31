@@ -107,6 +107,7 @@ func (t *huntingParty) qaCrumaPulse(s *play, now time.Time) (bool, error) {
 			if n.data.cruma && s.visible[n.id] == n && s.crumaReturnAvailable() && g.qaCrumaOpen() {
 				q.crumaNext = now.Add(qaInterval)
 				q.crumaHome = false
+				q.crumaField, q.crumaWait = false, time.Time{}
 				err := s.visitCourse(n, dialog(30483, crumaEnter), now)
 				if distance3(position(s.selected), from) > 1000 {
 					q.dionPaid = false
@@ -118,8 +119,22 @@ func (t *huntingParty) qaCrumaPulse(s *play, now time.Time) (bool, error) {
 	}
 	// Recompute from the current bag and position after a disconnect.
 	target := t.qaExcuro(s, now)
+	// Excuro respawns in 35 seconds. Only stay after a confirmed
+	// approach. A contested or dead spawn cannot extend the window.
+	end := qaCrumaRoad[len(qaCrumaRoad)-1]
+	if target == nil && !q.crumaHome && q.crumaField && distance3(from, end) <= 1200 && s.base().level <= 44 && t.qaSmithMaterial() == 1805 {
+		if q.crumaWait.IsZero() {
+			q.crumaWait = now.Add(45 * time.Second)
+		}
+		if now.Before(q.crumaWait) {
+			t.home, t.fieldFrom = end, from
+			t.fieldLevel, t.fieldFound, t.nextField = s.base().level, true, q.crumaWait
+			return false, nil
+		}
+	}
 	home := target == nil || q.crumaHome
 	if home {
+		q.crumaField, q.crumaWait = false, time.Time{}
 		if !q.crumaHome && q.crumaNext.IsZero() && s.qaShotScroll() != 1805 && s.count(1805) == 0 && !slices.Contains(s.botBook, int32(21)) {
 			return false, nil
 		}
@@ -138,12 +153,13 @@ func (t *huntingParty) qaCrumaPulse(s *play, now time.Time) (bool, error) {
 			}
 		}
 	} else if s.qaSmithSource(t.campus, target, 1805, now) {
+		q.crumaField, q.crumaWait = true, time.Time{}
 		// Do not retain a distant field centre through priorityWithin.
 		// No forced target. Ordinary claims, hostility and combat still apply.
 		t.home, t.fieldFrom = target.location(), from
 		t.fieldLevel, t.fieldFound, t.nextField = s.base().level, true, now.Add(10*time.Second)
 		return false, nil
-	} else if distance3(from, qaCrumaRoad[len(qaCrumaRoad)-1]) < 10 {
+	} else if distance3(from, end) < 10 {
 		home = true
 	}
 	to, ok := g.qaCrumaTurn(from, home)
