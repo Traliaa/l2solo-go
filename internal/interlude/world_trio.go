@@ -526,6 +526,7 @@ func (t *worldTrio) open(ctx context.Context, ids []trioID) error {
 		if !s.ownsSessionCharacter() {
 			return errors.New("trio admission failed")
 		}
+		s.qaResumeDion()
 		s.publishPeer()
 	}
 	return t.loadErrands(ctx, t.members[start:])

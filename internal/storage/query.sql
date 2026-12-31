@@ -229,7 +229,8 @@ WITH created AS (
 SELECT count(*) FROM created;
 
 -- name: SaveInterludePosition :execrows
-UPDATE interlude_characters SET pos_x=$1,pos_y=$2,pos_z=$3,heading=$4
+UPDATE interlude_characters SET pos_x=$1,pos_y=$2,pos_z=$3,heading=$4,
+ qa_dion_leg=$7,qa_dion_until_ms=$8
 WHERE object_id=$5 AND owner_name=$6;
 
 -- name: BotSettings :one
