@@ -5,6 +5,7 @@ import "time"
 // One standard CT0 target per observation. Only world-owned bots are sampled.
 // A player joining the party never adds their identity to the notebook.
 type bartzPullRecord struct {
+	review       *bartzReviewTeam
 	meetupRoster *partyRoster
 	target       *npc
 	started      time.Time
@@ -44,6 +45,13 @@ func (w *worldTrio) observeBartzPull(p *huntingParty, now time.Time) {
 	}
 	if r.ids[0] == 0 && w.trackBartzPeers() {
 		r.meetupRoster = group
+	}
+	if r.ids[0] == 0 {
+		if team, ok := w.clanReviewTeam(p); ok {
+			r.review = &team
+		}
+	} else if r.review != nil && !r.review.matches(p, group) {
+		r.review = nil
 	}
 	n := r.target
 	n.mu.Lock()
@@ -118,6 +126,9 @@ func (w *worldTrio) observeBartzPull(p *huntingParty, now time.Time) {
 				w.rememberPartner(bartzPair{leader, member}, r.outcome)
 			}
 		}
+	}
+	if r.review != nil {
+		w.reviewClanPull(p, r, gained, now)
 	}
 	if r.meetupRoster != nil && r.meetupRoster == group && w.trackBartzPeers() {
 		w.rememberMeetup(p, r, gained)

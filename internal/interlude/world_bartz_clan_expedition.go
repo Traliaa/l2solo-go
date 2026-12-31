@@ -33,6 +33,9 @@ func (w *worldTrio) tryBartzClanExpedition(now time.Time) (*huntingParty, error)
 }
 
 func (w *worldTrio) startClanExpedition(p *huntingParty, l *play, now time.Time) (bool, error) {
+	if w.clanReviewPaused(p, now) {
+		return false, nil
+	}
 	var best *npc
 	for _, n := range l.visible {
 		if w.clanObjective(p, n, now) && (best == nil || n.data.Reward.XP > best.data.Reward.XP || n.data.Reward.XP == best.data.Reward.XP && n.id < best.id) {
