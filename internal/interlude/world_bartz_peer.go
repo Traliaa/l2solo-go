@@ -15,6 +15,7 @@ import (
 // Only the world loop accesses this state. A worker owns independent bag
 // snapshots from dispatch until it sends the result.
 type bartzPeerMarket struct {
+	depot        recipeDepot
 	specialty    giranSupplyMarket
 	history      giranHistory
 	broker       giranBroker

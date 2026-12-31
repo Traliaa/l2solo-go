@@ -23,6 +23,7 @@ type bartzClanClock struct {
 }
 
 type bartzClanPlans struct {
+	officers                   officerBook
 	reviews                    map[int32]bartzClanReview
 	schedule                   bartzSupplySchedule
 	treasury, gear, expedition bartzClanClock
@@ -34,6 +35,9 @@ type bartzClanPlans struct {
 }
 
 func (w *worldTrio) tryBartzClanPlans(now time.Time) (*huntingParty, error) {
+	if w.officerEnabled() {
+		w.recommendOfficer(now)
+	}
 	return w.runBartzClanPlans(now, time.Now)
 }
 
