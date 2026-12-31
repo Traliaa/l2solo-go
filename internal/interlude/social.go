@@ -40,6 +40,7 @@ type social struct {
 }
 
 func (s *play) joinChat() {
+	s.loadAidBeforeChat()
 	s.social = social{inbox: make(chan packet, 64), flood: rate.NewLimiter(2, 4), boardChecks: rate.NewLimiter(2, 4)}
 	g := s.game
 	g.mu.Lock()

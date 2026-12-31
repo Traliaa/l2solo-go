@@ -2335,6 +2335,52 @@ func (q *Queries) LiveClan(ctx context.Context, member int32) (InterludeClan, er
 	return i, err
 }
 
+const loadBotAid = `-- name: LoadBotAid :many
+SELECT m.world, m.helper, m.witness, m.trust, m.aids, m.helped_at, m.cast_ns FROM public.bot_aid_memory m
+JOIN public.interlude_characters h ON h.object_id=m.helper
+WHERE m.world=1 AND m.helper=$1 AND h.owner_name=$2
+  AND m.helped_at<=$3::timestamptz
+  AND m.helped_at>$3::timestamptz-interval '2160 hours'
+ORDER BY m.helped_at DESC, m.witness LIMIT 32
+`
+
+type LoadBotAidParams struct {
+	Helper      int32     `json:"helper"`
+	PlayerOwner string    `json:"player_owner"`
+	AsOf        time.Time `json:"as_of"`
+}
+
+func (q *Queries) LoadBotAid(ctx context.Context, arg LoadBotAidParams) ([]BotAidMemory, error) {
+	rows, err := q.db.QueryContext(ctx, loadBotAid, arg.Helper, arg.PlayerOwner, arg.AsOf)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BotAidMemory{}
+	for rows.Next() {
+		var i BotAidMemory
+		if err := rows.Scan(
+			&i.World,
+			&i.Helper,
+			&i.Witness,
+			&i.Trust,
+			&i.Aids,
+			&i.HelpedAt,
+			&i.CastNs,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const loadSpoilCorpses = `-- name: LoadSpoilCorpses :many
 SELECT token,payload,swept,consumed FROM public.spoil_corpses WHERE world_name=current_schema() AND expires_at>now()
 `
@@ -2443,6 +2489,33 @@ func (q *Queries) LockArmorItems(ctx context.Context, arg LockArmorItemsParams) 
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockBotAid = `-- name: LockBotAid :one
+SELECT statement_timestamp()::timestamptz AS checked_at
+FROM public.interlude_characters h JOIN public.interlude_characters b ON b.object_id=$1
+WHERE h.object_id=$2 AND h.owner_name=$3
+  AND b.owner_name=$4 AND h.owner_name<>b.owner_name
+FOR NO KEY UPDATE OF h
+`
+
+type LockBotAidParams struct {
+	Witness     int32  `json:"witness"`
+	Helper      int32  `json:"helper"`
+	PlayerOwner string `json:"player_owner"`
+	BotOwner    string `json:"bot_owner"`
+}
+
+func (q *Queries) LockBotAid(ctx context.Context, arg LockBotAidParams) (time.Time, error) {
+	row := q.db.QueryRowContext(ctx, lockBotAid,
+		arg.Witness,
+		arg.Helper,
+		arg.PlayerOwner,
+		arg.BotOwner,
+	)
+	var checked_at time.Time
+	err := row.Scan(&checked_at)
+	return checked_at, err
 }
 
 const lockBowItems = `-- name: LockBowItems :many
@@ -3827,6 +3900,39 @@ func (q *Queries) SaveActiveClass(ctx context.Context, arg SaveActiveClassParams
 	return result.RowsAffected()
 }
 
+const saveBotAid = `-- name: SaveBotAid :execrows
+INSERT INTO public.bot_aid_memory(world,helper,witness,trust,aids,helped_at,cast_ns)
+VALUES (1,$1,$2,$3,$4,$5,$6)
+ON CONFLICT(world,helper,witness) DO UPDATE SET
+trust=excluded.trust, aids=excluded.aids, helped_at=excluded.helped_at, cast_ns=excluded.cast_ns
+WHERE bot_aid_memory.cast_ns<excluded.cast_ns
+  AND bot_aid_memory.helped_at<=excluded.helped_at-interval '90 seconds'
+`
+
+type SaveBotAidParams struct {
+	Helper   int32     `json:"helper"`
+	Witness  int32     `json:"witness"`
+	Trust    int32     `json:"trust"`
+	Aids     int32     `json:"aids"`
+	HelpedAt time.Time `json:"helped_at"`
+	CastNs   int64     `json:"cast_ns"`
+}
+
+func (q *Queries) SaveBotAid(ctx context.Context, arg SaveBotAidParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, saveBotAid,
+		arg.Helper,
+		arg.Witness,
+		arg.Trust,
+		arg.Aids,
+		arg.HelpedAt,
+		arg.CastNs,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const saveCharacterMana = `-- name: SaveCharacterMana :execrows
 UPDATE interlude_characters SET current_mp=$3::double precision
 WHERE owner_name=$1 AND object_id=$2
@@ -4599,6 +4705,24 @@ func (q *Queries) TrainSkill(ctx context.Context, arg TrainSkillParams) (int64, 
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const trimBotAid = `-- name: TrimBotAid :exec
+DELETE FROM public.bot_aid_memory m
+WHERE m.world=1 AND m.helper=$1
+AND (m.helped_at<=$2::timestamptz-interval '2160 hours'
+ OR m.witness IN (SELECT a.witness FROM public.bot_aid_memory a WHERE a.world=1 AND a.helper=$1
+ ORDER BY a.helped_at DESC, a.witness OFFSET 32))
+`
+
+type TrimBotAidParams struct {
+	Helper int32     `json:"helper"`
+	AsOf   time.Time `json:"as_of"`
+}
+
+func (q *Queries) TrimBotAid(ctx context.Context, arg TrimBotAidParams) error {
+	_, err := q.db.ExecContext(ctx, trimBotAid, arg.Helper, arg.AsOf)
+	return err
 }
 
 const unequipPet = `-- name: UnequipPet :exec

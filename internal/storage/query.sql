@@ -1001,3 +1001,33 @@ DELETE FROM public.bot_errands WHERE actor=$1;
 
 -- name: ActiveErrands :many
 SELECT * FROM public.bot_errands WHERE actor=ANY(string_to_array(sqlc.arg(actors)::text,',')::integer[]);
+
+-- name: LockBotAid :one
+SELECT statement_timestamp()::timestamptz AS checked_at
+FROM public.interlude_characters h JOIN public.interlude_characters b ON b.object_id=sqlc.arg(witness)
+WHERE h.object_id=sqlc.arg(helper) AND h.owner_name=sqlc.arg(player_owner)
+  AND b.owner_name=sqlc.arg(bot_owner) AND h.owner_name<>b.owner_name
+FOR NO KEY UPDATE OF h;
+
+-- name: LoadBotAid :many
+SELECT m.* FROM public.bot_aid_memory m
+JOIN public.interlude_characters h ON h.object_id=m.helper
+WHERE m.world=1 AND m.helper=sqlc.arg(helper) AND h.owner_name=sqlc.arg(player_owner)
+  AND m.helped_at<=sqlc.arg(as_of)::timestamptz
+  AND m.helped_at>sqlc.arg(as_of)::timestamptz-interval '2160 hours'
+ORDER BY m.helped_at DESC, m.witness LIMIT 32;
+
+-- name: SaveBotAid :execrows
+INSERT INTO public.bot_aid_memory(world,helper,witness,trust,aids,helped_at,cast_ns)
+VALUES (1,$1,$2,$3,$4,$5,$6)
+ON CONFLICT(world,helper,witness) DO UPDATE SET
+trust=excluded.trust, aids=excluded.aids, helped_at=excluded.helped_at, cast_ns=excluded.cast_ns
+WHERE bot_aid_memory.cast_ns<excluded.cast_ns
+  AND bot_aid_memory.helped_at<=excluded.helped_at-interval '90 seconds';
+
+-- name: TrimBotAid :exec
+DELETE FROM public.bot_aid_memory m
+WHERE m.world=1 AND m.helper=sqlc.arg(helper)
+AND (m.helped_at<=sqlc.arg(as_of)::timestamptz-interval '2160 hours'
+ OR m.witness IN (SELECT a.witness FROM public.bot_aid_memory a WHERE a.world=1 AND a.helper=sqlc.arg(helper)
+ ORDER BY a.helped_at DESC, a.witness OFFSET 32));
