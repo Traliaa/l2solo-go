@@ -44,8 +44,13 @@ func (s *play) lionheartHelps(n *npc, w *attackSkill) bool {
 				after.traits.lion = w.modifier.spirit.lion
 			}
 			n.mu.Lock()
+			// Consider a possible successful slot draw without consuming RNG.
+			possible := s.fieldControlAllowed(n, spell, n.location(), position(s.selected), func(int32) int32 { return 0 })
 			power := n.curseFactor("MA_DOWN")
 			n.mu.Unlock()
+			if !possible {
+				continue
+			}
 			chance := func(t template) float64 { return math.Ceil(spell.monsterChanceWithPower(n.data, t.mods, t, power)) }
 			if chance(after) < chance(before) {
 				return true
