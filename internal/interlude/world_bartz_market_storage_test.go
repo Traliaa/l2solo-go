@@ -413,7 +413,11 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 		t.Setenv("L2SOLO_BARTZ_WALLET_TALK", "1")
 	}
 	tradeTalk := os.Getenv("TEST_TRIO_TRADETALK") == "1" || totals || wallet
-	if tradeTalk {
+	visitor := os.Getenv("TEST_TRIO_TRADE_WAIT") == "1"
+	if visitor {
+		t.Setenv("L2SOLO_BARTZ_TRADE_WAIT", "1")
+	}
+	if tradeTalk || visitor {
 		t.Setenv("L2SOLO_BARTZ_CHAT", "1")
 		t.Setenv("L2SOLO_BARTZ_TRADETALK", "1")
 	}
@@ -426,7 +430,7 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 	if checkPayment {
 		t.Setenv("L2SOLO_BARTZ_STALL_AUDIT", "1")
 	}
-	after := os.Getenv("TEST_TRIO_AFTER") == "1" || shift || checkPayment
+	after := os.Getenv("TEST_TRIO_AFTER") == "1" || shift || checkPayment || visitor
 	if after {
 		t.Setenv("L2SOLO_BARTZ_GIRAN_AFTER", "1")
 	}
@@ -496,6 +500,18 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 		testTradeWhisper(t, w, seller, buyer, now, question, want)
 		if buyer.viewedStore != viewed {
 			t.Fatal("total opened or changed the trade window")
+		}
+	}
+	if visitor {
+		original := buyer.selected.PosX
+		buyer.selected.PosX = seller.selected.PosX + 151
+		buyer.publishPeer()
+		askTotal("Почему не открывается лавка?", "Подойди ближе. Моя лавка в Гиране, X 82000 Y 148600 Z -3464.")
+		buyer.selected.PosX = original
+		buyer.publishPeer()
+		askTotal("Как открыть лавку?", "Выбери меня и щёлкни ещё раз")
+		if buyer.viewedStore != nil || seller.tradeQuestions[0].player != nil || seller.walletTalk != nil {
+			t.Fatal("hint started transaction or changed dialogue")
 		}
 	}
 	if wallet {
