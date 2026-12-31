@@ -22,13 +22,7 @@ func (t *huntingParty) qaExcuro(s *play, now time.Time) *npc {
 		if !huntSpawn(n) || n.data.Level != 41 || n.point != (point{20545, 116704, -12131}) {
 			continue
 		}
-		if owner := t.claims[n]; owner != nil && owner != t || t.response.avoid(n, now) {
-			continue
-		}
-		n.mu.Lock()
-		available := n.hp > 0 && len(n.hate) == 0 && n.scriptedHate == 0
-		n.mu.Unlock()
-		if !available {
+		if !t.qaFreeSource(n, now) {
 			continue
 		}
 		at := n.location()
@@ -77,9 +71,7 @@ func (t *huntingParty) qaCrumaPulse(s *play, now time.Time) (bool, error) {
 	from := position(s.selected)
 	surface := distance3(from, point{17296, 114176, -3439}) <= 250
 	outside := from.x >= 15000 && from.x <= 24800 && from.y >= 113600 && from.y <= 144000 && from.z >= -4100 && from.z <= -2100
-	if !outside && (from.x < 16800 || from.x > 21200 || from.y < 113600 || from.y > 118200 || from.z < -12300 || from.z > -11500) {
-		return false, nil
-	}
+	underground := from.x >= 16800 && from.x <= 21200 && from.y >= 113600 && from.y <= 118200 && from.z >= -12300 && from.z <= -11500
 	if !t.safeDeparture() {
 		return false, nil
 	}
@@ -92,6 +84,14 @@ func (t *huntingParty) qaCrumaPulse(s *play, now time.Time) (bool, error) {
 		return false, nil
 	}
 	g := s.game.geo
+	if !underground && !q.dionReturn && slices.Contains(s.botBook, int32(21)) {
+		if busy, err := t.qaLakinPulse(s, now); busy || err != nil {
+			return busy, err
+		}
+	}
+	if !outside && !underground {
+		return false, nil
+	}
 	if outside && (!surface || q.dionReturn) {
 		return t.qaDionPulse(s, now)
 	}

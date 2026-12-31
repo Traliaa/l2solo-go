@@ -97,6 +97,12 @@ func (s *play) qaMaterialVisit(n *npc, index int, now time.Time) (bool, error) {
 	if s.visible[n.id] != n {
 		return false, nil
 	}
+	// The UI and the paid command are separate. A higher fare invalidates
+	// this optional trip's reserve calculation. Replan on the next attempt.
+	d := s.game.gates[n.data.ID][index]
+	quote := d.normalCost(s.base().level, s.activeSlot > 0, now)
+	s.qaTravel.materialQuote = &quote
+	defer func() { s.qaTravel.materialQuote = nil }()
 	err := s.visitGate(n, index, now)
 	if position(s.selected) == from {
 		s.qaTravel.crumaRetry = now.Add(10 * time.Second)

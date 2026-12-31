@@ -5,6 +5,11 @@ import "time"
 // Optional errands must leave time for hunting even if successive clicks
 // keep alternating between two sides of an obstacle.
 type qaTravel struct {
+	lakinField              bool
+	lakinWait               time.Time
+	materialQuote           *int32
+	lakinHome               bool
+	lakinRetry              time.Time
 	dionPaid, dionReturn    bool
 	crumaMoving, crumaHome  bool
 	crumaNext, crumaRetry   time.Time

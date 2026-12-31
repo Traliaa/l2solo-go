@@ -59,7 +59,7 @@ func (s *play) travel(n *npc, i int) error {
 	}
 	d := routes[i]
 	fee := d.normalCost(level, s.activeSlot > 0, s.commandTime())
-	if fee > s.count(57) {
+	if fee > s.count(57) || s.qaPilot && s.qaTravel.materialQuote != nil && fee > *s.qaTravel.materialQuote {
 		return s.send(packet{37})
 	}
 	origin := point{d.X, d.Y, d.Z}

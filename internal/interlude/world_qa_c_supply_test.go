@@ -27,15 +27,7 @@ func TestQACGradeSupply(t *testing.T) {
 				}
 			}
 			exec := func(sql string, args ...any) { t.Helper(); _, err := db.ExecContext(ctx, sql, args...); must(err) }
-			exec("CREATE TEMP TABLE interlude_characters(object_id integer PRIMARY KEY,owner_name text NOT NULL,class_id integer NOT NULL,xp bigint NOT NULL)")
-			exec("CREATE TEMP TABLE interlude_items(object_id serial PRIMARY KEY,character_id integer NOT NULL,item_id integer NOT NULL,quantity integer NOT NULL CHECK(quantity>0),equipped_slot integer NOT NULL DEFAULT -1,enchant_level integer NOT NULL DEFAULT 0)")
-			exec("CREATE TEMP TABLE interlude_training(character_id integer,skill_id integer,skill_level integer,PRIMARY KEY(character_id,skill_id))")
-			exec("CREATE TEMP TABLE interlude_recipes(character_id integer,recipe_id integer,PRIMARY KEY(character_id,recipe_id))")
-			exec("CREATE TEMP TABLE interlude_quests(character_id integer,quest_id integer,stage integer,path_counter integer)")
-			exec("CREATE TEMP TABLE interlude_shortcuts(character_id integer,kind integer,target_id integer)")
-			for _, name := range []string{"interlude_profession_pets", "interlude_dragons", "interlude_sin_eaters"} {
-				exec("CREATE TEMP TABLE " + name + "(control_id integer)")
-			}
+			qaSupplyTables(exec)
 			s, m, n := qaRingHunt(t)
 			g := s.game
 			g.db, g.q, g.autoLoot = db, storage.New(db), true
@@ -151,5 +143,17 @@ func TestQACGradeSupply(t *testing.T) {
 				t.Fatal("final inventory", s.count(1459), s.count(1785), s.count(1464), s.count(57), s.mp)
 			}
 		})
+	}
+}
+
+func qaSupplyTables(exec func(string, ...any)) {
+	exec("CREATE TEMP TABLE interlude_characters(object_id integer PRIMARY KEY,owner_name text NOT NULL,class_id integer NOT NULL,xp bigint NOT NULL)")
+	exec("CREATE TEMP TABLE interlude_items(object_id serial PRIMARY KEY,character_id integer NOT NULL,item_id integer NOT NULL,quantity integer NOT NULL CHECK(quantity>0),equipped_slot integer NOT NULL DEFAULT -1,enchant_level integer NOT NULL DEFAULT 0)")
+	exec("CREATE TEMP TABLE interlude_training(character_id integer,skill_id integer,skill_level integer,PRIMARY KEY(character_id,skill_id))")
+	exec("CREATE TEMP TABLE interlude_recipes(character_id integer,recipe_id integer,PRIMARY KEY(character_id,recipe_id))")
+	exec("CREATE TEMP TABLE interlude_quests(character_id integer,quest_id integer,stage integer,path_counter integer)")
+	exec("CREATE TEMP TABLE interlude_shortcuts(character_id integer,kind integer,target_id integer)")
+	for _, name := range []string{"interlude_profession_pets", "interlude_dragons", "interlude_sin_eaters"} {
+		exec("CREATE TEMP TABLE " + name + "(control_id integer)")
 	}
 }

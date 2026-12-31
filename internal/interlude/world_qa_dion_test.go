@@ -78,6 +78,12 @@ func TestQACGradeDion(t *testing.T) {
 	s.game.gates[30059][9].Fee++
 	pulse(false)
 	s.game.gates[30059][9] = old
+	// A quote made on Tuesday cannot consume the extra 1150 at midnight.
+	s.writes.at = now
+	quoted := time.Date(2026, 12, 29, 23, 59, 59, 0, time.UTC)
+	if busy, e := s.qaMaterialVisit(trisha, 9, quoted); !busy || e != nil || position(s.selected) != start || s.count(57) != 12300 || s.qaTravel.materialQuote != nil {
+		t.Fatal("expired QA budget", busy, e)
+	}
 	pulse(true)
 	if distance3(position(s.selected), a.point) > 210 || s.count(57) != 10000 {
 		t.Fatal("arrival", position(s.selected), s.count(57))
