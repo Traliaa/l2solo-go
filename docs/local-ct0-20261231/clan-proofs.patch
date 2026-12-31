@@ -1,0 +1,2394 @@
+diff --git a/cmd/l2solo/academy_schema_test.go b/cmd/l2solo/academy_schema_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..4f3290d90282915e60f63e00662ed8cab7c5ec7b
+--- /dev/null
++++ b/cmd/l2solo/academy_schema_test.go
+@@ -0,0 +1,89 @@
++package main
++
++import (
++	"database/sql"
++	"strings"
++	"testing"
++
++	"github.com/pressly/goose/v3"
++)
++
++// Called by TestPostgres only after verifying the database starts empty.
++func testAcademyUpgrade(t *testing.T, db *sql.DB) {
++	ctx := t.Context()
++	must := func(err error) {
++		t.Helper()
++		if err != nil {
++			t.Fatal(err)
++		}
++	}
++	exec := func(stmt string) { t.Helper(); _, err := db.ExecContext(ctx, stmt); must(err) }
++	check := func(stmt string, args ...any) {
++		t.Helper()
++		var ok bool
++		must(db.QueryRowContext(ctx, stmt, args...).Scan(&ok))
++		if !ok {
++			t.Fatal(stmt, args)
++		}
++	}
++	up := func(version int64) { t.Helper(); must(goose.UpToContext(ctx, db, "migrations", version)) }
++	up(40)
++	exec("INSERT INTO game_servers(id,name,address,port) VALUES(201,'BeforeClans','127.0.0.1',7778)")
++	up(50)
++	exec("INSERT INTO game_servers(id,name,address,port) VALUES(202,'BeforeAlliance','127.0.0.1',7779)")
++	check("SELECT to_regclass('world_201.interlude_clans') IS NULL AND to_regclass('world_202.interlude_clans') IS NOT NULL")
++	up(74)
++	exec(`INSERT INTO game_servers(id,name,address,port,chronicle) VALUES
++ (203,'AfterAcademy','127.0.0.1',7780,'interlude'),(204,'OtherEdition','127.0.0.1',7782,'hf5')`)
++	check("SELECT to_regclass('world_204.interlude_academy') IS NULL")
++	verify := func() {
++		t.Helper()
++		check("SELECT EXISTS(SELECT FROM pg_trigger WHERE tgrelid='public.game_servers'::regclass AND tgname='world_academy')")
++		for _, ns := range []string{"public", "world_201", "world_202", "world_203"} {
++			check(`SELECT count(*)=8 AND bool_and(target.relnamespace=src.relnamespace)
++ FROM pg_constraint k JOIN pg_class src ON src.oid=k.conrelid JOIN pg_class target ON target.oid=k.confrelid
++ WHERE src.relnamespace=$1::text::regnamespace AND k.contype='f'
++ AND src.relname IN ('interlude_academy','interlude_academies','interlude_clans','interlude_members','interlude_classes','interlude_profession_vars')`, ns)
++			check(`SELECT EXISTS(SELECT FROM pg_attribute WHERE attrelid=($1::text||'.interlude_clans')::regclass
++ AND attname='alliance' AND attnotnull AND NOT attisdropped)`, ns)
++			check(`SELECT NOT EXISTS(SELECT FROM pg_roles WHERE rolname IN ('sologin','l2solo_game') AND NOT rolsuper
++ AND NOT (has_schema_privilege(oid,$1::text,'USAGE')
++ AND has_table_privilege(oid,$1::text||'.interlude_academies','SELECT')
++ AND has_table_privilege(oid,$1::text||'.interlude_academy','SELECT')
++ AND has_table_privilege(oid,$1::text||'.interlude_academies','INSERT')
++ AND has_column_privilege(oid,$1::text||'.interlude_academy','apprentice','INSERT')
++ AND has_column_privilege(oid,$1::text||'.interlude_academy','sponsor','UPDATE')
++ AND NOT has_column_privilege(oid,$1::text||'.interlude_academy','sponsor','INSERT')
++ AND NOT has_column_privilege(oid,$1::text||'.interlude_academy','apprentice','UPDATE')
++ AND NOT has_table_privilege(oid,$1::text||'.interlude_academy','DELETE')))`, ns)
++		}
++	}
++	verify()
++	exec(`INSERT INTO player_accounts(username,password_hash,disabled) VALUES('academy_probe','fixture',true);
++ INSERT INTO world_201.interlude_characters(owner_name,slot,name,class_id,sex,hair,color,face,xp,sp)
++ VALUES('academy_probe',0,'ProbeClan',0,0,0,0,0,0,0);
++ INSERT INTO world_201.interlude_clans(leader,name,rank) SELECT object_id,'AcademyClan',5 FROM world_201.interlude_characters;
++ INSERT INTO world_201.interlude_academies(clan,name) SELECT leader,'AcademyUnit' FROM world_201.interlude_clans`)
++	reject := func(reason string) {
++		t.Helper()
++		if err := goose.DownContext(ctx, db, "migrations"); err == nil || !strings.Contains(err.Error(), reason) {
++			t.Fatalf("expected %q, got %v", reason, err)
++		}
++		verify()
++	}
++	reject("Archive academy membership before downgrade")
++	check("SELECT EXISTS(SELECT FROM world_201.interlude_academies WHERE name='AcademyUnit')")
++	exec(`DELETE FROM world_201.interlude_academies;
++ INSERT INTO world_201.interlude_quests(character_id,quest_id,stage) SELECT leader,501,2 FROM world_201.interlude_clans`)
++	reject("Active clan quests in world_201")
++	exec("DELETE FROM world_201.interlude_quests WHERE quest_id=501")
++	must(goose.DownContext(ctx, db, "migrations"))
++	check("SELECT to_regclass('world_201.interlude_academies') IS NULL AND EXISTS(SELECT FROM world_201.interlude_clans WHERE name='AcademyClan')")
++	up(74)
++	verify()
++	// Only the four namespaces created in this otherwise empty test database.
++	exec(`DELETE FROM game_servers WHERE id IN (201,202,203,204);
++ DELETE FROM bot_profile WHERE server_id IN (201,202,203);
++ DROP SCHEMA world_201,world_202,world_203,world_204 CASCADE;
++ DELETE FROM player_accounts WHERE username='academy_probe'`)
++}
+diff --git a/cmd/l2solo/main_test.go b/cmd/l2solo/main_test.go
+index cb2b55e759ebb350c7d9489876dcf07b23cb9c95..0726520dd39e60a79e6620bd8152ae14a7b1dc25 100644
+--- a/cmd/l2solo/main_test.go
++++ b/cmd/l2solo/main_test.go
+@@ -87,6 +87,9 @@ func TestPostgres(t *testing.T) {
+ 	if !t.Run("Wizard schema", func(t *testing.T) { testWizardSchema(t, db) }) {
+ 		return
+ 	}
++	if !t.Run("Academy upgrade", func(t *testing.T) { testAcademyUpgrade(t, db) }) {
++		return
++	}
+ 	for range 2 {
+ 		if err := goose.Up(db, "migrations"); err != nil {
+ 			t.Fatal(err)
+diff --git a/internal/interlude/academy_access_test.go b/internal/interlude/academy_access_test.go
+index dbc2621762a330f9bdcf69ee8219fa775bc4868f..fe218b12e2ab5f711b13214d7ed4d5a1345072e9 100644
+--- a/internal/interlude/academy_access_test.go
++++ b/internal/interlude/academy_access_test.go
+@@ -47,6 +47,17 @@ func TestAcademyClanMenuAndInvitation(t *testing.T) {
+ 
+ // Requires a disposable quest database with 074 and the private CT0 pack.
+ func TestAcademyPromotionAndSponsor(t *testing.T) {
++	testAcademyPath(t, false)
++}
++
++// The two clan trials start at their final hand-ins. From those hand-ins
++// through the apprentice reward, use the normal session handlers.
++func TestClanProofAcademyChain(t *testing.T) {
++	testAcademyPath(t, true)
++}
++
++func testAcademyPath(t *testing.T, proofs bool) {
++	t.Helper()
+ 	root := os.Getenv("TEST_DESTINY")
+ 	if root == "" || os.Getenv("TEST_QUEST404_DB") == "" {
+ 		t.Skip("requires private pack and disposable PostgreSQL")
+@@ -109,7 +120,27 @@ func TestAcademyPromotionAndSponsor(t *testing.T) {
+ 	n := &npc{id: 99999, data: &npcData{Type: "VillageMasterFighter", pages: map[int]string{0: "<html><body></body></html>"}}, point: position(a.selected)}
+ 	a.visible[n.id] = n
+ 	a.target = n.id
+-	open := func() { must(a.talk(n, 0)) }
++	open := func() { a.visible[n.id] = n; a.target = n.id; must(a.talk(n, 0)) }
++	visit := func(s *play, id int32) {
++		t.Helper()
++		for _, cell := range pack.npcs {
++			for _, mob := range cell {
++				if mob.data.ID != id {
++					continue
++				}
++				local := &npc{id: mob.id, data: mob.data, point: position(s.selected)}
++				s.visible[local.id] = local
++				s.target = local.id
++				must(s.talk(local, 0))
++				if !hasBypass(s.page, "Script") {
++					t.Fatal("missing Script", id)
++				}
++				must(s.process(ctx, packet{0x21}.text("Script")))
++				return
++			}
++		}
++		t.Fatal("missing NPC", id)
++	}
+ 	click := func(cmd string) { must(a.process(ctx, packet{0x21}.text(cmd))) }
+ 	open()
+ 	click(fmt.Sprintf("ClanCreate C%d", leader.id))
+@@ -154,7 +185,39 @@ func TestAcademyPromotionAndSponsor(t *testing.T) {
+ 		open()
+ 		click(command)
+ 		check(rank, c.sp, c.item, 0)
+-		give()
++		if proofs && rank >= 3 {
++			q, stage, phase, token, npcID, bonus := 501, 4, 6, 3873, int32(30756), int32(120000)
++			if rank == 4 {
++				q, stage, phase, token, npcID, bonus = 503, 12, 12, 3869, 30760, 250000
++			}
++			if pack.dwarves.pages[int32(q)] == nil {
++				t.Fatal("missing proof pages", q)
++			}
++			setSP(c.sp - bonus)
++			a.leave()
++			exec("INSERT INTO interlude_quests(character_id,quest_id,stage) VALUES($1,$2,$3)", leader.id, q, stage)
++			exec("INSERT INTO interlude_profession_vars(character_id,quest_id,data) VALUES($1,$2,jsonb_build_object('Phase',$3::integer,'Run',123))", leader.id, q, phase)
++			exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,$2,1)", leader.id, token)
++			a = login(leader)
++			visit(a, npcID)
++			if q == 503 {
++				const cmd = "Script Q00503_PursuitOfClanAmbition 30760-20.htm"
++				if !hasBypass(a.page, cmd) {
++					t.Fatal(a.page)
++				}
++				click(cmd)
++				click(cmd)
++			}
++			a.leave()
++			a = login(leader)
++			visit(a, npcID)
++			check(rank, c.sp, c.item, 1)
++			if a.count(int32(token)) != 0 {
++				t.Fatal("unspent token", token)
++			}
++		} else {
++			give()
++		}
+ 		open()
+ 		click(command)
+ 		click(command)
+@@ -190,6 +253,135 @@ func TestAcademyPromotionAndSponsor(t *testing.T) {
+ 	b.leave()
+ 	b = login(pupil)
+ 	partner(leader.id)
++	if proofs {
++		const script = "Script Q00118_ToLeadAndBeLed "
++		event := func(s *play, action string) {
++			t.Helper()
++			if !hasBypass(s.page, script+action) {
++				t.Fatal(action, s.page)
++			}
++			must(s.process(ctx, packet{0x21}.text(script+action)))
++		}
++		visit(b, 30298)
++		event(b, "30298-03.htm")
++		kill := func(id int32) {
++			t.Helper()
++			must(b.dwarfKill(&npc{data: &npcData{ID: id, Type: "Monster"}, point: position(b.selected)}, false))
++		}
++		for j := range 10 {
++			kill(20919 + int32(j%3))
++		}
++		visit(b, 30298)
++		event(b, "30298-05a.html")
++		event(b, "30298-05d.html")
++		if b.journal[118] != 3 || b.count(8062) != 0 {
++			t.Fatal("armor selection")
++		}
++		exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,1458,1844)", leader.id)
++		must(a.loadBags(ctx))
++		visit(a, 30298)
++		event(a, "30298-10.html")
++		click(script + "30298-10.html")
++		must(b.syncPartyLoot())
++		if a.count(1458) != 922 || b.journal[118] != 6 {
++			t.Fatal("crystal payment", a.count(1458), b.journal[118])
++		}
++		b.leave()
++		b = login(pupil)
++		visit(b, 30298)
++		if b.journal[118] != 7 {
++			t.Fatal("paid stage", b.journal[118])
++		}
++		for range 8 {
++			kill(20927)
++		}
++		visit(b, 30298)
++		b.leave()
++		b = login(pupil)
++		visit(b, 30298)
++		if b.journal[118] != -1 || b.count(8063) != 0 {
++			t.Fatal("turn-in", b.journal[118])
++		}
++		for item := int32(7850); item <= 7853; item++ {
++			if b.count(item) != 1 {
++				t.Fatal("armor", item, b.count(item))
++			}
++		}
++	}
+ 	set(a, 0)
+ 	partner(0)
+ }
++
++func TestAcademyInvitationLifetime(t *testing.T) {
++	leader := &participant{id: 1, clan: clanRecord{id: 1, rank: 5, leader: true}}
++	g := &Game{chat: map[*participant]chan packet{leader: make(chan packet, 1)}}
++	now := time.Unix(100, 0)
++	i := clanInvitation{from: leader, clan: true, academy: true, until: now.Add(15 * time.Second)}
++	if !g.validClanInvite(i, now) || g.validClanInvite(i, i.until) {
++		t.Fatal("deadline")
++	}
++	leader.clan.rank = 4
++	if g.validClanInvite(i, now) {
++		t.Fatal("rank lost")
++	}
++	leader.clan.rank = 5
++	leader.clan.leader = false
++	if g.validClanInvite(i, now) {
++		t.Fatal("leader lost")
++	}
++	leader.clan.leader = true
++	delete(g.chat, leader)
++	replacement := &participant{id: 1, clan: leader.clan}
++	g.chat[replacement] = make(chan packet, 1)
++	if g.validClanInvite(i, now) {
++		t.Fatal("inviter reconnected")
++	}
++}
++
++func TestClanProofDeparture(t *testing.T) {
++	ctx, _, db, leader := quest404Database(t)
++	_, _, _, member := quest404Database(t)
++	exec := func(query string, args ...any) {
++		t.Helper()
++		if _, err := db.ExecContext(ctx, query, args...); err != nil {
++			t.Fatal(err)
++		}
++	}
++	exec("INSERT INTO interlude_clans(leader,name,rank) VALUES($1,$2,3)", leader.id, fmt.Sprintf("C%d", leader.id))
++	t.Cleanup(func() {
++		for _, stmt := range []string{"DELETE FROM interlude_members WHERE clan=$1", "DELETE FROM interlude_clans WHERE leader=$1"} {
++			if _, err := db.ExecContext(ctx, stmt, leader.id); err != nil {
++				t.Error(err)
++			}
++		}
++	})
++	exec("INSERT INTO interlude_members(member,clan) VALUES($1,$1),($2,$1)", leader.id, member.id)
++	exec("INSERT INTO interlude_quests(character_id,quest_id,stage) VALUES($1,501,2),($2,501,1)", leader.id, member.id)
++	exec(`INSERT INTO interlude_profession_vars(character_id,quest_id,data) VALUES
++ ($1,501,jsonb_build_object('Phase',2,'Run',77,'One',$2::integer)),
++ ($2,501,jsonb_build_object('Leader',$1::integer,'Run',77,'Due',1000))`, leader.id, member.id)
++	s := &play{ctx: ctx, game: &Game{db: db, q: storage.New(db)}}
++	s.actor = &participant{id: member.id, clan: clanRecord{id: leader.id}}
++	s.trial.due = 1000
++	s.journal[501] = 1
++	if err := s.leaveProofClan(); err != nil {
++		t.Fatal(err)
++	}
++	if err := s.proofTick(time.UnixMilli(5000)); err != nil {
++		t.Fatal(err)
++	}
++	v, err := readTrial(ctx, db, leader.id, 501)
++	if err != nil || v.One != 0 || v.Phase != 2 || v.Run != 77 {
++		t.Fatal(v, err)
++	}
++	var stage int32
++	var joined, granted bool
++	if err = db.QueryRowContext(ctx, `SELECT stage, EXISTS(SELECT FROM interlude_members WHERE member=$1),
++ EXISTS(SELECT FROM interlude_items WHERE character_id=$1 AND item_id=3837)
++ FROM interlude_quests WHERE character_id=$1 AND quest_id=501`, member.id).Scan(&stage, &joined, &granted); err != nil {
++		t.Fatal(err)
++	}
++	if stage != 0 || joined || granted || s.trial.due != 0 || s.journal[501] != 0 {
++		t.Fatal(stage, joined, granted, s.trial)
++	}
++}
+diff --git a/internal/interlude/clan_ambition.go b/internal/interlude/clan_ambition.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..dc85c50e71d363c95a5fa42b6e73c4256249bf09
+--- /dev/null
++++ b/internal/interlude/clan_ambition.go
+@@ -0,0 +1,270 @@
++// Adapted from CT0 ed70be1 Q00503_PursuitOfClanAmbition. See NOTICE.
++package interlude
++
++func (x *dwarfStep) ambition() {
++	p := x.proof
++	v := &p.vars
++	if x.action == "abort" {
++		x.stage = 0
++		if p.chief() {
++			p.closingRun = v.Run
++			*v = trialVars{}
++			p.closeClan = true
++		}
++		return
++	}
++	if x.stage == 0 {
++		switch {
++		case x.n != 30760:
++			return
++		case p.leader == 0:
++			x.page = "30760-01.htm"
++		case !p.chief():
++			x.page = "30760-04t.htm"
++		case x.has(3870):
++			x.page = "30760-03.htm"
++		case p.rank != 4:
++			x.page = "30760-02.htm"
++		case x.action == "30760-08.htm":
++			x.stage = 1
++			x.swap(3866)
++			x.page = x.action
++			*v = trialVars{Phase: 1, Run: p.now.UnixNano()}
++		case x.action == "talk":
++			x.page = "30760-04.htm"
++		default:
++			x.page = x.action
++		}
++		return
++	}
++	if x.stage < 0 || p.rank != 4 {
++		return
++	}
++	if !p.chief() {
++		if p.online && p.member.Leader == p.leader && p.member.Run == v.Run && x.action == "talk" {
++			x.page = memberAmbition(x.n, v.Phase)
++		}
++		return
++	}
++	if x.stage != v.Phase {
++		return
++	}
++	defer func() { v.Phase = x.stage }()
++	if x.action != "talk" {
++		x.page = x.action
++		switch x.action {
++		case "30645-03.htm":
++			if x.n == 30645 && x.stage == 1 && (x.has(3866) || x.has(3869)) {
++				x.clear(3866)
++				x.stage = 2
++				p.shareClan = true
++				v.Kurt = 0
++			}
++		case "30761-02.htm":
++			if x.n == 30761 && x.stage == 2 && v.Fritz == 0 {
++				v.Fritz = 1
++				x.delta[3840] = 3
++				p.wyrms = true
++			}
++		case "30762-02.htm":
++			if x.n == 30762 && x.stage == 2 && v.Lutz == 0 {
++				v.Lutz = 1
++				x.delta[3840] = 3
++				x.delta[3839] = 4
++				p.wyrms = true
++			}
++		case "30763-02.htm":
++			if x.n == 30763 && x.stage == 2 && v.Kurt == 0 {
++				v.Kurt = 1
++				x.delta[3839] = 6
++				x.swap(3843)
++			}
++		case "30512-03.htm":
++			if x.n == 30512 && v.Kurt == 1 && x.count(3843) == 1 {
++				x.swap(-3843, 3871)
++				v.Kurt = 2
++			}
++		case "30760-12.htm":
++			if x.n == 30760 && x.stage == 3 {
++				x.stage = 4
++				x.swap(3867)
++			}
++		case "30764-03.htm", "30764-05.htm":
++			if x.n == 30764 && x.stage == 4 && x.has(3867) {
++				x.stage = 5
++				x.clear(3867)
++			}
++		case "30764-06.htm":
++			if x.n == 30764 && x.stage == 5 && x.has(3871) {
++				x.clear(3871)
++				x.swap(3838)
++			}
++		case "30760-16.htm":
++			if x.n == 30760 && x.stage == 6 {
++				x.stage = 7
++				x.swap(3868)
++			}
++		case "30868-04.htm":
++			if x.n == 30868 && x.stage == 7 && x.has(3868) {
++				x.clear(3868)
++				x.stage = 8
++			}
++		case "30766-04.htm":
++			if x.n == 30766 && x.stage == 8 {
++				x.stage = 9
++				p.sisters = true
++			}
++		case "30868-06a.htm":
++			if x.n == 30868 && x.stage == 9 {
++				x.stage = 10
++			}
++		case "Open":
++			x.page = ""
++			if x.n == 30765 && x.stage == 10 {
++				if x.count(3847) < 6 {
++					x.page = "30765-03a.htm"
++					return
++				}
++				x.delta[3847] = -6
++				x.swap(3869)
++				x.stage = 11
++				x.page = "30765-03.htm"
++			}
++		case "30868-10.htm":
++			if x.n == 30868 && x.stage == 11 {
++				x.stage = 12
++			}
++		case "30760-22.htm":
++			if x.n == 30760 && (x.stage == 11 || x.stage == 12) && x.has(3869) {
++				// Refusal returns the same party to Martien. His second
++				// collection needs fresh one-time corpse rewards.
++				v.Fritz, v.Kurt, v.Lutz = 0, 0, 0
++				x.stage = 1
++			}
++		case "30760-20.htm", "30760-23.htm":
++			if x.n == 30760 && (x.stage == 11 || x.stage == 12) && x.has(3869) && !x.has(3870) {
++				x.clear(3869)
++				x.finish(3870, 0, 250000)
++				p.closingRun = v.Run
++				p.closeClan = true
++			}
++		}
++		return
++	}
++	var page int32
++	switch x.n {
++	case 30760:
++		switch x.stage {
++		case 1, 2, 3, 4, 5, 6, 7:
++			page = []int32{0, 9, 10, 11, 13, 14, 15, 17}[x.stage]
++		case 12:
++			page = 19
++		case 13:
++			page = 24
++		default:
++			page = 18
++			if x.has(3869) {
++				page = 19
++			}
++		}
++	case 30645:
++		switch x.stage {
++		case 1:
++			page = 2
++		case 2:
++			page = 4
++			if x.count(3839) >= 10 && x.count(3840) >= 10 && x.count(3841) >= 10 && x.count(3842) >= 10 {
++				x.clear(3839, 3840, 3841, 3842)
++				page = 5
++				x.stage = 3
++			}
++		case 3:
++			page = 7
++		default:
++			page = 8
++		}
++	case 30761, 30762, 30763:
++		if x.stage == 2 {
++			page = 1
++			if (x.n == 30761 && v.Fritz == 1) || (x.n == 30762 && v.Lutz == 1) || (x.n == 30763 && v.Kurt != 0) {
++				page = 3
++			}
++		}
++	case 30512:
++		if x.count(3843) == 1 {
++			page = 1
++			if v.Kurt == 1 {
++				page = 2
++			}
++		} else {
++			page = 4
++		}
++	case 30764:
++		switch x.stage {
++		case 4:
++			page = 2
++			if v.Kurt == 2 {
++				page = 4
++			}
++		case 5:
++			page = 7
++			if x.count(3846) >= 10 && x.count(3844) >= 10 {
++				x.clear(3846, 3844, 3843)
++				x.stage = 6
++				page = 8
++			}
++		case 6:
++			page = 9
++		}
++	case 30868:
++		if x.stage >= 7 && x.stage <= 12 {
++			page = []int32{2, 5, 6, 8, 9, 11}[x.stage-7]
++		}
++	case 30766:
++		if x.stage >= 8 && x.stage <= 13 {
++			page = []int32{2, 5, 6, 7, 7, 7}[x.stage-8]
++		}
++	case 30765:
++		if x.stage == 10 {
++			page = 1
++		}
++	case 30759, 30758:
++		page = 1
++	}
++	x.page = proofPage(x.n, page)
++}
++
++func memberAmbition(n, phase int32) string {
++	switch n {
++	case 30760:
++		return map[int32]string{3: "30760-11t.htm", 4: "30760-15t.htm", 12: "30760-19t.htm", 13: "30766-24t.htm"}[phase]
++	case 30645:
++		if phase >= 1 && phase <= 3 {
++			return "30645-01.htm"
++		}
++	case 30512:
++		if phase > 2 && phase < 6 {
++			return "30512-01a.htm"
++		}
++	case 30764:
++		if phase == 4 {
++			return "30764-01.htm"
++		}
++	case 30868:
++		if phase == 7 {
++			return "30868-01.htm"
++		}
++		if phase == 9 || phase == 10 {
++			return "30868-07.htm"
++		}
++	case 30766:
++		if phase == 8 {
++			return "30766-01.htm"
++		}
++	case 30765:
++		if phase == 10 {
++			return "30765-02.htm"
++		}
++	}
++	return ""
++}
+diff --git a/internal/interlude/clan_ambition_test.go b/internal/interlude/clan_ambition_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..22fac66fed70f97ef94b20b418bf27cb298a5e55
+--- /dev/null
++++ b/internal/interlude/clan_ambition_test.go
+@@ -0,0 +1,160 @@
++package interlude
++
++import (
++	"encoding/json"
++	"testing"
++)
++
++func TestAmbitionStages(t *testing.T) {
++	for _, end := range []string{"30760-20.htm", "30760-23.htm"} {
++		p := &clanTrial{self: 1, leader: 1, rank: 3}
++		x := &dwarfStep{q: 503, proof: p, items: map[int32]int32{}}
++		step := func(n int32, action string, want int32) {
++			t.Helper()
++			proofMove(x, n, action)
++			if x.stage != want {
++				t.Fatalf("%d %s stage %d want %d", n, action, x.stage, want)
++			}
++			data, err := json.Marshal(p.vars)
++			if err != nil {
++				t.Fatal(err)
++			}
++			p.vars = trialVars{}
++			if err = json.Unmarshal(data, &p.vars); err != nil {
++				t.Fatal(err)
++			}
++		}
++		step(30760, "30760-08.htm", 0)
++		p.rank = 4
++		p.self = 2
++		step(30760, "30760-08.htm", 0)
++		p.self = 1
++		step(30760, "30760-08.htm", 1)
++		step(30645, "30645-03.htm", 2)
++		if !p.shareClan || x.items[3866] != 0 {
++			t.Fatal("clan stage")
++		}
++		for range 2 {
++			step(30761, "30761-02.htm", 2)
++			step(30762, "30762-02.htm", 2)
++			step(30763, "30763-02.htm", 2)
++		}
++		if x.items[3839] != 10 || x.items[3840] != 6 || x.items[3843] != 1 {
++			t.Fatal(x.items)
++		}
++		step(30512, "30512-03.htm", 2)
++		step(30645, "talk", 2)
++		x.items[3840] += 4
++		x.items[3841] = 10
++		x.items[3842] = 10
++		step(30645, "talk", 3)
++		step(30760, "30760-12.htm", 4)
++		step(30764, "30764-05.htm", 5)
++		step(30764, "30764-06.htm", 5)
++		step(30764, "30764-06.htm", 5)
++		if x.items[3838] != 1 || x.items[3871] != 0 {
++			t.Fatal("recipe")
++		}
++		x.items[3844] = 10
++		x.items[3846] = 9
++		step(30764, "talk", 5)
++		x.items[3846]++
++		step(30764, "talk", 6)
++		step(30760, "30760-16.htm", 7)
++		step(30868, "30868-04.htm", 8)
++		step(30766, "30766-04.htm", 9)
++		step(30868, "30868-06a.htm", 10)
++		x.items[3847] = 5
++		step(30765, "Open", 10)
++		x.items[3847]++
++		step(30765, "Open", 11)
++		step(30765, "Open", 11)
++		if x.items[3847] != 0 || x.items[3869] != 1 {
++			t.Fatal("coffer")
++		}
++		step(30868, "30868-10.htm", 12)
++		p.self = 2
++		step(30760, end, 12)
++		p.self = 1
++		step(30760, end, -1)
++		step(30760, end, -1)
++		if x.items[3870] != 1 || x.items[3869] != 0 || x.sp != 250000 || !p.closeClan {
++			t.Fatal("reward", x.items)
++		}
++	}
++}
++func TestAmbitionRules(t *testing.T) {
++	for id, r := range ambitionDrops {
++		if r.item == 0 {
++			continue
++		}
++		pass := r.roll(func(n int) int {
++			if n == 4 {
++				return 0
++			}
++			return int(r.chance) - 1
++		})
++		if len(pass) == 0 || pass[0] != r.item || r.item == 3844 && (len(pass) != 2 || pass[1] != 3845) {
++			t.Fatal(id, pass)
++		}
++		if r.chance < 1000000 && len(r.roll(func(n int) int { return min(n-1, int(r.chance)) })) != 0 {
++			t.Fatal("chance", id)
++		}
++	}
++	p := &clanTrial{self: 1, leader: 1, rank: 4, vars: trialVars{Phase: 10}}
++	x := &dwarfStep{q: 503, stage: 10, items: map[int32]int32{3847: 6}, proof: p}
++	proofMove(x, 0, "abort")
++	x.cleanup()
++	if x.stage != 0 || !p.closeClan || x.count(3847) != 0 {
++		t.Fatal("abort")
++	}
++}
++
++func TestAmbitionRefusalAndRestart(t *testing.T) {
++	p := &clanTrial{self: 1, leader: 1, rank: 4, vars: trialVars{Phase: 12, Run: 123, Fritz: 1, Lutz: 1, Kurt: 2}}
++	x := &dwarfStep{q: 503, stage: 12, proof: p, items: map[int32]int32{3869: 1}}
++	proofMove(x, 30760, "30760-22.htm")
++	if x.stage != 1 || x.items[3870] != 0 || x.sp != 0 || p.closeClan {
++		t.Fatal(x)
++	}
++	proofMove(x, 30645, "30645-03.htm")
++	for _, id := range []int32{30761, 30762, 30763} {
++		for range 2 {
++			proofMove(x, id, proofPage(id, 2))
++		}
++	}
++	if x.items[3839] != 10 || x.items[3840] != 6 || p.vars.Run != 123 {
++		t.Fatal(x.items)
++	}
++	proofMove(x, 0, "abort")
++	if p.closingRun != 123 || p.vars.Run != 0 || x.stage != 0 {
++		t.Fatal(p)
++	}
++	p.closeClan = false
++	proofMove(x, 30760, "30760-08.htm")
++	if x.stage != 1 || p.vars.Run == 123 || x.items[3866] != 1 {
++		t.Fatal(x)
++	}
++}
++
++func TestAmbitionLeaderVisibility(t *testing.T) {
++	a, b := &participant{}, &participant{}
++	n := &npc{data: &npcData{}}
++	a.here.Store(&presence{})
++	a.view.Store(&peerView{dead: true})
++	if ambitionInRange(a, b, n) || !ambitionInRange(a, a, n) {
++		t.Fatal("dead leader")
++	}
++	a.view.Store(&peerView{})
++	if !ambitionInRange(a, b, n) {
++		t.Fatal("live leader")
++	}
++	a.here.Store(&presence{point: point{x: 5000}})
++	if ambitionInRange(a, b, n) {
++		t.Fatal("distant leader")
++	}
++	a.here.Store(nil)
++	if ambitionInRange(a, b, n) {
++		t.Fatal("departed leader")
++	}
++}
+diff --git a/internal/interlude/clan_ambition_world.go b/internal/interlude/clan_ambition_world.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..803d7cf0943c9753dba483f04bc393bcfe85736a
+--- /dev/null
++++ b/internal/interlude/clan_ambition_world.go
+@@ -0,0 +1,225 @@
++package interlude
++
++import (
++	"context"
++	"database/sql"
++	"errors"
++	"time"
++
++	"l2solo/internal/storage"
++)
++
++// Membership is persisted for offline players too. Do not replace an
++// independent completed quest or a leader's progress in a different run.
++func (p *clanTrial) shareAmbition(ctx context.Context, tx *sql.Tx) error {
++	if !p.chief() {
++		return errRefused
++	}
++	var rows *sql.Rows
++	var err error
++	if p.shareClan {
++		rows, err = tx.QueryContext(ctx, `WITH enrolled AS (
++ INSERT INTO interlude_quests(character_id,quest_id,stage)
++ SELECT member,503,1 FROM interlude_members WHERE clan=$1 AND member<>$1 ORDER BY member
++ ON CONFLICT(character_id,quest_id) DO UPDATE SET stage=1 WHERE interlude_quests.stage=0
++ RETURNING character_id,quest_id)
++ INSERT INTO interlude_profession_vars(character_id,quest_id,data)
++ SELECT character_id,quest_id,jsonb_build_object('Leader',$1::integer,'Run',$2::bigint) FROM enrolled
++ ON CONFLICT(character_id,quest_id) DO UPDATE SET data=excluded.data RETURNING character_id`, p.self, p.vars.Run)
++	} else {
++		rows, err = tx.QueryContext(ctx, `UPDATE interlude_quests q SET stage=0 FROM interlude_profession_vars v
++ WHERE v.character_id=q.character_id AND v.quest_id=q.quest_id AND q.quest_id=503 AND q.stage=1
++ AND v.data @> jsonb_build_object('Leader',$1::integer,'Run',$2::bigint) RETURNING q.character_id`, p.self, p.closingRun)
++	}
++	if err != nil {
++		return err
++	}
++	defer rows.Close()
++	p.notify = make(map[int32]bool)
++	for rows.Next() {
++		var id int32
++		if err = rows.Scan(&id); err != nil {
++			return err
++		}
++		p.notify[id] = true
++	}
++	return rows.Err()
++}
++func (s *play) syncAmbition() error {
++	if s.actor == nil || !s.actor.ambitionDirty.Swap(false) {
++		return nil
++	}
++	ctx, cancel := context.WithTimeout(s.ctx, 2*time.Second)
++	defer cancel()
++	var stage int32
++	err := s.game.db.QueryRowContext(ctx, "SELECT stage FROM interlude_quests WHERE character_id=$1 AND quest_id=503", s.actor.id).Scan(&stage)
++	if err != nil && !errors.Is(err, sql.ErrNoRows) {
++		s.actor.ambitionDirty.Store(true)
++		return err
++	}
++	s.journal[503] = stage
++	return s.send(s.journal.list())
++}
++func (s *play) ambitionEvents(n *npc, p *clanTrial) {
++	if p.shareClan || p.closeClan {
++		s.game.mu.Lock()
++		for a := range s.game.chat {
++			if p.notify[a.id] {
++				a.ambitionDirty.Store(true)
++			}
++		}
++		s.game.mu.Unlock()
++	}
++	if p.wyrms {
++		for range 2 {
++			s.trialSpawn(27178, n.location(), time.Time{})
++		}
++	}
++	if p.sisters {
++		end := p.now.Add(3 * time.Minute)
++		s.trialSay(n, "Blood and honor!")
++		s.trialSay(s.trialSpawn(30759, point{160665, 21209, -3710}, end), "Ambition and power!")
++		s.trialSay(s.trialSpawn(30758, point{160665, 21291, -3710}, end), "War and death!")
++	}
++}
++
++type ambitionRule struct{ stage, item, limit, chance int32 }
++
++var ambitionDrops = map[int32]ambitionRule{
++	20282: {2, 3842, 10, 200000}, 20243: {2, 3842, 10, 150000}, 20137: {2, 3841, 10, 200000}, 20285: {2, 3841, 10, 250000}, 27178: {2, 3840, 10, 1000000},
++	20654: {5, 3844, 10, 250000}, 20656: {5, 3844, 10, 350000},
++	20668: {10, 0, 0, 150000}, 27179: {10, 3847, 6, 800000}, 27181: {10, 0, 0, 0},
++}
++
++func (r ambitionRule) roll(draw func(int) int) []int32 {
++	var out []int32
++	if r.item != 0 && draw(1000000) < int(r.chance) {
++		out = append(out, r.item)
++	}
++	if r.item == 3844 {
++		id := int32(3846)
++		if draw(4) == 0 {
++			id = 3845
++		}
++		if draw(1000000) < int(r.chance) {
++			out = append(out, id)
++		}
++	}
++	return out
++}
++
++// CT0 lets the leader act directly. Other members need a living leader nearby.
++func ambitionInRange(leader, actor *participant, n *npc) bool {
++	if leader == nil || n == nil || !questInRange(leader, n) {
++		return false
++	}
++	view := leader.view.Load()
++	return leader == actor || view != nil && !view.dead
++}
++func (s *play) ambitionKill(n *npc, r ambitionRule) error {
++	if s.actor.clan.id == 0 {
++		return nil
++	}
++	leader := s.game.oathOnline(s.actor.clan.id)
++	if !ambitionInRange(leader, s.actor, n) {
++		return nil
++	}
++	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
++	defer cancel()
++	var granted bool
++	var spawn int32
++	err := s.commitExchange(ctx, func(ctx context.Context, q *storage.Queries, tx *sql.Tx) error {
++		clan, err := q.LockClan(ctx, leader.id)
++		if err != nil {
++			return err
++		}
++		if clan.Rank != 4 {
++			return errRefused
++		}
++		if _, err = q.LockQuestActor(ctx, storage.LockQuestActorParams{ObjectID: leader.id, OwnerName: leader.owner}); err != nil {
++			return err
++		}
++		var stage int32
++		err = tx.QueryRowContext(ctx, `SELECT q.stage FROM interlude_quests q JOIN interlude_members m ON m.clan=q.character_id
++ WHERE q.character_id=$1 AND q.quest_id=503 AND m.member=$2`, leader.id, s.actor.id).Scan(&stage)
++		if err != nil {
++			return err
++		}
++		if stage != r.stage || !ambitionInRange(leader, s.actor, n) {
++			return errRefused
++		}
++		if n.data.ID == 27181 {
++			spawn = 30765
++			return nil
++		}
++		stock, err := q.LockMarketBag(ctx, leader.id)
++		if err != nil {
++			return err
++		}
++		count := map[int32]int32{}
++		objects := map[int32]int32{}
++		for _, v := range stock {
++			count[v.ItemID] += v.Quantity
++			objects[v.ItemID] = v.ObjectID
++		}
++		if n.data.ID == 20668 {
++			// Java compares getRandom(50) with 150000, not a percent.
++			if count[3847] < 6 && s.pathRoll(50) < int(r.chance) {
++				spawn = 27179
++			}
++			return nil
++		}
++		slots := len(stock)
++		for _, id := range r.roll(s.pathRoll) {
++			if count[id] >= r.limit {
++				continue
++			}
++			if objects[id] == 0 {
++				slots++
++				if err = leader.checkQuestSlots(ctx, q, slots); err != nil {
++					return err
++				}
++				_, err = q.StoreInterludeLoot(ctx, storage.StoreInterludeLootParams{OwnerName: leader.owner, ObjectID: leader.id, TemplateID: id, Amount: 1})
++			} else {
++				_, err = q.AddInterludeStack(ctx, storage.AddInterludeStackParams{OwnerName: leader.owner, CharacterID: leader.id, ObjectID: objects[id], ItemID: id, Amount: 1})
++			}
++			if err != nil {
++				return err
++			}
++			granted = true
++		}
++		return nil
++	})
++	if errors.Is(err, errRefused) {
++		return nil
++	}
++	if err != nil {
++		return err
++	}
++	if spawn == 30765 {
++		c := s.trialSpawn(30765, n.location(), s.commandTime().Add(3*time.Minute))
++		s.trialSay(c, "Curse of the gods on the one that defiles the property of the empire!")
++	} else if spawn == 27179 {
++		s.trialSpawn(spawn, position(s.selected), time.Time{})
++	}
++	if granted {
++		leader.lootDirty.Store(true)
++		if leader == s.actor {
++			return s.syncPartyLoot()
++		}
++	}
++	return nil
++}
++func (s *play) graveHit(n *npc, now time.Time) error {
++	n.mu.Lock()
++	low := n.hp > 0 && n.hp*2 < n.maxHP
++	n.mu.Unlock()
++	if !low {
++		return nil
++	}
++	if s.pathRoll(100) < 4 {
++		s.trialSpawn(27180, n.location(), time.Time{})
++		return nil
++	}
++	return s.travelTo(point{185462, 20342, -3250}, 0)
++}
+diff --git a/internal/interlude/clan_proof.go b/internal/interlude/clan_proof.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..49e14e070da309a6a688fdf0e8e67b59fbb5695f
+--- /dev/null
++++ b/internal/interlude/clan_proof.go
+@@ -0,0 +1,280 @@
++// Adapted from CT0 ed70be1 Q00501_ProofOfClanAlliance. See NOTICE.
++package interlude
++
++import (
++	"fmt"
++	"time"
++)
++
++// All fields are integers to share the existing CT0 quest-variable store.
++type trialVars struct {
++	Leader, Hit                        int32
++	Kurt, Lutz, Fritz                  int32
++	Phase, First, Herbs, Chests, Bingo int32
++	One, Two, Three                    int32
++	Poison, Boxes, Due, Run            int64
++}
++
++func (v trialVars) offered(id int32) bool {
++	return id != 0 && (v.One == id || v.Two == id || v.Three == id)
++}
++
++type clanTrial struct {
++	notify                                       map[int32]bool
++	closingRun                                   int64
++	strike, shareClan, closeClan, wyrms, sisters bool
++	self, leader, rank                           int32
++	online, recipe, blood, busy, spawn, bingo    bool
++	now                                          time.Time
++	vars, member                                 trialVars
++}
++
++func clanProof(q int32) bool     { return q == 501 || q == 503 }
++func (p *clanTrial) chief() bool { return p.leader != 0 && p.leader == p.self }
++func allianceHerb(id int32) int32 {
++	switch id {
++	case 20644:
++		return 3832
++	case 20685:
++		return 3833
++	case 20576:
++		return 3834
++	}
++	return 0
++}
++func (v *trialVars) withdraw(id int32) {
++	var slots [3]int32
++	i := 0
++	for _, other := range [...]int32{v.One, v.Two, v.Three} {
++		if other != 0 && other != id {
++			slots[i] = other
++			i++
++		}
++	}
++	v.One, v.Two, v.Three = slots[0], slots[1], slots[2]
++}
++
++func (p *clanTrial) pledged() bool {
++	return !p.chief() && p.leader != 0 && p.member.Leader == p.leader && p.member.Run != 0 && p.member.Run == p.vars.Run && p.vars.offered(p.self)
++}
++
++func (x *dwarfStep) allianceProof() {
++	p := x.proof
++	v := &p.vars
++	if x.action == "abort" {
++		x.stage = 0
++		if p.chief() {
++			*v = trialVars{}
++		} else {
++			// A symbol already handed to the leader must not open another slot.
++			if v.Phase == 2 && p.pledged() && (p.member.Due > 0 || x.has(3837)) {
++				v.withdraw(p.self)
++			}
++			p.member = trialVars{}
++		}
++		return
++	}
++	if p.leader == 0 || p.rank != 3 {
++		if x.n == 30756 {
++			switch {
++			case !p.chief():
++				x.page = "30756-05.htm"
++			case p.rank < 3:
++				x.page = "30756-01.htm"
++			default:
++				x.page = "30756-02.htm"
++			}
++		}
++		return
++	}
++	if x.action == "symbol" || x.action == "sacrifice" {
++		if !p.online || !p.pledged() || x.stage != 1 || v.Phase != 2 || p.member.Due == 0 {
++			return
++		}
++		if x.action == "sacrifice" {
++			if p.now.UnixMilli() >= p.member.Due-3000 && p.member.Hit == 0 {
++				p.member.Hit = 1
++				p.strike = true
++			}
++		} else if p.now.UnixMilli() >= p.member.Due && p.member.Hit == 1 {
++			p.member.Due = 0
++			if !x.has(3837) {
++				x.swap(3837)
++			}
++		}
++		return
++	}
++	if x.action == "kill" {
++		if !p.online || p.now.UnixMilli() >= v.Poison || !p.chief() && (!p.pledged() || p.member.Due != 0) {
++			return
++		}
++		if herb := allianceHerb(x.n); herb != 0 && v.Phase == 3 {
++			bit := int32(1) << (herb - 3832)
++			if v.Herbs&bit == 0 && !x.has(3832) && !x.has(3833) && !x.has(3834) && x.roll(10) == 1 {
++				if v.Herbs == 0 {
++					v.First = herb
++				}
++				v.Herbs |= bit
++				x.swap(herb)
++			}
++		}
++		if x.n >= 27173 && x.n <= 27177 && v.Phase == 4 && v.Chests < 16 && p.now.UnixMilli() < v.Boxes {
++			if v.Bingo < 4 && (v.Chests-v.Bingo == 12 || x.roll(4) == 0) {
++				v.Bingo++
++				p.bingo = true
++			}
++			v.Chests++
++		}
++		return
++	}
++	if x.action != "talk" && x.action != "cure" {
++		x.page = x.action
++	}
++	switch x.n {
++	case 30756:
++		switch {
++		case !p.chief():
++			x.page = "30756-05.htm"
++		case x.stage == 0 && x.has(3874):
++			x.page = "30756-03.htm"
++		case x.stage == 0 && x.action == "30756-07.htm":
++			x.stage = 1
++			*v = trialVars{Phase: 1, Run: p.now.UnixNano()}
++		case x.stage == 0:
++			if x.action == "talk" {
++				x.page = "30756-04.htm"
++			}
++		case x.stage == 4 && v.Phase == 6 && x.has(3873) && !x.has(3874) && x.action == "talk":
++			x.stage = 0
++			x.repeatAward = true
++			x.sp = 120000
++			x.swap(3874)
++			x.page = "30756-09.htm"
++			*v = trialVars{Poison: v.Poison}
++		default:
++			x.page = "30756-10.htm"
++		}
++	case 30757:
++		switch {
++		case !p.online || v.Phase != 2:
++			x.page = "30757-06.htm"
++		case p.chief():
++			x.page = "30757-01a.htm"
++		case v.offered(p.self):
++			x.page = "30757-01b.htm"
++		case v.Three != 0:
++			x.page = "30757-06.htm"
++		case x.level < 40:
++			x.page = "30757-02.htm"
++		case x.action == "30757-03.htm" && !x.has(3837):
++			for _, slot := range []*int32{&v.One, &v.Two, &v.Three} {
++				if *slot == 0 {
++					*slot = p.self
++					break
++				}
++			}
++			x.stage = 1
++			p.member = trialVars{Leader: p.leader, Run: v.Run}
++			if x.roll(10) > 5 {
++				x.swap(3837)
++				x.page = "30757-04.htm"
++			} else {
++				p.member.Due = p.now.Add(4 * time.Second).UnixMilli()
++			}
++		case x.action == "talk":
++			x.page = "30757-01.htm"
++		}
++	case 30759:
++		if !p.chief() {
++			x.page = "30759-12.htm"
++			return
++		}
++		switch {
++		case x.stage == 1 && !x.has(3837):
++			if x.action == "30759-03.htm" {
++				x.stage = 2
++				v.Phase = 2
++			} else if x.action == "talk" {
++				x.page = "30759-01.htm"
++			}
++		case x.stage == 2:
++			if x.count(3837) < 3 || v.Three == 0 {
++				x.page = "30759-05.htm"
++			} else if x.action == "30759-07.htm" {
++				x.swap(-3837, -3837, -3837, 3872)
++				x.stage = 3
++				v.Phase = 3
++				v.Poison = p.now.Add(4200 * time.Second).UnixMilli()
++			} else if x.action == "talk" {
++				x.page = "30759-06.htm"
++			}
++		case x.stage == 3 && p.now.UnixMilli() >= v.Poison:
++			x.stage = 1
++			*v = trialVars{Phase: 1, Run: p.now.UnixNano()}
++			x.clear(3872)
++			x.page = "30759-09.htm"
++		case x.stage == 3 && v.Phase == 5 && (x.has(3832) || x.has(3833) || x.has(3834) || x.has(3835)):
++			// Java uses hasAtLeastOneQuestItem here, even though the dialogue lists four.
++			x.clear(3872, 3832, 3833, 3834, 3835)
++			x.swap(3873, 3889)
++			x.stage = 4
++			v.Phase = 6
++			x.page = "30759-08.htm"
++		case x.stage == 3:
++			x.page = "30759-10.htm"
++		case x.stage == 4:
++			x.page = "30759-11.htm"
++		}
++	case 30758:
++		if !p.online || p.now.UnixMilli() >= v.Poison || !p.chief() && (!p.pledged() || p.member.Due != 0) {
++			x.page = ""
++			return
++		}
++		ready := v.Phase == 3 && p.recipe && !p.blood && v.Herbs == 7 && x.has(v.First)
++		switch {
++		case v.Phase == 4 && v.Bingo == 4 && x.action == "talk":
++			x.swap(3835)
++			v.Phase = 5
++			x.page = "30758-08.htm"
++		case v.Phase == 5:
++			x.page = "30758-09.htm"
++		case x.action == "30758-03.htm" && (ready || v.Phase == 4):
++			if p.busy || p.now.UnixMilli() < v.Boxes || x.count(57) < 10000 {
++				x.page = "30758-03a.htm"
++				return
++			}
++			x.delta[57] = -10000
++			v.Phase = 4
++			v.Chests, v.Bingo = 0, 0
++			v.Boxes = p.now.Add(5 * time.Minute).UnixMilli()
++			p.spawn = true
++		case v.Phase == 4 && x.action == "30758-07.htm":
++			if x.count(57) < 10000 {
++				x.page = "30758-06.htm"
++			} else if !p.busy && p.now.UnixMilli() >= v.Boxes {
++				x.delta[57] = -10000
++			}
++		case v.Phase == 4:
++			x.page = "30758-05.htm"
++		case ready && x.action == "talk":
++			x.page = "30758-01.htm"
++		}
++	}
++}
++func proofPage(n, page int32) string {
++	if page == 0 {
++		return ""
++	}
++	return fmt.Sprintf("%d-%02d.htm", n, page)
++}
++
++// CT0 maps 20282 and 20285 in Java but places neither in the shipped XML.
++var proofMobs = map[int32][]int32{503: {20243, 20137, 20654, 20656, 20668, 27181}, 501: {20644, 20685, 20576}}
++var proofSummons = map[int32][]int32{503: {27178, 27179, 27180, 30758, 30759, 30765}, 501: {27173, 27174, 27175, 27176, 27177}}
++var proofItems = map[int32][]int32{503: {3838, 3839, 3840, 3841, 3842, 3843, 3844, 3845, 3846, 3847, 3866, 3867, 3868, 3869, 3870, 3871}, 501: {3832, 3833, 3834, 3835, 3836, 3837, 3872, 3873, 3874, 3889}}
++var athreaPoints = []point{
++	{102273, 103433, -3512}, {102190, 103379, -3524}, {102107, 103325, -3533}, {102024, 103271, -3500},
++	{102327, 103350, -3511}, {102244, 103296, -3518}, {102161, 103242, -3529}, {102078, 103188, -3500},
++	{102381, 103267, -3538}, {102298, 103213, -3532}, {102215, 103159, -3520}, {102132, 103105, -3513},
++	{102435, 103184, -3515}, {102352, 103130, -3522}, {102269, 103076, -3533}, {102186, 103022, -3541},
++}
+diff --git a/internal/interlude/clan_proof_store.go b/internal/interlude/clan_proof_store.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..52e73da8ed55807935b2dfe1282a67888c1ecf13
+--- /dev/null
++++ b/internal/interlude/clan_proof_store.go
+@@ -0,0 +1,303 @@
++package interlude
++
++import (
++	"context"
++	"database/sql"
++	"encoding/json"
++	"errors"
++	"sync"
++	"time"
++
++	"l2solo/internal/interlude/profession/professiondb"
++	"l2solo/internal/storage"
++)
++
++type athreaWorld struct {
++	mu    sync.Mutex
++	until time.Time
++}
++type trialClock struct {
++	due, poison int64
++	dot, retry  time.Time
++	hit         bool
++}
++
++func readTrial(ctx context.Context, db storage.DBTX, id, q int32) (trialVars, error) {
++	var v trialVars
++	var data []byte
++	err := db.QueryRowContext(ctx, "SELECT data FROM interlude_profession_vars WHERE character_id=$1 AND quest_id=$2", id, q).Scan(&data)
++	if errors.Is(err, sql.ErrNoRows) {
++		return v, nil
++	}
++	if err != nil {
++		return v, err
++	}
++	err = json.Unmarshal(data, &v)
++	return v, err
++}
++func saveTrial(ctx context.Context, tx *sql.Tx, id, q int32, v trialVars) error {
++	data, err := json.Marshal(v)
++	if err != nil {
++		return err
++	}
++	return professiondb.New(tx).WriteVars(ctx, professiondb.WriteVarsParams{CharacterID: id, QuestID: q, Data: data})
++}
++func (s *play) resumeTrial(ctx context.Context) error {
++	if s.game.dwarves == nil || s.game.dwarves.pages[501] == nil {
++		return nil
++	}
++	v, err := readTrial(ctx, s.game.db, s.actor.id, 501)
++	if err == nil {
++		s.trial = trialClock{due: v.Due, hit: v.Hit != 0, poison: v.Poison, dot: time.Now().Add(5 * time.Second)}
++	}
++	return err
++}
++func (s *play) trialStep(x *dwarfStep, n *npc) error {
++	return s.trialAt(x, n, s.commandTime())
++}
++func (s *play) trialAt(x *dwarfStep, n *npc, now time.Time) error {
++	if s.game.dwarves == nil || s.game.dwarves.pages[x.q] == nil {
++		return errRefused
++	}
++	p := &clanTrial{self: s.actor.id, now: now}
++	x.proof = p
++	world := &s.game.athrea
++	if x.n == 30758 && x.q == 501 {
++		world.mu.Lock()
++		defer world.mu.Unlock()
++		p.busy = p.now.Before(world.until)
++	}
++	err := s.runDwarfWith(x, func(fn func(context.Context, *storage.Queries) error) error {
++		return s.exchangeTx(func(ctx context.Context, q *storage.Queries, tx *sql.Tx) error {
++			// Admission, departure, offers and kills all lock the same clan.
++			// Membership itself has no UPDATE grant for a row-locking SELECT.
++			if id := s.actor.clan.id; id != 0 {
++				c, err := q.LockClan(ctx, id)
++				if err != nil {
++					return err
++				}
++				var member int32
++				if err = tx.QueryRowContext(ctx, "SELECT member FROM interlude_members WHERE member=$1 AND clan=$2", s.actor.id, id).Scan(&member); err != nil {
++					return err
++				}
++				p.leader, p.rank = id, c.Rank
++				leader := s.game.oathOnline(id)
++				p.online = leader != nil && (x.q == 501 || ambitionInRange(leader, s.actor, n))
++			}
++			if _, err := q.LockQuestActor(ctx, storage.LockQuestActorParams{ObjectID: p.self, OwnerName: s.user}); err != nil {
++				return err
++			}
++			var err error
++			if p.leader != 0 {
++				p.vars, err = readTrial(ctx, tx, p.leader, x.q)
++				if err != nil {
++					return err
++				}
++				if x.q == 501 && x.n == 30758 && p.vars.Phase == 3 {
++					err = tx.QueryRowContext(ctx, "SELECT count(*) FILTER(WHERE item_id=3872)>0,count(*) FILTER(WHERE item_id=3835)>0 FROM interlude_items WHERE character_id=$1", p.leader).Scan(&p.recipe, &p.blood)
++					if err != nil {
++						return err
++					}
++				}
++			}
++			if !p.chief() {
++				p.member, err = readTrial(ctx, tx, p.self, x.q)
++				if err != nil {
++					return err
++				}
++			}
++			if x.q == 501 && (x.action == "sacrifice" || x.action == "symbol") {
++				if !p.pledged() || p.rank != 3 || p.vars.Phase != 2 || p.member.Due != s.trial.due {
++					return errTrialEnded
++				}
++				if !p.online {
++					return errRefused
++				}
++			}
++			prior, own := p.vars, p.member
++			if err = fn(ctx, q); err != nil {
++				return err
++			}
++			if p.shareClan || p.closeClan {
++				if err = p.shareAmbition(ctx, tx); err != nil {
++					return err
++				}
++			}
++			if prior != p.vars {
++				if err = saveTrial(ctx, tx, p.leader, x.q, p.vars); err != nil {
++					return err
++				}
++			}
++			if own != p.member {
++				return saveTrial(ctx, tx, p.self, x.q, p.member)
++			}
++			return nil
++		})
++	})
++	if err != nil {
++		return err
++	}
++	if x.q == 503 {
++		s.ambitionEvents(n, p)
++	}
++	if x.q == 501 {
++		if p.chief() {
++			if p.vars.Poison != s.trial.poison {
++				s.trial.poison = p.vars.Poison
++				s.trial.dot = p.now.Add(5 * time.Second)
++				if s.trial.poison > 0 {
++					if err := s.send(s.controlPackets("ROOT_MAGICALLY")...); err != nil {
++						return err
++					}
++				}
++			}
++		} else if s.trial.due != p.member.Due {
++			s.trial.due = p.member.Due
++			s.trial.hit = p.member.Hit != 0
++			s.trial.retry = time.Time{}
++		}
++		if p.spawn {
++			world.until = time.UnixMilli(p.vars.Boxes)
++			for _, at := range athreaPoints {
++				s.trialSpawn(27173+int32(s.pathRoll(5)), at, world.until)
++			}
++		}
++		if p.bingo {
++			s.trialSay(n, "##########Bingo!##########")
++		}
++	}
++	return nil
++}
++func (s *play) trialSay(n *npc, line string) {
++	s.game.broadcast(nil, n.location(), packet{2}.ints(n.id, 0, 1000000+n.data.ID).text(line))
++}
++func (s *play) trialSpawn(id int32, at point, end time.Time) *npc {
++	w := &s.game.spirits
++	w.mu.Lock()
++	defer w.mu.Unlock()
++	return s.game.spawnTemporaryLocked(s.game.dwarves.summons[id], at, end)
++}
++
++var errTrialEnded = errors.New("clan offering no longer active")
++
++func (s *play) proofTick(now time.Time) error {
++	c := &s.trial
++	if c.due > 0 && !now.Before(c.retry) && now.UnixMilli() >= c.due-3000 {
++		for _, action := range [...]string{"sacrifice", "symbol"} {
++			if action == "sacrifice" && c.hit || action == "symbol" && now.UnixMilli() < c.due {
++				continue
++			}
++			x := &dwarfStep{q: 501, action: action}
++			err := s.trialAt(x, nil, now)
++			if errors.Is(err, errTrialEnded) {
++				c.due = 0
++				break
++			}
++			if errors.Is(err, errRefused) {
++				c.retry = now.Add(3 * time.Second)
++				break
++			}
++			if err != nil {
++				return err
++			}
++			if action == "sacrifice" {
++				c.hit = true
++				if x.proof.strike && s.health > 0 {
++					if err := s.send(s.takeDamageAt(90000, now)...); err != nil {
++						return err
++					}
++				}
++			}
++		}
++	}
++	if c.poison > now.UnixMilli() && !now.Before(c.dot) {
++		c.dot = now.Add(5 * time.Second)
++		return s.send(s.takeDamageAt(20, now)...)
++	}
++	return nil
++}
++func (s *play) cureProof(item *held) error {
++	if !s.ownsCharacter() || s.trial.poison <= s.commandTime().UnixMilli() || s.actor.match.Load() != nil {
++		return s.send(packet{37})
++	}
++	err := s.exchangeTx(func(ctx context.Context, q *storage.Queries, tx *sql.Tx) error {
++		if _, err := q.LockQuestActor(ctx, storage.LockQuestActorParams{ObjectID: s.actor.id, OwnerName: s.user}); err != nil {
++			return err
++		}
++		v, err := readTrial(ctx, tx, s.actor.id, 501)
++		if err != nil {
++			return err
++		}
++		if v.Poison != s.trial.poison {
++			return errRefused
++		}
++		if err = s.spend(ctx, q, item, 1); err != nil {
++			return err
++		}
++		v.Poison = 0
++		return saveTrial(ctx, tx, s.actor.id, 501, v)
++	})
++	if err == nil {
++		s.trial.poison = 0
++	}
++	return s.exchangeResult(err)
++}
++
++// A member may leave while the statue timer is pending. Serialize departure
++// with offers and kills so an old timer cannot award a new clan's symbol.
++func (s *play) leaveProofClan() error {
++	id, leader := s.actor.id, s.actor.clan.id
++	if leader == 0 || leader == id {
++		return errRefused
++	}
++	var released bool
++	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
++	defer cancel()
++	err := s.commitExchange(ctx, func(ctx context.Context, q *storage.Queries, tx *sql.Tx) error {
++		if _, err := q.LockClan(ctx, leader); err != nil {
++			return err
++		}
++		var removed int32
++		if err := tx.QueryRowContext(ctx, "DELETE FROM interlude_members WHERE member=$1 AND clan=$2 RETURNING member", id, leader).Scan(&removed); err != nil {
++			return err
++		}
++		member, err := readTrial(ctx, tx, id, 501)
++		if err != nil {
++			return err
++		}
++		if member.Leader == leader && member.Due > 0 {
++			v, err := readTrial(ctx, tx, leader, 501)
++			if err != nil {
++				return err
++			}
++			if v.Phase == 2 && member.Run == v.Run && v.offered(id) {
++				v.withdraw(id)
++				if err = saveTrial(ctx, tx, leader, 501, v); err != nil {
++					return err
++				}
++			}
++			// Preserve already awarded tradable items. An unfulfilled offer has
++			// no item and must not remain in the journal after departure.
++			if err = saveTrial(ctx, tx, id, 501, trialVars{}); err != nil {
++				return err
++			}
++			if _, err = tx.ExecContext(ctx, "UPDATE interlude_quests SET stage=0 WHERE character_id=$1 AND quest_id=501 AND stage=1", id); err != nil {
++				return err
++			}
++			released = true
++		}
++		_, err = tx.ExecContext(ctx, `UPDATE interlude_quests q SET stage=0 FROM interlude_profession_vars v
++ WHERE q.character_id=$1 AND q.quest_id=503 AND q.stage=1 AND v.character_id=$1 AND v.quest_id=503
++ AND v.data @> jsonb_build_object('Leader',$2::integer)`, id, leader)
++		return err
++	})
++	if err != nil {
++		return err
++	}
++	if released {
++		s.trial = trialClock{}
++		s.journal[501] = 0
++	}
++	s.actor.ambitionDirty.Store(true)
++	return nil
++}
+diff --git a/internal/interlude/clan_proof_test.go b/internal/interlude/clan_proof_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..a9e01fb22f3ac3ff45272d43839fdd038c225086
+--- /dev/null
++++ b/internal/interlude/clan_proof_test.go
+@@ -0,0 +1,232 @@
++package interlude
++
++import (
++	"encoding/json"
++	"testing"
++	"time"
++)
++
++func proofMove(x *dwarfStep, n int32, action string) {
++	x.n, x.action, x.page = n, action, ""
++	x.delta = map[int32]int32{}
++	x.resolve()
++	for id, d := range x.delta {
++		x.items[id] += d
++	}
++}
++func TestAllianceProof(t *testing.T) {
++	now := time.Unix(100, 0)
++	p := &clanTrial{rank: 3, leader: 7, self: 7, online: true, now: now}
++	x := &dwarfStep{q: 501, proof: p, items: map[int32]int32{}, roll: func(int) int { return 1 }}
++	p.rank = 2
++	proofMove(x, 30756, "30756-07.htm")
++	if x.stage != 0 {
++		t.Fatal("rank")
++	}
++	p.rank = 3
++	p.self = 8
++	proofMove(x, 30756, "30756-07.htm")
++	if x.stage != 0 {
++		t.Fatal("leader")
++	}
++	p.self = 7
++	proofMove(x, 30756, "30756-07.htm")
++	proofMove(x, 30759, "30759-03.htm")
++	if x.stage != 2 {
++		t.Fatal(x)
++	}
++	p.self = 9
++	y := &dwarfStep{q: 501, level: 39, proof: p, items: map[int32]int32{}, roll: x.roll}
++	proofMove(y, 30757, "30757-03.htm")
++	if y.stage != 0 {
++		t.Fatal("under 40")
++	}
++	y.level = 40
++	proofMove(y, 30757, "30757-03.htm")
++	proofMove(y, 0, "symbol")
++	if y.items[3837] != 0 {
++		t.Fatal("early symbol")
++	}
++	p.now = now.Add(time.Second)
++	proofMove(y, 0, "sacrifice")
++	p.now = now.Add(4 * time.Second)
++	proofMove(y, 0, "symbol")
++	proofMove(y, 0, "symbol")
++	if y.items[3837] != 1 {
++		t.Fatal(y)
++	}
++	for _, id := range []int32{10, 11, 12} {
++		p.self = id
++		y.stage = 0
++		y.items = map[int32]int32{}
++		y.roll = func(int) int { return 6 }
++		proofMove(y, 30757, "30757-03.htm")
++		if (y.items[3837] == 1) != (id != 12) {
++			t.Fatal(id)
++		}
++	}
++	p.self = 7
++	x.items[3837] = 3
++	proofMove(x, 30759, "30759-07.htm")
++	data, err := json.Marshal(p.vars)
++	if err != nil {
++		t.Fatal(err)
++	}
++	p.vars = trialVars{}
++	if err = json.Unmarshal(data, &p.vars); err != nil {
++		t.Fatal(err)
++	}
++	if x.stage != 3 || p.vars.Poison != p.now.Add(4200*time.Second).UnixMilli() {
++		t.Fatal(x)
++	}
++	p.self = 9
++	p.member = trialVars{Leader: 7, Run: p.vars.Run}
++	y.stage = 1
++	y.roll = x.roll
++	for i, n := range []int32{20644, 20685, 20576} {
++		p.self = int32(9 + i)
++		y.items = map[int32]int32{}
++		proofMove(y, n, "kill")
++		if y.items[int32(3832+i)] != 1 {
++			t.Fatal(n)
++		}
++	}
++	p.self = 9
++	p.recipe = true
++	y.items = map[int32]int32{3832: 1, 57: 9999}
++	proofMove(y, 30758, "30758-03.htm")
++	if p.spawn {
++		t.Fatal("unpaid")
++	}
++	y.items[57]++
++	proofMove(y, 30758, "30758-03.htm")
++	if !p.spawn || y.items[57] != 0 || p.vars.Boxes != p.now.Add(5*time.Minute).UnixMilli() {
++		t.Fatal(p)
++	}
++	for range 16 {
++		proofMove(y, 27173, "kill")
++	}
++	proofMove(y, 30758, "talk")
++	proofMove(y, 30758, "talk")
++	if y.items[3835] != 1 {
++		t.Fatal(y)
++	}
++	p.self = 7
++	x.items[3835] = 1
++	proofMove(x, 30759, "talk")
++	proofMove(x, 30756, "talk")
++	proofMove(x, 30756, "talk")
++	if x.stage != 0 || x.items[3874] != 1 || x.sp != 120000 || x.items[3889] != 1 {
++		t.Fatal(x)
++	}
++}
++func TestAllianceExpired(t *testing.T) {
++	p := &clanTrial{self: 1, leader: 1, rank: 3, now: time.Unix(2, 0), vars: trialVars{Phase: 3, Poison: 2000}}
++	x := &dwarfStep{proof: p, q: 501, stage: 3, items: map[int32]int32{3872: 1}}
++	proofMove(x, 30759, "talk")
++	if x.stage != 1 || x.items[3872] != 0 {
++		t.Fatal(x)
++	}
++	proofMove(x, 0, "abort")
++	if x.stage != 0 || p.vars.Phase != 0 {
++		t.Fatal(x)
++	}
++}
++
++func TestOfferingReconnectAndWithdrawal(t *testing.T) {
++	p := &clanTrial{self: 3, leader: 1, rank: 3, online: true, now: time.Unix(100, 0), vars: trialVars{Phase: 2, Run: 77, One: 2}}
++	x := &dwarfStep{proof: p, q: 501, level: 40, items: map[int32]int32{}, roll: func(int) int { return 0 }}
++	proofMove(x, 30757, "30757-03.htm")
++	due := p.member.Due
++	if due != 104000 || p.vars.Two != 3 {
++		t.Fatal(p)
++	}
++	p.now = time.UnixMilli(due - 3001)
++	proofMove(x, 0, "sacrifice")
++	if p.strike {
++		t.Fatal("early hit")
++	}
++	p.now = time.UnixMilli(due - 3000)
++	proofMove(x, 0, "sacrifice")
++	if !p.strike {
++		t.Fatal("missing hit")
++	}
++	raw, err := json.Marshal(p.member)
++	if err != nil {
++		t.Fatal(err)
++	}
++	p.member = trialVars{}
++	if err = json.Unmarshal(raw, &p.member); err != nil {
++		t.Fatal(err)
++	}
++	p.strike = false
++	proofMove(x, 0, "sacrifice")
++	if p.strike {
++		t.Fatal("second hit after reconnect")
++	}
++	p.now = time.UnixMilli(due)
++	p.online = false
++	proofMove(x, 0, "symbol")
++	p.online = true
++	p.leader = 4
++	proofMove(x, 0, "symbol")
++	p.leader = 1
++	p.vars.Run++
++	proofMove(x, 0, "symbol")
++	if x.items[3837] != 0 {
++		t.Fatal("stale symbol")
++	}
++	p.vars.Run--
++	p.vars.Three = 5
++	proofMove(x, 0, "abort")
++	if p.vars.Two != 5 || p.vars.Three != 0 || p.member.Due != 0 {
++		t.Fatal(p)
++	}
++	proofMove(x, 30757, "30757-03.htm")
++	if p.vars.Three != 3 || p.member.Due <= due || x.stage != 1 {
++		t.Fatal("restart", p)
++	}
++}
++
++func TestAthreaDeadlineAndRestart(t *testing.T) {
++	p := &clanTrial{self: 1, leader: 1, rank: 3, online: true, now: time.UnixMilli(1000), vars: trialVars{Phase: 4, Run: 77, Boxes: 1000, Poison: 500000, Bingo: 3, Chests: 15}}
++	x := &dwarfStep{proof: p, q: 501, stage: 3, items: map[int32]int32{57: 20000}, roll: func(int) int { return 0 }}
++	proofMove(x, 27173, "kill")
++	if p.vars.Bingo != 3 {
++		t.Fatal("expired chest")
++	}
++	proofMove(x, 30758, "30758-03.htm")
++	if !p.spawn || x.items[57] != 10000 || p.vars.Boxes != 301000 || p.vars.Bingo != 0 || p.vars.Chests != 0 {
++		t.Fatal(p)
++	}
++	p.spawn = false
++	proofMove(x, 30758, "30758-03.htm")
++	if p.spawn || x.items[57] != 10000 {
++		t.Fatal("second charge")
++	}
++	p.now = time.UnixMilli(p.vars.Poison)
++	proofMove(x, 30758, "30758-03.htm")
++	if p.spawn || x.items[57] != 10000 {
++		t.Fatal("expired poison")
++	}
++	proofMove(x, 30759, "talk")
++	if x.stage != 1 || p.vars.Run == 77 || p.vars.Boxes != 0 {
++		t.Fatal("expired run", p)
++	}
++	proofMove(x, 0, "abort")
++	proofMove(x, 30756, "30756-07.htm")
++	if x.stage != 1 || p.vars.Phase != 1 {
++		t.Fatal("restart")
++	}
++}
++
++func TestOfferingTransferredSymbol(t *testing.T) {
++	for _, held := range []int32{0, 1} {
++		p := &clanTrial{self: 2, leader: 1, rank: 3, vars: trialVars{Phase: 2, One: 2, Run: 77}, member: trialVars{Leader: 1, Run: 77}}
++		x := &dwarfStep{proof: p, q: 501, stage: 1, items: map[int32]int32{3837: held}}
++		proofMove(x, 0, "abort")
++		if p.vars.offered(2) != (held == 0) || x.stage != 0 || p.member.Run != 0 {
++			t.Fatal(held, p)
++		}
++	}
++}
+diff --git a/internal/interlude/clans_live.go b/internal/interlude/clans_live.go
+index 08d0cf237572535e70b0ba1a0ae55dbdd096772d..8e19d97826e10a6bec8eeabaa790163590394c43 100644
+--- a/internal/interlude/clans_live.go
++++ b/internal/interlude/clans_live.go
+@@ -100,6 +100,14 @@ func (s *play) clanMaster(cmd string) error {
+ 	s.publishPeer()
+ 	return s.send(s.info(), s.base().skillList(), s.bag().list(0), packet{0x4a}.ints(0, 0).text("Clan").text(fmt.Sprintf("%s level %d", s.actor.clan.name, s.actor.clan.rank)))
+ }
++
++// Called under Game.mu. An invitation belongs to the original live
++// participant, not a later session of the same character.
++func (g *Game) validClanInvite(i clanInvitation, now time.Time) bool {
++	return i.clan && i.from != nil && g.chat[i.from] != nil && i.from.clan.leader &&
++		i.from.clan.id == i.from.id && (!i.academy || i.from.clan.rank >= 5) && now.Before(i.until)
++}
++
+ func (s *play) clanRequest(b []byte) error {
+ 	fail := func() error { return s.send(packet{37}) }
+ 	if len(s.game.nobleSkills) == 0 || !s.ownsCharacter() {
+@@ -116,10 +124,8 @@ func (s *play) clanRequest(b []byte) error {
+ 		}
+ 		g.mu.Lock()
+ 		i := a.clanInvite
+-		valid := i.clan && g.chat[i.from] != nil && i.from.clan.leader && s.commandTime().Before(i.until)
+-		if valid {
+-			a.clanInvite = clanInvitation{}
+-		}
++		valid := g.validClanInvite(i, s.commandTime())
++		a.clanInvite = clanInvitation{}
+ 		g.mu.Unlock()
+ 		if !valid || le.Uint32(b[1:]) == 0 {
+ 			return fail()
+@@ -129,6 +135,12 @@ func (s *play) clanRequest(b []byte) error {
+ 			if e != nil {
+ 				return e
+ 			}
++			g.mu.Lock()
++			valid := g.validClanInvite(i, s.commandTime())
++			g.mu.Unlock()
++			if !valid {
++				return errRefused
++			}
+ 			if i.academy || c.Rank >= 5 && s.game.dwarves != nil && s.game.dwarves.pages[118] != nil {
+ 				return s.enlistWithAcademy(ctx, q, tx, c, i.academy)
+ 			}
+@@ -139,7 +151,11 @@ func (s *play) clanRequest(b []byte) error {
+ 		if len(b) != 1 || a.clan.leader {
+ 			return fail()
+ 		}
+-		_, err = g.q.LeaveClan(ctx, a.id)
++		if g.dwarves != nil && (g.dwarves.pages[501] != nil || g.dwarves.pages[503] != nil) {
++			err = s.leaveProofClan()
++		} else {
++			_, err = g.q.LeaveClan(ctx, a.id)
++		}
+ 	case 0xa5:
+ 		if len(b) != 13 || le.Uint32(b[1:]) != 1 || !a.clan.leader || g.gludio == nil || le.Uint32(b[9:]) > 1 {
+ 			return fail()
+diff --git a/internal/interlude/combat.go b/internal/interlude/combat.go
+index 74cae911645c5bd156a7044d015f588c647ac558..ed7a349242df361b8901545dde1dd5bfb95c62de 100644
+--- a/internal/interlude/combat.go
++++ b/internal/interlude/combat.go
+@@ -189,6 +189,9 @@ func (s *play) tickWithNPCs(now time.Time, observe func(*play, time.Time) error)
+ 		return err
+ 	}
+ 	if s.actor != nil {
++		if err := s.proofTick(now); err != nil {
++			return err
++		}
+ 		if err := s.tutorialTick(now); err != nil {
+ 			return err
+ 		}
+@@ -322,6 +325,11 @@ func (s *play) tickWithNPCs(now time.Time, observe func(*play, time.Time) error)
+ 		if err := s.landMeasured(n, now, h.damage, false, &applied); err != nil {
+ 			return err
+ 		}
++		if applied > 0 && h.spell == nil && n.data.ID == 27181 && s.game.dwarves != nil && s.game.dwarves.pages[503] != nil {
++			if err := s.graveHit(n, now); err != nil {
++				return err
++			}
++		}
+ 		if h.melee && applied > 0 && s.health > 0 && now.Before(s.boosts[1357].until) && h.damage >= 20 {
+ 			s.health = s.recoverHP(s.base().hp, float64(h.damage/20))
+ 			out = append(out, s.vitals())
+diff --git a/internal/interlude/dwarf_pack.go b/internal/interlude/dwarf_pack.go
+index fcd74e83539a3b5c460d2e35444270881b71fc10..be0ff8aef93c1bf03ad802c587e50e61cec4d208 100644
+--- a/internal/interlude/dwarf_pack.go
++++ b/internal/interlude/dwarf_pack.go
+@@ -30,6 +30,8 @@ var dwarfQuests = []dwarfQuest{
+ 	{115, 32020, "Q00115_TheOtherSideOfTruth"},
+ 	{116, 30535, "Q00116_BeyondTheHillsOfWinter"},
+ 	{117, 32053, "Q00117_TheOceanOfDistantStars"},
++	{503, 30760, "Q00503_PursuitOfClanAmbition"},
++	{501, 30756, "Q00501_ProofOfClanAlliance"},
+ 	{118, 30298, "Q00118_ToLeadAndBeLed"},
+ 	{348, 30864, "Q00348_AnArrogantSearch"}, {234, 31002, "Q00234_FatesWhisper"},
+ 	{235, 30721, "Q00235_MimirsElixir"},
+@@ -144,12 +146,15 @@ func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
+ 		if !full && !villageOrIsland(q.id) {
+ 			continue
+ 		}
++		if clanProof(q.id) && !d.destiny {
++			continue
++		}
+ 		if q.id == 631 || q.id == 20 && !farm || destinyQuest(q.id) && !d.destiny {
+ 			continue
+ 		}
+ 		route, meeting := meetings[q.id]
+ 		delivery, isDelivery := deliveries[q.id]
+-		if q.id >= 11 && q.id <= 25 || q.id >= 31 && q.id <= 39 || familyRoutes[q.id] != nil || homeQuest(q.id) || villageOrIsland(q.id) || baitFor(q.id) != nil {
++		if clanProof(q.id) || q.id >= 11 && q.id <= 25 || q.id >= 31 && q.id <= 39 || familyRoutes[q.id] != nil || homeQuest(q.id) || villageOrIsland(q.id) || baitFor(q.id) != nil {
+ 			if _, err := os.Stat(filepath.Join(dir, "scripts/quests", q.name)); os.IsNotExist(err) {
+ 				continue
+ 			} else if err != nil {
+@@ -162,7 +167,7 @@ func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
+ 		if err != nil {
+ 			return err
+ 		}
+-		if len(files) != map[int32]int{11: 9, 12: 9, 13: 5, 14: 5, 15: 9, 16: 23, 17: 23, 18: 9, 19: 7, 20: 12, 21: 44, 22: 77, 23: 55, 24: 69, 25: 80, 27: 12, 28: 12, 29: 12, 30: 12, 31: 25, 32: 25, 33: 19, 34: 20, 35: 13, 36: 10, 37: 24, 38: 22, 39: 12, 42: 15, 43: 15, 44: 15, 45: 22, 46: 22, 47: 22, 48: 22, 49: 22, 50: 7, 51: 7, 52: 7, 53: 7, 101: 18, 102: 18, 103: 17, 104: 9, 105: 9, 106: 11, 108: 34, 107: 12, 109: 10, 110: 10, 111: 38, 115: 39, 116: 9, 117: 24, 118: 31, 348: 98, 234: 58, 235: 34, 241: 59, 242: 37, 246: 15, 247: 12, 373: 57, 216: 52, 221: 109, 225: 54, 231: 40, 99: 72, 100: 72, 605: 28, 611: 28, 609: 13, 615: 13, 624: 7}[q.id] {
++		if len(files) != map[int32]int{11: 9, 12: 9, 13: 5, 14: 5, 15: 9, 16: 23, 17: 23, 18: 9, 19: 7, 20: 12, 21: 44, 22: 77, 23: 55, 24: 69, 25: 80, 27: 12, 28: 12, 29: 12, 30: 12, 31: 25, 32: 25, 33: 19, 34: 20, 35: 13, 36: 10, 37: 24, 38: 22, 39: 12, 42: 15, 43: 15, 44: 15, 45: 22, 46: 22, 47: 22, 48: 22, 49: 22, 50: 7, 51: 7, 52: 7, 53: 7, 101: 18, 102: 18, 103: 17, 104: 9, 105: 9, 106: 11, 108: 34, 107: 12, 109: 10, 110: 10, 111: 38, 115: 39, 116: 9, 117: 24, 118: 31, 501: 40, 503: 86, 348: 98, 234: 58, 235: 34, 241: 59, 242: 37, 246: 15, 247: 12, 373: 57, 216: 52, 221: 109, 225: 54, 231: 40, 99: 72, 100: 72, 605: 28, 611: 28, 609: 13, 615: 13, 624: 7}[q.id] {
+ 			return fmt.Errorf("incomplete dwarf pages %d: %d", q.id, len(files))
+ 		}
+ 		for _, f := range files {
+@@ -186,6 +191,24 @@ func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
+ 			}
+ 			pages[name] = h
+ 		}
++		if clanProof(q.id) {
++			for id := range talk {
++				if id == 30765 {
++					continue
++				}
++				extraNPCs[id] = true
++			}
++			for _, id := range proofMobs[q.id] {
++				extraNPCs[id] = true
++			}
++			for _, id := range proofItems[q.id] {
++				item, e := p.readItem(root, id)
++				if e != nil {
++					return e
++				}
++				p.defs[id] = item
++			}
++		}
+ 		if q.id == 118 {
+ 			folder := filepath.Join(dir, "scripts/village_master/ClanMaster")
+ 			menu, err := pathHTML(filepath.Join(folder, "9000-12.htm"))
+@@ -540,6 +563,11 @@ func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
+ 	if d.pages[115] != nil {
+ 		summons = append(summons, 32019)
+ 	}
++	for _, q := range dwarfQuests {
++		if clanProof(q.id) && d.pages[q.id] != nil {
++			summons = append(summons, proofSummons[q.id]...)
++		}
++	}
+ 	for _, id := range summons {
+ 		lo := id / 100 * 100
+ 		rows, err := readXMLNPCBatch(filepath.Join(dir, "stats/npcs", fmt.Sprintf("%05d-%05d.xml", lo, lo+99)))
+@@ -572,6 +600,15 @@ func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
+ 		}
+ 	}
+ 	missing := map[int32]bool{}
++	for q, mobs := range proofMobs {
++		if d.pages[q] != nil {
++			for _, id := range mobs {
++				if !seen[id] {
++					missing[id] = true
++				}
++			}
++		}
++	}
+ 	for _, talk := range d.talks {
+ 		for id := range talk {
+ 			if !seen[id] && d.summons[id] == nil {
+@@ -675,7 +712,7 @@ func (p *gamePack) loadDwarfQuests(root string, farm bool) error {
+ }
+ func dwarfQuestMonster(id int32) bool {
+ 	switch id {
+-	case 27182, 27183, 27184, 27113, 27317, 27092, 27093, 27133, 27214, 27215, 27216, 27248, 27249, 27259, 27260, 27308, 27309:
++	case 27178, 27179, 27180, 27181, 27173, 27174, 27175, 27176, 27177, 27182, 27183, 27184, 27113, 27317, 27092, 27093, 27133, 27214, 27215, 27216, 27248, 27249, 27259, 27260, 27308, 27309:
+ 		return true
+ 	}
+ 	return false
+diff --git a/internal/interlude/dwarf_session.go b/internal/interlude/dwarf_session.go
+index 32a0f9168ddf10695647e9084cf1fca22ade44ba..22a4c032ef96fe9a14b33bd6d9fca2a29d3a92b5 100644
+--- a/internal/interlude/dwarf_session.go
++++ b/internal/interlude/dwarf_session.go
+@@ -12,6 +12,7 @@ import (
+ )
+ 
+ type dwarfStep struct {
++	proof                     *clanTrial
+ 	oath                      oathContext
+ 	forest                    forestStatus
+ 	choice                    destinyChoice
+@@ -125,7 +126,7 @@ func dwarfCond(q, stage int32) int32 {
+ 	return stage
+ }
+ func dwarfClass(q, c int32) bool {
+-	if destinyQuest(q) {
++	if clanProof(q) || destinyQuest(q) {
+ 		return true
+ 	}
+ 	switch q {
+@@ -182,7 +183,7 @@ func (s *play) dwarfDialog(cmd string) (bool, error) {
+ 		completedTruth := q.id == 21 && s.journal[21] < 0 && n.data.ID == 31328
+ 		completedLidia := q.id == 23 && s.journal[23] < 0 && n.data.ID == 31386
+ 		completedForest := q.id == 24 && s.journal[24] < 0 && n.data.ID == 31522
+-		available := completedLidia || completedForest || s.journal[q.id] > 0 || q.start == n.data.ID || completedTruth
++		available := q.id == 501 && n.data.ID == 30757 || completedLidia || completedForest || s.journal[q.id] > 0 || q.start == n.data.ID || completedTruth
+ 		if !available || !s.game.dwarves.talks[q.id][n.data.ID] || !dwarfClass(q.id, s.selected.ClassID) {
+ 			continue
+ 		}
+@@ -252,6 +253,15 @@ func (s *play) dwarfDialog(cmd string) (bool, error) {
+ 	return false, nil
+ }
+ func (s *play) dwarfTalk(n *npc, q dwarfQuest, a string) error {
++	if q.id == 503 && n.data.ID == 30765 {
++		w := &s.game.spirits
++		w.mu.Lock()
++		end := w.live[n]
++		w.mu.Unlock()
++		if !s.commandTime().Before(end) {
++			return s.send(packet{37})
++		}
++	}
+ 	if q.id == 118 && n.data.ID == 30298 {
+ 		if a == "30298-10.html" || a == "sponsor" {
+ 			return s.oathTalk(n, a)
+@@ -287,6 +297,8 @@ func (s *play) dwarfTalk(n *npc, q dwarfQuest, a string) error {
+ 	var err error
+ 	if q.id == 23 && (x.n == 31523 || x.n == 31524) || q.id == 22 && (x.n == 31334 || x.n == 31527 || x.n == 31528) {
+ 		err = s.forestDialog(n, &x)
++	} else if clanProof(q.id) {
++		err = s.trialStep(&x, n)
+ 	} else if q.id == 118 {
+ 		err = s.oathStep(&x, n)
+ 	} else {
+@@ -328,6 +340,21 @@ func (s *play) dwarfTalk(n *npc, q dwarfQuest, a string) error {
+ 	return s.showPage(n, h)
+ }
+ func (s *play) dwarfKill(n *npc, spoiled bool) error {
++	if s.game.dwarves != nil && s.game.dwarves.pages[503] != nil {
++		if id := n.data.ID; id >= 27178 && id <= 27180 {
++			s.game.spirits.claim(n, s.commandTime())
++		}
++		if r, ok := ambitionDrops[n.data.ID]; ok {
++			if err := s.ambitionKill(n, r); err != nil {
++				return err
++			}
++		}
++	}
++	if s.game.dwarves != nil && s.game.dwarves.pages[501] != nil && s.journal[501] > 0 && (allianceHerb(n.data.ID) != 0 || n.data.ID >= 27173 && n.data.ID <= 27177) {
++		if err := s.trialStep(&dwarfStep{q: 501, n: n.data.ID, action: "kill"}, n); err != nil && !errors.Is(err, errRefused) {
++			return err
++		}
++	}
+ 	if n.dwarfOwner != 0 {
+ 		if s.actor.id != n.dwarfOwner {
+ 			return nil
+@@ -451,9 +478,17 @@ func (s *play) dwarfKill(n *npc, spoiled bool) error {
+ 	return nil
+ }
+ func (x *dwarfStep) fullBag() bool {
+-	return formalSteps[x.q] != nil || x.q == 38 || x.q == 39 || familyRoutes[x.q] != nil || homeQuest(x.q) || villageOrIsland(x.q)
++	return clanProof(x.q) || formalSteps[x.q] != nil || x.q == 38 || x.q == 39 || familyRoutes[x.q] != nil || homeQuest(x.q) || villageOrIsland(x.q)
+ }
+ func (x *dwarfStep) resolve() {
++	if x.q == 503 {
++		x.ambition()
++		return
++	}
++	if x.q == 501 {
++		x.allianceProof()
++		return
++	}
+ 	if x.action == "abort" {
+ 		// These parts consume a unique invitation at start. The preceding
+ 		// non-repeatable quest cannot issue a replacement after cancellation.
+@@ -570,6 +605,10 @@ func (x *dwarfStep) cleanup() {
+ 	for id := range x.items {
+ 		var remove bool
+ 		switch x.q {
++		case 503:
++			remove = id >= 3839 && id <= 3847 || id >= 3866 && id <= 3869
++		case 501:
++			remove = id >= 3832 && id <= 3837 || id == 3872 || id == 3873
+ 		case 108:
+ 			remove = id >= 1559 && id <= 1571
+ 		case 107:
+@@ -689,11 +728,16 @@ func (x *dwarfStep) cleanup() {
+ 	}
+ }
+ func (s *play) runDwarf(x *dwarfStep) error {
++	if clanProof(x.q) {
++		return s.trialStep(x, nil)
++	}
+ 	return s.runDwarfWith(x, s.exchange)
+ }
+ 
+ func (s *play) runDwarfWith(x *dwarfStep, exchange func(func(context.Context, *storage.Queries) error) error) error {
+-	if !s.ownsCharacter() || !dwarfClass(x.q, s.selected.ClassID) {
++	// The statue grants its symbol four seconds after a potentially lethal cast.
++	pendingSymbol := x.q == 501 && (x.action == "symbol" || x.action == "sacrifice") && s.trial.due > 0 && s.inside && s.selected != nil && s.actor != nil && s.actor.id == s.selected.ObjectID && s.actor.owner == s.user && s.selected.OwnerName == s.user
++	if (!pendingSymbol && !s.ownsCharacter()) || !dwarfClass(x.q, s.selected.ClassID) {
+ 		return errRefused
+ 	}
+ 	if destinyQuest(x.q) && (s.game.dwarves == nil || !s.game.dwarves.destiny) {
+diff --git a/internal/interlude/game.go b/internal/interlude/game.go
+index 6f68a766ebf0ba76a637e0e338fcfc0fdd5374eb..fe2c9c2e34594f063afd3d86ed452f07e0a11d52 100644
+--- a/internal/interlude/game.go
++++ b/internal/interlude/game.go
+@@ -26,6 +26,7 @@ type pass struct {
+ }
+ 
+ type Game struct {
++	athrea athreaWorld
+ 	forest forestWorld
+ 
+ 	autoLoot      bool
+@@ -914,6 +915,9 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
+ 			t := s.base()
+ 			s.health, s.mp = t.hp, int32(t.mp)
+ 		}
++		if err := s.resumeTrial(ctx); err != nil {
++			return err
++		}
+ 		if err := s.resumeTutorial(ctx); err != nil {
+ 			return err
+ 		}
+diff --git a/internal/interlude/inventory.go b/internal/interlude/inventory.go
+index 36dea65c349b5dd8027584522812de85acaa3d09..0427665f9e96d8ee18b1ebc9b6839ec151ef73a8 100644
+--- a/internal/interlude/inventory.go
++++ b/internal/interlude/inventory.go
+@@ -467,6 +467,9 @@ func (s *play) changeGear(ctx context.Context, b []byte) error {
+ 			break
+ 		}
+ 	}
++	if target != nil && b[0] == 0x14 && target.ItemID == 3889 && s.game.dwarves != nil && s.game.dwarves.pages[501] != nil {
++		return s.cureProof(target)
++	}
+ 	if target != nil && b[0] == 0x14 && target.ItemID >= 7554 && target.ItemID <= 7558 {
+ 		return s.useHomeScroll(target, s.commandTime())
+ 	}
+diff --git a/internal/interlude/life.go b/internal/interlude/life.go
+index 482b63022f8883f41759a8cb17faf677e6e657ea..14c19a41bce9c47b430712007942a7cad1d17144 100644
+--- a/internal/interlude/life.go
++++ b/internal/interlude/life.go
+@@ -10,6 +10,7 @@ import (
+ const regenPeriod = 3 * time.Second
+ 
+ type life struct {
++	trial       trialClock
+ 	gmPending   *gmProposal
+ 	reviveOffer bool
+ 	partyOffer  *partyRaise
+diff --git a/internal/interlude/monster.go b/internal/interlude/monster.go
+index e650c50cca7a508be052a283fb37d4150ae04a8e..b79aa1c4cf9207b91c13552ee823f673831d80be 100644
+--- a/internal/interlude/monster.go
++++ b/internal/interlude/monster.go
+@@ -399,7 +399,7 @@ func (s *play) landResolved(n *npc, now time.Time, damage int32, overHit bool, a
+ 		}
+ 		// A hit queued before the summon's deadline may land after despawn.
+ 		summonExpired := false
+-		if n.data.ID == 27045 || n.data.ID == 27056 || n.data.ID == 27058 {
++		if n.data.ID >= 27173 && n.data.ID <= 27177 || n.data.ID == 27045 || n.data.ID == 27056 || n.data.ID == 27058 {
+ 			_, live := s.game.spirits.claim(n, now)
+ 			summonExpired = !live
+ 		}
+diff --git a/internal/interlude/npc.go b/internal/interlude/npc.go
+index 022e2fc361f98f41014a7e2b06b4acf02d6d86ec..583dfd14ca7a746ce3d9f8493296a239e50e4af7 100644
+--- a/internal/interlude/npc.go
++++ b/internal/interlude/npc.go
+@@ -622,7 +622,7 @@ func (p *gamePack) loadSpawnSet(root string, include func(int32) bool, missing m
+ 						return fmt.Errorf("invalid dwarf spawn %d", d.ID)
+ 					}
+ 				} else if missing != nil {
+-					trainer := d.Type == "Trainer" && (row.ID == 30298 || row.ID == 30526 || row.ID == 30116 || row.ID == 30156 || row.ID == 30144)
++					trainer := d.ID == 30512 && d.Type == "VillageMasterDwarf" || d.Type == "Trainer" && (row.ID == 30298 || row.ID == 30526 || row.ID == 30116 || row.ID == 30156 || row.ID == 30144)
+ 					sentinel := d.Type == "Guard" && (row.ID == 30580 || row.ID == 30218 || row.ID == 30284 || medicineFor[row.ID] != 0 || mirrorGuard(row.ID))
+ 					thifiell := d.Type == "VillageMasterDElf" && row.ID == 30358
+ 					drikus := d.Type == "VillageMasterOrc" && row.ID == 30505
+diff --git a/internal/interlude/party_rewards.go b/internal/interlude/party_rewards.go
+index d7af1b7c8eb72d581b30d703cd130f6f52da35be..b93696a0d76b26fdb221f8e5c852a133324de19a 100644
+--- a/internal/interlude/party_rewards.go
++++ b/internal/interlude/party_rewards.go
+@@ -265,6 +265,9 @@ func (s *play) distributeLoot(r *partyRoster, loot map[int32]int32, center point
+ 	return nil
+ }
+ func (s *play) syncPartyLoot() error {
++	if err := s.syncAmbition(); err != nil {
++		return err
++	}
+ 	if s.actor == nil || !s.actor.lootDirty.Swap(false) {
+ 		return nil
+ 	}
+diff --git a/internal/interlude/raid_control.go b/internal/interlude/raid_control.go
+index de28dc0a2409d985d63acccbb72e24e6015f0477..0ee44809a2163346a04037f55b23706c0d31fca7 100644
+--- a/internal/interlude/raid_control.go
++++ b/internal/interlude/raid_control.go
+@@ -3,6 +3,9 @@ package interlude
+ import "time"
+ 
+ func (s *play) controlled(now time.Time, movement bool) bool {
++	if movement && s.trial.poison > now.UnixMilli() && s.trial.poison != 0 {
++		return true
++	}
+ 	for _, h := range s.boosts {
+ 		if now.Before(h.until) && (h.group == "SLEEP" || h.group == "STUN" || h.group == "PARALYZE" || h.id == 367 || h.id == 441 || movement && (h.group == "ROOT_MAGICALLY" || h.id == 368)) {
+ 			return true
+diff --git a/internal/interlude/rewards.go b/internal/interlude/rewards.go
+index 73df7b54efb646683386bca22701c1d90c7d77bb..1c1a454a4e251d7ff29b3921521b7cc1c55aa6fa 100644
+--- a/internal/interlude/rewards.go
++++ b/internal/interlude/rewards.go
+@@ -27,6 +27,7 @@ type presence struct {
+ 	level int32
+ }
+ type participant struct {
++	ambitionDirty   atomic.Bool
+ 	meat            atomic.Pointer[meatInbox]
+ 	formal          [3]atomic.Pointer[sealRun]
+ 	herbs           atomic.Pointer[sealRun]
+diff --git a/internal/interlude/story.go b/internal/interlude/story.go
+index 04045f27d1fd8915ab5eb639036fbe8c6854b6da..280ecf335842a036b0d9eff727159162f53fc6fc 100644
+--- a/internal/interlude/story.go
++++ b/internal/interlude/story.go
+@@ -116,7 +116,7 @@ func (s *play) resumeStories(ctx context.Context) error {
+ 		if s.game.dwarves != nil {
+ 			for _, q := range dwarfQuests {
+ 				if r.QuestID == q.id {
+-					if (q.id >= 11 && q.id <= 25 || q.id >= 31 && q.id <= 39 || familyRoutes[q.id] != nil || homeQuest(q.id) || villageOrIsland(q.id) || baitFor(q.id) != nil) && s.game.dwarves.pages[q.id] == nil {
++					if (clanProof(q.id) || q.id >= 11 && q.id <= 25 || q.id >= 31 && q.id <= 39 || familyRoutes[q.id] != nil || homeQuest(q.id) || villageOrIsland(q.id) || baitFor(q.id) != nil) && s.game.dwarves.pages[q.id] == nil {
+ 						continue
+ 					}
+ 					if (q.id == 609 || q.id == 615) && r.Stage == 102 {
+@@ -129,7 +129,7 @@ func (s *play) resumeStories(ctx context.Context) error {
+ 						s.maestroAccepted = r.Stage == 101
+ 					}
+ 					stage := dwarfCond(q.id, r.Stage)
+-					if stage < -1 || stage > map[int32]int32{11: 2, 12: 2, 13: 1, 14: 1, 15: 2, 16: 6, 17: 5, 18: 2, 19: 1, 20: 2, 21: 7, 22: 16, 23: 10, 24: 11, 25: 18, 27: 2, 28: 2, 29: 2, 30: 2, 31: 7, 32: 8, 33: 5, 34: 6, 35: 4, 36: 3, 37: 7, 38: 7, 39: 5, 42: 5, 43: 5, 44: 5, 45: 6, 46: 6, 47: 6, 48: 6, 49: 6, 50: 2, 51: 2, 52: 2, 53: 2, 101: 5, 102: 6, 103: 8, 104: 3, 105: 4, 106: 4, 108: 12, 107: 7, 109: 3, 110: 1, 111: 12, 115: 12, 116: 2, 117: 10, 118: 8, 348: 24, 234: 10, 235: 8, 241: 21, 242: 11, 246: 6, 247: 2, 373: 1, 216: 6, 221: 9, 225: 19, 231: 2, 99: 20, 100: 20, 605: 2, 611: 2, 609: 3, 615: 3, 624: 2, 631: 2}[q.id] {
++					if stage < -1 || stage > map[int32]int32{11: 2, 12: 2, 13: 1, 14: 1, 15: 2, 16: 6, 17: 5, 18: 2, 19: 1, 20: 2, 21: 7, 22: 16, 23: 10, 24: 11, 25: 18, 27: 2, 28: 2, 29: 2, 30: 2, 31: 7, 32: 8, 33: 5, 34: 6, 35: 4, 36: 3, 37: 7, 38: 7, 39: 5, 42: 5, 43: 5, 44: 5, 45: 6, 46: 6, 47: 6, 48: 6, 49: 6, 50: 2, 51: 2, 52: 2, 53: 2, 101: 5, 102: 6, 103: 8, 104: 3, 105: 4, 106: 4, 108: 12, 107: 7, 109: 3, 110: 1, 111: 12, 115: 12, 116: 2, 117: 10, 118: 8, 501: 4, 503: 13, 348: 24, 234: 10, 235: 8, 241: 21, 242: 11, 246: 6, 247: 2, 373: 1, 216: 6, 221: 9, 225: 19, 231: 2, 99: 20, 100: 20, 605: 2, 611: 2, 609: 3, 615: 3, 624: 2, 631: 2}[q.id] {
+ 						return fmt.Errorf("invalid dwarf stage %d/%d", q.id, stage)
+ 					}
+ 					s.journal[q.id] = stage
+diff --git a/migrations/074_academy_sponsors.sql b/migrations/074_academy_sponsors.sql
+index a995bf3fbb7c09dd1715a474fec582279c502803..27936be4da83cd20a75647cb0d74051cc3fed060 100644
+--- a/migrations/074_academy_sponsors.sql
++++ b/migrations/074_academy_sponsors.sql
+@@ -1,5 +1,6 @@
+ -- +goose Up
+ SET LOCAL lock_timeout='3s';
++LOCK TABLE public.game_servers IN SHARE ROW EXCLUSIVE MODE;
+ -- Only actual academy members have a row. A regular clan invitation never
+ -- creates one. Removing either participant invalidates the relationship.
+ -- +goose StatementBegin
+@@ -7,8 +8,35 @@ DO $$
+ DECLARE ns text;
+ BEGIN
+  FOR ns IN SELECT 'public' UNION ALL SELECT 'world_'||id FROM public.game_servers WHERE chronicle='interlude' AND id<>1 LOOP
+-  -- Old secondary worlds may not yet have the clan schema from 050.
+-  IF ns<>'public' AND to_regclass(format('%I.interlude_clans',ns)) IS NULL THEN CONTINUE; END IF;
++  -- Worlds created by 040 before 049/050/063 lack the clan and quest
++  -- prerequisites. LIKE copies current checks and indexes, but not FKs.
++  IF ns<>'public' THEN
++   IF to_regclass(format('%I.interlude_classes',ns)) IS NULL THEN
++    EXECUTE format('CREATE TABLE %I.interlude_classes (
++     LIKE public.interlude_classes INCLUDING ALL,
++     FOREIGN KEY(character_id) REFERENCES %I.interlude_characters(object_id) ON DELETE CASCADE)',ns,ns);
++   END IF;
++   IF to_regclass(format('%I.interlude_clans',ns)) IS NULL THEN
++    EXECUTE format('CREATE TABLE %I.interlude_clans (
++     LIKE public.interlude_clans INCLUDING ALL,
++     FOREIGN KEY(leader) REFERENCES %I.interlude_characters(object_id))',ns,ns);
++   ELSIF NOT EXISTS (SELECT FROM pg_catalog.pg_attribute
++      WHERE attrelid=to_regclass(format('%I.interlude_clans',ns)) AND attname='alliance' AND NOT attisdropped) THEN
++    -- A world provisioned between 050 and 051 has the three-column clan row.
++    EXECUTE format('ALTER TABLE %I.interlude_clans ADD COLUMN alliance integer NOT NULL DEFAULT 0 CHECK(alliance>=0)',ns);
++   END IF;
++   IF to_regclass(format('%I.interlude_members',ns)) IS NULL THEN
++    EXECUTE format('CREATE TABLE %I.interlude_members (
++     LIKE public.interlude_members INCLUDING ALL,
++     FOREIGN KEY(member) REFERENCES %I.interlude_characters(object_id) ON DELETE CASCADE,
++     FOREIGN KEY(clan) REFERENCES %I.interlude_clans(leader))',ns,ns,ns);
++   END IF;
++   IF to_regclass(format('%I.interlude_profession_vars',ns)) IS NULL THEN
++    EXECUTE format('CREATE TABLE %I.interlude_profession_vars (
++     LIKE public.interlude_profession_vars INCLUDING ALL,
++     FOREIGN KEY(character_id,quest_id) REFERENCES %I.interlude_quests(character_id,quest_id) ON DELETE CASCADE)',ns,ns);
++   END IF;
++  END IF;
+   EXECUTE format('CREATE TABLE %I.interlude_academies (
+    clan integer PRIMARY KEY REFERENCES %I.interlude_clans(leader) ON DELETE CASCADE,
+    name text NOT NULL CHECK(name COLLATE "C" ~ ''^[A-Za-z0-9]{2,16}$''))',ns,ns);
+@@ -32,6 +60,12 @@ DECLARE ns text := CASE WHEN world_id=1 THEN 'public' ELSE 'world_'||world_id EN
+ BEGIN
+  FOR role_name IN SELECT rolname FROM pg_roles WHERE rolname IN ('sologin','l2solo_game') LOOP
+   EXECUTE format('GRANT USAGE ON SCHEMA %I TO %I',ns,role_name);
++  IF world_id<>1 THEN
++   EXECUTE format('GRANT SELECT,INSERT,UPDATE(rank) ON %I.interlude_clans TO %I',ns,role_name);
++   EXECUTE format('GRANT SELECT,INSERT,DELETE ON %I.interlude_members TO %I',ns,role_name);
++   EXECUTE format('GRANT SELECT,INSERT,UPDATE(data) ON %I.interlude_profession_vars TO %I',ns,role_name);
++   EXECUTE format('GRANT SELECT,INSERT,UPDATE ON %I.interlude_classes TO %I',ns,role_name);
++  END IF;
+   EXECUTE format('REVOKE ALL ON %I.interlude_academies,%I.interlude_academy FROM %I',ns,ns,role_name);
+   EXECUTE format('GRANT SELECT,INSERT ON %I.interlude_academies TO %I',ns,role_name);
+   EXECUTE format('GRANT SELECT,INSERT(apprentice),UPDATE(sponsor) ON %I.interlude_academy TO %I',ns,role_name);
+@@ -41,7 +75,6 @@ END $$;
+ REVOKE ALL ON FUNCTION public.academy_grants(integer) FROM PUBLIC;
+ SELECT public.academy_grants(id) FROM (
+  SELECT 1 AS id UNION SELECT id FROM public.game_servers WHERE chronicle='interlude' AND id<>1
+- AND to_regclass(format('world_%s.interlude_clans',id)) IS NOT NULL
+ ) worlds;
+ 
+ -- +goose StatementBegin
+@@ -60,6 +93,9 @@ CREATE TRIGGER world_academy AFTER INSERT ON public.game_servers
+ 
+ -- +goose Down
+ SET LOCAL lock_timeout='3s';
++LOCK TABLE public.game_servers IN SHARE ROW EXCLUSIVE MODE;
++-- Keep older prerequisites, their data and their grants. A rollback of
++-- academy support must not undo clan membership or subclass progress.
+ DROP TRIGGER world_academy ON public.game_servers;
+ DROP FUNCTION public.new_world_academy();
+ DROP FUNCTION public.academy_grants(integer);
+@@ -68,8 +104,10 @@ DO $$
+ DECLARE ns text; used boolean;
+ BEGIN
+  FOR ns IN SELECT 'public' UNION ALL SELECT 'world_'||id FROM public.game_servers WHERE chronicle='interlude' AND id<>1 LOOP
+-  IF to_regclass(format('%I.interlude_academies',ns)) IS NULL THEN CONTINUE; END IF;
++  EXECUTE format('LOCK TABLE %I.interlude_quests IN SHARE MODE',ns);
+   EXECUTE format('LOCK TABLE %I.interlude_academies, %I.interlude_academy IN ACCESS EXCLUSIVE MODE',ns,ns);
++  EXECUTE format('SELECT EXISTS(SELECT FROM %I.interlude_quests WHERE quest_id IN (118,501,503) AND stage>0)',ns) INTO used;
++  IF used THEN RAISE EXCEPTION 'Active clan quests in %',ns; END IF;
+   EXECUTE format('SELECT EXISTS(SELECT FROM %I.interlude_academy) OR EXISTS(SELECT FROM %I.interlude_academies)',ns,ns) INTO used;
+   IF used THEN RAISE EXCEPTION 'Archive academy membership before downgrade'; END IF;
+   EXECUTE format('DROP TABLE %I.interlude_academy, %I.interlude_academies',ns,ns);
+diff --git a/scripts/import-ct0.py b/scripts/import-ct0.py
+index e9307a3140bc4e623e20a089e0a86f38a75a8355..d200a1bfd32fafca22519466a4f65a29b3f8818a 100644
+--- a/scripts/import-ct0.py
++++ b/scripts/import-ct0.py
+@@ -75,6 +75,8 @@ allowed = re.compile(
+     r"scripts/quests/Q00116_BeyondTheHillsOfWinter/(?:30535|32052)-[0-9]{2}\.htm|"
+     r"scripts/quests/Q00117_TheOceanOfDistantStars/(?:3205[2-5]|32076)-[0-9]{2}\.htm|"
+     r"scripts/village_master/ClanMaster/9000-12a?\.htm|"
++    r"scripts/quests/Q00503_PursuitOfClanAmbition/(?:30512|30645|3075[89]|3076[0-6]|30868)-[0-9]{2}[a-z]?\.htm|"
++    r"scripts/quests/Q00501_ProofOfClanAlliance/3075[6-9]-[0-9]{2}[ab]?\.htm|"
+     r"scripts/quests/Q00118_ToLeadAndBeLed/30298-[0-9]{2}[a-g]?\.html?|"
+     r"scripts/quests/Q00111_ElrokianHuntersProof/[0-9]{5}-[0-9]{2,3}[a-c]?\.htm|"
+     r"scripts/quests/Q00104_SpiritOfMirrors/(?:30017-0[0-5]|3004[135]-01)\.htm|"

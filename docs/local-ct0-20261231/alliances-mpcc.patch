@@ -1,0 +1,3675 @@
+diff --git a/internal/interlude/alliance.go b/internal/interlude/alliance.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..b203a76ffb18b3d593824adf283ac43d8c323a28
+--- /dev/null
++++ b/internal/interlude/alliance.go
+@@ -0,0 +1,340 @@
++package interlude
++
++import (
++	"context"
++	"database/sql"
++	"errors"
++	"fmt"
++	"strings"
++	"time"
++
++	"l2solo/internal/storage"
++)
++
++// Both endpoints are session identities. Only Game.mu may change the invitation.
++type allyInvitation struct {
++	from, to *participant
++	until    time.Time
++}
++
++func clearAllyInvite(a *participant) {
++	if i := a.allyInvite; i != nil {
++		i.from.allyInvite = nil
++		i.to.allyInvite = nil
++	}
++}
++
++func (s *play) allyDialog(cmd string) error {
++	fail := func() error { return s.send(packet{37}) }
++	n := s.pageSource
++	if !s.ownsCharacter() || n == nil || n.data == nil || s.visible[s.target] != n || s.target != n.id || distance3(position(s.selected), n.location()) > 250 || s.managing || len(s.game.nobleSkills) == 0 || s.game.alliancePages[1] == "" {
++		return fail()
++	}
++	switch n.data.ID {
++	case 30026, 30031, 30037, 30066, 30070, 30109, 30115, 30120, 30154, 30174,
++		30175, 30176, 30187, 30191, 30195, 30288, 30289, 30290, 30297, 30358,
++		30373, 30462, 30474, 30498, 30499, 30500, 30503, 30504, 30505, 30508,
++		30511, 30512, 30513, 30520, 30525, 30565, 30594, 30595, 30676, 30677,
++		30681, 30685, 30687, 30689, 30694, 30699, 30704, 30845, 30847, 30849,
++		30854, 30857, 30862, 30865, 30894, 30897, 30900, 30905, 30910, 30913,
++		31269, 31272, 31276, 31279, 31285, 31288, 31314, 31317, 31321, 31324,
++		31326, 31328, 31331, 31334, 31336, 31755, 31958, 31961, 31965, 31968,
++		31974, 31977, 31996, 32092, 32093, 32094, 32095, 32096, 32097, 32098:
++	default:
++		return fail()
++	}
++	a := s.actor
++	if hasBypass(s.page, cmd) {
++		switch cmd {
++		case "Script AllianceMaster", "Script AllianceMaster 9001-01.htm":
++			return s.showPage(n, s.game.alliancePages[1])
++		case "Script AllianceMaster 9001-02.htm", "Script AllianceMaster 9001-03.htm":
++			if a.clan.id == 0 {
++				return s.showPage(n, s.game.alliancePages[4])
++			}
++			if cmd == "Script AllianceMaster 9001-03.htm" {
++				return s.showPage(n, s.game.alliancePages[3])
++			}
++			return s.showPage(n, s.game.alliancePages[2])
++		case fmt.Sprintf("npc_%d_dissolve_ally", n.id):
++			s.page = ""
++			return s.allyExitRequest([]byte{0x86})
++		}
++	}
++	prefix := fmt.Sprintf("npc_%d_create_ally ", n.id)
++	name, ok := strings.CutPrefix(cmd, prefix)
++	if !ok || !hasBypass(s.page, prefix+"$name") || !clanName.MatchString(name) || !a.clan.leader || a.clan.rank < 5 || a.allyID.Load() != 0 {
++		return fail()
++	}
++	s.page = ""
++	return s.commitAlliance(a, name)
++}
++
++// Lock the founding clan before counting or adding members. Every writer uses
++// the same lock, including concurrent acceptances for the last available slot.
++func (s *play) commitAlliance(root *participant, name string) error {
++	s.game.allyMu.Lock()
++	err := s.writeAlliance(root, name)
++	s.game.allyMu.Unlock()
++	return s.finishAlliance(root, err)
++}
++func (s *play) writeAlliance(root *participant, name string) error {
++	g, a := s.game, s.actor
++	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
++	defer cancel()
++	var crest int32
++	err := s.commitExchange(ctx, func(ctx context.Context, q *storage.Queries, _ *sql.Tx) error {
++		c, err := q.LockClan(ctx, root.id)
++		if err != nil {
++			return err
++		}
++		if c.Rank < 5 {
++			return errRefused
++		}
++		if root != a {
++			guest, e := q.LockClan(ctx, a.id)
++			if e != nil {
++				return e
++			}
++			if guest.Alliance != 0 {
++				return errRefused
++			}
++		}
++		if err = checkAllyPenalty(ctx, q, root.id, a.id); err != nil {
++			return err
++		}
++		if root == a {
++			if c.Alliance != 0 {
++				return errRefused
++			}
++			if _, err = q.FoundAlliance(ctx, storage.FoundAllianceParams{Leader: a.id, Name: name}); err != nil {
++				return err
++			}
++		} else if c.Alliance != root.id {
++			return errRefused
++		}
++		_, err = q.JoinAlliance(ctx, storage.JoinAllianceParams{Ally: root.id, Guest: a.id})
++		if err != nil {
++			return err
++		}
++		live, err := q.LiveClan(ctx, a.id)
++		if err != nil {
++			return err
++		}
++		crest = live.AllyCrestID
++		return q.ClearAllyPenalty(ctx, a.id)
++	})
++	if err != nil {
++		return err
++	}
++	g.mu.Lock()
++	for member := range g.chat {
++		if member.clan.id == a.id {
++			member.allyID.store(root.id, crest)
++			if member != a {
++				member.allyRefresh.Store(true)
++			}
++		}
++	}
++	if root != a && g.chat[root] != nil {
++		root.allyRefresh.Store(true)
++	}
++	g.mu.Unlock()
++	return nil
++}
++func (s *play) finishAlliance(root *participant, err error) error {
++	if err != nil {
++		return s.allyResult(err)
++	}
++	a := s.actor
++	s.publishPeer()
++	if root != a {
++		if err = s.send(packet{0x64}.ints(517, 0)); err != nil {
++			return err
++		}
++	}
++	if err = s.send(s.info()); err != nil {
++		return err
++	}
++	return s.sendRoster()
++}
++
++func (s *play) allyPairLocked(from, to *participant) bool {
++	g := s.game
++	if from == nil || to == nil || from == to || g.chat[from] == nil || g.chat[to] == nil || !from.clan.leader || !to.clan.leader || from.allyID.Load() != from.id || to.allyID.Load() != 0 {
++		return false
++	}
++	a, b := from.here.Load(), to.here.Load()
++	if a == nil || b == nil {
++		return false
++	}
++	if f := s.battlefield; f != nil && !f.retired.Load() && f.castle.Inside != nil && f.castle.Inside(a.x, a.y, a.z) && f.castle.Inside(b.x, b.y, b.z) {
++		return false
++	}
++	return true
++}
++
++func (s *play) allianceRequest(b []byte) error {
++	fail := func() error { return s.send(packet{37}) }
++	if !s.ownsCharacter() || len(s.game.nobleSkills) == 0 {
++		return fail()
++	}
++	// RequestDismissAlly checks leadership before Clan.dissolveAlly.
++	// VillageMaster invokes the clan method directly.
++	if b[0] == 0x86 && len(b) == 1 && !s.actor.clan.leader {
++		return s.allyResult(allyRefusal(464))
++	}
++	if b[0] >= 0x84 && b[0] <= 0x86 {
++		return s.allyExitRequest(b)
++	}
++	if b[0] == 0x8e && len(b) == 1 && s.boardChecks.Allow() {
++		return s.allianceView("")
++	}
++	g, a := s.game, s.actor
++	if len(b) != 5 || !a.clan.leader {
++		return fail()
++	}
++	id := int32(le.Uint32(b[1:]))
++	switch b[0] {
++	case 0x82:
++		if id <= 0 || a.allyID.Load() != a.id || !s.flood.Allow() {
++			return fail()
++		}
++		return s.allyResult(s.offerAlliance(id))
++	case 0x83:
++		if id != 0 && id != 1 {
++			return fail()
++		}
++		g.allyMu.Lock()
++		g.mu.Lock()
++		i := a.allyInvite
++		if i == nil || i.to != a {
++			g.mu.Unlock()
++			g.allyMu.Unlock()
++			return fail()
++		}
++		clearAllyInvite(a)
++		valid := s.commandTime().Before(i.until) && s.allyPairLocked(i.from, a) && i.from.invite == nil && a.invite == nil
++		if valid && id == 0 {
++			g.notifyLocked(i.from, packet{0x64}.ints(477, 0))
++		}
++		g.mu.Unlock()
++		if valid && id == 1 {
++			err := s.writeAlliance(i.from, "")
++			g.allyMu.Unlock()
++			return s.finishAlliance(i.from, err)
++		}
++		g.allyMu.Unlock()
++		if valid {
++			return s.send(packet{0x64}.ints(478, 0))
++		}
++	}
++	return fail()
++}
++
++func (s *play) offerAlliance(id int32) error {
++	g, a := s.game, s.actor
++	g.allyMu.RLock()
++	defer g.allyMu.RUnlock()
++	ctx, cancel := context.WithTimeout(s.ctx, 2*time.Second)
++	defer cancel()
++	name, err := g.q.AllyOffer(ctx, storage.AllyOfferParams{Leader: a.id, Guest: id})
++	if errors.Is(err, sql.ErrNoRows) {
++		return errRefused
++	}
++	if err != nil {
++		return err
++	}
++	if err = checkAllyPenalty(ctx, g.q, a.id, id); err != nil {
++		return err
++	}
++	g.mu.Lock()
++	var target *participant
++	for p := range g.chat {
++		if p.id == id {
++			target = p
++			break
++		}
++	}
++	now := s.commandTime()
++	if s.allyPairLocked(a, target) {
++		for _, p := range []*participant{a, target} {
++			if p.allyInvite != nil && !now.Before(p.allyInvite.until) {
++				clearAllyInvite(p)
++			}
++		}
++		g.expireInvite(a, now)
++		g.expireInvite(target, now)
++		if a.allyInvite == nil && target.allyInvite == nil && a.invite == nil && target.invite == nil && g.notifyLocked(target, packet{0xa8}.ints(a.id).text(name)) {
++			i := &allyInvitation{a, target, now.Add(15 * time.Second)}
++			a.allyInvite, target.allyInvite = i, i
++			g.mu.Unlock()
++			return nil
++		}
++	}
++	g.mu.Unlock()
++	return errRefused
++}
++
++// Membership comes from a single database snapshot. Never route by cached
++// alliance ID alone: the siege field can contain IDs from older installations.
++func (s *play) allianceView(text string) error {
++	a, g := s.actor, s.game
++	if a.clan.id == 0 || g.db == nil {
++		return s.send(packet{37})
++	}
++	ctx, cancel := context.WithTimeout(s.ctx, 2*time.Second)
++	defer cancel()
++	g.allyMu.RLock()
++	rows, err := g.q.AllianceMembers(ctx, a.id)
++	if err != nil {
++		g.allyMu.RUnlock()
++		return err
++	}
++	if len(rows) == 0 || rows[0].Leader != rows[0].Ally {
++		g.allyMu.RUnlock()
++		return s.send(packet{37})
++	}
++	online := make(map[int32]int32)
++	members := make(map[int32]int32, len(rows))
++	for _, r := range rows {
++		members[r.Member] = r.Leader
++	}
++	if members[a.id] != a.clan.id {
++		g.allyMu.RUnlock()
++		return s.send(packet{37})
++	}
++	var msg packet
++	if text != "" {
++		msg = packet{0x4a}.ints(a.id, 9).text(a.name).text(text)
++	}
++	g.mu.Lock()
++	var total int32
++	for p := range g.chat {
++		if leader, ok := members[p.id]; ok && leader == p.clan.id && p.here.Load() != nil {
++			if msg != nil {
++				g.notifyLocked(p, msg)
++			}
++			online[leader]++
++			total++
++		}
++	}
++	g.mu.Unlock()
++	g.allyMu.RUnlock()
++	if msg != nil {
++		return nil
++	}
++	first := rows[0]
++	counts := map[int32]int32{}
++	for _, r := range rows {
++		counts[r.Leader]++
++	}
++	out := packet{0xb4}.text(first.AllyName).ints(int32(len(rows)), total).text(first.ClanName).text(first.LeaderName).ints(int32(len(counts)))
++	for _, r := range rows {
++		if count := counts[r.Leader]; count != 0 {
++			out = out.text(r.ClanName).ints(0, r.Rank).text(r.LeaderName).ints(count, online[r.Leader])
++			delete(counts, r.Leader)
++		}
++	}
++	return s.send(out)
++}
+diff --git a/internal/interlude/alliance_exit.go b/internal/interlude/alliance_exit.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..873509eb401d0ece9572f4012f0fb5330b446418
+--- /dev/null
++++ b/internal/interlude/alliance_exit.go
+@@ -0,0 +1,229 @@
++package interlude
++
++import (
++	"context"
++	"database/sql"
++	"errors"
++	"time"
++
++	"l2solo/internal/storage"
++)
++
++type allyLeftNotice struct{ clan string }
++
++func (allyLeftNotice) Error() string { return "clan recently left an alliance" }
++
++func (s *play) allyResult(err error) error {
++	var left allyLeftNotice
++	if errors.As(err, &left) {
++		return s.send(packet{0x64}.ints(761, 1, 0).text(left.clan))
++	}
++	var reason allyRefusal
++	if errors.As(err, &reason) {
++		return s.send(packet{0x64}.ints(int32(reason), 0))
++	}
++	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, errRefused) {
++		return s.send(packet{37})
++	}
++	return err
++}
++
++// Only the founder's creation is blocked by dissolution. An expelled clan
++// cannot join, but may found its own alliance if otherwise eligible.
++func checkAllyPenalty(ctx context.Context, q *storage.Queries, root, guest int32) error {
++	active := func(id int32) (int32, error) {
++		kind, err := q.ActiveAllyPenalty(ctx, id)
++		if errors.Is(err, sql.ErrNoRows) {
++			return 0, nil
++		}
++		return kind, err
++	}
++	kind, err := active(root)
++	if err != nil {
++		return err
++	}
++	var target int32
++	if root != guest {
++		target, err = active(guest)
++		if err != nil {
++			return err
++		}
++	}
++	reason := allyPenaltyRestriction(root == guest, kind, target)
++	if reason == 761 {
++		c, err := q.LiveClan(ctx, guest)
++		if err != nil {
++			return err
++		}
++		return allyLeftNotice{c.Name}
++	}
++	if reason != 0 {
++		return reason
++	}
++	return nil
++}
++
++// SiegeZone.onEnter sets ZoneId.SIEGE before checking registration.
++// The combat tick may not have run after login, entry or a phase change.
++// Read the live phase without syncCastle's movement and targeting effects.
++func (s *play) allySiegeZone() (bool, error) {
++	if f := s.actor.field.Load(); f != nil && !f.retired.Load() && s.inSiege(f) {
++		return true, nil
++	}
++	if m := s.game.gludio; m != nil {
++		p := position(s.selected)
++		if !insideAreas(m.Zone)(p.x, p.y, p.z) {
++			return false, nil
++		}
++		// refreshCastle snapshots the live phase under siege.mu. A phase
++		// switch after unlocking can retire that pointer without ending
++		// the siege. Use the snapshot with the zone check above.
++		current, err := s.refreshCastle(s.commandTime())
++		return current != nil, err
++	}
++	f := s.battlefield
++	return f != nil && !f.retired.Load() && s.inSiege(f), nil
++}
++
++func (s *play) allyExitRequest(b []byte) error {
++	var name string
++	if b[0] == 0x85 {
++		var tail []byte
++		name, tail = readText(b[1:], 16)
++		if !clanName.MatchString(name) || tail == nil || len(tail) != 0 {
++			return s.send(packet{37})
++		}
++	} else if len(b) != 1 {
++		return s.send(packet{37})
++	}
++	a := s.actor
++	root := a.allyID.Load()
++	var inSiege bool
++	if b[0] == 0x86 && root != 0 && a.clan.id == root && a.clan.leader {
++		var err error
++		inSiege, err = s.allySiegeZone()
++		if err != nil {
++			return err
++		}
++	}
++	if reason := allyExitPermission(b[0], a.clan.id, root, a.clan.leader, inSiege); reason != 0 {
++		return s.allyResult(reason)
++	}
++	if err := s.detachAlliance(b[0], root, name); err != nil {
++		return s.allyResult(err)
++	}
++	s.publishPeer()
++	id := map[byte]int32{0x84: 519, 0x85: 521, 0x86: 523}[b[0]]
++	if err := s.send(packet{0x64}.ints(id, 0), s.info()); err != nil {
++		return err
++	}
++	return s.sendRoster()
++}
++
++func (s *play) detachAlliance(op byte, root int32, name string) error {
++	g, a := s.game, s.actor
++	g.allyMu.Lock()
++	defer g.allyMu.Unlock()
++	if a.allyID.Load() != root {
++		return errRefused
++	}
++	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
++	defer cancel()
++	var removed []int32
++	err := s.commitExchange(ctx, func(ctx context.Context, q *storage.Queries, _ *sql.Tx) error {
++		c, err := q.LockClan(ctx, root)
++		if err != nil {
++			return err
++		}
++		if c.Alliance != root {
++			return errRefused
++		}
++		var target int32
++		switch op {
++		case 0x84:
++			if a.id == root {
++				return errRefused
++			}
++			target = a.id
++		case 0x85:
++			if a.id != root {
++				return errRefused
++			}
++			target, err = q.AllianceClanByName(ctx, name)
++			if errors.Is(err, sql.ErrNoRows) {
++				return allyRefusal(474)
++			}
++			if err != nil {
++				return err
++			}
++			if target == root {
++				return allyRefusal(471)
++			}
++		case 0x86:
++			if a.id != root {
++				return errRefused
++			}
++		default:
++			return errRefused
++		}
++		removed, err = q.DetachAllyClans(ctx, storage.DetachAllyClansParams{Root: root, Target: target, Actor: a.id})
++		if err != nil {
++			return err
++		}
++		if len(removed) == 0 {
++			return allyRefusal(473)
++		}
++		now := time.Now()
++		save := func(id, kind int32) error {
++			return q.SaveAllyPenalty(ctx, storage.SaveAllyPenaltyParams{Clan: id, Kind: kind, ExpiresAt: allyPenaltyEnd(now, kind)})
++		}
++		switch op {
++		case 0x84:
++			return save(target, allyLeft)
++		case 0x85:
++			if err = save(root, allyExpeller); err != nil {
++				return err
++			}
++			return save(target, allyExpelled)
++		}
++		for _, id := range removed {
++			if id != root {
++				if err = q.ClearAllyPenalty(ctx, id); err != nil {
++					return err
++				}
++			}
++		}
++		if _, err = q.RemoveAlliance(ctx, root); err != nil {
++			return err
++		}
++		return save(root, allyDissolved)
++	})
++	if err != nil {
++		return err
++	}
++	g.mu.Lock()
++	defer g.mu.Unlock()
++	for p := range g.chat {
++		if p.clan.id == root && op != 0x84 {
++			clearAllyInvite(p)
++		}
++		for _, id := range removed {
++			if p.clan.id != id {
++				continue
++			}
++			p.allyID.store(0, 0)
++			if p != a {
++				p.allyRefresh.Store(true)
++			}
++			clearAllyInvite(p)
++			if op == 0x86 && p != a {
++				g.notifyLocked(p, packet{0x64}.ints(523, 0))
++			}
++			break
++		}
++		if p != a && p.allyID.Load() == root {
++			p.allyRefresh.Store(true)
++		}
++	}
++	return nil
++}
+diff --git a/internal/interlude/alliance_rules.go b/internal/interlude/alliance_rules.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..ca4560c97f58995b997bb2865116064b45ffc352
+--- /dev/null
++++ b/internal/interlude/alliance_rules.go
+@@ -0,0 +1,81 @@
++package interlude
++
++import (
++	"sync/atomic"
++	"time"
++)
++
++// Clan.java and Player.ini, CT0 0.1.27. These are elapsed days, not local midnights.
++const (
++	allyLeft      int32 = 1
++	allyExpelled  int32 = 2
++	allyExpeller  int32 = 3
++	allyDissolved int32 = 4
++)
++
++func allyPenaltyEnd(now time.Time, kind int32) time.Time {
++	if kind == allyDissolved {
++		return now.Add(240 * time.Hour)
++	}
++	return now.Add(24 * time.Hour)
++}
++
++type allyRefusal int32
++
++func (allyRefusal) Error() string { return "alliance request refused" }
++
++func allyPenaltyRestriction(creating bool, founder, guest int32) allyRefusal {
++	if creating {
++		if founder == allyDissolved {
++			return 505
++		}
++		return 0
++	}
++	switch {
++	case founder == allyExpeller:
++		return 467
++	case guest == allyLeft:
++		return 761
++	case guest == allyExpelled:
++		return 468
++	}
++	return 0
++}
++
++func allyExitPermission(op byte, clan, root int32, leader, inSiege bool) allyRefusal {
++	switch {
++	case clan == 0:
++		return 212
++	case op == 0x84 && !leader:
++		return 470
++	case root == 0:
++		return 465
++	case op == 0x84 && clan == root:
++		return 471
++	case op != 0x84 && (!leader || clan != root):
++		return 464
++	case op == 0x86 && inSiege:
++		return 722
++	}
++	return 0
++}
++
++// Readers building UserInfo and CharInfo must see the same generation of
++// the alliance and its crest, including during departure or dissolution.
++type allianceIdentity struct{ pair atomic.Uint64 }
++
++func (a *allianceIdentity) store(id, crest int32) {
++	a.pair.Store(uint64(uint32(id))<<32 | uint64(uint32(crest)))
++}
++func (a *allianceIdentity) snapshot() (int32, int32) {
++	v := a.pair.Load()
++	return int32(v >> 32), int32(v)
++}
++func (a *allianceIdentity) Load() int32 {
++	id, _ := a.snapshot()
++	return id
++}
++
++func canSetAllyCrest(actor, clan, root int32, leader bool) bool {
++	return actor > 0 && leader && clan == actor && root == clan
++}
+diff --git a/internal/interlude/alliance_rules_test.go b/internal/interlude/alliance_rules_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..d7abbb09644176432fc6441aa7b05b4ab10054c2
+--- /dev/null
++++ b/internal/interlude/alliance_rules_test.go
+@@ -0,0 +1,62 @@
++package interlude
++
++import (
++	"testing"
++	"time"
++)
++
++func TestAllyPenaltyRules(t *testing.T) {
++	now := time.Date(2026, 1, 31, 23, 59, 59, 0, time.UTC)
++	for kind, hours := range map[int32]int{allyLeft: 24, allyExpelled: 24, allyExpeller: 24, allyDissolved: 240} {
++		if got := allyPenaltyEnd(now, kind).Sub(now); got != time.Duration(hours)*time.Hour {
++			t.Errorf("kind %d: %s", kind, got)
++		}
++	}
++	for _, tc := range []struct {
++		creating       bool
++		founder, guest int32
++		want           allyRefusal
++	}{
++		{true, allyDissolved, 0, 505}, {true, allyLeft, 0, 0}, {true, allyExpelled, 0, 0},
++		{false, 0, allyDissolved, 0}, {false, 0, allyLeft, 761}, {false, 0, allyExpelled, 468},
++		{false, allyExpeller, allyLeft, 467}, {false, allyExpeller, 0, 467}, {false, 0, 0, 0},
++	} {
++		if got := allyPenaltyRestriction(tc.creating, tc.founder, tc.guest); got != tc.want {
++			t.Errorf("%+v: %d", tc, got)
++		}
++	}
++}
++
++func TestAllyExitPermission(t *testing.T) {
++	for _, tc := range []struct {
++		op            byte
++		clan, root    int32
++		leader, siege bool
++		want          allyRefusal
++	}{
++		{0x84, 0, 0, false, false, 212}, {0x84, 2, 1, false, false, 470}, {0x84, 1, 1, true, false, 471},
++		{0x84, 2, 1, true, true, 0}, {0x85, 2, 1, true, false, 464}, {0x85, 1, 1, false, false, 464},
++		{0x85, 1, 1, true, true, 0}, {0x86, 1, 0, true, false, 465}, {0x86, 2, 1, true, false, 464},
++		{0x86, 1, 1, true, true, 722}, {0x86, 1, 1, true, false, 0},
++	} {
++		if got := allyExitPermission(tc.op, tc.clan, tc.root, tc.leader, tc.siege); got != tc.want {
++			t.Errorf("%+v: %d", tc, got)
++		}
++	}
++}
++
++func TestAllianceCrestIdentity(t *testing.T) {
++	var a allianceIdentity
++	for _, pair := range [][2]int32{{0, 0}, {42, 0}, {42, 1}, {42, 2147483647}, {0, 0}, {2147483647, 22}} {
++		a.store(pair[0], pair[1])
++		id, crest := a.snapshot()
++		if a.Load() != id || id != pair[0] || crest != pair[1] {
++			t.Fatalf("invalid identity %d %d", id, crest)
++		}
++	}
++	if !canSetAllyCrest(42, 42, 42, true) || canSetAllyCrest(42, 42, 42, false) ||
++		canSetAllyCrest(42, 42, 0, true) || canSetAllyCrest(43, 43, 42, true) ||
++		canSetAllyCrest(43, 42, 42, true) || canSetAllyCrest(0, 0, 0, true) {
++		t.Fatal("founder privileges")
++	}
++}
+diff --git a/internal/interlude/alliance_siege_test.go b/internal/interlude/alliance_siege_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..47bab5353b00afd1bd68a4b7442ca3de42a8b5da
+--- /dev/null
++++ b/internal/interlude/alliance_siege_test.go
+@@ -0,0 +1,58 @@
++package interlude
++
++import (
++	"testing"
++	"time"
++)
++
++func allySiegeFixture(p point) *castleMap {
++	return &castleMap{Zone: []territory{{
++		Min: p.z - 1, Max: p.z + 1,
++		Nodes: []xy{{p.x - 2, p.y - 2}, {p.x + 2, p.y - 2}, {p.x + 2, p.y + 2}, {p.x - 2, p.y + 2}},
++	}}}
++}
++
++func TestAllianceSiegeZone(t *testing.T) {
++	g := &Game{}
++	g.gludio = allySiegeFixture(point{})
++	g.siege.next = time.Now().Add(time.Hour)
++	f := &NobleField{active: true, castle: CastleField{
++		Inside: insideAreas(g.gludio.Zone), Attackers: map[int32]bool{2: true}, Defenders: map[int32]bool{1: true, 3: true},
++	}}
++	f.lord = 1
++	g.siege.current = f
++	s := &play{game: g, selected: &character{}}
++	s.actor = &participant{}
++	check := func(want bool) {
++		t.Helper()
++		got, err := s.allySiegeZone()
++		if err != nil || got != want {
++			t.Fatalf("clan %d zone=%t want=%t err=%v", s.actor.clan.id, got, want, err)
++		}
++	}
++	for _, clan := range []int32{1, 2, 3, 4} {
++		s.actor.clan = clanRecord{id: clan, leader: true}
++		s.selected.PosZ = 1
++		check(true)
++		s.selected.PosZ = 2
++		check(false)
++	}
++	s.selected.PosZ = 0
++	s.selected.PosX = 3
++	check(false)
++	s.selected.PosX = 0
++	old := &NobleField{active: true, castle: f.castle}
++	old.End()
++	s.battlefield = old
++	check(true)
++	if s.battlefield != old {
++		t.Fatal("consumed phase change before combat tick")
++	}
++	s.battlefield = f
++	g.siege.current = nil
++	check(false)
++	s.actor.field.Store(f)
++	check(true)
++	f.End()
++	check(false)
++}
+diff --git a/internal/interlude/alliance_test.go b/internal/interlude/alliance_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..1cb83bfb6b4083f6f45ce1687618a5913c8bfdfb
+--- /dev/null
++++ b/internal/interlude/alliance_test.go
+@@ -0,0 +1,424 @@
++package interlude
++
++import (
++	"bytes"
++	"context"
++	"database/sql"
++	"errors"
++	"fmt"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++	"time"
++
++	"l2solo/internal/storage"
++)
++
++func TestAllianceWorld(t *testing.T) {
++	root := os.Getenv("TEST_DESTINY")
++	if root == "" {
++		t.Skip("requires private CT0 pack")
++	}
++	if _, err := os.Stat(filepath.Join(root, "data/scripts/village_master/AllianceMaster/9001-01.htm")); os.IsNotExist(err) {
++		t.Skip("requires AllianceMaster")
++	}
++	must := func(err error) {
++		t.Helper()
++		if err != nil {
++			t.Fatal(err)
++		}
++	}
++	pack, err := loadGamePack(root, "")
++	must(err)
++	pack.geo, err = parseRegion(flatMap(0))
++	must(err)
++	ctx, _, db, ca := quest404Database(t)
++	db.SetMaxOpenConns(5)
++	g := &Game{gamePack: pack, db: db, q: storage.New(db), olympiadLimit: -1}
++	exec := func(sql string, args ...any) { t.Helper(); _, err := db.ExecContext(ctx, sql, args...); must(err) }
++	keys := []characterKey{ca}
++	for range 4 {
++		_, _, _, key := quest404Database(t)
++		keys = append(keys, key)
++	}
++	t.Cleanup(func() {
++		for _, table := range []string{"interlude_alliances", "interlude_members", "interlude_clans"} {
++			col := "leader"
++			if table == "interlude_members" {
++				col = "member"
++			}
++			for _, k := range keys {
++				_, e := db.ExecContext(context.Background(), "DELETE FROM "+table+" WHERE "+col+"=$1", k.id)
++				must(e)
++			}
++		}
++	})
++	for i, k := range keys {
++		exec("UPDATE interlude_characters SET xp=$2,pos_x=$3,pos_y=$4,pos_z=0,sp=2500000 WHERE object_id=$1", k.id, pack.experience.ToLevel[76], regionX+8, regionY+8)
++		clan := k.id
++		if i == 4 {
++			clan = ca.id
++		} else {
++			exec("INSERT INTO interlude_clans(leader,name,rank) VALUES($1,$2,$3)", k.id, []string{"Dawn", "Dusk", "Noon", "Night"}[i], []int{4, 0, 1, 2}[i])
++		}
++		exec("INSERT INTO interlude_members(member,clan) VALUES($1,$2)", k.id, clan)
++	}
++	exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES ($1,3870,1)", ca.id)
++	login := func(k characterKey) *play {
++		s := &play{game: g, ctx: ctx, user: k.owner, stream: &stream{Conn: &packetSink{}}, visible: map[int32]*npc{}}
++		must(s.list(ctx))
++		must(s.process(ctx, packet{13}.ints(0)))
++		must(s.process(ctx, packet{3}))
++		t.Cleanup(func() {
++			if s.actor != nil {
++				s.leave()
++			}
++		})
++		s.publishPeer()
++		s.Conn.(*packetSink).buf.Reset()
++		return s
++	}
++	a, b, c, d, member := login(ca), login(keys[1]), login(keys[2]), login(keys[3]), login(keys[4])
++	send := func(s *play, p packet) { t.Helper(); s.Conn.(*packetSink).buf.Reset(); must(s.process(ctx, p)) }
++	var master *npc
++	for _, cell := range pack.npcs {
++		for _, n := range cell {
++			if subclassTeacher(n) != 0 && hasBypass(n.data.pages[0], "Script AllianceMaster") && (master == nil || n.id < master.id) {
++				master = &npc{id: n.id, data: n.data, point: position(a.selected)}
++			}
++		}
++	}
++	if master == nil {
++		t.Fatal("no loaded AllianceMaster")
++	}
++	createCmd := fmt.Sprintf("npc_%d_create_ally DawnTeam", master.id)
++	open := func(s *play) { s.visible[master.id] = master; s.target = master.id; must(s.talk(master, 0)) }
++	click := func(s *play, cmd string) { send(s, packet{0x21}.text(cmd)) }
++	create := func(s *play) {
++		open(s)
++		click(s, "Script AllianceMaster")
++		click(s, "Script AllianceMaster 9001-02.htm")
++		if !strings.Contains(s.page, "_create_ally $name") {
++			t.Fatal("missing original creation page")
++		}
++		click(s, createCmd)
++	}
++	create(a)
++	peerPackets(t, a, 37)
++	open(a)
++	click(a, "ClanRaise 4")
++	if a.actor.clan.rank != 5 || a.selected.Sp != 0 || a.count(3870) != 0 {
++		t.Fatal("level 5", a.actor.clan, a.selected.Sp)
++	}
++	create(member)
++	peerPackets(t, member, 37)
++	click(a, createCmd)
++	peerPackets(t, a, 37)
++	// Do not adopt a numeric alliance already used by the siege system.
++	exec("UPDATE interlude_clans SET alliance=$1 WHERE leader=$2", ca.id, d.actor.id)
++	create(a)
++	peerPackets(t, a, 37)
++	legacy, e := g.q.LiveClan(ctx, d.actor.id)
++	must(e)
++	if legacy.Alliance != ca.id {
++		t.Fatal("changed legacy alliance")
++	}
++	exec("UPDATE interlude_clans SET alliance=0 WHERE leader=$1", d.actor.id)
++	// Fail the second statement after inserting the name, on this fixture only.
++	constraint := fmt.Sprintf("ally_fixture_%d", ca.id)
++	exec(fmt.Sprintf("ALTER TABLE interlude_clans ADD CONSTRAINT %s CHECK (leader<>%d OR alliance=0)", constraint, ca.id))
++	err = a.commitAlliance(a.actor, "DawnTeam")
++	exec("ALTER TABLE interlude_clans DROP CONSTRAINT " + constraint)
++	if err == nil || a.actor.allyID.Load() != 0 {
++		t.Fatal("partial alliance after database error")
++	}
++	create(a)
++	if a.actor.allyID.Load() != ca.id || member.actor.allyID.Load() != ca.id {
++		t.Fatal("found alliance")
++	}
++	member.Conn.(*packetSink).buf.Reset()
++	must(member.socialTick())
++	if member.Conn.(*packetSink).buf.Len() == 0 {
++		t.Fatal("missing online member refresh")
++	}
++	crestID := func(s *play) int32 {
++		_, id := s.actor.allyID.snapshot()
++		return id
++	}
++	fetch := func(s *play, id int32, want []byte) {
++		t.Helper()
++		send(s, packet{0x88}.ints(id))
++		if got := peerPackets(t, s, 0xae)[0]; !bytes.Equal(got, allyCrestPacket(id, want)) {
++			t.Fatalf("crest %d: %x", id, got)
++		}
++	}
++	image := bytes.Repeat([]byte{0xb3}, 192)
++	upload := append(packet{0x87}.ints(192), image...)
++	send(a, upload)
++	first := crestID(a)
++	if first <= 0 || crestID(member) != first {
++		t.Fatal("crest publication")
++	}
++	frames := peerPackets(t, a, 4, 0x53)
++	identity := packet{}.ints(ca.id, 0, ca.id, first)
++	if !bytes.Contains(frames[0], identity) || !bytes.Contains(frames[1], packet{}.ints(ca.id).text("DawnTeam").ints(first, 0, 2)) {
++		t.Fatal("missing crest in user info or roster")
++	}
++	must(member.socialTick())
++	if !bytes.Contains(member.actor.view.Load().info(member.actor.id), identity) {
++		t.Fatal("observer missing crest")
++	}
++	fetch(b, first, image)
++	send(a, packet{0x87}.ints(0).bytes(1))
++	peerPackets(t, a, 37)
++	fetch(b, first, image)
++	invite := func(target *play) { send(a, packet{0x82}.ints(target.actor.id)) }
++	answer := func(yes int32) { send(b, packet{0x83}.ints(yes)) }
++	send(member, packet{0x82}.ints(b.actor.id))
++	peerPackets(t, member, 37)
++	send(a, packet{0x82}.ints(b.actor.id, 0))
++	peerPackets(t, a, 37)
++	invite(b)
++	invite(b)
++	peerPackets(t, a, 37)
++	must(b.socialTick())
++	ask := peerPackets(t, b, 0xa8)[0]
++	if string(ask) != string(packet{0xa8}.ints(a.actor.id).text("DawnTeam")) {
++		t.Fatal("wrong offer")
++	}
++	answer(2)
++	peerPackets(t, b, 37)
++	answer(0)
++	peerPackets(t, b, 0x64)
++	answer(1)
++	peerPackets(t, b, 37)
++	invite(b)
++	b.actor.allyInvite.until = time.Now().Add(-time.Second)
++	answer(1)
++	peerPackets(t, b, 37)
++	invite(b)
++	answer(1)
++	if b.actor.allyID.Load() != ca.id || crestID(b) != first {
++		t.Fatal("acceptance")
++	}
++	answer(1)
++	peerPackets(t, b, 37)
++	b.leave()
++	b = login(keys[1])
++	if crestID(b) != first {
++		t.Fatal("crest lost on relogin")
++	}
++	send(b, packet{0x8e})
++	info := peerPackets(t, b, 0xb4)[0]
++	name, tail := readText(info[1:], 16)
++	if name != "DawnTeam" || le.Uint32(tail) != 3 || le.Uint32(tail[4:]) != 3 || b.actor.allyID.Load() != ca.id {
++		t.Fatal("relogin", info)
++	}
++	send(member, packet{0x38}.text("hello").ints(9))
++	must(b.socialTick())
++	chat := peerPackets(t, b, 0x4a)[0]
++	if string(chat) != string(packet{0x4a}.ints(member.actor.id, 9).text(member.actor.name).text("hello")) || len(c.inbox) != 0 || len(d.inbox) != 0 {
++		t.Fatal("alliance chat")
++	}
++	send(d, packet{0x38}.text("outsider").ints(9))
++	peerPackets(t, d, 37)
++	results := make(chan error, 2)
++	for _, s := range []*play{c, d} {
++		go func() { results <- s.commitAlliance(a.actor, "") }()
++	}
++	must(<-results)
++	must(<-results)
++	if (c.actor.allyID.Load() == ca.id) == (d.actor.allyID.Load() == ca.id) {
++		t.Fatal("last slot race")
++	}
++	rows, err := g.q.AllianceMembers(ctx, ca.id)
++	must(err)
++	if len(rows) != 4 {
++		t.Fatal("unexpected member count", len(rows))
++	}
++
++	// Continue with the same three-clan alliance. The winner of the last
++	// slot is intentionally nondeterministic.
++	joined, outside := c, d
++	if joined.actor.allyID.Load() == 0 {
++		joined, outside = outside, joined
++	}
++	refused := func(s *play, cmd packet, want int32) {
++		t.Helper()
++		send(s, cmd)
++		msg := peerPackets(t, s, 0x64)[0]
++		if len(msg) < 9 || int32(le.Uint32(msg[1:])) != want {
++			t.Fatal("unexpected refusal", msg, want)
++		}
++	}
++	penalty := func(id, kind int32) {
++		t.Helper()
++		var got int32
++		var end time.Time
++		must(db.QueryRowContext(ctx, "SELECT kind,expires_at FROM interlude_ally_penalties WHERE clan=$1", id).Scan(&got, &end))
++		delta := end.Sub(allyPenaltyEnd(time.Now(), kind))
++		if got != kind || delta > time.Second || delta < -10*time.Second {
++			t.Fatal("wrong penalty", id, got, end)
++		}
++	}
++	expire := func(id int32) {
++		exec("UPDATE interlude_ally_penalties SET expires_at=statement_timestamp() WHERE clan=$1", id)
++	}
++	refused(member, upload, 464)
++	refused(b, packet{0x87}.ints(0), 464)
++	refused(a, packet{0x87}.ints(193), 476)
++	fetch(outside, first, image)
++	send(a, upload)
++	second := crestID(a)
++	if second <= first || crestID(b) != second || crestID(joined) != second || crestID(outside) != 0 {
++		t.Fatal("replacement scope")
++	}
++	fetch(outside, first, nil)
++	fetch(outside, second, image)
++	send(a, packet{0x87}.ints(0))
++	if crestID(a) != 0 || crestID(b) != 0 {
++		t.Fatal("failed to remove crest")
++	}
++	fetch(outside, second, nil)
++	send(a, upload)
++	last := crestID(a)
++	if last <= second {
++		t.Fatal("client cache id reused")
++	}
++	refused(a, packet{0x84}, 471)
++	refused(b, packet{0x86}, 464)
++	refused(member, packet{0x84}, 470)
++	refused(a, packet{0x85}.text(outside.actor.clan.name), 473)
++	refused(a, packet{0x85}.text("Dawn"), 471)
++	for _, cmd := range []packet{{0x84, 0}, {0x86, 0}, {0x85}, packet{0x85}.text("Dusk").bytes(1)} {
++		send(a, cmd)
++		peerPackets(t, a, 37)
++	}
++	// Opposing sides may still leave and expel. The castle owner inside
++	// the active zone cannot dissolve, even before a combat tick.
++	field, err := g.BeginNobleField(CastleField{
++		Inside:    func(int32, int32, int32) bool { return true },
++		Attackers: map[int32]bool{b.actor.id: true, joined.actor.id: true},
++		Defenders: map[int32]bool{ca.id: true},
++	}, map[int32]NobleRole{
++		ca.id:           {Clan: ca.id, Leader: true},
++		b.actor.id:      {Clan: b.actor.id, Leader: true},
++		joined.actor.id: {Clan: joined.actor.id, Leader: true},
++	})
++	must(err)
++	field.lord = ca.id
++	refused(a, packet{0x86}, 722)
++	refused(b, packet{0x86}, 464)
++	send(b, packet{0x84})
++	if crestID(b) != 0 || crestID(a) != last {
++		t.Fatal("departure crest scope")
++	}
++	if b.actor.allyID.Load() != 0 {
++		t.Fatal("still allied after withdrawal")
++	}
++	penalty(b.actor.id, allyLeft)
++	refused(b, packet{0x84}, 465)
++	b.leave()
++	b = login(keys[1])
++	if b.actor.allyID.Load() != 0 {
++		t.Fatal("withdrawal lost on login")
++	}
++	var notice allyLeftNotice
++	if !errors.As(a.offerAlliance(b.actor.id), &notice) || notice.clan != "Dusk" {
++		t.Fatal("withdrawn clan reinvited")
++	}
++	expire(b.actor.id)
++	must(a.offerAlliance(b.actor.id))
++	send(a, packet{0x85}.text(strings.ToLower(joined.actor.clan.name)))
++	if crestID(joined) != 0 || crestID(a) != last || joined.actor.allyID.Load() != 0 || b.actor.allyInvite != nil {
++		t.Fatal("expulsion or invite cancellation")
++	}
++	refused(a, packet{0x85}.text(joined.actor.clan.name), 473)
++	field.End()
++	penalty(joined.actor.id, allyExpelled)
++	penalty(ca.id, allyExpeller)
++	if a.offerAlliance(b.actor.id) != allyRefusal(467) {
++		t.Fatal("founder accepted too early")
++	}
++	expire(ca.id)
++	if a.offerAlliance(joined.actor.id) != allyRefusal(468) {
++		t.Fatal("expelled clan reinvited")
++	}
++	must(a.offerAlliance(b.actor.id))
++	answer(1)
++	if b.actor.allyID.Load() != ca.id {
++		t.Fatal("expired penalty blocked rejoin")
++	}
++	a.leave()
++	a = login(ca)
++	oldMap, oldCurrent, oldNext := g.gludio, g.siege.current, g.siege.next
++	g.gludio = allySiegeFixture(position(a.selected))
++	g.siege.next = time.Now().Add(time.Hour)
++	active := &NobleField{active: true, castle: CastleField{
++		Inside: insideAreas(g.gludio.Zone), Attackers: map[int32]bool{b.actor.id: true}, Defenders: map[int32]bool{ca.id: true},
++	}}
++	active.lord = ca.id
++	g.siege.current = active
++	if a.battlefield != nil {
++		t.Fatal("expected a fresh session")
++	}
++	for range 2 {
++		refused(a, packet{0x86}, 722)
++	}
++	if a.actor.allyID.Load() != ca.id || crestID(a) != last || crestID(b) != last {
++		t.Fatal("rejected dissolution changed alliance")
++	}
++	if _, e := g.q.ActiveAllyPenalty(ctx, ca.id); !errors.Is(e, sql.ErrNoRows) {
++		t.Fatal("rejected dissolution penalized founder", e)
++	}
++	dissolve := func() {
++		if pack.alliancePages[3] != "" {
++			open(a)
++			click(a, "Script AllianceMaster")
++			click(a, "Script AllianceMaster 9001-03.htm")
++			click(a, fmt.Sprintf("npc_%d_dissolve_ally", master.id))
++		} else {
++			send(a, packet{0x86})
++		}
++	}
++	if pack.alliancePages[3] != "" {
++		dissolve()
++		if got := peerPackets(t, a, 0x64)[0]; len(got) < 9 || le.Uint32(got[1:]) != 722 {
++			t.Fatal("NPC bypassed siege zone", got)
++		}
++	}
++	// The leader leaves the zone while the other clan remains inside.
++	a.selected.PosZ += 2
++	dissolve()
++	a.selected.PosZ -= 2
++	g.gludio, g.siege.current, g.siege.next = oldMap, oldCurrent, oldNext
++	for _, s := range []*play{a, member, b} {
++		if s.actor.allyID.Load() != 0 || crestID(s) != 0 {
++			t.Fatal("dissolution not published")
++		}
++	}
++	fetch(outside, last, nil)
++	penalty(ca.id, allyDissolved)
++	if _, err := g.q.ActiveAllyPenalty(ctx, b.actor.id); !errors.Is(err, sql.ErrNoRows) {
++		t.Fatal("member penalized on dissolution", err)
++	}
++	penalty(joined.actor.id, allyExpelled)
++	refused(a, packet{0x86}, 465)
++	refused(member, packet{0x86}, 464)
++	refused(member, packet{0x86, 0}, 37)
++	create(a)
++	if a.actor.allyID.Load() != 0 {
++		t.Fatal("recreated too early")
++	}
++	expire(ca.id)
++	create(a)
++	if a.actor.allyID.Load() != ca.id {
++		t.Fatal("name not released")
++	}
++	before := len(b.inbox)
++	send(member, packet{0x38}.text("new team").ints(9))
++	if len(b.inbox) != before {
++		t.Fatal("former member received chat")
++	}
++}
+diff --git a/internal/interlude/ally_crest.go b/internal/interlude/ally_crest.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..b5a5d0f5ff178326496ecf947bb11829863ca1ff
+--- /dev/null
++++ b/internal/interlude/ally_crest.go
+@@ -0,0 +1,109 @@
++package interlude
++
++import (
++	"context"
++	"database/sql"
++	"errors"
++
++	"time"
++
++	"golang.org/x/time/rate"
++
++	"l2solo/internal/storage"
++)
++
++func (s *play) requestAllyCrest(b []byte) error {
++	if len(b) != 5 || s.actor == nil {
++		return s.send(packet{37})
++	}
++	id := int32(le.Uint32(b[1:]))
++	if id <= 0 {
++		return s.send(allyCrestPacket(id, nil))
++	}
++	// A player entering a crowded town can request many textures at once.
++	if s.crestReads == nil {
++		s.crestReads = rate.NewLimiter(16, 128)
++	}
++	if !s.crestReads.Allow() {
++		return s.send(packet{37})
++	}
++	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
++	defer cancel()
++	image, err := s.game.q.AllianceCrest(ctx, id)
++	if err != nil && !errors.Is(err, sql.ErrNoRows) {
++		return err
++	}
++	return s.send(allyCrestPacket(id, image))
++}
++
++func (s *play) setAllyCrest(b []byte) error {
++	image, large := parseAllyCrest(b)
++	if large {
++		return s.send(packet{0x64}.ints(476, 0))
++	}
++	if image == nil || !s.ownsCharacter() {
++		return s.send(packet{37})
++	}
++	a := s.actor
++	root, current := a.allyID.snapshot()
++	if !canSetAllyCrest(a.id, a.clan.id, root, a.clan.leader) {
++		return s.send(packet{0x64}.ints(464, 0))
++	}
++	if len(image) == 0 && current == 0 {
++		return nil
++	}
++	if s.crestWrites == nil {
++		s.crestWrites = rate.NewLimiter(1, 4)
++	}
++	if !s.crestWrites.Allow() {
++		return s.send(packet{37})
++	}
++	if err := s.writeAllyCrest(image); err != nil {
++		return s.allyResult(err)
++	}
++	return s.finishAlliance(a, nil)
++}
++
++func (s *play) writeAllyCrest(image []byte) error {
++	g, root := s.game, s.actor.id
++	g.allyMu.Lock()
++	defer g.allyMu.Unlock()
++	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
++	defer cancel()
++	var crest int32
++	err := s.commitExchange(ctx, func(ctx context.Context, q *storage.Queries, _ *sql.Tx) error {
++		c, err := q.LockClan(ctx, root)
++		if err != nil {
++			return err
++		}
++		if c.Alliance != root {
++			return errRefused
++		}
++		live, err := q.LiveClan(ctx, root)
++		if err != nil {
++			return err
++		}
++		if live.Leader != root {
++			return errRefused
++		}
++		if len(image) == 0 {
++			return q.DeleteAllianceCrest(ctx, root)
++		}
++		crest, err = q.SaveAllianceCrest(ctx, storage.SaveAllianceCrestParams{Leader: root, Image: image})
++		return err
++	})
++	if err != nil {
++		return err
++	}
++	g.mu.Lock()
++	defer g.mu.Unlock()
++	for p := range g.chat {
++		if p.allyID.Load() == root {
++			p.allyID.store(root, crest)
++			if p != s.actor {
++				p.allyRefresh.Store(true)
++			}
++		}
++	}
++	return nil
++}
+diff --git a/internal/interlude/ally_crest_wire.go b/internal/interlude/ally_crest_wire.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..185d6ec2f8072c18d49ff0b9dd994860801bded2
+--- /dev/null
++++ b/internal/interlude/ally_crest_wire.go
+@@ -0,0 +1,30 @@
++package interlude
++
++import "encoding/binary"
++
++const maxAllyCrest = 192
++
++// CT0 sends the prepared 8x12 texture as opaque bytes. Only an explicit
++// zero length with no trailing data may remove a crest.
++func parseAllyCrest(b []byte) (image []byte, oversized bool) {
++	if len(b) < 5 || b[0] != 0x87 {
++		return nil, false
++	}
++	n := int32(binary.LittleEndian.Uint32(b[1:]))
++	if n > maxAllyCrest {
++		return nil, true
++	}
++	if int(n) != len(b)-5 {
++		return nil, false
++	}
++	return b[5:], false
++}
++
++func allyCrestPacket(id int32, image []byte) []byte {
++	b := make([]byte, 9+len(image))
++	b[0] = 0xae
++	binary.LittleEndian.PutUint32(b[1:], uint32(id))
++	binary.LittleEndian.PutUint32(b[5:], uint32(len(image)))
++	copy(b[9:], image)
++	return b
++}
+diff --git a/internal/interlude/ally_crest_wire_test.go b/internal/interlude/ally_crest_wire_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..2735306eb5ebb34c59ce840d126bbd9f185e5b1a
+--- /dev/null
++++ b/internal/interlude/ally_crest_wire_test.go
+@@ -0,0 +1,38 @@
++package interlude
++
++import (
++	"bytes"
++	"testing"
++)
++
++func TestAllyCrestWire(t *testing.T) {
++	for n := 0; n <= 192; n++ {
++		image := bytes.Repeat([]byte{0xdb}, n)
++		request := append([]byte{0x87, byte(n), 0, 0, 0}, image...)
++		got, large := parseAllyCrest(request)
++		if large || got == nil || !bytes.Equal(got, image) {
++			t.Fatalf("upload size %d", n)
++		}
++		reply := allyCrestPacket(0x12345678, got)
++		want := append([]byte{0xae, 0x78, 0x56, 0x34, 0x12, byte(n), 0, 0, 0}, image...)
++		if n > 0 {
++			got[0] = 0
++		}
++		if !bytes.Equal(reply, want) {
++			t.Fatalf("reply size %d: %x", n, reply)
++		}
++	}
++	for _, b := range [][]byte{nil, {0x87, 0, 0, 0}, {0x88, 0, 0, 0, 0}, {0x87, 0xff, 0xff, 0xff, 0xff}, {0x87, 1, 0, 0, 0}, {0x87, 0, 0, 0, 0, 1}, {0x87, 1, 0, 0, 0, 1, 2}} {
++		if image, large := parseAllyCrest(b); image != nil || large {
++			t.Fatalf("invalid request %x", b)
++		}
++	}
++	for _, b := range [][]byte{{0x87, 193, 0, 0, 0}, {0x87, 0, 1, 0, 0}} {
++		if image, large := parseAllyCrest(b); image != nil || !large {
++			t.Fatalf("oversized request %x", b)
++		}
++	}
++	if !bytes.Equal(allyCrestPacket(1, nil), []byte{0xae, 1, 0, 0, 0, 0, 0, 0, 0}) {
++		t.Fatal("missing texture")
++	}
++}
+diff --git a/internal/interlude/castle_live.go b/internal/interlude/castle_live.go
+index c5ce951dc03e051141f4c6a36764f74b8328b821..30d0a4af5eb5c0ed405b647e9a39ee94e09690fe 100644
+--- a/internal/interlude/castle_live.go
++++ b/internal/interlude/castle_live.go
+@@ -92,7 +92,6 @@ func (p *gamePack) loadCastle(root string) error {
+ 
+ type castleClock struct {
+ 	postings    []hiredGuard
+-	single      bool
+ 	mu          sync.Mutex
+ 	next, start time.Time
+ 	current     *NobleField
+@@ -185,7 +184,7 @@ func (s *play) refreshCastle(now time.Time) (*NobleField, error) {
+ 				return nil, err
+ 			}
+ 			if len(ids) > 0 {
+-				c.current, c.single = g.newPhase(row, ids, nil)
++				c.current = g.newPhase(row, ids, nil)
+ 				if c.current == nil {
+ 					return nil, fmt.Errorf("invalid castle defences")
+ 				}
+diff --git a/internal/interlude/castle_live_test.go b/internal/interlude/castle_live_test.go
+index f74f80edda4386a09e36a5ff7fed6bdbb3197938..6537ed33b900454a0fbde2c1d79829361c8b0812 100644
+--- a/internal/interlude/castle_live_test.go
++++ b/internal/interlude/castle_live_test.go
+@@ -44,6 +44,18 @@ func TestDestinyLiveCastle(t *testing.T) {
+ 	if p.gludio == nil {
+ 		t.Skip("prepare_castle.py required")
+ 	}
++	for item := int32(4422); item <= 4424; item++ {
++		w := p.petFor(item)
++		if w == nil || w.npc.Level != 55 || len(w.base) != p.experience.PetMax+1 || len(w.levels) != len(w.base) {
++			t.Fatal("missing strider stats", item)
++		}
++		for level := 55; level < p.experience.PetMax; level++ {
++			base, stats := w.base[level], w.levels[level]
++			if int32(base.hp) != stats["org_hp"] || int32(base.attack) != stats["org_pattack"] || int32(base.defence) != stats["org_pdefend"] || int32(base.magic) != stats["org_mattack"] || int32(base.mDef) != stats["org_mdefend"] {
++				t.Fatal("strider level", item, level)
++			}
++		}
++	}
+ 	var created bool
+ 	t.Cleanup(func() {
+ 		for _, sql := range []string{"DELETE FROM interlude_attackers WHERE clan=$1", "DELETE FROM interlude_castles WHERE castle=1 AND ($1::integer=lord OR lord IS NULL)", "DELETE FROM interlude_members WHERE clan=$1", "DELETE FROM interlude_clans WHERE leader=$1"} {
+diff --git a/internal/interlude/channel.go b/internal/interlude/channel.go
+index 4e9e72c7f8506267a2bbd5af03c19bf332e50e08..4ee1e4f63b1c9f262573e6342fa45044b3d132c9 100644
+--- a/internal/interlude/channel.go
++++ b/internal/interlude/channel.go
+@@ -5,6 +5,8 @@ import (
+ 	"strings"
+ 	"sync/atomic"
+ 	"time"
++
++	"l2solo/internal/storage"
+ )
+ 
+ // Game.mu owns requests, rooms and channel rosters. Combat readers only see
+@@ -156,7 +158,16 @@ func (g *Game) ask(i *invitation, now time.Time, op uint16) bool {
+ 	b.pendingInvite.Store(true)
+ 	return true
+ }
+-func (g *Game) channel(a *participant, op uint16, b packet, now time.Time, guide bool) bool {
++
++// RequestExAskJoinMPCC and ClanMember.calculatePledgeClass. For a non-leader
++// in the main unit, level 7 gives rank 4 and level 8 gives rank 5. Nobles
++// (including heroes) are at least rank 5 even without a clan.
++func canInviteMPCC(r storage.MPCCRightsRow) bool {
++	baronOrHigher := r.Noble || r.ClanLevel >= 8
++	return r.ClanLeader && r.ClanLevel >= 5 || r.Guide || baronOrHigher && r.Imperium
++}
++
++func (g *Game) channel(a *participant, op uint16, b packet, now time.Time, authorized bool) bool {
+ 	g.partyGuard.Lock()
+ 	defer g.partyGuard.Unlock()
+ 	r, c := a.roster(), a.cc
+@@ -167,7 +178,7 @@ func (g *Game) channel(a *participant, op uint16, b packet, now time.Time, guide
+ 	commander := c != nil && c.groups[0] == r && leader
+ 	switch op {
+ 	case 13:
+-		if !leader || c != nil && !commander || !guide {
++		if !leader || c != nil && !commander || !authorized {
+ 			return false
+ 		}
+ 		other := g.named(b).roster()
+@@ -185,7 +196,7 @@ func (g *Game) channel(a *participant, op uint16, b packet, now time.Time, guide
+ 			return true
+ 		}
+ 		src := i.leader.roster()
+-		if !leader || c != nil || r.cursor != i.dest || src == nil || src.cursor != i.origin || src.members[0] != i.leader {
++		if !authorized || !leader || c != nil || r.cursor != i.dest || src == nil || src.cursor != i.origin || src.members[0] != i.leader {
+ 			return false
+ 		}
+ 		ch := i.leader.cc
+diff --git a/internal/interlude/characters.go b/internal/interlude/characters.go
+index caeaf956551411f0b31c5a2dea65d59b76b0f22e..49a7ee984fe39a74418089eeb88d9a709040b448 100644
+--- a/internal/interlude/characters.go
++++ b/internal/interlude/characters.go
+@@ -208,7 +208,7 @@ func (t template) playerInfo(c character, b bag, hp, mp, load, weapon int32, sto
+ 	p = b.doll(p).zero(17*4).ints(t.pAtk, t.pSpeed, t.pDef, t.evasion, t.accuracy, t.crit, t.mAtk, t.mSpeed, t.pSpeed, t.mDef, 0, 0)
+ 	fr, fw := flySpeeds(t.mount, t.run, t.walk)
+ 	p = p.ints(t.run, t.walk, t.swimRun, t.swimWalk, 0, 0, fr, fw).doubles(t.mods.dexAt(t.dex), t.atkSpeedRatio, t.radius[c.Sex], t.height[c.Sex])
+-	p = p.ints(c.Hair, c.Color, c.Face, 0).text("").ints(t.clanID, 0, 0, 0, t.relation).bytes(mountKind(t.mount), store, craft)
++	p = p.ints(c.Hair, c.Color, c.Face, 0).text("").ints(t.clanID, 0, t.allyID, t.allyCrest, t.relation).bytes(mountKind(t.mount), store, craft)
+ 	p = p.ints(c.PkKills, 0).zero(2).bytes(match).zero(4+1).ints(0, 0, mountDisplay(t.mount)).bytes(80, 0)
+ 	p = p.ints(c.ClassID, 0, int32(t.cp), t.currentCP).bytes(b.weaponGlow()).zero(1+4).bytes(t.noble, t.hero, 0).ints(0, 0, 0, 0xffffff)
+ 	return p.bytes(1).ints(0, 0, 0xffff77, 0)
+diff --git a/internal/interlude/clans_live.go b/internal/interlude/clans_live.go
+index 67e3773816b3ef40b0a9da2b33012caaf9a83ab9..17a81eb3c521c4617997169909918bb02741005a 100644
+--- a/internal/interlude/clans_live.go
++++ b/internal/interlude/clans_live.go
+@@ -25,13 +25,23 @@ func (s *play) resumeClan() error {
+ 	}
+ 	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
+ 	defer cancel()
++	s.game.allyMu.RLock()
++	defer s.game.allyMu.RUnlock()
+ 	c, err := s.game.q.LiveClan(ctx, s.actor.id)
+ 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+ 		return err
+ 	}
+ 	s.game.mu.Lock()
++	prior := s.actor.clan.id
++	s.actor.allyID.store(c.Alliance, c.AllyCrestID)
+ 	s.actor.clan = clanRecord{c.Leader, c.Rank, c.Leader == s.actor.id, c.Name}
+ 	s.game.mu.Unlock()
++	if c.Imperium && c.Rank >= 5 && c.Reputation >= 0 {
++		return s.send(imperiumList())
++	}
++	if prior != 0 && (prior != c.Leader || c.Imperium) {
++		return s.send(extended(0x39).ints(0))
++	}
+ 	return nil
+ }
+ func (s *play) clanMenu(html string) string {
+@@ -39,9 +49,12 @@ func (s *play) clanMenu(html string) string {
+ 	link := "<br>Clan " + c.name
+ 	if c.id == 0 {
+ 		link = `<br><edit var="cl" width=120><a action="bypass -h ClanCreate $cl">Create clan</a>`
+-	} else if c.leader && c.rank < 4 {
++	} else if c.leader && c.rank < 5 {
+ 		link = fmt.Sprintf(`<br>%s lv.%d <a action="bypass -h ClanRaise %d">Raise level</a>`, c.name, c.rank, c.rank)
+ 	}
++	if c.leader && c.rank >= 5 {
++		link = fmt.Sprintf(`<br><a action="bypass -h npc_%%objectId%%_learn_clan_skills">Clan %s</a>`, c.name)
++	}
+ 	return strings.Replace(html, "</body>", link+"</body>", 1)
+ }
+ func (s *play) clanMaster(cmd string) error {
+@@ -57,7 +70,7 @@ func (s *play) clanMaster(cmd string) error {
+ 		if c.id != 0 || !clanName.MatchString(name) || !strings.Contains(s.page, "ClanCreate $cl") {
+ 			return s.send(packet{37})
+ 		}
+-	} else if !c.leader || c.rank >= 4 || cmd != fmt.Sprintf("ClanRaise %d", c.rank) || !hasBypass(s.page, cmd) {
++	} else if !c.leader || c.rank >= 5 || cmd != fmt.Sprintf("ClanRaise %d", c.rank) || !hasBypass(s.page, cmd) {
+ 		return s.send(packet{37})
+ 	}
+ 	s.page = ""
+@@ -69,7 +82,7 @@ func (s *play) clanMaster(cmd string) error {
+ 			_, e := q.Enlist(ctx, storage.EnlistParams{Member: id, Clan: id, Capacity: 10})
+ 			return e
+ 		}
+-		cost := [...]struct{ sp, item, count int32 }{{20000, 57, 650000}, {100000, 57, 2500000}, {350000, 1419, 1}, {1000000, 3874, 1}}[c.rank]
++		cost := [...]struct{ sp, item, count int32 }{{20000, 57, 650000}, {100000, 57, 2500000}, {350000, 1419, 1}, {1000000, 3874, 1}, {2500000, 3870, 1}}[c.rank]
+ 		if _, e := q.RaiseClan(ctx, storage.RaiseClanParams{Leader: id, Rank: c.rank}); e != nil {
+ 			return e
+ 		}
+@@ -187,7 +200,7 @@ func (s *play) rosterPacket() (packet, error) {
+ 		return packet{0x82}, nil
+ 	}
+ 	c := rows[0]
+-	p := packet{0x53}.ints(0, c.Leader, 0).text(c.ClanName).text(c.Name).ints(0, c.Rank, 0, 0, 0, 0, 0, 0, 0).text("").ints(0, 0, int32(len(rows)))
++	p := packet{0x53}.ints(0, c.Leader, 0).text(c.ClanName).text(c.Name).ints(0, c.Rank, 0, 0, 0, c.Reputation, 0, 0, c.Alliance).text(c.AllyName).ints(c.AllyCrestID, 0, int32(len(rows)))
+ 	online := map[int32]int32{}
+ 	g.mu.Lock()
+ 	for a := range g.chat {
+diff --git a/internal/interlude/datapack.go b/internal/interlude/datapack.go
+index 2d2d5ddca6eca3ba8655d301b1e673806df1bd55..4e3407647e48ad8ec3cca0d6a95302382ff2e3da 100644
+--- a/internal/interlude/datapack.go
++++ b/internal/interlude/datapack.go
+@@ -31,7 +31,7 @@ type template struct {
+ 	baseFireRes                                     int32
+ 	pass                                            passiveState
+ 	traits                                          professionTraits
+-	clanID, relation, mount                         int32
++	clanID, allyID, allyCrest, relation, mount      int32
+ 	noble, hero                                     byte
+ 	originalClass                                   int32
+ 	currentCP                                       int32
+diff --git a/internal/interlude/destiny_pack.go b/internal/interlude/destiny_pack.go
+index d506d2c2371afca3de10b3a07dface67e946d7c8..aa054cba8cdcc4357064d6a1270bd44f8f1a954a 100644
+--- a/internal/interlude/destiny_pack.go
++++ b/internal/interlude/destiny_pack.go
+@@ -86,7 +86,7 @@ func (p *gamePack) loadDestiny(root string, d *dwarfPack) error {
+ 		def.pages = map[int]string{0: destinyMenu("")}
+ 		d.summons[id] = def
+ 	}
+-	for _, r := range [][2]int32{{1419, 1419}, {3874, 3874}, {8594, 8599}, {2131, 2131}, {5806, 5806}, {1785, 1785}, {3031, 3031}, {5592, 5592}, {1061, 1061}, {1831, 1831}, {4287, 4295}, {4397, 4399}, {1460, 1460}, {4665, 4673}, {5011, 5011}, {5904, 5905}, {6007, 6034}, {6317, 6322}, {7587, 7599}, {7677, 7679}, {7694, 7694}, {729, 729}} {
++	for _, r := range [][2]int32{{1419, 1419}, {3870, 3870}, {3874, 3874}, {8594, 8599}, {2131, 2131}, {5806, 5806}, {1785, 1785}, {3031, 3031}, {5592, 5592}, {1061, 1061}, {1831, 1831}, {4287, 4295}, {4397, 4399}, {1460, 1460}, {4665, 4673}, {5011, 5011}, {5904, 5905}, {6007, 6034}, {6317, 6322}, {7587, 7599}, {7677, 7679}, {7694, 7694}, {729, 729}} {
+ 		for id := r[0]; id <= r[1]; id++ {
+ 			if _, ok := p.defs[id]; !ok {
+ 				item, e := p.readItem(root, id)
+@@ -97,7 +97,7 @@ func (p *gamePack) loadDestiny(root string, d *dwarfPack) error {
+ 			}
+ 		}
+ 	}
+-	for _, id := range []int32{79, 97, 171, 175, 210, 234, 268, 287, 2626, 7883, 7889, 7893, 7901, 80, 288, 98, 150, 212, 235, 269, 2504, 5233, 7884, 7894, 7899} {
++	for _, id := range []int32{8176, 8871, 79, 97, 171, 175, 210, 234, 268, 287, 2626, 7883, 7889, 7893, 7901, 80, 288, 98, 150, 212, 235, 269, 2504, 5233, 7884, 7894, 7899} {
+ 		if _, ok := p.defs[id]; !ok {
+ 			item, e := p.readItem(root, id)
+ 			if e != nil {
+@@ -109,6 +109,19 @@ func (p *gamePack) loadDestiny(root string, d *dwarfPack) error {
+ 	return nil
+ }
+ func (p *gamePack) destinyBosses(root string) error {
++	for _, i := range []int{1, 2, 3, 4} {
++		page, err := os.ReadFile(filepath.Join(root, "data/scripts/village_master/AllianceMaster", fmt.Sprintf("9001-%02d.htm", i)))
++		if i == 3 && os.IsNotExist(err) {
++			continue
++		}
++		if i == 1 && os.IsNotExist(err) {
++			break
++		}
++		if err != nil {
++			return err
++		}
++		p.alliancePages[i] = string(page)
++	}
+ 	raw, e := os.ReadFile(filepath.Join(root, "data/destiny.json"))
+ 	if e != nil {
+ 		return e
+diff --git a/internal/interlude/game.go b/internal/interlude/game.go
+index 6c67552c93f72cf7abd385a0c4562ba10edc8a59..d779aede448c1c7d87a87243ba028f291c9d69b7 100644
+--- a/internal/interlude/game.go
++++ b/internal/interlude/game.go
+@@ -41,6 +41,7 @@ type Game struct {
+ 	indexEffects      sync.Once
+ 	effectIndex       map[[2]int32]herbEffect
+ 	stopContest       func()
++	allyMu            sync.RWMutex // Membership commits and publication precede the next invite or chat snapshot.
+ 	animations        animationHub
+ 	spirits           dutySpirits
+ 	catches           map[*npc]*catchTimer
+@@ -522,6 +523,9 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
+ 		if b[0] == 0x4b {
+ 			return s.finishRotation(b)
+ 		}
++		if b[0] == 0x88 {
++			return s.requestAllyCrest(b)
++		}
+ 		// CT0 RequestShowMiniMap is a view request even during a shop or
+ 		// fishing session. Seven Signs is not scheduled, use period zero.
+ 		if b[0] == 0xcd {
+@@ -656,6 +660,10 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
+ 			return s.sendRoster()
+ 		case 0x24:
+ 			return s.socialRequest(b)
++		case 0x87:
++			return s.setAllyCrest(b)
++		case 0x82, 0x83, 0x84, 0x85, 0x86, 0x8e:
++			return s.allianceRequest(b)
+ 		case 0x25, 0x26, 0xa4, 0xa5:
+ 			return s.clanRequest(b)
+ 		case 0x29, 0x2a, 0x2b, 0x2c:
+@@ -664,7 +672,7 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
+ 			}
+ 			return nil
+ 		case 0x6f, 0x70, 0x71, 0xaa:
+-			return s.matchRequest(b)
++			return s.matchRequest(ctx, b)
+ 		case 0x63:
+ 			return s.send(s.journal.list())
+ 		case 0x64:
+@@ -686,7 +694,7 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
+ 			if len(b) >= 3 {
+ 				switch le.Uint16(b[1:]) {
+ 				case 1, 2, 3, 13, 14, 15, 20, 21, 22, 23, 38:
+-					return s.matchRequest(b)
++					return s.matchRequest(ctx, b)
+ 				}
+ 			}
+ 			if len(b) >= 3 && le.Uint16(b[1:]) == 4 {
+diff --git a/internal/interlude/gludio_battle.go b/internal/interlude/gludio_battle.go
+index c305c3ca76328641d3da97d4cee63ea975ac02e0..a4e6e4093190168697ff1db9730523d05d802c2f 100644
+--- a/internal/interlude/gludio_battle.go
++++ b/internal/interlude/gludio_battle.go
+@@ -2,12 +2,14 @@ package interlude
+ 
+ import (
+ 	"context"
++	"database/sql"
+ 	"encoding/json"
+ 	"fmt"
+-	"l2solo/internal/gamedata"
+-	"l2solo/internal/storage"
+ 	"sync/atomic"
+ 	"time"
++
++	"l2solo/internal/gamedata"
++	"l2solo/internal/storage"
+ )
+ 
+ type castleWall struct {
+@@ -75,28 +77,21 @@ func (m *castleMap) prepareArmy() error {
+ 	}
+ 	return nil
+ }
+-func (g *Game) newPhase(row storage.InterludeCastle, rows []storage.SiegeClansRow, old *NobleField) (*NobleField, bool) {
++func (g *Game) newPhase(row storage.InterludeCastle, rows []storage.SiegeClansRow, old *NobleField) *NobleField {
+ 	levels, hired, err := decodeDefences(row, g.gludio)
+ 	if err != nil {
+-		return nil, false
++		return nil
+ 	}
+ 	m := g.gludio
+ 	c := CastleField{Inside: insideAreas(m.Zone), Headquarters: insideAreas(m.HQ), Attackers: map[int32]bool{}, Defenders: map[int32]bool{}, GateID: 19210001, GateX: m.Gate[0], GateY: m.Gate[1], GateZ: m.Gate[2], GateHP: m.HP, GateDef: m.Defence}
+ 	if row.Lord.Valid {
+ 		c.Defenders[row.Lord.Int32] = true
+ 	}
+-	var alliance int32
+-	united := true
+ 	for _, r := range rows {
+ 		if r.Defending || r.Clan == row.Lord.Int32 {
+ 			c.Defenders[r.Clan] = true
+ 			continue
+ 		}
+-		if len(c.Attackers) == 0 {
+-			alliance = r.Alliance
+-		} else if alliance == 0 || alliance != r.Alliance {
+-			united = false
+-		}
+ 		c.Attackers[r.Clan] = true
+ 	}
+ 	f := &NobleField{active: true, flags: map[int32]Headquarters{}, castle: c}
+@@ -146,7 +141,7 @@ func (g *Game) newPhase(row storage.InterludeCastle, rows []storage.SiegeClansRo
+ 	}
+ 	g.spawnCastleArmy(f, hired, levels, old)
+ 	f.castle.GateHP = f.durability[c.GateID]
+-	return f, len(c.Defenders) == 0 && united
++	return f
+ }
+ 
+ func (s *play) transferGludio(ctx context.Context, f *NobleField) error {
+@@ -157,19 +152,28 @@ func (s *play) transferGludio(ctx context.Context, f *NobleField) error {
+ 	if c.current != f {
+ 		return errRefused
+ 	}
+-	tx, e := g.db.BeginTx(ctx, nil)
++	// Alliance changes during Seal of Ruler count until capture. Use the
++	// same snapshot for the victory decision and SwitchGludio, even if a
++	// clan joins or leaves between the two SQL statements.
++	tx, e := g.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
+ 	if e != nil {
+ 		return e
+ 	}
+ 	defer func() { _ = tx.Rollback() }()
+ 	q := g.q.WithTx(tx)
+ 	id := s.actor.id
+-	if _, e = q.EngraveGludio(ctx, storage.EngraveGludioParams{StartAt: f.start, Phase: f.phase, Winner: id, FinalWin: c.single}); e != nil {
++	phase := storage.SiegeClansParams{Castle: 1, StartAt: f.start}
++	current, e := q.SiegeClans(ctx, phase)
++	if e != nil {
++		return e
++	}
++	finalWin := gludioImmediateVictory(f.lord, id, current)
++	if _, e = q.EngraveGludio(ctx, storage.EngraveGludioParams{StartAt: f.start, Phase: f.phase, Winner: id, FinalWin: finalWin}); e != nil {
+ 		return e
+ 	}
+ 	var row storage.InterludeCastle
+ 	var sides []storage.SiegeClansRow
+-	if !c.single {
++	if !finalWin {
+ 		if f.lord > 0 {
+ 			if e = q.FormerLordAttacks(ctx, storage.FormerLordAttacksParams{StartAt: f.start, Clan: f.lord}); e != nil {
+ 				return e
+@@ -182,7 +186,7 @@ func (s *play) transferGludio(ctx context.Context, f *NobleField) error {
+ 		if e != nil {
+ 			return e
+ 		}
+-		sides, e = q.SiegeClans(ctx, storage.SiegeClansParams{Castle: 1, StartAt: f.start})
++		sides, e = q.SiegeClans(ctx, phase)
+ 		if e != nil {
+ 			return e
+ 		}
+@@ -190,11 +194,11 @@ func (s *play) transferGludio(ctx context.Context, f *NobleField) error {
+ 	if e = tx.Commit(); e != nil {
+ 		return e
+ 	}
+-	if c.single {
++	if finalWin {
+ 		f.End()
+ 		c.current = nil
+ 	} else {
+-		c.current, c.single = g.newPhase(row, sides, f)
++		c.current = g.newPhase(row, sides, f)
+ 	}
+ 	c.next = time.Time{}
+ 	s.battlefield = c.current
+diff --git a/internal/interlude/gludio_battle_test.go b/internal/interlude/gludio_battle_test.go
+index 04304c5ba73b0dddf4fe708a756aef5400a44019..1ec50455b42aeec9d0e54b0f26d8a827f355b006 100644
+--- a/internal/interlude/gludio_battle_test.go
++++ b/internal/interlude/gludio_battle_test.go
+@@ -2,6 +2,7 @@ package interlude
+ 
+ import (
+ 	"context"
++	"database/sql"
+ 	"fmt"
+ 	"math"
+ 	"os"
+@@ -1091,33 +1092,6 @@ func TestDestinyMultiCastle(t *testing.T) {
+ 
+ }
+ 
+-func TestGludioImmediateVictory(t *testing.T) {
+-	g := &Game{}
+-	g.gludio = &castleMap{}
+-	for _, tc := range []struct {
+-		name           string
+-		first, second  int32
+-		defender, want bool
+-	}{
+-		{"one alliance", 7, 7, false, true},
+-		{"unaffiliated", 0, 0, false, false},
+-		{"two alliances", 7, 8, false, false},
+-		{"one independent", 7, 0, false, false},
+-		{"defended", 7, 7, true, false},
+-	} {
+-		t.Run(tc.name, func(t *testing.T) {
+-			rows := []storage.SiegeClansRow{{Clan: 1, Alliance: tc.first}, {Clan: 2, Alliance: tc.second}}
+-			if tc.defender {
+-				rows = append(rows, storage.SiegeClansRow{Clan: 3, Defending: true})
+-			}
+-			_, got := g.newPhase(storage.InterludeCastle{}, rows, nil)
+-			if got != tc.want {
+-				t.Fatalf("immediate victory = %v, want %v", got, tc.want)
+-			}
+-		})
+-	}
+-}
+-
+ func TestGludioContracts(t *testing.T) {
+ 	for _, tc := range []struct {
+ 		name              string
+@@ -1173,3 +1147,70 @@ func TestGludioPowerTime(t *testing.T) {
+ 		t.Fatal(hit)
+ 	}
+ }
++
++func TestGludioVictoryAtCapture(t *testing.T) {
++	dsn := os.Getenv("TEST_QUEST404_DB")
++	if dsn == "" {
++		t.Skip("requires disposable PostgreSQL")
++	}
++	for _, tc := range []struct {
++		name          string
++		before, after int32
++		final         bool
++	}{
++		{"leave during siege", 7, 0, false},
++		{"join during siege", 0, 7, true},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
++			defer cancel()
++			db, err := sql.Open("pgx", dsn)
++			if err != nil {
++				t.Fatal(err)
++			}
++			defer db.Close()
++			// Keep the temporary siege tables on one connection across capture and reload.
++			db.SetMaxOpenConns(1)
++			const winner, other int32 = 1, 2
++			exec := func(query string, args ...any) {
++				t.Helper()
++				if _, err := db.ExecContext(ctx, query, args...); err != nil {
++					t.Fatal(err)
++				}
++			}
++			for _, table := range []string{"interlude_castles", "interlude_clans", "interlude_attackers"} {
++				exec("CREATE TEMP TABLE " + table + " (LIKE " + table + " INCLUDING ALL)")
++			}
++			exec("INSERT INTO pg_temp.interlude_castles(castle,start_at) VALUES(1,now()-interval '10 minutes')")
++			exec("INSERT INTO pg_temp.interlude_clans(leader,name,rank,alliance) VALUES($1,'Alpha',4,7),($2,'Beta',4,$3)", winner, other, tc.before)
++			exec("INSERT INTO pg_temp.interlude_attackers(castle,start_at,clan) SELECT castle,start_at,leader FROM pg_temp.interlude_castles CROSS JOIN pg_temp.interlude_clans")
++			g := &Game{db: db, q: storage.New(db)}
++			g.gludio = &castleMap{}
++			s := &play{game: g, ctx: ctx, life: life{actor: &participant{id: winner}}}
++			f, err := s.refreshCastle(time.Now())
++			if err != nil || f == nil || len(f.castle.Attackers) != 2 {
++				t.Fatalf("expected two attackers at start, err=%v", err)
++			}
++			s.battlefield = f
++			exec("UPDATE pg_temp.interlude_clans SET alliance=$1 WHERE leader=$2", tc.after, other)
++			if err := s.transferGludio(ctx, f); err != nil {
++				t.Fatal(err)
++			}
++			if err := s.transferGludio(ctx, f); err != errRefused {
++				t.Fatalf("replayed capture: %v", err)
++			}
++			row, err := g.q.CastleStatus(ctx, 1)
++			if err != nil || !row.Lord.Valid || row.Lord.Int32 != winner || !f.retired.Load() {
++				t.Fatalf("capture failed: lord=%v err=%v", row.Lord, err)
++			}
++			next := s.battlefield
++			if tc.final {
++				if next != nil || row.Phase != 0 || !row.StartAt.After(time.Now()) {
++					t.Fatal("united attackers should end the siege")
++				}
++			} else if next == nil || row.Phase != 1 || !row.StartAt.Equal(f.start) || !next.castle.Defenders[winner] || !next.castle.Attackers[other] {
++				t.Fatal("former ally should attack the new lord in phase 1")
++			}
++		})
++	}
++}
+diff --git a/internal/interlude/gludio_victory.go b/internal/interlude/gludio_victory.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..ba0d96694ac8d172869c414f4f538b122f44ea69
+--- /dev/null
++++ b/internal/interlude/gludio_victory.go
+@@ -0,0 +1,25 @@
++package interlude
++
++import "l2solo/internal/storage"
++
++// Siege.midVictory (CT0). The incumbent owner defends even without a
++// registration row. SiegeClans already excludes pending registrations.
++func gludioImmediateVictory(lord, winner int32, sides []storage.SiegeClansRow) bool {
++	if lord != 0 || winner <= 0 || len(sides) == 0 {
++		return false
++	}
++	alliance := sides[0].Alliance
++	if len(sides) > 1 && alliance == 0 {
++		return false
++	}
++	found := false
++	for _, side := range sides {
++		if side.Defending || side.Alliance != alliance {
++			return false
++		}
++		if side.Clan == winner {
++			found = true
++		}
++	}
++	return found
++}
+diff --git a/internal/interlude/gludio_victory_test.go b/internal/interlude/gludio_victory_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..9dcb351e0d4cb8349d6ac49318db59d22fa3e366
+--- /dev/null
++++ b/internal/interlude/gludio_victory_test.go
+@@ -0,0 +1,38 @@
++package interlude
++
++import (
++	"testing"
++
++	"l2solo/internal/storage"
++)
++
++func TestGludioImmediateVictory(t *testing.T) {
++	type side = storage.SiegeClansRow
++	a, b := side{Clan: 1, Alliance: 7}, side{Clan: 2, Alliance: 7}
++	independent := side{Clan: 2}
++	for _, tc := range []struct {
++		name         string
++		lord, winner int32
++		sides        []side
++		want         bool
++	}{
++		{"one alliance", 0, 1, []side{a, b}, true},
++		{"winner last", 0, 2, []side{a, b}, true},
++		{"unaffiliated", 0, 1, []side{{Clan: 1}, independent}, false},
++		{"two alliances", 0, 1, []side{a, {Clan: 2, Alliance: 8}}, false},
++		{"one independent", 0, 1, []side{a, independent}, false},
++		{"defended", 0, 1, []side{a, b, {Clan: 3, Defending: true, Alliance: 7}}, false},
++		{"incumbent without registration", 3, 1, []side{a, b}, false},
++		{"solo without alliance", 0, 2, []side{independent}, true},
++		{"solo with alliance", 0, 1, []side{a}, true},
++		{"defender alone", 0, 1, []side{{Clan: 1, Defending: true}}, false},
++		{"winner absent", 0, 3, []side{a, b}, false},
++		{"no attackers", 0, 1, nil, false},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			if got := gludioImmediateVictory(tc.lord, tc.winner, tc.sides); got != tc.want {
++				t.Fatalf("immediate victory = %v, want %v", got, tc.want)
++			}
++		})
++	}
++}
+diff --git a/internal/interlude/imperium.go b/internal/interlude/imperium.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..26e3ad1d7de8a0fd59063689fc0b7ef335a4db9a
+--- /dev/null
++++ b/internal/interlude/imperium.go
+@@ -0,0 +1,70 @@
++package interlude
++
++import (
++	"context"
++	"database/sql"
++	"errors"
++	"fmt"
++	"time"
++
++	"l2solo/internal/storage"
++)
++
++// CT0 pledgeSkillTree.xml: VASSAL, level 1, no reputation cost.
++// Player.ini enables LifeCrystalNeeded.
++func imperiumList() packet { return extended(0x39).ints(1, 391, 1) }
++
++func (s *play) pledgeMaster(n *npc) bool {
++	return n != nil && n == s.pageSource && subclassTeacher(n) != 0 && s.ownsCharacter() &&
++		!s.managing && s.actor.clan.leader && s.actor.clan.id == s.actor.id &&
++		hasBypass(s.page, fmt.Sprintf("npc_%d_learn_clan_skills", n.id))
++}
++
++func (s *play) offerImperium(n *npc) error {
++	if !s.pledgeMaster(n) {
++		return s.send(packet{37})
++	}
++	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
++	defer cancel()
++	c, err := s.game.q.LiveClan(ctx, s.actor.id)
++	if err != nil && !errors.Is(err, sql.ErrNoRows) {
++		return err
++	}
++	if c.Leader != s.actor.id || c.Rank < 5 || c.Reputation < 0 || c.Imperium {
++		return s.send(packet{37})
++	}
++	s.trainer, s.pledgeTrainer = n.id, n
++	return s.send(packet{0x8a}.ints(2, 1, 391, 1, 1, 0, 1))
++}
++
++func (s *play) learnImperium(n *npc, b []byte) error {
++	if s.pledgeTrainer != n || !s.pledgeMaster(n) || le.Uint32(b[1:]) != 391 || le.Uint32(b[5:]) != 1 {
++		return s.send(packet{37})
++	}
++	if b[0] == 0x6b {
++		return s.send(packet{0x8b}.ints(391, 1, 0, 2, 1, 99, 8176, 1, 0, 50))
++	}
++	err := s.exchange(func(ctx context.Context, q *storage.Queries) error {
++		changed, err := q.LearnClanImperium(ctx, s.actor.id)
++		if err != nil {
++			return err
++		}
++		if changed != 1 {
++			return errRefused
++		}
++		return s.spend(ctx, q, s.findItem(8176), 1)
++	})
++	if err != nil {
++		return s.exchangeResult(err)
++	}
++	s.npcMenu = npcMenu{}
++	g := s.game
++	g.mu.Lock()
++	for m := range g.chat {
++		if m != s.actor && m.clan.id == s.actor.id {
++			g.partySend(m, imperiumList())
++		}
++	}
++	g.mu.Unlock()
++	return s.send(packet{0x8e}, s.bag().list(0), imperiumList())
++}
+diff --git a/internal/interlude/imperium_test.go b/internal/interlude/imperium_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..143f5df45869ccecfaaf54ad6ae60ba2202a9f2f
+--- /dev/null
++++ b/internal/interlude/imperium_test.go
+@@ -0,0 +1,126 @@
++package interlude
++
++import (
++	"bytes"
++	"database/sql"
++	"encoding/json"
++	"os"
++	"testing"
++
++	"l2solo/internal/storage"
++)
++
++func TestCommandChannelPledgeTraining(t *testing.T) {
++	dsn := os.Getenv("TEST_MPCC_DB")
++	if dsn == "" {
++		t.Skip("requires disposable migrated PostgreSQL")
++	}
++	db, err := sql.Open("pgx", dsn)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer func() { _ = db.Close() }()
++	// Session-local copies allow the actual exchange to commit and reload bags.
++	db.SetMaxOpenConns(1)
++	ctx := t.Context()
++	must := func(err error) {
++		t.Helper()
++		if err != nil {
++			t.Fatal(err)
++		}
++	}
++	exec := func(stmt string) { t.Helper(); _, err := db.ExecContext(ctx, stmt); must(err) }
++	for _, name := range []string{"characters", "items", "members", "clans", "quests", "training", "alliances", "ally_crests"} {
++		exec("CREATE TEMP TABLE interlude_" + name + " (LIKE public.interlude_" + name + " INCLUDING ALL)")
++	}
++	exec(`INSERT INTO interlude_characters(object_id,owner_name,slot,name,class_id,sex,hair,color,face) OVERRIDING SYSTEM VALUE VALUES (1,'one',0,'One',0,0,0,0,0),(2,'two',0,'Two',0,0,0,0,0);
++ INSERT INTO interlude_clans(leader,name,rank) VALUES(1,'First',5);
++ INSERT INTO interlude_members VALUES(1,1),(2,1);
++ INSERT INTO interlude_quests(character_id,quest_id,stage) VALUES(2,247,-1)`)
++	a, b := peerPair(t)
++	g := a.game
++	g.db, g.q = db, storage.New(db)
++	g.kits = map[int32]json.RawMessage{}
++	g.defs = itemDefs{8176: {stackable: true}}
++	g.nobleSkills = []skillDefinition{{ID: 1325}}
++	for s, user := range map[*play]string{a: "one", b: "two"} {
++		s.ctx, s.user, s.selected.OwnerName, s.actor.owner = ctx, user, user, user
++		must(s.resumeClan())
++	}
++	rights := func(want bool) {
++		t.Helper()
++		r, err := g.q.MPCCRights(ctx, storage.MPCCRightsParams{OwnerName: "two", ObjectID: 2})
++		must(err)
++		if canInviteMPCC(r) != want {
++			t.Fatal("member rights", r)
++		}
++	}
++	n := &npc{id: 99999, data: &npcData{Type: "VillageMasterFighter"}, point: position(a.selected)}
++	a.visible = map[int32]*npc{n.id: n}
++	a.target = n.id
++	must(a.showPage(n, a.clanMenu("<html><body></body></html>")))
++	open := packet{0x21}.text("npc_99999_learn_clan_skills")
++	learn := packet{0x6c}.ints(391, 1, 2)
++	must(a.process(ctx, learn))
++	must(a.process(ctx, open))
++	must(a.process(ctx, packet{0x6b}.ints(391, 1, 2)))
++	frames := peerPackets(t, a, 15, 37, 37, 0x8a, 0x8b)
++	if !bytes.Equal(frames[3], packet{0x8a}.ints(2, 1, 391, 1, 1, 0, 1)) || !bytes.Equal(frames[4], packet{0x8b}.ints(391, 1, 0, 2, 1, 99, 8176, 1, 0, 50)) {
++		t.Fatal("pledge lesson")
++	}
++	must(a.process(ctx, learn))
++	rights(false)
++	exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES(1,8176,2)")
++	must(a.loadBags(ctx))
++	for _, stmt := range []string{"UPDATE interlude_clans SET rank=4", "UPDATE interlude_clans SET rank=5,reputation=-1"} {
++		exec(stmt)
++		must(a.process(ctx, learn))
++		rights(false)
++	}
++	exec(`INSERT INTO interlude_alliances(leader,name) VALUES(1,'Team');
++ INSERT INTO interlude_ally_crests(leader,crest_id,image) VALUES(1,73,decode('aa','hex'));
++ UPDATE interlude_clans SET reputation=321,alliance=1`)
++	must(a.process(ctx, learn))
++	must(a.process(ctx, learn))
++	must(a.process(ctx, open))
++	must(a.process(ctx, learn))
++	rights(true)
++	// Learning must preserve reputation and the alliance crest.
++	live, err := g.q.LiveClan(ctx, 2)
++	must(err)
++	if !live.Imperium || live.Reputation != 321 || live.Alliance != 1 || live.AllyCrestID != 73 {
++		t.Fatal("merged LiveClan projection", live)
++	}
++	roster, err := b.rosterPacket()
++	must(err)
++	if !bytes.Contains(roster, packet{}.text("First").text("One").ints(0, 5, 0, 0, 0, 321, 0, 0, 1).text("Team").ints(73, 0, 2)) {
++		t.Fatal("clan reputation or alliance crest missing from roster")
++	}
++	must(a.loadBags(ctx))
++	if a.count(8176) != 1 {
++		t.Fatal("expected exactly one crystal spent")
++	}
++	var count int
++	must(db.QueryRowContext(ctx, "SELECT count(*) FROM interlude_training").Scan(&count))
++	if count != 0 {
++		t.Fatal("personal skill persisted")
++	}
++	select {
++	case msg := <-b.inbox:
++		if !bytes.Equal(msg, imperiumList()) {
++			t.Fatal(msg)
++		}
++	default:
++		t.Fatal("missing clan update")
++	}
++	b.leave()
++	b.enter()
++	must(b.resumeClan())
++	frames = peerPackets(t, b, 0xfe)
++	if !bytes.Equal(frames[0], imperiumList()) {
++		t.Fatal("relogin")
++	}
++	rights(true)
++	must(b.process(ctx, packet{0x26}))
++	rights(false)
++}
+diff --git a/internal/interlude/life.go b/internal/interlude/life.go
+index 482b63022f8883f41759a8cb17faf677e6e657ea..3620d4f7731b5be67a70d4d91e1efde00d072630 100644
+--- a/internal/interlude/life.go
++++ b/internal/interlude/life.go
+@@ -168,6 +168,7 @@ func (s *play) attributes() (template, int32, int32) {
+ 	if s.actor != nil {
+ 		t.mount = s.mount
+ 		t.clanID = s.actor.clan.id
++		t.allyID, t.allyCrest = s.actor.allyID.snapshot()
+ 		if s.actor.clan.leader {
+ 			t.relation = 0x40
+ 		}
+@@ -236,6 +237,7 @@ func (s *play) leave() {
+ 		s.game.partyGuard.Lock()
+ 		s.game.dropPartyMember(s.actor, true)
+ 		s.game.partyGuard.Unlock()
++		clearAllyInvite(s.actor)
+ 		delete(s.game.chat, s.actor)
+ 		s.game.mu.Unlock()
+ 		s.social = social{}
+diff --git a/internal/interlude/matching.go b/internal/interlude/matching.go
+index b72ea75a6071db7cb2eb52449e6edeca9659697a..05b1f9241dc8841d866784c8b6c6505897303fc7 100644
+--- a/internal/interlude/matching.go
++++ b/internal/interlude/matching.go
+@@ -1,8 +1,13 @@
+ package interlude
+ 
+ import (
++	"context"
++	"database/sql"
++	"errors"
+ 	"slices"
+ 	"time"
++
++	"l2solo/internal/storage"
+ )
+ 
+ func (a *participant) setRoom(r *matchRoom) { a.room = r; a.inRoom.Store(r != nil) }
+@@ -23,7 +28,7 @@ type matchRoom struct {
+ 	members                                []*participant
+ }
+ 
+-func (s *play) matchRequest(b packet) error {
++func (s *play) matchRequest(ctx context.Context, b packet) error {
+ 	op := uint16(b[0])
+ 	b = b[1:]
+ 	if op == 0xd0 {
+@@ -31,9 +36,41 @@ func (s *play) matchRequest(b packet) error {
+ 		b = b[2:]
+ 	}
+ 	g := s.game
+-	guide := op == 13 && s.count(8871) > 0
++	var authorized bool
++	var pending *invitation
++	if op == 13 || op == 14 && len(b) == 4 && le.Uint32(b) == 1 {
++		leader := s.actor
++		if leader == nil {
++			return s.send(packet{37})
++		}
++		if op == 13 {
++			r := leader.roster()
++			if r == nil || r.members[0] != leader {
++				return s.send(packet{37})
++			}
++		} else {
++			g.mu.Lock()
++			pending = s.actor.invite
++			g.mu.Unlock()
++			if pending == nil || pending.kind != 14 || pending.guest != s.actor {
++				return s.send(packet{37})
++			}
++			leader = pending.leader
++		}
++		// Never hold Game.mu during I/O or read another session's mutable bag.
++		if g.q != nil {
++			queryCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
++			rights, err := g.q.MPCCRights(queryCtx, storage.MPCCRightsParams{ObjectID: leader.id, OwnerName: leader.owner})
++			cancel()
++			if err != nil && !errors.Is(err, sql.ErrNoRows) {
++				return err
++			}
++			authorized = err == nil && canInviteMPCC(rights)
++		}
++	}
+ 	g.mu.Lock()
+-	ok := g.match(s.actor, op, b, s.commandTime(), guide)
++	// A replacement invitation must never inherit the previous result.
++	ok := (pending == nil || s.actor.invite == pending) && g.match(s.actor, op, b, s.commandTime(), authorized)
+ 	g.mu.Unlock()
+ 	if !ok {
+ 		return s.send(packet{37})
+@@ -143,7 +180,7 @@ func (g *Game) joinRoom(a *participant, r *matchRoom) bool {
+ 	r.members = append(r.members, a)
+ 	return true
+ }
+-func (g *Game) match(a *participant, op uint16, b packet, now time.Time, guide bool) bool {
++func (g *Game) match(a *participant, op uint16, b packet, now time.Time, authorized bool) bool {
+ 	if a == nil || g.chat[a] == nil || a.here.Load() == nil {
+ 		return false
+ 	}
+@@ -152,7 +189,7 @@ func (g *Game) match(a *participant, op uint16, b packet, now time.Time, guide b
+ 	arg := func(i int) int32 { return int32(le.Uint32(b[i*4:])) }
+ 	switch op {
+ 	case 13, 14, 15, 38, 0xaa:
+-		return g.channel(a, op, b, now, guide)
++		return g.channel(a, op, b, now, authorized)
+ 	case 0x6f:
+ 		if len(b) != 12 {
+ 			return false
+diff --git a/internal/interlude/matching_test.go b/internal/interlude/matching_test.go
+index 2196dcc277d97b94b2a017fb4ee853cb6835e53f..ab0532caa5321b7e525bc7b68bc988564c2c0546 100644
+--- a/internal/interlude/matching_test.go
++++ b/internal/interlude/matching_test.go
+@@ -35,9 +35,22 @@ func TestCommandChannel(t *testing.T) {
+ 		t.Fatal("missing rights")
+ 	}
+ 	a.bags = map[int32]bag{1: {{InterludeItem: storage.InterludeItem{ItemID: 8871, Quantity: 1, EquippedSlot: -1}}}}
+-	request(a, invite)
++	// Exercise the roster state machine separately from PostgreSQL authorization.
++	if !g.match(a.actor, 13, invite[3:], time.Now(), canInviteMPCC(storage.MPCCRightsRow{Guide: a.count(8871) > 0})) {
++		t.Fatal("invite")
++	}
++	// A positive response must consume the invitation even when the
++	// leader has lost authorization while the guest was deciding.
++	if g.match(c.actor, 14, packet{}.ints(1), time.Now(), false) || a.actor.cc != nil || c.actor.cc != nil || a.actor.invite != nil || c.actor.invite != nil {
++		t.Fatal("accepted or retained a revoked invitation")
++	}
++	if !g.match(a.actor, 13, invite[3:], time.Now(), true) {
++		t.Fatal("reinvite")
++	}
+ 	request(c, packet{0x2a}.ints(1))
+-	request(c, ex(14).ints(1))
++	if !g.match(c.actor, 14, packet{}.ints(1), time.Now(), true) {
++		t.Fatal("accept")
++	}
+ 	if c.actor.cc == nil || a.actor.cc != d.actor.cc || a.count(8871) != 1 || !a.actor.roster().contains(4) {
+ 		t.Fatal("join")
+ 	}
+diff --git a/internal/interlude/mpcc_test.go b/internal/interlude/mpcc_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..9e5b81f1efe4a2ec0133b97548eac924633953cd
+--- /dev/null
++++ b/internal/interlude/mpcc_test.go
+@@ -0,0 +1,187 @@
++package interlude
++
++import (
++	"database/sql"
++	"os"
++	"testing"
++
++	"l2solo/internal/storage"
++)
++
++func TestCommandChannelRights(t *testing.T) {
++	for _, tc := range []struct {
++		name   string
++		rights storage.MPCCRightsRow
++		want   bool
++	}{
++		{"leader4", storage.MPCCRightsRow{ClanLeader: true, ClanLevel: 4}, false},
++		{"leader5", storage.MPCCRightsRow{ClanLeader: true, ClanLevel: 5}, true},
++		{"guide", storage.MPCCRightsRow{Guide: true}, true},
++		{"member5", storage.MPCCRightsRow{ClanLevel: 5, Imperium: true}, false},
++		{"rank4", storage.MPCCRightsRow{ClanLevel: 7, Imperium: true}, false},
++		{"rank5", storage.MPCCRightsRow{ClanLevel: 8, Imperium: true}, true},
++		{"missingSkill", storage.MPCCRightsRow{ClanLevel: 8}, false},
++		{"noble", storage.MPCCRightsRow{Noble: true, Imperium: true}, true},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			if canInviteMPCC(tc.rights) != tc.want {
++				t.Fatal(tc.rights)
++			}
++		})
++	}
++}
++
++func TestCommandChannelPostgres(t *testing.T) {
++	dsn := os.Getenv("TEST_MPCC_DB")
++	if dsn == "" {
++		t.Skip("requires disposable migrated PostgreSQL")
++	}
++	db, err := sql.Open("pgx", dsn)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer func() { _ = db.Close() }()
++	ctx := t.Context()
++	tx, err := db.BeginTx(ctx, nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer func() { _ = tx.Rollback() }()
++	exec := func(stmt string) {
++		t.Helper()
++		if _, err := tx.ExecContext(ctx, stmt); err != nil {
++			t.Fatal(err)
++		}
++	}
++	exec(`INSERT INTO player_accounts(username,password_hash) VALUES ('mpcc','unused');
++ INSERT INTO interlude_characters(object_id,owner_name,slot,name,class_id,sex,hair,color,face) OVERRIDING SYSTEM VALUE
++ SELECT i,'mpcc',i-1,'Member'||i,0,0,0,0,0 FROM generate_series(1,6) i;
++ INSERT INTO interlude_clans VALUES(1,'First',4),(2,'Second',5);
++ INSERT INTO interlude_members VALUES(1,1),(2,2);
++ INSERT INTO interlude_bags VALUES(1),(2),(3)`)
++	a, b := peerPair(t)
++	g := a.game
++	g.q = storage.New(tx)
++	for _, s := range []*play{a, b} {
++		s.user, s.selected.OwnerName, s.actor.owner = "mpcc", "mpcc", "mpcc"
++	}
++	join := func(id int32, name string) *play {
++		s := &play{inside: true, game: g, selected: &character{Name: name, ObjectID: id, OwnerName: "mpcc"}, stream: &stream{Conn: &packetSink{}}}
++		s.user = "mpcc"
++		s.enter()
++		t.Cleanup(s.leave)
++		return s
++	}
++	c, d, e, f := join(3, "Three"), join(4, "Four"), join(5, "Five"), join(6, "Six")
++	send := func(s *play, p packet) {
++		t.Helper()
++		if err := s.process(ctx, p); err != nil {
++			t.Fatal(err)
++		}
++	}
++	for _, pair := range [][2]*play{{a, b}, {c, d}, {e, f}} {
++		send(pair[0], packet{0x29}.text(pair[1].actor.name).ints(1))
++		send(pair[1], packet{0x2a}.ints(1))
++	}
++	invite := func(from, target, leader *play, want bool) {
++		t.Helper()
++		send(from, packet{0xd0}.short(13).text(target.actor.name))
++		i := leader.actor.invite
++		if (i != nil) != want || i != nil && (i.leader != from.actor || i.guest != leader.actor) {
++			t.Fatalf("%s -> %s want invite %v, got %v", from.actor.name, target.actor.name, want, i)
++		}
++	}
++	answer := func(s *play, v int32) { send(s, packet{0xd0}.short(14).ints(v)) }
++	invite(a, d, c, false)
++	invite(b, d, c, false)
++	exec("UPDATE interlude_clans SET rank=5 WHERE leader=1")
++	invite(a, d, c, true)
++	old := c.actor.invite
++	invite(a, d, c, true)
++	if c.actor.invite != old {
++		t.Fatal("duplicate replaced pending request")
++	}
++	answer(c, 0)
++	if a.actor.invite != nil || c.actor.cc != nil {
++		t.Fatal("decline")
++	}
++	invite(a, d, c, true)
++	exec("UPDATE interlude_clans SET rank=4 WHERE leader=1")
++	answer(c, 1)
++	if a.actor.cc != nil || c.actor.invite != nil {
++		t.Fatal("revoked leader")
++	}
++	exec("UPDATE interlude_clans SET rank=5 WHERE leader=1")
++	invite(a, d, c, true)
++	answer(c, 1)
++	if a.actor.cc == nil || d.actor.cc != a.actor.cc {
++		t.Fatal("clan leader join")
++	}
++	exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES(3,8871,1)")
++	invite(c, f, e, false)
++	invite(a, f, e, true)
++	send(a, packet{0xd0}.short(4).text("Two"))
++	answer(e, 1)
++	if e.actor.cc != nil {
++		t.Fatal("transfer kept invitation")
++	}
++	invite(a, f, e, false)
++	exec("INSERT INTO interlude_training VALUES(2,391,1)")
++	invite(b, f, e, true)
++	answer(e, 0)
++	exec("UPDATE interlude_members SET clan=1 WHERE member=2; DELETE FROM interlude_clans WHERE leader=2; UPDATE interlude_clans SET rank=7,imperium=true WHERE leader=1")
++	invite(b, f, e, false)
++	exec("UPDATE interlude_clans SET rank=8 WHERE leader=1")
++	invite(b, f, e, true)
++	exec("UPDATE interlude_clans SET reputation=-1 WHERE leader=1")
++	answer(e, 1)
++	if e.actor.cc != nil {
++		t.Fatal("revoked skill")
++	}
++	invite(b, f, e, false)
++	exec("DELETE FROM interlude_training WHERE character_id=2; UPDATE interlude_clans SET reputation=0 WHERE leader=1")
++	invite(b, f, e, true)
++	answer(e, 1)
++	if e.actor.cc == nil || e.actor.cc != a.actor.cc {
++		t.Fatal("imperium expansion")
++	}
++	send(e, packet{0xaa}.ints(96))
++	if e.actor.cc != nil || a.actor.cc == nil {
++		t.Fatal("exit")
++	}
++	exec("INSERT INTO interlude_quests(character_id,quest_id,stage) VALUES(2,247,-1); UPDATE interlude_clans SET rank=5 WHERE leader=1")
++	invite(b, f, e, true)
++	exec("INSERT INTO interlude_training VALUES(2,391,1); DELETE FROM interlude_members WHERE member=2")
++	answer(e, 1)
++	if e.actor.cc != nil {
++		t.Fatal("left clan while pending")
++	}
++	invite(b, f, e, false)
++	exec("INSERT INTO interlude_clans(leader,name,rank) VALUES(3,'Third',8); INSERT INTO interlude_members VALUES(3,3),(2,3)")
++	invite(b, f, e, false)
++	exec("UPDATE interlude_members SET clan=1 WHERE member=2")
++	invite(b, f, e, true)
++	answer(e, 0)
++	exec("DELETE FROM interlude_members WHERE member=2; DELETE FROM interlude_quests WHERE character_id=2; INSERT INTO interlude_items(character_id,item_id,quantity) VALUES(2,8871,1)")
++	invite(b, f, e, true)
++	exec("DELETE FROM interlude_items WHERE character_id=2")
++	answer(e, 1)
++	if e.actor.cc != nil {
++		t.Fatal("lost guide")
++	}
++	exec("INSERT INTO interlude_items(character_id,item_id,quantity) VALUES(2,8871,1)")
++	invite(b, f, e, true)
++	answer(e, 1)
++	var qty int
++	if err := tx.QueryRowContext(ctx, "SELECT quantity FROM interlude_items WHERE character_id=2 AND item_id=8871").Scan(&qty); err != nil || qty != 1 || e.actor.cc == nil {
++		t.Fatal("guide", qty, err)
++	}
++	e.leave()
++	if f.actor.cc != nil || a.actor.cc == nil {
++		t.Fatal("disconnect")
++	}
++	c.leave()
++	if a.actor.cc != nil {
++		t.Fatal("last group retained channel")
++	}
++}
+diff --git a/internal/interlude/pack.go b/internal/interlude/pack.go
+index aa2b6461e1c7d4c3345a352c26bec8a1b829c447..d38dcd4e0d7729bd53887b9f84e5e4405f6cc4ce 100644
+--- a/internal/interlude/pack.go
++++ b/internal/interlude/pack.go
+@@ -113,6 +113,7 @@ type gamePack struct {
+ 	headquarters     *npcData
+ 	gludio           *castleMap
+ 	striders         [3]petTemplate
++	alliancePages    [5]string
+ 	nobleSkills      []skillDefinition
+ 	enchants         map[int32]enchantScroll
+ 	dwarves          *dwarfPack
+diff --git a/internal/interlude/peers.go b/internal/interlude/peers.go
+index 241b3f43486d69b6dbb4e9b3f540413c0a301f20..367485d9a2ef4c5b46e3749f614286c33a64f298 100644
+--- a/internal/interlude/peers.go
++++ b/internal/interlude/peers.go
+@@ -5,7 +5,7 @@ package interlude
+ // neither account data nor references to mutable inventory or session fields.
+ type peerLook struct {
+ 	store                                            *privateStore
+-	clanID, relation, mount                          int32
++	clanID, allyID, allyCrest, relation, mount       int32
+ 	noble, hero                                      byte
+ 	originalClass                                    int32
+ 	glow                                             byte
+@@ -65,7 +65,7 @@ func (s *play) publishPeer() {
+ 	c := s.selected
+ 	t, _, _ := s.attributes()
+ 	v := peerView{maxLoad: t.maxLoad, traits: t.traits, mp: s.mp, maxMP: int32(t.mp), petDead: s.pet.dead || s.petDead(), partyMP: s.mp, partyMax: int32(t.mp), bowGuard: siegeGuard(s.boosts), seat: s.seat, defence: t.defence, evasion: t.evasion, currentCP: s.currentNobleCP(t), pet: s.pet, level: t.level, con: t.con, men: t.men, intel: t.intel, mDef: t.mDef, point: position(c), heading: c.Heading, hp: int32(s.health), maxHP: int32(t.hp), dead: s.health <= 0, blessing: s.reviveOffer,
+-		peerLook: peerLook{match: s.actor.roomFlag(), clanID: t.clanID, relation: t.relation, mount: t.mount, noble: t.noble, hero: t.hero, originalClass: t.originalClass, name: c.Name, race: t.race, sex: c.Sex, class: c.ClassID, hair: c.Hair, color: c.Color, face: c.Face,
++		peerLook: peerLook{match: s.actor.roomFlag(), clanID: t.clanID, allyID: t.allyID, allyCrest: t.allyCrest, relation: t.relation, mount: t.mount, noble: t.noble, hero: t.hero, originalClass: t.originalClass, name: c.Name, race: t.race, sex: c.Sex, class: c.ClassID, hair: c.Hair, color: c.Color, face: c.Face,
+ 			run: t.run, walk: t.walk, swimRun: t.swimRun, swimWalk: t.swimWalk, pSpeed: t.pSpeed, mSpeed: t.mSpeed, cp: int32(t.cp),
+ 			speed: t.mods.dexAt(t.dex), attackSpeed: t.atkSpeedRatio, radius: t.radius[c.Sex], height: t.height[c.Sex], walking: s.walking}}
+ 	if s.actor.roster() != nil {
+@@ -176,7 +176,7 @@ func (v *peerView) info(id int32) packet {
+ 	p = p.ints(v.gear[:]...).zero(12*4).ints(0, 0, v.mSpeed, v.pSpeed, 0, 0)
+ 	fr, fw := flySpeeds(v.mount, v.run, v.walk)
+ 	p = p.ints(v.run, v.walk, v.swimRun, v.swimWalk, 0, 0, fr, fw).doubles(v.speed, v.attackSpeed, v.radius, v.height)
+-	p = p.ints(v.hair, v.color, v.face).text("").ints(v.clanID, 0, 0, 0, v.relation)
++	p = p.ints(v.hair, v.color, v.face).text("").ints(v.clanID, 0, v.allyID, v.allyCrest, v.relation)
+ 	run, dead := byte(1), byte(0)
+ 	if v.walking {
+ 		run = 0
+diff --git a/internal/interlude/rewards.go b/internal/interlude/rewards.go
+index 6db68c2ba488943ee78c267c98a2e7c48134366a..1dd31a31fa4baf55f20eb404e3f65c0ae6d28a1d 100644
+--- a/internal/interlude/rewards.go
++++ b/internal/interlude/rewards.go
+@@ -43,16 +43,19 @@ type participant struct {
+ 	tradeClosed     bool      // Game.mu
+ 	mapBot          bool      // Immutable after entry, independent of character and account names.
+ 	localSocial
+-	indexed    bool // Written and read only by the owning session.
+-	cellSlot   int  // guarded by peerIndex.mu
+-	pkChanged  atomic.Bool
+-	clanInvite clanInvitation
+-	clan       clanRecord
+-	field      atomic.Pointer[NobleField]
+-	request    practiceRequest // protected by Game.mu
+-	match      atomic.Pointer[matchSeat]
+-	petChanged atomic.Bool
+-	penance    atomic.Pointer[storage.Penance]
++	indexed     bool // Written and read only by the owning session.
++	cellSlot    int  // guarded by peerIndex.mu
++	pkChanged   atomic.Bool
++	allyInvite  *allyInvitation
++	allyID      allianceIdentity
++	allyRefresh atomic.Bool
++	clanInvite  clanInvitation
++	clan        clanRecord
++	field       atomic.Pointer[NobleField]
++	request     practiceRequest // protected by Game.mu
++	match       atomic.Pointer[matchSeat]
++	petChanged  atomic.Bool
++	penance     atomic.Pointer[storage.Penance]
+ 	matchState
+ 	master        *participant
+ 	party         atomic.Pointer[partyRoster]
+diff --git a/internal/interlude/services.go b/internal/interlude/services.go
+index 2b761b86eee0847d4ee5419cc47f5086b1814a0b..bfeea702f27186f06be16342c815f5d787ae8f71 100644
+--- a/internal/interlude/services.go
++++ b/internal/interlude/services.go
+@@ -202,6 +202,7 @@ func (p *gamePack) loadTaxes(dir string) error {
+ }
+ 
+ type npcMenu struct {
++	pledgeTrainer                   *npc
+ 	petVendor                       int32
+ 	shotVendor                      int32
+ 	smith                           int32
+@@ -228,6 +229,9 @@ func (s *play) service(cmd string) error {
+ 		return s.send(packet{37})
+ 	}
+ 	s.npcMenu = npcMenu{}
++	if action == "learn_clan_skills" {
++		return s.offerImperium(n)
++	}
+ 	if action == "multisell 101" && n == s.pageSource && s.ownsCharacter() && s.game.dwarves != nil && s.game.dwarves.petManagers[n.data.ID] && n.data.Type == "PetManager" {
+ 		s.petVendor = n.id
+ 		return s.send(slices.Clone(s.game.dwarves.ticketList))
+diff --git a/internal/interlude/social.go b/internal/interlude/social.go
+index c62b491dfb1f4e99ffaf012db1ee23a1b9ebc3e1..42aeba1b251369ca97db46c03cfdbd11c6c0bb6e 100644
+--- a/internal/interlude/social.go
++++ b/internal/interlude/social.go
+@@ -20,14 +20,15 @@ type social struct {
+ 	nextGesture    time.Time
+ 	trioReplyAfter time.Time
+ 	partyWindow
+-	inbox       chan packet
+-	flood       *rate.Limiter
+-	boardChecks *rate.Limiter
+-	approaching int32
+-	pageSource  *npc
+-	pathDraw    func(int) int
+-	wizardRoll  func() int
+-	page        string
++	inbox                   chan packet
++	flood                   *rate.Limiter
++	crestReads, crestWrites *rate.Limiter
++	boardChecks             *rate.Limiter
++	approaching             int32
++	pageSource              *npc
++	pathDraw                func(int) int
++	wizardRoll              func() int
++	page                    string
+ }
+ 
+ func (s *play) joinChat() {
+@@ -71,12 +72,15 @@ func (s *play) say(b []byte) error {
+ 	}
+ 	// Keep the menu command private even when a different chat tab is active.
+ 	switch le.Uint32(tail) {
+-	case 0, 1, 3, 4, 8:
++	case 0, 1, 3, 4, 8, 9:
+ 		cmd := strings.TrimSpace(text)
+ 		if strings.EqualFold(cmd, "//admin") || strings.EqualFold(cmd, ".admin") {
+ 			return s.gmCommand("//admin")
+ 		}
+ 	}
++	if le.Uint32(tail) == 9 {
++		return s.allianceView(text)
++	}
+ 	if le.Uint32(tail) == 4 {
+ 		return s.clanMessage(text)
+ 	}
+@@ -141,6 +145,15 @@ func (g *Game) broadcastWithin(sender *participant, from point, msg packet, radi
+ }
+ 
+ func (s *play) socialTick() error {
++	if s.actor != nil && s.actor.allyRefresh.Swap(false) && s.actor.clan.id != 0 {
++		s.publishPeer()
++		if err := s.send(s.info()); err != nil {
++			return err
++		}
++		if err := s.sendRoster(); err != nil {
++			return err
++		}
++	}
+ 	for range 16 {
+ 		select {
+ 		case msg := <-s.inbox:
+@@ -381,6 +394,9 @@ func (s *play) bypass(b []byte) error {
+ 	if len(rest) == 0 && strings.HasPrefix(cmd, "Gludio ") {
+ 		return s.manageGludio(cmd, nil)
+ 	}
++	if len(rest) == 0 && (strings.HasPrefix(cmd, "Script AllianceMaster") || strings.Contains(cmd, "_create_ally ") || strings.HasSuffix(cmd, "_dissolve_ally")) {
++		return s.allyDialog(cmd)
++	}
+ 	if len(rest) == 0 && cmd == "RideWyvern" {
+ 		return s.wyvern()
+ 	}
+diff --git a/internal/interlude/trainer.go b/internal/interlude/trainer.go
+index 308d5fcf6a7792855a84a3ef4f3309178e234ee6..a5932e66613f2815cb2a1875f072aa89e6fcf5a4 100644
+--- a/internal/interlude/trainer.go
++++ b/internal/interlude/trainer.go
+@@ -212,6 +212,9 @@ func (s *play) learn(b []byte) error {
+ 		return s.send(packet{37})
+ 	}
+ 	kind := int32(le.Uint32(b[9:]))
++	if kind == 2 {
++		return s.learnImperium(n, b)
++	}
+ 	var list []skillLearn
+ 	switch {
+ 	case kind == 1 && n.data.Type == "Fisherman" && s.anglingData() != nil:
+diff --git a/internal/interlude/wolf_pack.go b/internal/interlude/wolf_pack.go
+index fae150b2cbf134252e9a8725ac2c85e0f2399139..04b880b49fa20436a815051986056e03846ce474 100644
+--- a/internal/interlude/wolf_pack.go
++++ b/internal/interlude/wolf_pack.go
+@@ -231,7 +231,9 @@ func (p *gamePack) loadPet(root string, control, npcID, start int32, file string
+ 			w.stats["load"] = int32(v)
+ 		}
+ 	}
+-	if !baby && control != collarID && (control < 3500 || control > 3502) {
++	// Striders use the full CT0 stat table, including float bases for career combat.
++	strider := control >= 4422 && control <= 4424
++	if !baby && !strider && control != collarID && (control < 3500 || control > 3502) {
+ 		if control == manacles {
+ 			start = 1
+ 		}
+diff --git a/internal/storage/models.go b/internal/storage/models.go
+index 7371bee4a22734c80da3a180e913dc5ee3b35619..e8a86488ec8ae9df6d5e477f4721c61208649e1a 100644
+--- a/internal/storage/models.go
++++ b/internal/storage/models.go
+@@ -112,6 +112,23 @@ type InterludeAdventure struct {
+ 	ControlID   int32 `json:"control_id"`
+ }
+ 
++type InterludeAlliance struct {
++	Leader int32  `json:"leader"`
++	Name   string `json:"name"`
++}
++
++type InterludeAllyCrest struct {
++	Leader  int32  `json:"leader"`
++	CrestID int32  `json:"crest_id"`
++	Image   []byte `json:"image"`
++}
++
++type InterludeAllyPenalty struct {
++	Clan      int32     `json:"clan"`
++	Kind      int32     `json:"kind"`
++	ExpiresAt time.Time `json:"expires_at"`
++}
++
+ type InterludeAttacker struct {
+ 	Castle    int32     `json:"castle"`
+ 	StartAt   time.Time `json:"start_at"`
+@@ -161,10 +178,12 @@ type InterludeCharacter struct {
+ }
+ 
+ type InterludeClan struct {
+-	Leader   int32  `json:"leader"`
+-	Name     string `json:"name"`
+-	Rank     int32  `json:"rank"`
+-	Alliance int32  `json:"alliance"`
++	Leader     int32  `json:"leader"`
++	Name       string `json:"name"`
++	Rank       int32  `json:"rank"`
++	Alliance   int32  `json:"alliance"`
++	Imperium   bool   `json:"imperium"`
++	Reputation int32  `json:"reputation"`
+ }
+ 
+ type InterludeClass struct {
+diff --git a/internal/storage/query.sql b/internal/storage/query.sql
+index acc26d214ddc0a1dbadd57723c674898819851a0..dce0ba769ddadaff9933204da3bc3319686a1303 100644
+--- a/internal/storage/query.sql
++++ b/internal/storage/query.sql
+@@ -640,8 +640,28 @@ SELECT (has_table_privilege('interlude_classes','SELECT')
+  AND has_column_privilege('interlude_characters','sp','UPDATE')
+  AND has_column_privilege('interlude_characters','class_id','UPDATE'))::boolean AS ready;
+ 
++-- name: MPCCRights :one
++-- Clan skills are granted by current membership, never by character training.
++SELECT COALESCE(c.rank, 0)::integer AS clan_level,
++       COALESCE(c.leader = p.object_id, false)::boolean AS clan_leader,
++       EXISTS (SELECT FROM interlude_items WHERE character_id=p.object_id AND item_id=8871 AND quantity>0 AND equipped_slot=-1) AS guide,
++       EXISTS (SELECT FROM interlude_quests WHERE character_id=p.object_id AND quest_id=247 AND stage=-1) AS noble,
++       COALESCE(c.imperium AND c.rank>=5 AND c.reputation>=0, false)::boolean AS imperium
++FROM interlude_characters p
++LEFT JOIN interlude_members m ON m.member=p.object_id
++LEFT JOIN interlude_clans c ON c.leader=m.clan
++WHERE p.object_id=$1 AND p.owner_name=$2;
++
++-- name: LearnClanImperium :execrows
++UPDATE interlude_clans c SET imperium=true
++WHERE c.leader=$1 AND c.rank>=5 AND c.reputation>=0 AND NOT c.imperium
++AND EXISTS (SELECT FROM interlude_members m WHERE m.member=c.leader AND m.clan=c.leader);
++
+ -- name: LiveClan :one
+-SELECT c.* FROM interlude_clans c JOIN interlude_members m ON c.leader=m.clan WHERE m.member=$1;
++SELECT c.leader,c.name,c.rank,c.alliance,c.imperium,c.reputation,
++ coalesce(ac.crest_id,0)::integer AS ally_crest_id
++FROM interlude_clans c JOIN interlude_members m ON c.leader=m.clan
++LEFT JOIN interlude_ally_crests ac ON ac.leader=c.alliance WHERE m.member=$1;
+ -- name: FoundClan :one
+ INSERT INTO interlude_clans(leader,name) VALUES($1,$2) ON CONFLICT DO NOTHING RETURNING leader;
+ -- name: LockClan :one
+@@ -653,7 +673,7 @@ ON CONFLICT DO NOTHING RETURNING member;
+ -- name: LeaveClan :one
+ DELETE FROM interlude_members WHERE member=$1 AND member<>clan RETURNING member;
+ -- name: RaiseClan :one
+-UPDATE interlude_clans SET rank=rank+1 WHERE leader=$1 AND rank=$2 AND rank<4 RETURNING rank;
++UPDATE interlude_clans SET rank=rank+1 WHERE leader=$1 AND rank=$2 AND rank<5 RETURNING rank;
+ -- name: PayClanSP :one
+ UPDATE interlude_characters SET sp=sp-sqlc.arg(cost)::integer WHERE object_id=$1 AND sp>=sqlc.arg(cost)::integer RETURNING sp;
+ -- name: CastleStatus :one
+@@ -669,9 +689,11 @@ DELETE FROM interlude_attackers a USING interlude_castles c WHERE a.castle=c.cas
+ -- name: SiegeClans :many
+ SELECT a.clan,a.defending,k.alliance FROM interlude_attackers a JOIN interlude_clans k ON k.leader=a.clan WHERE a.castle=$1 AND a.start_at=$2 AND NOT a.waiting;
+ -- name: ClanRoster :many
+-SELECT p.object_id,p.name,p.class_id,p.sex,p.xp,c.leader,c.name AS clan_name,c.rank
++SELECT p.object_id,p.name,p.class_id,p.sex,p.xp,c.leader,c.name AS clan_name,c.rank,c.reputation,c.alliance,coalesce(a.name,'')::text AS ally_name,
++ coalesce(ac.crest_id,0)::integer AS ally_crest_id
+ FROM interlude_members m JOIN interlude_characters p ON p.object_id=m.member
+-JOIN interlude_clans c ON c.leader=m.clan WHERE c.leader=$1
++JOIN interlude_clans c ON c.leader=m.clan LEFT JOIN interlude_alliances a ON a.leader=c.alliance
++LEFT JOIN interlude_ally_crests ac ON ac.leader=a.leader WHERE c.leader=$1
+ ORDER BY (p.object_id=c.leader) DESC,p.object_id;
+ -- name: EngraveGludio :one
+ UPDATE interlude_castles c SET lord=sqlc.arg(winner)::integer, fortifications='{}',mercenaries='[]',
+@@ -984,3 +1006,74 @@ SELECT object_id,sqlc.arg(skill)::integer,sqlc.arg(rank)::integer FROM interlude
+ WHERE owner_name=$1 AND object_id=$2 AND class_id=$3
+ ON CONFLICT(character_id,skill_id) DO UPDATE SET skill_level=excluded.skill_level
+ WHERE interlude_training.skill_level<excluded.skill_level;
++
++-- name: FoundAlliance :one
++INSERT INTO interlude_alliances(leader,name)
++SELECT c.leader,sqlc.arg(name)::text FROM interlude_clans c
++JOIN interlude_members m ON m.member=c.leader AND m.clan=c.leader
++WHERE c.leader=$1 AND c.rank>=5 AND c.alliance=0
++AND NOT EXISTS(SELECT FROM interlude_clans x WHERE x.alliance=c.leader)
++ON CONFLICT DO NOTHING RETURNING leader;
++
++-- name: AllyOffer :one
++SELECT a.name FROM interlude_alliances a
++JOIN interlude_clans c ON c.leader=a.leader AND c.alliance=a.leader
++JOIN interlude_clans guest ON guest.leader=sqlc.arg(guest) AND guest.alliance=0
++WHERE a.leader=sqlc.arg(leader) AND c.rank>=5
++AND (SELECT count(*) FROM interlude_clans x WHERE x.alliance=a.leader)<3;
++
++-- name: JoinAlliance :one
++UPDATE interlude_clans c SET alliance=sqlc.arg(ally)::integer
++WHERE c.leader=sqlc.arg(guest) AND c.alliance=0
++AND EXISTS(SELECT FROM interlude_alliances a JOIN interlude_members m ON m.member=a.leader AND m.clan=a.leader
++ WHERE a.leader=sqlc.arg(ally))
++AND EXISTS(SELECT FROM interlude_members m WHERE m.member=c.leader AND m.clan=c.leader)
++AND (SELECT count(*) FROM interlude_clans x WHERE x.alliance=sqlc.arg(ally))<3
++RETURNING c.leader;
++
++-- name: AllianceMembers :many
++SELECT a.name AS ally_name,a.leader AS ally,c.leader,c.rank,c.name AS clan_name,p.name AS leader_name,m.member
++FROM interlude_members self
++JOIN interlude_clans own ON own.leader=self.clan
++JOIN interlude_alliances a ON a.leader=own.alliance
++JOIN interlude_clans c ON c.alliance=a.leader
++JOIN interlude_characters p ON p.object_id=c.leader
++JOIN interlude_members m ON m.clan=c.leader
++WHERE self.member=$1
++ORDER BY (c.leader=a.leader) DESC,c.leader,m.member;
++
++-- name: ActiveAllyPenalty :one
++SELECT kind FROM interlude_ally_penalties WHERE clan=$1 AND expires_at>statement_timestamp();
++
++-- name: SaveAllyPenalty :exec
++INSERT INTO interlude_ally_penalties(clan,kind,expires_at) VALUES($1,$2,$3)
++ON CONFLICT(clan) DO UPDATE SET kind=excluded.kind, expires_at=excluded.expires_at;
++
++-- name: ClearAllyPenalty :exec
++DELETE FROM interlude_ally_penalties WHERE clan=$1;
++
++-- name: AllianceClanByName :one
++SELECT leader FROM interlude_clans WHERE lower(name)=lower(sqlc.arg(name)::text);
++
++-- name: DetachAllyClans :many
++UPDATE interlude_clans c SET alliance=0
++WHERE c.alliance=sqlc.arg(root)::integer
++ AND (sqlc.arg(target)::integer=0 OR c.leader=sqlc.arg(target))
++ AND EXISTS (SELECT FROM interlude_alliances a WHERE a.leader=sqlc.arg(root))
++ AND EXISTS (SELECT FROM interlude_members m WHERE m.member=sqlc.arg(actor)::integer AND m.clan=m.member)
++RETURNING c.leader;
++
++-- name: RemoveAlliance :one
++DELETE FROM interlude_alliances WHERE leader=$1 RETURNING leader;
++
++-- name: AllianceCrest :one
++SELECT image FROM interlude_ally_crests WHERE crest_id=$1;
++
++-- name: SaveAllianceCrest :one
++INSERT INTO interlude_ally_crests(leader,image)
++SELECT a.leader,sqlc.arg(image)::bytea FROM interlude_alliances a WHERE a.leader=sqlc.arg(leader)
++ON CONFLICT(leader) DO UPDATE SET crest_id=excluded.crest_id,image=excluded.image
++RETURNING crest_id;
++
++-- name: DeleteAllianceCrest :exec
++DELETE FROM interlude_ally_crests WHERE leader=$1;
+diff --git a/internal/storage/query.sql.go b/internal/storage/query.sql.go
+index cf3527cb6ed826402d44db868ed327b0a4b9f200..82c204505879930198c5ca82bb7b1b3e79853f6f 100644
+--- a/internal/storage/query.sql.go
++++ b/internal/storage/query.sql.go
+@@ -70,6 +70,17 @@ func (q *Queries) ActivateClass(ctx context.Context, arg ActivateClassParams) (i
+ 	return result.RowsAffected()
+ }
+ 
++const activeAllyPenalty = `-- name: ActiveAllyPenalty :one
++SELECT kind FROM interlude_ally_penalties WHERE clan=$1 AND expires_at>statement_timestamp()
++`
++
++func (q *Queries) ActiveAllyPenalty(ctx context.Context, clan int32) (int32, error) {
++	row := q.db.QueryRowContext(ctx, activeAllyPenalty, clan)
++	var kind int32
++	err := row.Scan(&kind)
++	return kind, err
++}
++
+ const activePet = `-- name: ActivePet :one
+ SELECT control_id, owner_name, character_id, item_id, xp, before_xp, hp, mp, fed, active, until_ms, x, y, z FROM interlude_profession_pets WHERE character_id=$1 AND owner_name=$2 AND active
+ `
+@@ -224,6 +235,101 @@ func (q *Queries) AdvanceTutorial(ctx context.Context, arg AdvanceTutorialParams
+ 	return result.RowsAffected()
+ }
+ 
++const allianceClanByName = `-- name: AllianceClanByName :one
++SELECT leader FROM interlude_clans WHERE lower(name)=lower($1::text)
++`
++
++func (q *Queries) AllianceClanByName(ctx context.Context, name string) (int32, error) {
++	row := q.db.QueryRowContext(ctx, allianceClanByName, name)
++	var leader int32
++	err := row.Scan(&leader)
++	return leader, err
++}
++
++const allianceCrest = `-- name: AllianceCrest :one
++SELECT image FROM interlude_ally_crests WHERE crest_id=$1
++`
++
++func (q *Queries) AllianceCrest(ctx context.Context, crestID int32) ([]byte, error) {
++	row := q.db.QueryRowContext(ctx, allianceCrest, crestID)
++	var image []byte
++	err := row.Scan(&image)
++	return image, err
++}
++
++const allianceMembers = `-- name: AllianceMembers :many
++SELECT a.name AS ally_name,a.leader AS ally,c.leader,c.rank,c.name AS clan_name,p.name AS leader_name,m.member
++FROM interlude_members self
++JOIN interlude_clans own ON own.leader=self.clan
++JOIN interlude_alliances a ON a.leader=own.alliance
++JOIN interlude_clans c ON c.alliance=a.leader
++JOIN interlude_characters p ON p.object_id=c.leader
++JOIN interlude_members m ON m.clan=c.leader
++WHERE self.member=$1
++ORDER BY (c.leader=a.leader) DESC,c.leader,m.member
++`
++
++type AllianceMembersRow struct {
++	AllyName   string `json:"ally_name"`
++	Ally       int32  `json:"ally"`
++	Leader     int32  `json:"leader"`
++	Rank       int32  `json:"rank"`
++	ClanName   string `json:"clan_name"`
++	LeaderName string `json:"leader_name"`
++	Member     int32  `json:"member"`
++}
++
++func (q *Queries) AllianceMembers(ctx context.Context, member int32) ([]AllianceMembersRow, error) {
++	rows, err := q.db.QueryContext(ctx, allianceMembers, member)
++	if err != nil {
++		return nil, err
++	}
++	defer rows.Close()
++	items := []AllianceMembersRow{}
++	for rows.Next() {
++		var i AllianceMembersRow
++		if err := rows.Scan(
++			&i.AllyName,
++			&i.Ally,
++			&i.Leader,
++			&i.Rank,
++			&i.ClanName,
++			&i.LeaderName,
++			&i.Member,
++		); err != nil {
++			return nil, err
++		}
++		items = append(items, i)
++	}
++	if err := rows.Close(); err != nil {
++		return nil, err
++	}
++	if err := rows.Err(); err != nil {
++		return nil, err
++	}
++	return items, nil
++}
++
++const allyOffer = `-- name: AllyOffer :one
++SELECT a.name FROM interlude_alliances a
++JOIN interlude_clans c ON c.leader=a.leader AND c.alliance=a.leader
++JOIN interlude_clans guest ON guest.leader=$1 AND guest.alliance=0
++WHERE a.leader=$2 AND c.rank>=5
++AND (SELECT count(*) FROM interlude_clans x WHERE x.alliance=a.leader)<3
++`
++
++type AllyOfferParams struct {
++	Guest  int32 `json:"guest"`
++	Leader int32 `json:"leader"`
++}
++
++func (q *Queries) AllyOffer(ctx context.Context, arg AllyOfferParams) (string, error) {
++	row := q.db.QueryRowContext(ctx, allyOffer, arg.Guest, arg.Leader)
++	var name string
++	err := row.Scan(&name)
++	return name, err
++}
++
+ const applyDefender = `-- name: ApplyDefender :one
+ INSERT INTO interlude_attackers(castle,start_at,clan,waiting)
+ SELECT c.castle,c.start_at,k.leader,true FROM interlude_castles c JOIN interlude_clans k ON k.leader=$1
+@@ -744,21 +850,27 @@ func (q *Queries) CharacterQuests(ctx context.Context, arg CharacterQuestsParams
+ }
+ 
+ const clanRoster = `-- name: ClanRoster :many
+-SELECT p.object_id,p.name,p.class_id,p.sex,p.xp,c.leader,c.name AS clan_name,c.rank
++SELECT p.object_id,p.name,p.class_id,p.sex,p.xp,c.leader,c.name AS clan_name,c.rank,c.reputation,c.alliance,coalesce(a.name,'')::text AS ally_name,
++ coalesce(ac.crest_id,0)::integer AS ally_crest_id
+ FROM interlude_members m JOIN interlude_characters p ON p.object_id=m.member
+-JOIN interlude_clans c ON c.leader=m.clan WHERE c.leader=$1
++JOIN interlude_clans c ON c.leader=m.clan LEFT JOIN interlude_alliances a ON a.leader=c.alliance
++LEFT JOIN interlude_ally_crests ac ON ac.leader=a.leader WHERE c.leader=$1
+ ORDER BY (p.object_id=c.leader) DESC,p.object_id
+ `
+ 
+ type ClanRosterRow struct {
+-	ObjectID int32  `json:"object_id"`
+-	Name     string `json:"name"`
+-	ClassID  int32  `json:"class_id"`
+-	Sex      int32  `json:"sex"`
+-	Xp       int64  `json:"xp"`
+-	Leader   int32  `json:"leader"`
+-	ClanName string `json:"clan_name"`
+-	Rank     int32  `json:"rank"`
++	ObjectID    int32  `json:"object_id"`
++	Name        string `json:"name"`
++	ClassID     int32  `json:"class_id"`
++	Sex         int32  `json:"sex"`
++	Xp          int64  `json:"xp"`
++	Leader      int32  `json:"leader"`
++	ClanName    string `json:"clan_name"`
++	Rank        int32  `json:"rank"`
++	Reputation  int32  `json:"reputation"`
++	Alliance    int32  `json:"alliance"`
++	AllyName    string `json:"ally_name"`
++	AllyCrestID int32  `json:"ally_crest_id"`
+ }
+ 
+ func (q *Queries) ClanRoster(ctx context.Context, leader int32) ([]ClanRosterRow, error) {
+@@ -779,6 +891,10 @@ func (q *Queries) ClanRoster(ctx context.Context, leader int32) ([]ClanRosterRow
+ 			&i.Leader,
+ 			&i.ClanName,
+ 			&i.Rank,
++			&i.Reputation,
++			&i.Alliance,
++			&i.AllyName,
++			&i.AllyCrestID,
+ 		); err != nil {
+ 			return nil, err
+ 		}
+@@ -845,6 +961,15 @@ func (q *Queries) ClassStorageAccess(ctx context.Context) (bool, error) {
+ 	return ready, err
+ }
+ 
++const clearAllyPenalty = `-- name: ClearAllyPenalty :exec
++DELETE FROM interlude_ally_penalties WHERE clan=$1
++`
++
++func (q *Queries) ClearAllyPenalty(ctx context.Context, clan int32) error {
++	_, err := q.db.ExecContext(ctx, clearAllyPenalty, clan)
++	return err
++}
++
+ const clearClassTraining = `-- name: ClearClassTraining :exec
+ DELETE FROM interlude_training WHERE character_id=$1
+ `
+@@ -1136,6 +1261,15 @@ func (q *Queries) DecayPet(ctx context.Context, arg DecayPetParams) (int64, erro
+ 	return column_1, err
+ }
+ 
++const deleteAllianceCrest = `-- name: DeleteAllianceCrest :exec
++DELETE FROM interlude_ally_crests WHERE leader=$1
++`
++
++func (q *Queries) DeleteAllianceCrest(ctx context.Context, leader int32) error {
++	_, err := q.db.ExecContext(ctx, deleteAllianceCrest, leader)
++	return err
++}
++
+ const deleteShortcut = `-- name: DeleteShortcut :exec
+ DELETE FROM interlude_shortcuts s USING interlude_characters c
+  WHERE s.character_id=c.object_id AND s.character_id=$1 AND c.owner_name=$2 AND s.class_slot=$3 AND s.position_id=$4
+@@ -1158,6 +1292,44 @@ func (q *Queries) DeleteShortcut(ctx context.Context, arg DeleteShortcutParams)
+ 	return err
+ }
+ 
++const detachAllyClans = `-- name: DetachAllyClans :many
++UPDATE interlude_clans c SET alliance=0
++WHERE c.alliance=$1::integer
++ AND ($2::integer=0 OR c.leader=$2)
++ AND EXISTS (SELECT FROM interlude_alliances a WHERE a.leader=$1)
++ AND EXISTS (SELECT FROM interlude_members m WHERE m.member=$3::integer AND m.clan=m.member)
++RETURNING c.leader
++`
++
++type DetachAllyClansParams struct {
++	Root   int32 `json:"root"`
++	Target int32 `json:"target"`
++	Actor  int32 `json:"actor"`
++}
++
++func (q *Queries) DetachAllyClans(ctx context.Context, arg DetachAllyClansParams) ([]int32, error) {
++	rows, err := q.db.QueryContext(ctx, detachAllyClans, arg.Root, arg.Target, arg.Actor)
++	if err != nil {
++		return nil, err
++	}
++	defer rows.Close()
++	items := []int32{}
++	for rows.Next() {
++		var leader int32
++		if err := rows.Scan(&leader); err != nil {
++			return nil, err
++		}
++		items = append(items, leader)
++	}
++	if err := rows.Close(); err != nil {
++		return nil, err
++	}
++	if err := rows.Err(); err != nil {
++		return nil, err
++	}
++	return items, nil
++}
++
+ const directoryAccess = `-- name: DirectoryAccess :one
+ SELECT EXISTS (SELECT 1 FROM player_accounts
+  WHERE username=$1 AND revision=$2 AND NOT disabled) AS allowed
+@@ -1540,6 +1712,27 @@ func (q *Queries) FormerLordAttacks(ctx context.Context, arg FormerLordAttacksPa
+ 	return err
+ }
+ 
++const foundAlliance = `-- name: FoundAlliance :one
++INSERT INTO interlude_alliances(leader,name)
++SELECT c.leader,$2::text FROM interlude_clans c
++JOIN interlude_members m ON m.member=c.leader AND m.clan=c.leader
++WHERE c.leader=$1 AND c.rank>=5 AND c.alliance=0
++AND NOT EXISTS(SELECT FROM interlude_clans x WHERE x.alliance=c.leader)
++ON CONFLICT DO NOTHING RETURNING leader
++`
++
++type FoundAllianceParams struct {
++	Leader int32  `json:"leader"`
++	Name   string `json:"name"`
++}
++
++func (q *Queries) FoundAlliance(ctx context.Context, arg FoundAllianceParams) (int32, error) {
++	row := q.db.QueryRowContext(ctx, foundAlliance, arg.Leader, arg.Name)
++	var leader int32
++	err := row.Scan(&leader)
++	return leader, err
++}
++
+ const foundClan = `-- name: FoundClan :one
+ INSERT INTO interlude_clans(leader,name) VALUES($1,$2) ON CONFLICT DO NOTHING RETURNING leader
+ `
+@@ -2073,6 +2266,42 @@ func (q *Queries) IssueLogin(ctx context.Context, arg IssueLoginParams) (int64,
+ 	return result.RowsAffected()
+ }
+ 
++const joinAlliance = `-- name: JoinAlliance :one
++UPDATE interlude_clans c SET alliance=$1::integer
++WHERE c.leader=$2 AND c.alliance=0
++AND EXISTS(SELECT FROM interlude_alliances a JOIN interlude_members m ON m.member=a.leader AND m.clan=a.leader
++ WHERE a.leader=$1)
++AND EXISTS(SELECT FROM interlude_members m WHERE m.member=c.leader AND m.clan=c.leader)
++AND (SELECT count(*) FROM interlude_clans x WHERE x.alliance=$1)<3
++RETURNING c.leader
++`
++
++type JoinAllianceParams struct {
++	Ally  int32 `json:"ally"`
++	Guest int32 `json:"guest"`
++}
++
++func (q *Queries) JoinAlliance(ctx context.Context, arg JoinAllianceParams) (int32, error) {
++	row := q.db.QueryRowContext(ctx, joinAlliance, arg.Ally, arg.Guest)
++	var leader int32
++	err := row.Scan(&leader)
++	return leader, err
++}
++
++const learnClanImperium = `-- name: LearnClanImperium :execrows
++UPDATE interlude_clans c SET imperium=true
++WHERE c.leader=$1 AND c.rank>=5 AND c.reputation>=0 AND NOT c.imperium
++AND EXISTS (SELECT FROM interlude_members m WHERE m.member=c.leader AND m.clan=c.leader)
++`
++
++func (q *Queries) LearnClanImperium(ctx context.Context, leader int32) (int64, error) {
++	result, err := q.db.ExecContext(ctx, learnClanImperium, leader)
++	if err != nil {
++		return 0, err
++	}
++	return result.RowsAffected()
++}
++
+ const learnedSkills = `-- name: LearnedSkills :many
+ SELECT s.character_id, s.skill_id, s.skill_level FROM interlude_training s JOIN interlude_characters c ON c.object_id=s.character_id
+ WHERE c.owner_name=$1 AND c.object_id=$2 ORDER BY s.skill_id
+@@ -2275,17 +2504,33 @@ func (q *Queries) ListShortcuts(ctx context.Context, arg ListShortcutsParams) ([
+ }
+ 
+ const liveClan = `-- name: LiveClan :one
+-SELECT c.leader, c.name, c.rank, c.alliance FROM interlude_clans c JOIN interlude_members m ON c.leader=m.clan WHERE m.member=$1
++SELECT c.leader,c.name,c.rank,c.alliance,c.imperium,c.reputation,
++ coalesce(ac.crest_id,0)::integer AS ally_crest_id
++FROM interlude_clans c JOIN interlude_members m ON c.leader=m.clan
++LEFT JOIN interlude_ally_crests ac ON ac.leader=c.alliance WHERE m.member=$1
+ `
+ 
+-func (q *Queries) LiveClan(ctx context.Context, member int32) (InterludeClan, error) {
++type LiveClanRow struct {
++	Leader      int32  `json:"leader"`
++	Name        string `json:"name"`
++	Rank        int32  `json:"rank"`
++	Alliance    int32  `json:"alliance"`
++	Imperium    bool   `json:"imperium"`
++	Reputation  int32  `json:"reputation"`
++	AllyCrestID int32  `json:"ally_crest_id"`
++}
++
++func (q *Queries) LiveClan(ctx context.Context, member int32) (LiveClanRow, error) {
+ 	row := q.db.QueryRowContext(ctx, liveClan, member)
+-	var i InterludeClan
++	var i LiveClanRow
+ 	err := row.Scan(
+ 		&i.Leader,
+ 		&i.Name,
+ 		&i.Rank,
+ 		&i.Alliance,
++		&i.Imperium,
++		&i.Reputation,
++		&i.AllyCrestID,
+ 	)
+ 	return i, err
+ }
+@@ -2445,7 +2690,7 @@ func (q *Queries) LockBowItems(ctx context.Context, arg LockBowItemsParams) ([]I
+ }
+ 
+ const lockClan = `-- name: LockClan :one
+-SELECT leader, name, rank, alliance FROM interlude_clans WHERE leader=$1 FOR UPDATE
++SELECT leader, name, rank, alliance, imperium, reputation FROM interlude_clans WHERE leader=$1 FOR UPDATE
+ `
+ 
+ func (q *Queries) LockClan(ctx context.Context, leader int32) (InterludeClan, error) {
+@@ -2456,6 +2701,8 @@ func (q *Queries) LockClan(ctx context.Context, leader int32) (InterludeClan, er
+ 		&i.Name,
+ 		&i.Rank,
+ 		&i.Alliance,
++		&i.Imperium,
++		&i.Reputation,
+ 	)
+ 	return i, err
+ }
+@@ -2923,6 +3170,45 @@ func (q *Queries) LockWorkshopRecipe(ctx context.Context, arg LockWorkshopRecipe
+ 	return recipe_id, err
+ }
+ 
++const mPCCRights = `-- name: MPCCRights :one
++SELECT COALESCE(c.rank, 0)::integer AS clan_level,
++       COALESCE(c.leader = p.object_id, false)::boolean AS clan_leader,
++       EXISTS (SELECT FROM interlude_items WHERE character_id=p.object_id AND item_id=8871 AND quantity>0 AND equipped_slot=-1) AS guide,
++       EXISTS (SELECT FROM interlude_quests WHERE character_id=p.object_id AND quest_id=247 AND stage=-1) AS noble,
++       COALESCE(c.imperium AND c.rank>=5 AND c.reputation>=0, false)::boolean AS imperium
++FROM interlude_characters p
++LEFT JOIN interlude_members m ON m.member=p.object_id
++LEFT JOIN interlude_clans c ON c.leader=m.clan
++WHERE p.object_id=$1 AND p.owner_name=$2
++`
++
++type MPCCRightsParams struct {
++	ObjectID  int32  `json:"object_id"`
++	OwnerName string `json:"owner_name"`
++}
++
++type MPCCRightsRow struct {
++	ClanLevel  int32 `json:"clan_level"`
++	ClanLeader bool  `json:"clan_leader"`
++	Guide      bool  `json:"guide"`
++	Noble      bool  `json:"noble"`
++	Imperium   bool  `json:"imperium"`
++}
++
++// Clan skills are granted by current membership, never by character training.
++func (q *Queries) MPCCRights(ctx context.Context, arg MPCCRightsParams) (MPCCRightsRow, error) {
++	row := q.db.QueryRowContext(ctx, mPCCRights, arg.ObjectID, arg.OwnerName)
++	var i MPCCRightsRow
++	err := row.Scan(
++		&i.ClanLevel,
++		&i.ClanLeader,
++		&i.Guide,
++		&i.Noble,
++		&i.Imperium,
++	)
++	return i, err
++}
++
+ const marketPetControl = `-- name: MarketPetControl :one
+ SELECT EXISTS (
+  SELECT control_id FROM interlude_profession_pets WHERE control_id=$1::integer
+@@ -3368,7 +3654,7 @@ func (q *Queries) RaidTimerAccess(ctx context.Context) (sql.NullBool, error) {
+ }
+ 
+ const raiseClan = `-- name: RaiseClan :one
+-UPDATE interlude_clans SET rank=rank+1 WHERE leader=$1 AND rank=$2 AND rank<4 RETURNING rank
++UPDATE interlude_clans SET rank=rank+1 WHERE leader=$1 AND rank=$2 AND rank<5 RETURNING rank
+ `
+ 
+ type RaiseClanParams struct {
+@@ -3511,6 +3797,17 @@ func (q *Queries) RejectDefender(ctx context.Context, arg RejectDefenderParams)
+ 	return clan, err
+ }
+ 
++const removeAlliance = `-- name: RemoveAlliance :one
++DELETE FROM interlude_alliances WHERE leader=$1 RETURNING leader
++`
++
++func (q *Queries) RemoveAlliance(ctx context.Context, leader int32) (int32, error) {
++	row := q.db.QueryRowContext(ctx, removeAlliance, leader)
++	var leader_2 int32
++	err := row.Scan(&leader_2)
++	return leader_2, err
++}
++
+ const removeStack = `-- name: RemoveStack :execrows
+ DELETE FROM interlude_items i USING interlude_characters c
+ WHERE c.object_id=i.character_id AND c.owner_name=$1 AND c.object_id=$2
+@@ -3770,6 +4067,41 @@ func (q *Queries) SaveActiveClass(ctx context.Context, arg SaveActiveClassParams
+ 	return result.RowsAffected()
+ }
+ 
++const saveAllianceCrest = `-- name: SaveAllianceCrest :one
++INSERT INTO interlude_ally_crests(leader,image)
++SELECT a.leader,$1::bytea FROM interlude_alliances a WHERE a.leader=$2
++ON CONFLICT(leader) DO UPDATE SET crest_id=excluded.crest_id,image=excluded.image
++RETURNING crest_id
++`
++
++type SaveAllianceCrestParams struct {
++	Image  []byte `json:"image"`
++	Leader int32  `json:"leader"`
++}
++
++func (q *Queries) SaveAllianceCrest(ctx context.Context, arg SaveAllianceCrestParams) (int32, error) {
++	row := q.db.QueryRowContext(ctx, saveAllianceCrest, arg.Image, arg.Leader)
++	var crest_id int32
++	err := row.Scan(&crest_id)
++	return crest_id, err
++}
++
++const saveAllyPenalty = `-- name: SaveAllyPenalty :exec
++INSERT INTO interlude_ally_penalties(clan,kind,expires_at) VALUES($1,$2,$3)
++ON CONFLICT(clan) DO UPDATE SET kind=excluded.kind, expires_at=excluded.expires_at
++`
++
++type SaveAllyPenaltyParams struct {
++	Clan      int32     `json:"clan"`
++	Kind      int32     `json:"kind"`
++	ExpiresAt time.Time `json:"expires_at"`
++}
++
++func (q *Queries) SaveAllyPenalty(ctx context.Context, arg SaveAllyPenaltyParams) error {
++	_, err := q.db.ExecContext(ctx, saveAllyPenalty, arg.Clan, arg.Kind, arg.ExpiresAt)
++	return err
++}
++
+ const saveFishingChampionship = `-- name: SaveFishingChampionship :exec
+ UPDATE interlude_fishing_championship SET standings = $1 WHERE singleton
+ `
+diff --git a/migrations/068_alliances.sql b/migrations/068_alliances.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..d250a17cec3a6558622ec0e7d8808bf5966c94c0
+--- /dev/null
++++ b/migrations/068_alliances.sql
+@@ -0,0 +1,44 @@
++-- +goose Up
++SET LOCAL lock_timeout='3s';
++CREATE TABLE public.interlude_alliances (
++ leader integer PRIMARY KEY REFERENCES public.interlude_clans(leader),
++ name text NOT NULL CHECK(name ~ '^[A-Za-z0-9]{2,16}$')
++);
++CREATE UNIQUE INDEX interlude_alliance_name ON public.interlude_alliances(lower(name));
++CREATE INDEX interlude_clans_ally ON public.interlude_clans(alliance) WHERE alliance<>0;
++-- +goose StatementBegin
++DO $$
++DECLARE ns text; role_name text;
++BEGIN
++ FOR ns IN SELECT 'public' UNION ALL SELECT 'world_'||id FROM public.game_servers WHERE chronicle='interlude' AND id<>1 LOOP
++  IF ns<>'public' THEN
++   -- Worlds predating 050/051 need their base clan schema restored separately.
++   IF NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid=to_regclass(format('%I.interlude_clans',ns))
++     AND attname='alliance' AND NOT attisdropped) THEN CONTINUE; END IF;
++   EXECUTE format('CREATE TABLE %1$I.interlude_alliances (LIKE public.interlude_alliances INCLUDING ALL,
++     FOREIGN KEY(leader) REFERENCES %1$I.interlude_clans(leader))',ns);
++   EXECUTE format('CREATE INDEX interlude_clans_ally ON %I.interlude_clans(alliance) WHERE alliance<>0',ns);
++  END IF;
++  FOR role_name IN SELECT rolname FROM pg_roles WHERE rolname IN ('sologin','l2solo_game') LOOP
++   EXECUTE format('GRANT SELECT,INSERT ON %I.interlude_alliances TO %I',ns,role_name);
++  END LOOP;
++ END LOOP;
++END $$;
++-- +goose StatementEnd
++
++-- +goose Down
++SET LOCAL lock_timeout='3s';
++-- +goose StatementBegin
++DO $$
++DECLARE ns text; used boolean;
++BEGIN
++ FOR ns IN SELECT 'public' UNION ALL SELECT 'world_'||id FROM public.game_servers WHERE chronicle='interlude' AND id<>1 LOOP
++  IF to_regclass(format('%I.interlude_alliances',ns)) IS NULL THEN CONTINUE; END IF;
++  EXECUTE format('LOCK TABLE %I.interlude_alliances IN ACCESS EXCLUSIVE MODE',ns);
++  EXECUTE format('SELECT EXISTS(SELECT FROM %I.interlude_alliances)',ns) INTO used;
++  IF used THEN RAISE EXCEPTION 'Archive alliances before downgrade'; END IF;
++  EXECUTE format('DROP TABLE %I.interlude_alliances',ns);
++  EXECUTE format('DROP INDEX IF EXISTS %I.interlude_clans_ally',ns);
++ END LOOP;
++END $$;
++-- +goose StatementEnd
+diff --git a/migrations/069_clan_imperium.sql b/migrations/069_clan_imperium.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..7b61b6b9d98f8b829a92269a041687aaa9eea7ef
+--- /dev/null
++++ b/migrations/069_clan_imperium.sql
+@@ -0,0 +1,39 @@
++-- +goose Up
++-- Apply after 068_alliances. New worlds clone public.interlude_clans (040).
++SET LOCAL lock_timeout='3s';
++ALTER TABLE public.interlude_clans
++ ADD COLUMN imperium boolean NOT NULL DEFAULT false,
++ ADD COLUMN reputation integer NOT NULL DEFAULT 0 CHECK (reputation BETWEEN -100000000 AND 100000000);
++-- +goose StatementBegin
++DO $$
++DECLARE ns text; role_name text;
++BEGIN
++ FOR ns IN SELECT 'public' UNION ALL SELECT 'world_'||id FROM public.game_servers WHERE chronicle='interlude' AND id<>1 LOOP
++  IF to_regclass(format('%I.interlude_clans',ns)) IS NOT NULL THEN
++   IF ns<>'public' THEN
++    EXECUTE format('ALTER TABLE %I.interlude_clans ADD COLUMN imperium boolean NOT NULL DEFAULT false, ADD COLUMN reputation integer NOT NULL DEFAULT 0 CHECK (reputation BETWEEN -100000000 AND 100000000)',ns);
++   END IF;
++   FOR role_name IN SELECT rolname FROM pg_roles WHERE rolname IN ('sologin','l2solo_game') LOOP
++    EXECUTE format('GRANT UPDATE(imperium) ON %I.interlude_clans TO %I',ns,role_name);
++   END LOOP;
++  END IF;
++ END LOOP;
++END $$;
++-- +goose StatementEnd
++
++-- +goose Down
++SET LOCAL lock_timeout='3s';
++-- +goose StatementBegin
++DO $$
++DECLARE ns text; used boolean;
++BEGIN
++ FOR ns IN SELECT 'public' UNION ALL SELECT 'world_'||id FROM public.game_servers WHERE chronicle='interlude' AND id<>1 LOOP
++  IF to_regclass(format('%I.interlude_clans',ns)) IS NOT NULL THEN
++   EXECUTE format('LOCK TABLE %I.interlude_clans IN ACCESS EXCLUSIVE MODE',ns);
++   EXECUTE format('SELECT EXISTS(SELECT FROM %I.interlude_clans WHERE imperium OR reputation<>0)',ns) INTO used;
++   IF used THEN RAISE EXCEPTION 'Archive clan skills and reputation before downgrade'; END IF;
++   EXECUTE format('ALTER TABLE %I.interlude_clans DROP COLUMN imperium, DROP COLUMN reputation',ns);
++  END IF;
++ END LOOP;
++END $$;
++-- +goose StatementEnd
+diff --git a/migrations/070_alliance_penalties.sql b/migrations/070_alliance_penalties.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..bf01cdc90bbfe0e0683d23ac3d1d75165c0f2cbe
+--- /dev/null
++++ b/migrations/070_alliance_penalties.sql
+@@ -0,0 +1,44 @@
++-- +goose Up
++SET LOCAL lock_timeout='3s';
++CREATE TABLE public.interlude_ally_penalties (
++ clan integer PRIMARY KEY REFERENCES public.interlude_clans(leader) ON DELETE CASCADE,
++ kind integer NOT NULL CHECK(kind BETWEEN 1 AND 4),
++ expires_at timestamptz NOT NULL
++);
++-- +goose StatementBegin
++DO $$
++DECLARE ns text; role_name text;
++BEGIN
++ FOR ns IN SELECT 'public' UNION ALL SELECT 'world_'||id FROM public.game_servers WHERE chronicle='interlude' AND id<>1 LOOP
++  IF to_regclass(format('%I.interlude_alliances',ns)) IS NULL THEN CONTINUE; END IF;
++  IF ns<>'public' THEN
++   EXECUTE format('CREATE TABLE %1$I.interlude_ally_penalties (LIKE public.interlude_ally_penalties INCLUDING ALL,
++     FOREIGN KEY(clan) REFERENCES %1$I.interlude_clans(leader) ON DELETE CASCADE)',ns);
++  END IF;
++  FOR role_name IN SELECT rolname FROM pg_roles WHERE rolname IN ('sologin','l2solo_game') LOOP
++   EXECUTE format('GRANT SELECT,INSERT,UPDATE,DELETE ON %I.interlude_ally_penalties TO %I',ns,role_name);
++   EXECUTE format('GRANT UPDATE(alliance) ON %I.interlude_clans TO %I',ns,role_name);
++   EXECUTE format('GRANT DELETE ON %I.interlude_alliances TO %I',ns,role_name);
++  END LOOP;
++ END LOOP;
++END $$;
++-- +goose StatementEnd
++
++-- +goose Down
++SET LOCAL lock_timeout='3s';
++-- +goose StatementBegin
++DO $$
++DECLARE ns text; used boolean; role_name text;
++BEGIN
++ FOR ns IN SELECT 'public' UNION ALL SELECT 'world_'||id FROM public.game_servers WHERE chronicle='interlude' AND id<>1 LOOP
++  IF to_regclass(format('%I.interlude_ally_penalties',ns)) IS NULL THEN CONTINUE; END IF;
++  EXECUTE format('LOCK TABLE %I.interlude_ally_penalties IN ACCESS EXCLUSIVE MODE',ns);
++  EXECUTE format('SELECT EXISTS(SELECT FROM %I.interlude_ally_penalties WHERE expires_at>statement_timestamp())',ns) INTO used;
++  IF used THEN RAISE EXCEPTION 'Active alliance penalties prevent downgrade'; END IF;
++  FOR role_name IN SELECT rolname FROM pg_roles WHERE rolname IN ('sologin','l2solo_game') LOOP
++   EXECUTE format('REVOKE DELETE ON %I.interlude_alliances FROM %I',ns,role_name);
++  END LOOP;
++  EXECUTE format('DROP TABLE %I.interlude_ally_penalties',ns);
++ END LOOP;
++END $$;
++-- +goose StatementEnd
+diff --git a/migrations/071_alliance_crests.sql b/migrations/071_alliance_crests.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..dea24bc3b3436278ad51f876bf7435306f6856a0
+--- /dev/null
++++ b/migrations/071_alliance_crests.sql
+@@ -0,0 +1,43 @@
++-- +goose Up
++SET LOCAL lock_timeout='3s';
++CREATE TABLE public.interlude_ally_crests (
++ leader integer PRIMARY KEY REFERENCES public.interlude_alliances(leader) ON DELETE CASCADE,
++ crest_id integer GENERATED BY DEFAULT AS IDENTITY NOT NULL UNIQUE CHECK(crest_id>0),
++ image bytea NOT NULL CHECK(octet_length(image) BETWEEN 1 AND 192)
++);
++-- +goose StatementBegin
++DO $$
++DECLARE ns text; role_name text;
++BEGIN
++ FOR ns IN SELECT 'public' UNION ALL SELECT 'world_'||id FROM public.game_servers WHERE chronicle='interlude' AND id<>1 LOOP
++  IF to_regclass(format('%I.interlude_alliances',ns)) IS NULL THEN CONTINUE; END IF;
++  IF ns<>'public' THEN
++   -- As in 040, INCLUDING IDENTITY gives every world its own sequence.
++   EXECUTE format('CREATE TABLE %1$I.interlude_ally_crests (LIKE public.interlude_ally_crests INCLUDING ALL,
++     FOREIGN KEY(leader) REFERENCES %1$I.interlude_alliances(leader) ON DELETE CASCADE)',ns);
++  END IF;
++  FOR role_name IN SELECT rolname FROM pg_roles WHERE rolname IN ('sologin','l2solo_game') LOOP
++   EXECUTE format('GRANT SELECT,INSERT,UPDATE,DELETE ON %I.interlude_ally_crests TO %I',ns,role_name);
++   EXECUTE format('GRANT USAGE ON SEQUENCE %I.interlude_ally_crests_crest_id_seq TO %I',ns,role_name);
++  END LOOP;
++ END LOOP;
++END $$;
++-- +goose StatementEnd
++
++-- +goose Down
++SET LOCAL lock_timeout='3s';
++-- +goose StatementBegin
++DO $$
++DECLARE ns text; used boolean;
++BEGIN
++ FOR ns IN SELECT 'public' UNION ALL SELECT 'world_'||id FROM public.game_servers WHERE chronicle='interlude' AND id<>1 LOOP
++  IF to_regclass(format('%I.interlude_ally_crests',ns)) IS NULL THEN CONTINUE; END IF;
++  EXECUTE format('LOCK TABLE %I.interlude_ally_crests IN ACCESS EXCLUSIVE MODE',ns);
++  -- Even deleted crests can remain cached by clients.
++  EXECUTE format('SELECT EXISTS(SELECT FROM %1$I.interlude_ally_crests)
++    OR (SELECT is_called FROM %1$I.interlude_ally_crests_crest_id_seq)',ns) INTO used;
++  IF used THEN RAISE EXCEPTION 'Alliance crest IDs already issued. Roll back the binary and retain the schema'; END IF;
++  EXECUTE format('DROP TABLE %I.interlude_ally_crests',ns);
++ END LOOP;
++END $$;
++-- +goose StatementEnd
+diff --git a/scripts/check_clan_storage.py b/scripts/check_clan_storage.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..71351d98855261d5bb7d2f7920006693089d52da
+--- /dev/null
++++ b/scripts/check_clan_storage.py
+@@ -0,0 +1,25 @@
++"""Static check only. Run from the repository root with sqlc on PATH."""
++import re
++import subprocess
++from pathlib import Path
++
++subprocess.run(["sqlc", "--no-remote", "diff"], check=True)
++storage = Path("internal/storage")
++queries = (storage / "query.sql.go").read_text()
++models = (storage / "models.go").read_text()
++clan = "Leader Name Rank Alliance Imperium Reputation"
++for name, model, fields in [
++    ("LockClan", "InterludeClan", clan),
++    ("LiveClan", "LiveClanRow", clan + " AllyCrestID"),
++    ("ClanRoster", "ClanRosterRow",
++     "ObjectID Name ClassID Sex Xp Leader ClanName Rank Reputation Alliance AllyName AllyCrestID"),
++]:
++    definition = (models + queries).split(f"type {model} struct {{", 1)[1].split("\n}", 1)[0]
++    method = queries.split(f"func (q *Queries) {name}(", 1)[1].split("\n}", 1)[0]
++    columns = re.findall(r"^\s+(\w+)\s", definition, re.M)
++    scan = re.findall(r"&i\.(\w+)", method)
++    if columns != fields.split() or scan != columns:
++        raise SystemExit(f"{name} mismatch: model={columns} scan={scan}")
++for name in ("LearnClanImperium", "JoinAlliance", "MPCCRights", "SaveAllianceCrest"):
++    if queries.count(f"func (q *Queries) {name}(") != 1:
++        raise SystemExit(f"missing or duplicate {name}")
+diff --git a/scripts/import-ct0.py b/scripts/import-ct0.py
+index d12c3d5788ec005a2c24a83d4c220fb649b5dae9..eab1a965028e36a293f8f9ab795f03b36051a2f5 100644
+--- a/scripts/import-ct0.py
++++ b/scripts/import-ct0.py
+@@ -80,6 +80,7 @@ allowed = re.compile(
+     r"scripts/quests/Q00420_LittleWing/(?:30608-0[1-6]|30610-(?:0[1-9]|1[0-4])|30711-(?:0[1-9]|10)|30747-(?:0[1-9]|1[0-5]|14t)|(?:30748|30749|30752)-0[1-5]|(?:30750|30751)-0[1-6]|30829-0[1-4])\.htm|html/petmanager/30829\.htm|"
+     r"scripts/quests/Q00419_GetAPet/(?:(?:30072|30091)-0[12]|30256-0[1-3]|30731-(?:0[1-9]|1[0-6]|2[0-9]|3[0-3]))\.htm|html/petmanager/30731\.htm|"
+     r"scripts/quests/Q00418_PathOfTheArtisan/(?:30298-0[1-7]|30317-(?:0[1-9]|1[0-2])|30527-(?:0[1-9]|02a|08[ab]|09a)|30531-0[1-5]|31956-0[1-4]|31963-(?:0[1-9]|06a|10)|32052-(?:0[1-9]|02a|06a|1[01]))\.htm|"
++    r"scripts/village_master/AllianceMaster/9001-0[1-4]\.htm|"
+     r"scripts/village_master/DwarfWarehouseChange2/30511-(?:0[1-9]|1[0-2])\.htm|"
+     r"scripts/ai/areas/(?:KetraOrcOutpust/KetraOrcSupport/(?:31371-(?:no|friend)|31372-0[134])|VarkaSilenosBarracks/VarkaSilenosSupport/(?:31378-(?:no|friend)|31379-0[134]))\.html|"
+     r"scripts/quests/(?:Q00605_AllianceWithKetraOrcs|Q00611_AllianceWithVarkaSilenos|Q00609_MagicalPowerOfWaterPart1|Q00615_MagicalPowerOfFirePart1|Q00624_TheFinestIngredientsPart1)/[0-9]+-[0-9]+[a-z]?\.html?|"
+diff --git a/scripts/install-debian.sh b/scripts/install-debian.sh
+index 96168bd43267148636d377a02953048733e8d1dd..46d345d17f8826fd62ea9198f2051a26c8e61b01 100644
+--- a/scripts/install-debian.sh
++++ b/scripts/install-debian.sh
+@@ -50,8 +50,12 @@ GRANT SELECT(character_id,owner_name,enabled,revision) ON interlude_gm_events TO
+ GRANT SELECT(object_id,owner_name,name) ON interlude_characters TO soloapp;
+ GRANT SELECT, INSERT(character_id,owner_name,character_name,revision,enabled,actor) ON interlude_gm_events TO soloapp;
+ GRANT SELECT, INSERT, UPDATE ON interlude_classes, interlude_profession_pets TO sologin;
+-GRANT SELECT, INSERT, UPDATE(rank) ON interlude_clans TO sologin;
++GRANT SELECT, INSERT, UPDATE(rank,alliance,imperium) ON interlude_clans TO sologin;
+ GRANT SELECT, INSERT, DELETE ON interlude_members TO sologin;
++GRANT SELECT, INSERT, DELETE ON interlude_alliances TO sologin;
++GRANT SELECT, INSERT, UPDATE, DELETE ON interlude_ally_penalties TO sologin;
++GRANT SELECT, INSERT, UPDATE, DELETE ON interlude_ally_crests TO sologin;
++GRANT USAGE ON SEQUENCE interlude_ally_crests_crest_id_seq TO sologin;
+ GRANT SELECT, UPDATE(lord,phase,fortifications,mercenaries,start_at) ON interlude_castles TO sologin;
+ GRANT SELECT, INSERT, UPDATE(defending,waiting), DELETE ON interlude_attackers TO sologin;
+ GRANT SELECT ON interlude_cabal TO sologin;
