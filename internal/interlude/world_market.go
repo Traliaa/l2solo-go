@@ -28,6 +28,9 @@ func (t *worldTrio) market(now time.Time) error {
 	if t.peerTrade.pending != nil || t.specialtyLoading() {
 		return nil
 	}
+	if ran, err := t.recipeDepotPulse(now); ran || err != nil {
+		return err
+	}
 	if t.g.server.ID != 1 || !t.g.report.Warsmith || len(t.members) == 0 || now.Before(t.nextMarket) {
 		return nil
 	}
