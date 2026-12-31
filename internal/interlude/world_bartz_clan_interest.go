@@ -29,7 +29,8 @@ func (s *play) clanInterestValidLocked(q botQuestion, c clanRecord) bool {
 		h.clan != c || !c.leader || h.id <= 0 || h.bartzClanID() != h.id || c.rank < 0 || c.rank > 8 ||
 		!b.worldHunter || g.chat[b] == nil || g.chat[b] != s.inbox || b.here.Load() == nil ||
 		b.clan.id != 0 || b.clan.leader || b.deal != nil || q.at.Before(b.clanInvite.until) ||
-		b.invite != nil && q.at.Before(b.invite.until) || b.inRoom.Load() || !s.bartzClanFree(q.at) {
+		b.invite != nil && q.at.Before(b.invite.until) || b.inRoom.Load() ||
+		!s.bartzClanFree(q.at) && !s.bartzClanRoutineLocked(q.at) {
 		return false
 	}
 	hv, bv := h.view.Load(), b.view.Load()
@@ -77,6 +78,7 @@ func (s *play) bartzClanInterestReply(q botQuestion, id int32, sender string) bo
 			break
 		}
 	}
+	target := s.auto
 	valid := c.leader && s.clanInterestValidLocked(q, c)
 	g.mu.Unlock()
 	if !valid || !s.clanInterestSpace(q, c) {
@@ -84,7 +86,11 @@ func (s *play) bartzClanInterestReply(q botQuestion, id int32, sender string) bo
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if s.clanInterestValidLocked(q, c) && g.partySend(q.player, packet{0x4a}.ints(q.bot.id, 2).text(q.bot.name).text(clanInterestReply)) {
+	line := clanInterestReply
+	if target != nil {
+		line = clanRoutineReply
+	}
+	if s.auto == target && s.clanInterestValidLocked(q, c) && g.partySend(q.player, packet{0x4a}.ints(q.bot.id, 2).text(q.bot.name).text(line)) {
 		s.bartzReplyAfter = q.at.Add(1500 * time.Millisecond)
 	}
 	return true
