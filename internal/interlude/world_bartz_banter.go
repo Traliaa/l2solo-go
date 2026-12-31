@@ -145,6 +145,9 @@ func (w *worldTrio) finishBanter(p *huntingParty, now time.Time) {
 		return
 	}
 	a.banter.reply = nil
+	if w.rumorNetEnabled() && len(p.members) == 3 && turn.topic != "rest" {
+		turn.speaker = w.rumorResponder(p, r, turn.speaker, now)
+	}
 	for _, b := range p.members[1:] {
 		if b.actor.id == turn.speaker {
 			w.sendBanter(p, r, b, b.banterLine(turn.topic, true), now)
