@@ -74,7 +74,7 @@ func (s *play) whisper(text string, target packet) error {
 	g.mu.Lock()
 	to := g.named(target)
 	online := to != nil && to != s.actor && (!to.mapBot || to.worldHunter && !s.actor.mapBot && (g.bartzChatEnabled() || g.bartzTalkEnabled()))
-	ok := online && g.partySend(to, packet{0x4a}.ints(s.actor.id, 2).text(s.actor.name).text(text))
+	ok := online && s.queueWhisperLocked(to, text)
 	g.mu.Unlock()
 	if !online {
 		return s.send(packet{0x64}.ints(145, 0))
