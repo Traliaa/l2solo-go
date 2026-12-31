@@ -22,6 +22,7 @@ type social struct {
 	bartzReplyAfter time.Time
 	referrals       []bartzReferral
 	bartzRecent     [4]bartzRecentTopic
+	banter          bartzBanter
 	clanQuestions   bartzClanQuestions
 	clanGrowth      bartzClanGrowth
 	orderReplyAfter time.Time
