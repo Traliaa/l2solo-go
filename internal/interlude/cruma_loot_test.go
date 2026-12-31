@@ -1,6 +1,7 @@
 package interlude
 
 import (
+	"database/sql"
 	"encoding/json"
 	"testing"
 	"time"
@@ -49,7 +50,7 @@ func prepareCrumaLoot(t *testing.T, root string, s *play, n *npc, mode string) *
 	return check
 }
 
-func (check *crumaLootCheck) settle(t *testing.T, s *play, now time.Time, tick func(), mode string) {
+func (check *crumaLootCheck) settle(t *testing.T, s *play, now time.Time, tick func(), mode string, open func() *sql.DB) {
 	t.Helper()
 	g := s.game
 	if check.draws < 10 {
@@ -65,7 +66,7 @@ func (check *crumaLootCheck) settle(t *testing.T, s *play, now time.Time, tick f
 		t.Fatal("continued after recipe", check.draws)
 	}
 	var drop *pile
-	if mode == "ground" {
+	if mode == "ground" || mode == "restart" {
 		if len(g.ground.items) != 1 {
 			t.Fatal("ground drops", len(g.ground.items))
 		}
@@ -83,6 +84,12 @@ func (check *crumaLootCheck) settle(t *testing.T, s *play, now time.Time, tick f
 			t.Fatal("ground commit", copies, err)
 		}
 		checkCrumaStranger(t, s, drop, now)
+		if mode == "restart" {
+			// Synchronize the XP receipt before disconnecting. Ground loot is still younger than 500 ms.
+			tick()
+			checkCrumaRestart(t, s, drop, open)
+			return
+		}
 	}
 	for i := 0; i < 50 && s.count(1805) == 0; i++ {
 		tick()
@@ -94,8 +101,17 @@ func (check *crumaLootCheck) settle(t *testing.T, s *play, now time.Time, tick f
 		if err := s.processAt(s.ctx, packet{4}.ints(drop.id, 0, 0, 0).bytes(0), now.Add(11*time.Second)); err != nil {
 			t.Fatal(err)
 		}
-		if err := g.stageSolo(s.ctx, soloPickup{OwnerName: s.user, CharacterID: s.actor.id, ItemID: 1805, Amount: 1, Token: drop.token}); err == nil {
-			t.Fatal("consumed token replay")
+		plan := soloPickup{OwnerName: s.user, CharacterID: s.actor.id, ItemID: 1805, Amount: 1, Token: drop.token}
+		if err := g.stageSolo(s.ctx, plan); err != nil {
+			t.Fatal("repeat reservation", err)
+		}
+		receipt, err := g.deliverSolo(s.ctx, s.user, drop.token)
+		if err != nil || receipt.ObjectID != s.itemObject(1805) {
+			t.Fatal("different receipt", err)
+		}
+		plan.Amount++
+		if err := g.stageSolo(s.ctx, plan); err == nil {
+			t.Fatal("conflicting receipt")
 		}
 	}
 	if err := g.resumeSolo(s.ctx, s.user); err != nil {
@@ -131,5 +147,58 @@ func checkCrumaStranger(t *testing.T, owner *play, v *pile, now time.Time) {
 		if row.ItemID == 1805 {
 			t.Fatal("foreign receipt")
 		}
+	}
+}
+
+// Use separate database connections and empty ground stores at both crash boundaries.
+func checkCrumaRestart(t *testing.T, s *play, v *pile, open func() *sql.DB) {
+	t.Helper()
+	restore := func() (*Game, *pile) {
+		t.Helper()
+		db := open()
+		g := &Game{db: db, q: storage.New(db)}
+		if err := g.restoreVisible(s.ctx); err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range g.ground.items {
+			if row.token == v.token {
+				return g, row
+			}
+		}
+		return g, nil
+	}
+	before, p := restore()
+	if p == nil || p.owner != s.actor.id || p.item != 1805 || p.count != 1 || !p.at.Equal(v.at) || !p.protected(v.at.Add(14*time.Second)) || p.protected(v.at.Add(15*time.Second)) {
+		t.Fatal("recovered ownership")
+	}
+	plan := soloPickup{Token: p.token, OwnerName: s.user, CharacterID: p.owner, ItemID: p.item, Amount: p.count}
+	if err := before.stageSolo(s.ctx, plan); err != nil {
+		t.Fatal("reserve", err)
+	}
+	after, stale := restore()
+	if stale != nil {
+		t.Fatal("reserved drop republished")
+	}
+	if err := s.loadBags(s.ctx); err != nil || s.count(1805) != 0 {
+		t.Fatal("premature delivery", err)
+	}
+	for range 2 {
+		if err := after.resumeSolo(s.ctx, s.user); err != nil {
+			t.Fatal("resume", err)
+		}
+	}
+	if err := s.loadBags(s.ctx); err != nil || s.count(1805) != 1 {
+		t.Fatal("missing or duplicate after recovery", err)
+	}
+	last, stale := restore()
+	if stale != nil {
+		t.Fatal("delivered drop republished")
+	}
+	row, err := last.deliverSolo(s.ctx, s.user, p.token)
+	if err != nil || row.ObjectID != s.itemObject(1805) {
+		t.Fatal("replayed receipt", err)
+	}
+	if err := s.loadBags(s.ctx); err != nil || s.count(1805) != 1 {
+		t.Fatal("duplicate after replay", err)
 	}
 }

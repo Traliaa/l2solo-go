@@ -11,7 +11,7 @@ import (
 // Exercise the ordinary 200 ms QA scheduler and the synchronous reward path.
 // A disposable database and flat tile isolate combat from room navigation.
 func checkCrumaCycle(t *testing.T, root string, d *npcData) {
-	for _, mode := range []string{"combat", "miss", "ground", "auto"} {
+	for _, mode := range []string{"combat", "miss", "ground", "auto", "restart"} {
 		t.Run(mode, func(t *testing.T) { runCrumaHunt(t, root, d, mode) })
 	}
 }
@@ -140,9 +140,9 @@ func runCrumaHunt(t *testing.T, root string, d *npcData, mode string) {
 		t.Fatal("cycle", slots, sleeping, woke, resumed, hits, after, n.hp, n.resolving, n.revive.Sub(now), s.health, s.target)
 	}
 	if recipe != nil {
-		recipe.settle(t, s, now, tick, mode)
+		recipe.settle(t, s, now, tick, mode, open)
 	}
-	for i := 0; i < 6; i++ {
+	for i := 0; i < 6 && mode != "restart"; i++ {
 		tick()
 	}
 	if s.auto != nil || len(s.pending) > 0 || a.party.focus != nil || s.selected.Xp != xp+4056 || s.selected.Sp != 17+264 {
