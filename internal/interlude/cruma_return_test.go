@@ -195,6 +195,7 @@ func checkDionReturn(t *testing.T, first *play, reader *sql.DB, root string, dat
 	}
 	verify()
 	reconnect()
+	townStart := position(s.selected)
 	walked, paid, entered, insideWalk := false, false, false, false
 	for i := 0; i < 1100; i++ {
 		before := position(s.selected)
@@ -220,8 +221,9 @@ func checkDionReturn(t *testing.T, first *play, reader *sql.DB, root string, dat
 			entered = true
 			verify()
 			reconnect()
-		case !paid && pos != before:
+		case !paid && !walked && distance2(townStart, pos) > 400:
 			walked = true
+			reconnect()
 		case entered && !insideWalk && distance3(pos, ponti.point) > 500:
 			insideWalk = true
 			reconnect()
@@ -229,11 +231,13 @@ func checkDionReturn(t *testing.T, first *play, reader *sql.DB, root string, dat
 		if s.count(57) != balance {
 			t.Fatal("duplicate fare", s.count(57), balance)
 		}
-		if insideWalk && s.qaTravel.crumaField && s.target == target.id && (s.auto == target || s.closingOn != nil) {
+		if insideWalk && s.qaTravel.crumaField && s.target == target.id && target.hp < hp {
+			must(a.session.close())
+			verify()
 			return
 		}
 	}
-	t.Fatal("return stalled", position(s.selected), walked, paid, entered, insideWalk, s.qaShotScroll(), s.target, len(s.visible), a.party.trip != nil, s.qaMiss != nil)
+	t.Fatal("return stalled", position(s.selected), walked, paid, entered, insideWalk, s.qaShotScroll(), s.target, len(s.visible), a.party.trip != nil, s.qaMiss != nil, target.hp, hp, s.qaTravel.crumaField)
 }
 
 func TestQAMaterialWalkClock(t *testing.T) {
