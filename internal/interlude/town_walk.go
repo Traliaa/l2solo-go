@@ -113,7 +113,7 @@ func (n *npc) stepTown(g *region, now time.Time) {
 		var to point
 		if pet {
 			w.next = now.Add(5 * time.Second)
-			to = g.getValidLocation(from, point{n.point.x + rand.Int32N(101) - 50, n.point.y + rand.Int32N(101) - 50, from.z}, geoPolicy{pathfinding: true})
+			to = g.getValidLocation(from, point{n.x + rand.Int32N(101) - 50, n.y + rand.Int32N(101) - 50, from.z}, geoPolicy{pathfinding: true})
 			if distance3(from, to) <= 20 || absDelta(from.z, to.z) > maxStep {
 				return
 			}
