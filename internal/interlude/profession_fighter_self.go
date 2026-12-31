@@ -9,7 +9,7 @@ import (
 
 // These self casts keep their spell identity through both support phases.
 func trackedFighterSelf(id int32) bool {
-	return id == 34 || id == 94 || id == 121 || id == 139 || id == 176
+	return id == 34 || id == 94 || id == 121 || id == 139 || id == 176 || id == 287
 }
 
 func fighterSelf(id int32) bool {

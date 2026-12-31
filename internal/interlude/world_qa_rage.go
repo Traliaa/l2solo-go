@@ -11,14 +11,19 @@ func (s *play) qaOrcSpirit(now time.Time, n *npc, t template) int32 {
 		return 0
 	}
 	low := s.health*100 <= 30*t.hp
-	if !low && s.health < .55*t.hp {
-		return 0
-	}
 	n.mu.Lock()
 	alive := n.hp > 0 && !n.resolving
 	n.mu.Unlock()
 	if !alive {
 		return 0
+	}
+	if !low {
+		if s.qaLionheartReady(now, n, t) {
+			return 287
+		}
+		if s.health < .55*t.hp {
+			return 0
+		}
 	}
 	var fallback int32
 	for _, d := range t.skills {

@@ -47,7 +47,7 @@ jobs:
           done
           PGPASSWORD="$QA_CART_PASSWORD" psql -h 127.0.0.1 -p "$QA_CART_PORT" -U postgres -v ON_ERROR_STOP=1 \
             -c "CREATE ROLE qa_cart LOGIN PASSWORD '$QA_CART_PASSWORD'"
-          go test -v -count=1 -run '^Test(Rage|Guts|Frenzy|BattleRoar|Bandage|QAVital|QAHealth)Training$' ./internal/interlude
+          go test -v -count=1 -run '^Test(Lionheart|Rage|Guts|Frenzy|BattleRoar|Bandage|QAVital|QAHealth)Training$' ./internal/interlude
       - name: Test release gate
         run: python3 -m unittest discover -s ops
       - name: Build deployment binary with embedded Svelte

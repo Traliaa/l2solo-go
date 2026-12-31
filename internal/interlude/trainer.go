@@ -175,6 +175,15 @@ func orcSpiritLesson(class int32, v skillLearn) bool {
 	return v.NPC && !v.Auto && v.Cost > 0 && len(v.Books) == 0 && v.Level == v.Def.DisplayLevel && v.Def.ID == v.ID && orcSpiritRank(class, v.Def) && v.Required == v.Def.Attack.magicLevel
 }
 
+func orcLionheartClass(class int32) bool {
+	return class == 45 || class == 46 || class == 113
+}
+
+func orcLionheartLesson(class int32, v skillLearn) bool {
+	return v.ID == 287 && v.NPC && !v.Auto && v.Cost > 0 && len(v.Books) == 0 &&
+		v.Level == v.Def.DisplayLevel && lionheartRank(class, v.Def) && v.Required == v.Def.Attack.magicLevel
+}
+
 func battleRoarLesson(class int32, v skillLearn) bool {
 	return v.ID == 121 && v.NPC && !v.Auto && v.Cost > 0 && len(v.Books) == 0 &&
 		v.Level == v.Def.DisplayLevel && battleRoarRank(class, v.Def) && v.Required == v.Def.Attack.magicLevel
@@ -196,6 +205,10 @@ func (s *play) lessons(t template, known map[int32]int32) []skillLearn {
 			continue
 		}
 		if promotedFighter(t.class) && t.class != 4 && t.class != 5 && v.Def.ID == 0 {
+			continue
+		}
+		// The human Warrior line also learns Lionheart through the default branch.
+		if v.ID == 287 && orcLionheartClass(t.class) && (s.game.careers == nil || !orcLionheartLesson(t.class, v)) {
 			continue
 		}
 		// Only offer ranks whose effects are executable. Never charge for a placeholder.
@@ -477,6 +490,8 @@ func (s *play) learn(b []byte) error {
 			// Only Wind Strike I is innate among the starting mystics' multi-rank spells.
 			requiresPrevious := mystic && (v.ID != 1177 || v.Level != 2) || equipmentMastery(v.ID) || firstPassive(&v) || advancedDwarf(c.ClassID) && dwarfCombatSkill(v.ID)
 			switch v.ID {
+			case 287:
+				requiresPrevious = requiresPrevious || orcLionheartClass(c.ClassID)
 			case 211, 212:
 				// The Orc trees start at rank 1, but firstPassive stops at 40.
 				requiresPrevious = requiresPrevious || c.ClassID == 46
