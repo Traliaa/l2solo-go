@@ -116,7 +116,7 @@ func (f *bartzClanPledge) checkLocked(ctx context.Context, q *storage.Queries, o
 	if live.Leader != owner || live.Name != f.leader.actor.clan.name || live.Rank < 1 {
 		return errRefused
 	}
-	return nil
+	return f.checkClanBotsOnly(ctx, q, live)
 }
 
 func bartzFundRoom(stored bag, amount int32) bool {
