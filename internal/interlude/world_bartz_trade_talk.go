@@ -152,6 +152,9 @@ func (s *play) bartzTradeReply(q botQuestion, id int32, sender string) bool {
 	if player == nil || q.player != nil && player != q.player {
 		return true
 	}
+	if s.walletReplyLocked(player, key, q.at) {
+		return true
+	}
 	var old *bartzTradeQuestion
 	for i := range s.tradeQuestions {
 		v := &s.tradeQuestions[i]
