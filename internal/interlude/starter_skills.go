@@ -59,6 +59,11 @@ func (t template) mortalBlow(w *attackSkill, attack, dex, pos, def, spread float
 }
 
 func (q *shieldInbox) takeHealing() (float64, int32, int32) {
+	hp, cure, bleed, _ := q.takeWitnessHealing()
+	return hp, cure, bleed
+}
+
+func (q *shieldInbox) takeWitnessHealing() (float64, int32, int32, *witnessCast) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	hp := q.healing
@@ -67,7 +72,12 @@ func (q *shieldInbox) takeHealing() (float64, int32, int32) {
 	q.cure = 0
 	bleed := q.bleed
 	q.bleed = 0
-	return hp, cure, bleed
+	cast := q.witness
+	q.witness = nil
+	if q.witnessAmount != hp {
+		cast = nil
+	}
+	return hp, cure, bleed, cast
 }
 func (w *attackSkill) restoration(magic, shot float64) float64 {
 	mul, bonus := 2.0, 0.0
@@ -127,11 +137,18 @@ func (s *play) finishRestoration(h impact) error {
 		}
 		switch w.id {
 		case 1013:
-			a.shields.pending = append(a.shields.pending, shieldDelivery{recharge: w})
+			d := shieldDelivery{recharge: w}
+			if len(a.shields.pending) < 8 {
+				d.witness = h.witness
+			}
+			a.shields.pending = append(a.shields.pending, d)
 		case 1217:
 			s.queueGreater(&a.shields, h, amount)
 		default:
 			a.shields.healing += amount
+		}
+		if w.id != 1013 {
+			a.shields.noteWitness(h.witness, amount)
 		}
 		if w.id == 1020 {
 			a.shields.bleed = max(a.shields.bleed, w.cure)
@@ -158,6 +175,7 @@ func (s *play) finishRestoration(h impact) error {
 					} else {
 						q.healing += amount
 					}
+					q.noteWitness(h.witness, amount)
 				}
 				q.mu.Unlock()
 			}

@@ -86,6 +86,9 @@ func (s *play) castAt(now time.Time, n *npc, t template, w *attackSkill, peer kn
 	s.mp -= w.initial
 	s.ready = now.Add(time.Duration(hit) * time.Millisecond)
 	h := impact{recipient: peer, target: n, at: s.ready, spell: w, shot: shot}
+	if w.heal > 0 && (peer.actor != nil || partyHeal(w.id)) {
+		h.witness = s.beginWitness(t, w, peer.actor, now)
+	}
 	if id != c.ObjectID && peer.actor == nil && n == nil {
 		h.servitorID = id
 		h.charged = shot > 1

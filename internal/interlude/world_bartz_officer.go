@@ -40,10 +40,8 @@ func (l *officerLink) add(now time.Time, delta int) {
 	l.last = now
 }
 func (l *officerLink) victory(now time.Time, lead, raid, rescue bool) {
-	if rescue && now.Sub(l.help) >= 90*time.Second {
-		l.help = now
-		l.aids++
-		l.add(now, 4)
+	if rescue {
+		l.aid(now, 4)
 	}
 	l.kills++
 	if !raid && !lead && l.kills < 2 {
