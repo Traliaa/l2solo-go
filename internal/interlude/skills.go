@@ -394,7 +394,7 @@ type attackSkill struct {
 	consumeID, consumeCount                                                     int32
 	elementPower                                                                int32
 	area                                                                        int32
-	cure                                                                        int32
+	cure, bleedLimit                                                            int32
 	curse                                                                       *npcCurse
 	heal, drain, blow                                                           float64
 	modifier                                                                    *attackModifier
@@ -456,7 +456,7 @@ func (d skillDefinition) resolveAttack(rank int32) (*attackSkill, error) {
 		if detectWeakness(d.ID) {
 			effect = "AttackTrait"
 		}
-		if d.ID == 461 {
+		if d.ID == 34 || d.ID == 461 {
 			effect = "DispelBySlot"
 		}
 		if err := d.bindFighterSelf(w, params); err != nil {

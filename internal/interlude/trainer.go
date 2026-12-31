@@ -164,6 +164,10 @@ func (s *play) lessons(t template, known map[int32]int32) []skillLearn {
 		}
 		// Only offer ranks whose effects are executable. Never charge for a placeholder.
 		switch v.ID {
+		case 34:
+			if s.game.careers == nil || !bandageLesson(t.class, v) {
+				continue
+			}
 		case 248:
 			eligible := t.class == 56 && v.Level == 1 || (t.class == 57 || t.class == 118) && v.Level >= 1 && v.Level <= 5
 			if s.game.careers == nil || !eligible || v.Def.ID != 248 || v.Def.DisplayLevel != v.Level || v.Def.Mode != "P" || !v.NPC || v.Auto || v.Cost <= 0 || len(v.Books) != 0 {
@@ -431,7 +435,7 @@ func (s *play) learn(b []byte) error {
 			switch v.ID {
 			case 190, 260:
 				requiresPrevious = requiresPrevious || c.ClassID == 46
-			case 45, 58, 70, 77, 91, 92, 172, 262, 1105, 1229, 1251, 1045, 1268, 1016, 1040, 1068, 1126, 15, 28, 100, 112, 191, 223, 245, 248, 255, 285, 302, 312, 320, 1368, 1031, 1069, 1172, 1201, 1151, 1380, 1395, 1398, 1159, 1231, 1217, 1219, 1013, 1020, 1401, 1402:
+			case 34, 45, 58, 70, 77, 91, 92, 148, 172, 262, 1105, 1229, 1251, 1045, 1268, 1016, 1040, 1068, 1126, 15, 28, 100, 112, 191, 223, 245, 248, 255, 285, 302, 312, 320, 1368, 1031, 1069, 1172, 1201, 1151, 1380, 1395, 1398, 1159, 1231, 1217, 1219, 1013, 1020, 1401, 1402:
 				requiresPrevious = true
 			}
 			if requiresPrevious && v.Level > 1 {
