@@ -422,7 +422,12 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 	if link {
 		t.Setenv("L2SOLO_BARTZ_MARKET_LINK", "1")
 	}
-	if tradeTalk || visitor || link {
+	balance := os.Getenv("TEST_TRIO_PEER_BALANCE") == "1"
+	if balance {
+		t.Setenv("L2SOLO_BARTZ_LAST_OFFER", "1")
+		t.Setenv("L2SOLO_BARTZ_PEER_BALANCE", "1")
+	}
+	if tradeTalk || visitor || link || balance {
 		t.Setenv("L2SOLO_BARTZ_CHAT", "1")
 		t.Setenv("L2SOLO_BARTZ_TRADETALK", "1")
 	}
@@ -505,6 +510,14 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 		testTradeWhisper(t, w, seller, buyer, now, question, want)
 		if buyer.viewedStore != viewed {
 			t.Fatal("total opened or changed the trade window")
+		}
+	}
+	if balance {
+		askTotal("почём хилки?", "осталось 10 шт. по 9 аден")
+		quote := seller.tradeQuestions[0]
+		askTotal("Хватит 85 аден?", "Не хватает 5 аден. Стоимость — 90 аден.")
+		if seller.tradeQuestions[0] != quote || buyer.viewedStore != nil {
+			t.Fatal("balance changed quote")
 		}
 	}
 	if link {
@@ -720,15 +733,18 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 	if seller.store == nil || seller.store.lines[0].qty != 6 || buyer.count(1060) != 4 {
 		t.Fatal("partial fill", seller.store, buyer.count(1060))
 	}
-	if link {
+	switch {
+	case balance:
+		askTotal("Проверить сумму 90", "Осталось только 6 шт. вместо 10.")
+	case link:
 		askTotal(fmt.Sprintf("(лот %d)", obj), fmt.Sprintf("(лот %d), 6 шт. по 9 аден.", obj))
 		if seller.tradeQuestions[0].player != nil || seller.walletTalk != nil {
 			t.Fatal("link changed dialogue")
 		}
-	} else if totals {
+	case totals:
 		askTotal("за всё?", "Продаю 6 шт. по 9 аден, итого 54 адены.")
 		askTotal("сколько за 4?", "итого 36 аден.")
-	} else if tradeTalk {
+	case tradeTalk:
 		testTradeWhisper(t, w, seller, buyer, now, "почём хилки?", "Продаю зелье здоровья, осталось 6 шт. по 9 аден")
 	}
 	order(4, 9)
