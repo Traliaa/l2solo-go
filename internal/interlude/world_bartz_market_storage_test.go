@@ -408,7 +408,11 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 	if totals {
 		t.Setenv("L2SOLO_BARTZ_TOTALS", "1")
 	}
-	tradeTalk := os.Getenv("TEST_TRIO_TRADETALK") == "1" || totals
+	wallet := os.Getenv("TEST_TRIO_WALLET_TALK") == "1"
+	if wallet {
+		t.Setenv("L2SOLO_BARTZ_WALLET_TALK", "1")
+	}
+	tradeTalk := os.Getenv("TEST_TRIO_TRADETALK") == "1" || totals || wallet
 	if tradeTalk {
 		t.Setenv("L2SOLO_BARTZ_CHAT", "1")
 		t.Setenv("L2SOLO_BARTZ_TRADETALK", "1")
@@ -489,6 +493,9 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 		if buyer.viewedStore != viewed {
 			t.Fatal("total opened or changed the trade window")
 		}
+	}
+	if wallet {
+		askTotal("Сколько адены на скупку?", "Сумма заявок — 80 аден.")
 	}
 	if totals {
 		askTotal("почём хилки?", "осталось 10 шт.")
@@ -621,7 +628,14 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 		if after || tradeTalk {
 			rows = 2
 			order(4, 8)
-			if totals {
+			if wallet {
+				askTotal("А сейчас?", "Сумма заявок — 48 аден.")
+				must(seller.loadBags(t.Context()))
+				must(buyer.loadBags(t.Context()))
+				if seller.count(57) != 49968 || buyer.count(57) != 32 || seller.count(1060) != 7 || buyer.count(1060) != 8 {
+					t.Fatal("wallet partial fill")
+				}
+			} else if totals {
 				askTotal("за всё?", "Покупаю 6 шт. по 8 аден, итого 48 аден.")
 				askTotal("сколько за 4?", "итого 32 адены.")
 			} else if tradeTalk {
@@ -645,6 +659,14 @@ func testBartzStallStorage(t *testing.T, w *worldTrio, seller, buyer *play, bid 
 			t.Fatal("bot purchase", seller.store, seller.count(1060), buyer.count(1060), seller.count(57), buyer.count(57))
 		}
 		audit("bid", 8, rows)
+		if wallet {
+			seller.bartzReplyAfter = time.Time{}
+			before := len(buyer.inbox)
+			seller.hearQuestion(packet{0x4a}.ints(buyer.actor.id, 2).text(buyer.actor.name).text("А сейчас?"))
+			if seller.walletTalk != nil || len(buyer.inbox) != before || !seller.bartzReplyAfter.IsZero() {
+				t.Fatal("closed bid kept wallet conversation")
+			}
+		}
 		if tradeTalk && seller.tradeQuestions[0].player != nil {
 			t.Fatal("closed bid kept dialogue")
 		}
