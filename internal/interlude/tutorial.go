@@ -137,22 +137,6 @@ func (s *play) restoreTutorialMark() []packet {
 	return []packet{packet{0xa1}.ints(12), questSound(), packet{0xa2}.ints(0)}
 }
 
-func tutorialHelper(id int32) int32 {
-	switch id {
-	case 30011, 30012, 30056:
-		return 30009
-	case 30018, 30020, 30021:
-		return 30019
-	case 30401, 30402, 30403:
-		return 30400
-	case 30404:
-		return 30131
-	case 30574:
-		return 30575
-	}
-	return id
-}
-
 func (s *play) firstLesson(id int32) (string, error) {
 	t := s.base()
 	shots := s.noviceShots()
@@ -180,7 +164,9 @@ func (s *play) firstLesson(id int32) (string, error) {
 			}
 			return fmt.Sprintf("%d-%02d", id, page), nil
 		}
-		if tutorialHelper(id) != v.helper {
+		// Only NPCS registers onFirstTalk. Talks also contains unused aliases.
+		isHelper := id == v.helper || id >= 30401 && id <= 30403 && v.helper == 30400 || id == 30404 && v.helper == 30131
+		if !isHelper {
 			continue
 		}
 		if t.level >= 10 || s.quest.Stage == 4 {

@@ -127,6 +127,13 @@ func TestTutorialMemoCT0(t *testing.T) {
 			}
 		}
 		login()
+		for _, id := range []int32{30011, 30012, 30056, 30018, 30020, 30021, 30574} {
+			page, err := s.firstLesson(id)
+			must(err)
+			if page != "" || s.quest.Stage != 0 {
+				t.Fatal("unregistered helper", class, id)
+			}
+		}
 		must(s.talk(helper, 0))
 		if s.quest.Stage != 1 || s.count(6353) != 0 || s.count(5789) != 0 {
 			t.Fatal("start", class, s.quest)
@@ -139,12 +146,23 @@ func TestTutorialMemoCT0(t *testing.T) {
 		kill := func() {
 			s.dropRoll = func() float64 { return .999999 }
 			must(s.land(mob, now, hp))
+			must(s.syncLoot(now))
 		}
 		kill()
 		login()
 		must(s.talk(helper, 0))
 		if s.quest.Stage != 2 || s.count(6353) != 0 || s.count(lesson.letter) != 0 || len(s.restoreTutorialMark()) != 0 {
 			t.Fatal("premature", class, s.quest)
+		}
+		// A stale exchange that reaches storage without a gem must roll
+		// back the proposed Q255 memo as well as the Q999 transition.
+		if err := s.transition(3, 6353); err == nil {
+			t.Fatal("accepted missing gem", class)
+		}
+		var rows int
+		must(reader.QueryRowContext(ctx, "SELECT count(*) FROM interlude_quests WHERE character_id=$1 AND quest_id=255", s.selected.ObjectID).Scan(&rows))
+		if rows != 0 {
+			t.Fatal("memo survived rollback", class)
 		}
 		now = now.Add(16 * time.Second)
 		if mob.health(now, 0) != hp {
