@@ -46,21 +46,17 @@ func (w *worldTrio) tryBartzClanRecruit(now time.Time) (*huntingParty, error) {
 		if lead == nil {
 			continue
 		}
-		for _, mate := range p.members {
-			if mate == lead || mate.actor.clan.id != 0 || mate.actor.clan.leader || absDelta(lead.base().level, mate.base().level) > bartzPartySpan {
-				continue
-			}
-			if promises && w.g.guildPromised(mate.actor, now) {
-				continue
-			}
-			state.recruitTurn = (index + 1) % len(w.parties)
-			state.recruit = now.Add(15 * time.Second)
-			ok, err := lead.bartzRecruitMate(mate, now)
-			if !ok || err != nil {
-				return nil, err
-			}
-			return p, nil
+		mate := w.clanRecruitChoice(p, lead, now, promises)
+		if mate == nil {
+			continue
 		}
+		state.recruitTurn = (index + 1) % len(w.parties)
+		state.recruit = now.Add(15 * time.Second)
+		ok, err := lead.bartzRecruitMate(mate, now)
+		if !ok || err != nil {
+			return nil, err
+		}
+		return p, nil
 	}
 	return nil, nil
 }
