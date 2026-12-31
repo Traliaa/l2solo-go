@@ -34,15 +34,15 @@ func TestRageLessons(t *testing.T) {
 		}
 	}
 	for _, class := range []int32{44, 47, 56, 57} {
-		if qaFirstLesson(class, 94) || rageLesson(class, first) {
+		if qaFirstLesson(class, 94) || orcSpiritLesson(class, first) {
 			t.Fatal("unrelated class", class)
 		}
 	}
-	if !rageLesson(113, second) {
+	if !orcSpiritLesson(113, second) {
 		t.Fatal("Titan lost inherited Rage II")
 	}
 	second.Required = 49
-	if rageLesson(46, second) {
+	if orcSpiritLesson(46, second) {
 		t.Fatal("tree and magic level mismatch")
 	}
 }

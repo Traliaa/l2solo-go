@@ -24,7 +24,7 @@ func TestQARageChoice(t *testing.T) {
 			now := time.Now()
 			check := func(want bool) {
 				t.Helper()
-				if got := s.qaRageReady(now, n, s.base()); got != want {
+				if got := s.qaOrcSpirit(now, n, s.base()) == 94; got != want {
 					t.Fatal(got, want)
 				}
 			}

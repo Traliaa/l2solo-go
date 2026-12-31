@@ -63,9 +63,13 @@ const rageXML = `<skill id="94" levels="2" name="Rage">
 
 func rageSkill(t *testing.T, rank int32) skillDefinition {
 	t.Helper()
+	return orcSpiritSkill(t, rank, rageXML)
+}
+func orcSpiritSkill(t *testing.T, rank int32, source string) skillDefinition {
+	t.Helper()
 	var d skillDefinition
 	var ops spiritXML
-	raw := []byte(rageXML)
+	raw := []byte(source)
 	if err := xml.Unmarshal(raw, &d); err != nil {
 		t.Fatal(err)
 	}
