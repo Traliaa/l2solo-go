@@ -12,6 +12,7 @@ func TestBattleRoarTraining(t *testing.T) {
 func TestBattleRoarLessons(t *testing.T) {
 	s := qaMidHunter(t, qaPaths[3])
 	s.game.careers = &careerPack{}
+	s.game.teachers = map[int32][]int32{30509: {45, 46}}
 	var tree []skillLearn
 	for i, row := range battleRoarPrices {
 		rank := int32(i + 1)

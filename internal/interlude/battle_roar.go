@@ -1,9 +1,10 @@
 package interlude
 
 import (
-	"l2solo/internal/interlude/profession"
 	"math"
 	"time"
+
+	"l2solo/internal/interlude/profession"
 )
 
 func battleRoarRank(class int32, d skillDefinition) bool {
