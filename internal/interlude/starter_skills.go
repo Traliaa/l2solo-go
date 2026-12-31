@@ -5,11 +5,11 @@ package interlude
 import "math"
 
 func (w *attackSkill) directMysticAttack() bool {
-	return w != nil && (w.id == 1177 || w.id == 1147 || w.id == 1090)
+	return w != nil && (w.id == 1177 || w.id == 1147 || w.id == 1090 || w.id == 70)
 }
 
 func (h impact) capturedPlayerHeal() bool {
-	return h.servitorID == 0 && h.spell != nil && (h.spell.id == 1011 || h.spell.id == 1015) && h.spell.heal > 0
+	return h.servitorID == 0 && h.spell != nil && (h.spell.id == 1011 || h.spell.id == 1015 || h.spell.id == 262) && h.spell.heal > 0
 }
 
 // MagicUseTask owns its target independently of the player's selection.
@@ -18,7 +18,7 @@ func (s *play) keepsCastTarget() bool {
 		return false
 	}
 	h := s.pending[0]
-	return s.castingStarterStrike() || h.capturedPlayerHeal() || h.target != nil && h.spell != nil && (h.spell.directMysticAttack() || wizardBolt(h.spell.id))
+	return h.spell != nil && h.spell.id == 34 || s.castingStarterStrike() || h.capturedPlayerHeal() || h.target != nil && h.spell != nil && (h.spell.directMysticAttack() || wizardBolt(h.spell.id) || h.spell.id == 223)
 }
 
 func starterAttack(id int32) bool {
@@ -29,11 +29,11 @@ func starterAttack(id int32) bool {
 	return recoverySkill(id) || greaterHeal(id) || restorative(id) || hostileMagic(id)
 }
 func restorative(id int32) bool {
-	return id == 262 || id == 1218 || id == 58 || id == 1011 || id == 1015 || id == 1027
+	return id == 45 || id == 262 || id == 1218 || id == 58 || id == 1011 || id == 1015 || id == 1027
 }
 func (w *attackSkill) selfOnly() bool {
 	switch w.id {
-	case 58, 77, 91, 438, 1007, 1027, 1219, 1402:
+	case 45, 58, 77, 91, 438, 1007, 1027, 1219, 1402:
 		return true
 	}
 	return false
@@ -74,7 +74,7 @@ func (w *attackSkill) restoration(magic, shot float64) float64 {
 	if shot == 4 {
 		mul = 4
 	}
-	if shot > 1 && w.id != 58 && w.id != 262 {
+	if shot > 1 && w.id != 45 && w.id != 58 && w.id != 262 {
 		bonus = float64(w.healShotCost)
 		if w.healShotCost == 0 {
 			bonus = float64(w.cost)

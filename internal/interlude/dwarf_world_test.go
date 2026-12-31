@@ -155,7 +155,11 @@ func TestDwarfProfessionsWorld(t *testing.T) {
 							must(s.land(target, time.Now(), 1))
 						}
 					} else {
-						must(s.land(target, time.Now(), target.maxHP))
+						now := time.Now()
+						must(s.land(target, now, target.maxHP))
+						if warsmithTrial(q) {
+							must(s.trialKillTick(now.Add(2500 * time.Millisecond)))
+						}
 					}
 				}
 			}

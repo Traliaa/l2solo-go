@@ -227,8 +227,14 @@ func (x *dwarfStep) prosperity() {
 	case "30622-04.htm":
 		if k == 8 && h(3030, 3272) {
 			x.stage = 9
-			x.clear(3030, 3272, 3023, 3273, 3274, 3275)
-			x.swap(3245)
+			x.swap(-3030, -3272, 3245)
+			// CT0 also takes up to one recipe's supplies. Normally the
+			// scroll and materials have already been spent making the key.
+			for _, v := range []craftItem{{3023, 1}, {3273, 20}, {3274, 10}, {3275, 10}} {
+				if amount := min(c(v.ID), v.Count); amount > 0 {
+					x.delta[v.ID] -= amount
+				}
+			}
 		}
 	case "kill":
 		if h(3264) {

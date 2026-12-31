@@ -151,6 +151,9 @@ func (s *play) budgetCart(items []offer, k int, shots bool, budget int32) [2]off
 		}
 	}
 	if cart != [2]offer{} && (s.bartzStock() || s.bartzShotsEnabled() || s.qaPilot) && !s.fitsStock(cart) {
+		if s.qaPilot {
+			return s.qaFitCart(cart, k)
+		}
 		return [2]offer{}
 	}
 	return cart
@@ -224,6 +227,24 @@ func (s *play) buyStock(n *npc, step courseStep) error {
 		return nil
 	}
 	if s.qaPilot && step.buy.id != 0 {
+		if step.buy.id == 1785 {
+			if !s.qaOreOrder(n, step) {
+				return nil
+			}
+			return s.process(s.ctx, packet{0x1f}.ints(step.list, 1, 1785, step.buy.count))
+		}
+		if step.buy.id == 736 {
+			if !s.qaScrollOrder(n, step, s.commandTime()) {
+				return nil
+			}
+			return s.process(s.ctx, packet{0x1f}.ints(step.list, 1, 736, 1))
+		}
+		if qaSpellbook(step.buy.id) {
+			if !s.qaBookOrder(n, step, s.commandTime()) {
+				return nil
+			}
+			return s.process(s.ctx, packet{0x1f}.ints(step.list, 1, step.buy.id, 1))
+		}
 		return s.buyQAOutfit(n, step)
 	}
 	k := s.huntShotKind()
@@ -240,6 +261,19 @@ func (s *play) buyStock(n *npc, step courseStep) error {
 			return nil
 		}
 		available = min(available, s.count(57)-run.back.fare-s.shotReserve())
+	}
+	// The original quote includes both fares. A later debit may make
+	// its cash allowance too high even when the reserve still fits.
+	if s.qaPilot {
+		cash, out, back := int64(s.count(57)), int64(run.out.fare), int64(run.back.fare)
+		if out < 0 || back < 0 {
+			return nil
+		}
+		limit := (cash+out)/10 - out - back
+		if limit <= 0 {
+			return nil
+		}
+		available = min(available, int32(limit))
 	}
 	if current := s.budgetCart(s.offers(n), k, shots, min(available, run.budget)); current != run.cart {
 		return nil

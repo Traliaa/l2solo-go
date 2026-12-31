@@ -91,10 +91,13 @@ func (t *huntingParty) chooseField(now time.Time) {
 			if now.Before(t.survey.until) && distance3(at, t.survey.avoid) < 900 && absDelta(at.z, t.survey.avoid.z) <= 64 {
 				continue
 			}
-			// An empty visibility scan can overwrite survey.avoid before
-			// the failed field's exclusion expires.
-			if lead.qaPilot && now.Before(lead.qaTravel.failedUntil) && distance3(at, lead.qaTravel.failedField) < 900 && absDelta(at.z, lead.qaTravel.failedField.z) <= 64 {
-				continue
+			retry := false
+			if lead.qaPilot && len(t.members) == 1 {
+				var skip bool
+				skip, retry = lead.qaTravel.fieldFailure(at, now)
+				if skip {
+					continue
+				}
 			}
 			if level < 20 {
 				if d > 20000 && distance3(t.origin, at) > 20000 {
@@ -110,7 +113,7 @@ func (t *huntingParty) chooseField(now time.Time) {
 			}
 			// Growth may run alone. Push failed sectors beyond the CT0 map
 			// diameter but keep the only reachable site as a last resort.
-			if len(t.failedFields) != 0 && t.bartzFailedField(at, now) {
+			if retry || len(t.failedFields) != 0 && t.bartzFailedField(at, now) {
 				cost += 1e7
 			} else if absDelta(t.home.z, at.z) <= 64 && distance3(t.home, at) <= 850 && l >= level-3 && (known || d <= 900) && (!fields || !lead.game.bartzDamageAt(t.home)) {
 				if blocked {

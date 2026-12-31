@@ -7,12 +7,12 @@ import (
 )
 
 func TestFieldRates(t *testing.T) {
-	d := npcData{Level: 1, Groups: []dropGroup{{Chance: 70, Items: []dropEntry{{ID: 57, Chance: 100}, {ID: 18, Chance: 50}}}}}
+	d := npcData{Level: 1, Groups: []dropGroup{{Chance: 70, Items: []dropEntry{{ID: 57, Chance: 50}, {ID: 18, Chance: 50}}}}}
 	for _, tc := range []struct {
 		level int32
 		roll  float64
 		want  int
-	}{{1, .34, 2}, {1, .35, 1}, {1, .7, 0}, {11, .25, 1}, {16, .11, 0}, {16, .09, 2}} {
+	}{{1, .34, 1}, {1, .35, 1}, {1, .7, 0}, {11, .25, 1}, {16, .11, 0}, {16, .09, 1}} {
 		if v := d.roll(tc.level, func() float64 { return tc.roll }); len(v) != tc.want {
 			t.Fatal(tc, v)
 		}

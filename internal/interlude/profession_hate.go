@@ -126,13 +126,20 @@ func (s *play) hateImpact(n *npc, w *attackSkill, now time.Time, roll func(int) 
 		return
 	}
 	attr := 1.
-	if w.id == 367 {
+	switch w.id {
+	case 223:
+		power := s.attackPower(w)
+		attr = n.elementBonus(&power, now)
+	case 367:
 		attr = s.spellAttribute(n, w, now)
 	}
 	n.mu.Lock()
 	if n.hp <= 0 || n.resolving {
 		n.mu.Unlock()
 		return
+	}
+	if w.id == 223 {
+		attr *= n.debuffScale(now)
 	}
 	if w.curse != nil && (w.curse.group != "STUN" || n.raid == nil) && float64(roll(100)) < w.elementChance(n.data, s.game.mods, 0, 1, attr) {
 		n.setCurse(now, w.curse, position(s.selected), s.game.geo)

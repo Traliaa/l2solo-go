@@ -245,6 +245,23 @@ func (step fighterStep) menu(dir string, id int32) (fighterMenu, error) {
 	return m, nil
 }
 
+func (m fighterMenu) knightChoice(id, class int32) string {
+	start, choice := 1, 5
+	if class == 19 {
+		start, choice = 11, 12
+	} else if class != 4 {
+		return ""
+	}
+	script := "Script " + m.script
+	from := fmt.Sprintf("%d-%02d.htm", id, start)
+	to := fmt.Sprintf("%d-%02d.htm", id, choice)
+	if m.class != 4 || !hasBypass(m.root, script) || !hasBypass(m.pages[from], script+" "+to) ||
+		!hasBypass(m.pages[to], script+" "+strconv.Itoa(int(class))) {
+		return ""
+	}
+	return to
+}
+
 // Menu files alone do not guarantee that a player can use the transfer.
 // Accept any of the original shared masters with a complete dialog path.
 func (p *gamePack) checkKnightTransfers() error {
@@ -259,17 +276,8 @@ func (p *gamePack) checkKnightTransfers() error {
 			if !ok || m.class != 4 || n.data.Type != "VillageMasterFighter" {
 				continue
 			}
-			script := "Script " + m.script
-			if !hasBypass(m.root, script) {
-				continue
-			}
-			reachable := func(start, choice, class int) bool {
-				from := fmt.Sprintf("%d-%02d.htm", id, start)
-				to := fmt.Sprintf("%d-%02d.htm", id, choice)
-				return hasBypass(m.pages[from], script+" "+to) && hasBypass(m.pages[to], script+" "+strconv.Itoa(class))
-			}
-			human = human || reachable(1, 5, 4)
-			elf = elf || reachable(11, 12, 19)
+			human = human || m.knightChoice(id, 4) != ""
+			elf = elf || m.knightChoice(id, 19) != ""
 			if human && elf {
 				return nil
 			}
@@ -348,29 +356,35 @@ func (s *play) attemptPromotion(step fighterStep) (int, error) {
 	return step.low + 2, s.promoteFighter(step)
 }
 
+func (s *play) applyPromotion(ctx context.Context, q *storage.Queries, step fighterStep) error {
+	id := s.selected.ObjectID
+	changed, e := q.PromoteFighter(ctx, storage.PromoteFighterParams{OwnerName: s.user, ObjectID: id, PreviousClass: step.parent, NextClass: step.class, MinXp: s.game.experience.ToLevel[step.level]})
+	if e != nil {
+		return e
+	}
+	if changed != 1 {
+		return errRefused
+	}
+	for _, item := range step.proofs {
+		removed, e := q.ConsumeFighterProof(ctx, storage.ConsumeFighterProofParams{OwnerName: s.user, ObjectID: id, ItemID: item})
+		if e != nil {
+			return e
+		}
+		// CT0 village masters call takeItems(..., -1) for each proof.
+		// Consume all matching unequipped stacks, require at least one.
+		if removed == 0 {
+			return errRefused
+		}
+	}
+	return s.give(ctx, q, step.coupon, 15)
+}
+
 func (s *play) promoteFighter(step fighterStep) error {
 	if step.level == 40 && s.game.classes[step.class].class != step.class {
 		return errRefused
 	}
-	id := s.selected.ObjectID
 	err := s.exchange(func(ctx context.Context, q *storage.Queries) error {
-		changed, e := q.PromoteFighter(ctx, storage.PromoteFighterParams{OwnerName: s.user, ObjectID: id, PreviousClass: step.parent, NextClass: step.class, MinXp: s.game.experience.ToLevel[step.level]})
-		if e != nil {
-			return e
-		}
-		if changed != 1 {
-			return errRefused
-		}
-		for _, item := range step.proofs {
-			removed, e := q.ConsumeFighterProof(ctx, storage.ConsumeFighterProofParams{OwnerName: s.user, ObjectID: id, ItemID: item})
-			if e != nil {
-				return e
-			}
-			if removed != 1 {
-				return errRefused
-			}
-		}
-		return s.give(ctx, q, step.coupon, 15)
+		return s.applyPromotion(ctx, q, step)
 	})
 	if err != nil {
 		return err

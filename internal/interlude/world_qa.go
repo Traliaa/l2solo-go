@@ -271,6 +271,7 @@ func (g *Game) qaLoop(ctx context.Context) error {
 		a.party.members = a.session.members
 		a.party.campus = &campus
 		a.party.qaAnchor(a.session.members[0])
+		a.session.members[0].qaResumeIvory()
 		a.snapshot()
 		reason, stop := a.watch.observe(time.Now(), a.path, a.current)
 		a.record(reason, stop, nil)

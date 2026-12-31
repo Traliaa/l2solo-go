@@ -88,6 +88,7 @@ func TestQAPapumaLowerFloor(t *testing.T) {
 }
 
 func TestQAOrcAlternativeShop(t *testing.T) {
+	t.Setenv("L2SOLO_BARTZ_SHOTS", "0")
 	t.Setenv("L2SOLO_BARTZ_STOCK", "0")
 	s := stockHunter(t, 1000, 0)
 	t.Cleanup(s.leave)
@@ -144,6 +145,23 @@ func TestQAOrcAlternativeShop(t *testing.T) {
 	if r.cart[0].price*r.cart[0].count+r.cart[1].price*r.cart[1].count+r.out.fare+r.back.fare > 100 {
 		t.Fatal("over budget")
 	}
+	t.Run("pouch reserve", func(t *testing.T) {
+		t.Setenv("L2SOLO_BARTZ_SHOTS", "1")
+		money := s.findItem(57)
+		defer func() { money.Quantity = 1000 }()
+		if s.qaOrcStock(&m, now).restock != nil || s.qaQuoteValid(&m, step, now) {
+			t.Fatal("empty trip against shot reserve")
+		}
+		money.Quantity = 3018
+		paid := s.qaOrcStock(&m, now)
+		if paid.restock == nil || paid.restock.budget != 18 || paid.restock.cart[1].count != 1 || !s.qaQuoteValid(&m, paid, now) {
+			t.Fatal("affordable charge")
+		}
+		money.Quantity--
+		if s.qaQuoteValid(&m, paid, now) || s.qaOrcStock(&m, now).restock != nil {
+			t.Fatal("one adena short")
+		}
+	})
 	// Only the first walk may start. Never fake arrival or grant goods.
 	s.visible = map[int32]*npc{papuma.id: papuma}
 	if busy, err := p.qaTripWalk(shop.point, now); err != nil || !busy || s.qaTravel.goal != tamil.point || !s.qaTravel.hasClick || s.qaTravel.lastGoal != tamil.point || len(s.move.path) == 0 || position(s.selected) != from || s.merchant != 0 || s.count(1835) != 0 || s.count(57) != 1000 {

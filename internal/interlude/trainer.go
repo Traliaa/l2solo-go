@@ -127,7 +127,7 @@ func combatBook(v skillLearn) bool {
 	if v.Level != 1 {
 		return len(v.Books) == 0
 	}
-	id := map[int32]int32{1181: 1052, 1274: 4916, 1175: 1370, 1178: 1371, 1220: 1372, 1105: 1534, 1229: 1856, 1251: 3116, 1045: 3096, 1268: 4910, 1016: 1514, 1126: 1404, 1151: 1516, 1380: 8380, 1395: 8395, 1398: 8398, 1159: 3066, 1231: 3081, 15: 1513, 1069: 1394, 1201: 1415, 1031: 1386, 1172: 1411, 1217: 3429, 1219: 3431, 1013: 1385, 1020: 3068, 1401: 8401, 1402: 8402}[v.ID]
+	id := map[int32]int32{45: 1378, 262: 3053, 1181: 1052, 1274: 4916, 1175: 1370, 1178: 1371, 1220: 1372, 1105: 1534, 1229: 1856, 1251: 3116, 1045: 3096, 1268: 4910, 1016: 1514, 1126: 1404, 1151: 1516, 1380: 8380, 1395: 8395, 1398: 8398, 1159: 3066, 1231: 3081, 15: 1513, 1069: 1394, 1201: 1415, 1031: 1386, 1172: 1411, 1217: 3429, 1219: 3431, 1013: 1385, 1020: 3068, 1401: 8401, 1402: 8402}[v.ID]
 	return len(v.Books) == 1 && v.Books[0].ID == id && v.Books[0].Count == 1
 }
 
@@ -164,6 +164,10 @@ func (s *play) lessons(t template, known map[int32]int32) []skillLearn {
 		}
 		// Only offer ranks whose effects are executable. Never charge for a placeholder.
 		switch v.ID {
+		case 34:
+			if s.game.careers == nil || !bandageLesson(t.class, v) {
+				continue
+			}
 		case 248:
 			eligible := t.class == 56 && v.Level == 1 || (t.class == 57 || t.class == 118) && v.Level >= 1 && v.Level <= 5
 			if s.game.careers == nil || !eligible || v.Def.ID != 248 || v.Def.DisplayLevel != v.Level || v.Def.Mode != "P" || !v.NPC || v.Auto || v.Cost <= 0 || len(v.Books) != 0 {
@@ -191,7 +195,15 @@ func (s *play) lessons(t template, known map[int32]int32) []skillLearn {
 				!v.NPC || v.Auto || v.Cost <= 0 || !combatBook(v) {
 				continue
 			}
-		case 28, 100, 112, 223, 255, 302, 320:
+		case 45:
+			w := v.Def.Attack
+			if s.game.careers == nil || (!advanced && !firstCombatSkill(t.class, v.ID, v.Level)) ||
+				v.Level < 1 || v.Level > 9 || v.Def.TargetKind != "SELF" || v.Def.ID != v.ID || v.Def.DisplayLevel != v.Level ||
+				w == nil || w.id != v.ID || w.rank != v.Level || w.heal <= 0 ||
+				!v.NPC || v.Auto || v.Cost <= 0 || !combatBook(v) {
+				continue
+			}
+		case 28, 92, 100, 112, 223, 255, 302, 320:
 			w := v.Def.Attack
 			if s.game.careers == nil || (!advanced && !firstCombatSkill(t.class, v.ID, v.Level)) ||
 				v.Def.ID != v.ID || v.Def.DisplayLevel != v.Level || w == nil || w.id != v.ID || w.rank != v.Level ||
@@ -317,7 +329,7 @@ func (s *play) lessons(t template, known map[int32]int32) []skillLearn {
 				continue
 			}
 		case 262, 1218, 1275:
-			if !advanced || v.Def.Attack == nil {
+			if !advanced || v.Def.Attack == nil || v.ID == 262 && !combatBook(v) {
 				continue
 			}
 		case 328, 329:
@@ -421,7 +433,9 @@ func (s *play) learn(b []byte) error {
 			// Only Wind Strike I is innate among the starting mystics' multi-rank spells.
 			requiresPrevious := mystic && (v.ID != 1177 || v.Level != 2) || equipmentMastery(v.ID) || firstPassive(&v) || advancedDwarf(c.ClassID) && dwarfCombatSkill(v.ID)
 			switch v.ID {
-			case 1105, 1229, 1251, 1045, 1268, 1016, 1040, 1068, 1126, 15, 28, 100, 112, 223, 245, 248, 255, 285, 302, 312, 320, 1368, 1031, 1069, 1172, 1201, 1151, 1380, 1395, 1398, 1159, 1231, 1217, 1219, 1013, 1020, 1401, 1402:
+			case 190, 260:
+				requiresPrevious = requiresPrevious || c.ClassID == 46
+			case 34, 45, 58, 70, 77, 91, 92, 148, 172, 262, 1105, 1229, 1251, 1045, 1268, 1016, 1040, 1068, 1126, 15, 28, 100, 112, 191, 223, 245, 248, 255, 285, 302, 312, 320, 1368, 1031, 1069, 1172, 1201, 1151, 1380, 1395, 1398, 1159, 1231, 1217, 1219, 1013, 1020, 1401, 1402:
 				requiresPrevious = true
 			}
 			if requiresPrevious && v.Level > 1 {

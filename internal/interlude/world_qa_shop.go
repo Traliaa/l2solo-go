@@ -76,7 +76,8 @@ func (s *play) qaOrcStock(m *courseMap, now time.Time) courseStep {
 	if !near {
 		return courseStep{}
 	}
-	kind, budget := s.huntShotKind(), s.stockBudget()
+	// The alternative trip requires charges, so quote the same cash reserve as checkout.
+	kind, budget := s.huntShotKind(), s.supplyBudget(true)
 	if budget <= 0 || s.shots.loaded[kind] != 0 || s.ownedCharge(kind) != 0 {
 		return courseStep{}
 	}

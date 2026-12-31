@@ -12,7 +12,7 @@ func qaCruma(t *testing.T, s *play) *courseMap {
 	t.Helper()
 	s.game.defs[604] = itemDef{slot: 9, mask: 512, category: 1, grade: "D", price: 20900, crystalBase: 38, stats: map[string]int32{"pDef": 19}}
 	s.game.defs[40] = itemDef{slot: 12, mask: 4096, category: 1, grade: "D", price: 20900, crystalBase: 38, stats: map[string]int32{"pDef": 19}}
-	ant := &npc{id: 71, data: &npcData{ID: 20228, Level: 28, Type: "Monster", Groups: []dropGroup{{Chance: .1506, Items: []dropEntry{{847, 1, 1, 30.8527}, {890, 1, 1, 46.0465}}}}}}
+	ant := &npc{id: 71, data: &npcData{ID: 20228, Level: 28, Type: "Monster", Groups: []dropGroup{{Chance: .1506, Items: []dropEntry{{847, 1, 1, 30.8101}, {890, 1, 1, 46.0823}}}}}}
 	leech := &npc{id: 72, data: &npcData{ID: 20225, Level: 25, Type: "Monster", Groups: []dropGroup{{Chance: .094, Items: []dropEntry{{40, 1, 1, 50}, {604, 1, 1, 50}}}}}}
 	ant.data.Reward.XP, leech.data.Reward.XP = 10, 10
 	s.game.npcs = cells{cellID(ant.point): {ant, leech}}
@@ -39,7 +39,7 @@ func qaAfterRings(t *testing.T, stock int32) (*play, *courseMap) {
 
 func TestQACrystalRemainders(t *testing.T) {
 	for _, tc := range []struct{ stock, need, item int32 }{
-		{0, 80, 847}, {10, 70, 890}, {20, 60, 0}, {32, 48, 847}, {48, 32, 890},
+		{0, 80, 847}, {10, 70, 890}, {20, 60, 890}, {32, 48, 847}, {48, 32, 890},
 		{42, 38, 604}, {70, 0, 0}, {80, 0, 0},
 	} {
 		s, m := qaAfterRings(t, tc.stock)

@@ -437,6 +437,7 @@ type play struct {
 	game            *Game
 	worldBot        bool
 	qaPilot         bool
+	qaRestSeat      bool
 	qaShop          qaShopRun
 	qaCrystal       qaCrystalRun
 	qaPair          qaPairState
@@ -639,7 +640,7 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
 			}
 		}
 		// A cancelled escape must not leave the player locked until the old deadline.
-		if len(s.pending) == 1 && s.pending[0].spell != nil && s.pending[0].spell.id == 2214 {
+		if len(s.pending) == 1 && s.pending[0].spell != nil && (s.pending[0].spell.id == 2214 || s.pending[0].spell.id == 2013) {
 			switch b[0] {
 			case 1, 0x37:
 				s.ready = time.Time{}
@@ -903,7 +904,7 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
 					return err
 				}
 				if len(s.pending) > 0 && (s.pending[0].spell != nil || s.pending[0].heal != nil) {
-					s.pending = nil
+					s.cancelPendingAction()
 					if err := s.send(packet{0x49}.ints(s.selected.ObjectID)); err != nil {
 						return err
 					}

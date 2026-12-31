@@ -1,6 +1,9 @@
 package interlude
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 func wearableGrade(grade string, level int32) bool {
 	switch grade {
@@ -20,6 +23,29 @@ func wearableGrade(grade string, level int32) bool {
 	return false
 }
 
+// CT0 checks the right hand on Herod and the unicorn's death, and on
+// attacks against Zeruel during the second encounter only.
+func (s *play) qaTrialWeapon() int32 {
+	if !s.qaPilot || s.career == nil {
+		return 0
+	}
+	class := s.selected.ClassID
+	switch {
+	case s.journal[212] == 2 && (class == 4 || class == 19 || class == 32):
+		return 3027
+	case s.journal[218] == 18 && class == 19:
+		return 3026
+	case s.journal[229] == 9 && class == 32:
+		return 3029
+	}
+	return 0
+}
+
+func (s *play) qaNeedsTrialWeapon() bool {
+	id := s.qaTrialWeapon()
+	return id != 0 && s.dutyHand() != id && s.findItem(id) != nil
+}
+
 // Score only usable pieces in the character's own bag. Account for other
 // slots the normal UseItem command would clear.
 func (s *play) gearUpgrade() int32 {
@@ -28,6 +54,12 @@ func (s *play) gearUpgrade() int32 {
 		return 0
 	}
 	if s.journal[234] == 7 && s.dutyHand() == 4665 {
+		return 0
+	}
+	if id := s.qaTrialWeapon(); id != 0 {
+		if v := s.findItem(id); v != nil && v.def.slot == 7 && s.dutyHand() != id {
+			return v.ObjectID
+		}
 		return 0
 	}
 	// The quest evaluator checks the weapon actually worn at the hit.
@@ -95,6 +127,25 @@ func (t *huntingParty) upgradeGear(now time.Time) error {
 	return nil
 }
 
+// A newly transferred knight can inherit rank one without having learned it.
+func qaGearSting(t template) *attackSkill {
+	if !qaStrikeForClass(t.class, 223) {
+		return nil
+	}
+	for _, d := range t.skills {
+		if d.ID == 223 && qaStrikeDefinition(d) {
+			return d.Attack
+		}
+	}
+	for _, v := range t.training {
+		if v.ID == 223 && v.Level == 1 && v.NPC && !v.Auto && v.Required <= t.level && v.Cost > 0 &&
+			v.Def.ID == v.ID && v.Def.DisplayLevel == v.Level && qaStrikeDefinition(v.Def) {
+			return v.Def.Attack
+		}
+	}
+	return nil
+}
+
 func (s *play) gearEvaluator() func(*held) int64 {
 	b := s.bag()
 	base := s.base()
@@ -102,15 +153,35 @@ func (s *play) gearEvaluator() func(*held) int64 {
 	kit := s.bartzKit()
 	bartz := kit || s.bartzGear()
 	qaSecond := s.qaPilot && secondParent(s.selected.ClassID) != 0
-	var class int32
+	class := s.selected.ClassID
 	if bartz {
 		class = classFamily(s.selected.ClassID)
 		mage = bartzMage(class)
+	}
+	qaKnight := s.qaPilot && (class == 4 || class == 19 || class == 32)
+	if qaKnight {
+		class = qaGearProfile(class)
 	}
 	var worn [13]*held
 	for i := range b {
 		if slot := b[i].EquippedSlot; slot >= 0 && slot < 13 {
 			worn[slot] = &b[i]
+		}
+	}
+	// Allow an owned one-hander to unlock an existing shield or Sting.
+	// Quotes have no object ID and still require an actual stat upgrade.
+	keepSword := s.qaPilot && s.selected.ClassID == 32
+	recoverShield, recoverSting := false, false
+	if main := worn[7]; s.qaPilot && main != nil && qaFirstLesson(s.selected.ClassID, 153) {
+		if main.def.mask == 16384 {
+			recoverShield = slices.ContainsFunc(b, func(h held) bool {
+				return h.EquippedSlot < 0 && !s.qaPair.blocked[h.ObjectID] && h.def.isShield() &&
+					h.def.stats["sDef"] > 0 && qaGearGrade(h.def) && wearableGrade(h.def.grade, base.level)
+			})
+		}
+		if w := qaGearSting(base); w != nil {
+			keepSword = true
+			recoverSting = !slices.Contains(w.weapons, main.def.weaponType)
 		}
 	}
 	score := func(d itemDef) int64 {
@@ -137,7 +208,10 @@ func (s *play) gearEvaluator() func(*held) int64 {
 		}
 		// A drop or crafted item must meet the same class restrictions
 		// as a QA purchase. Quest weapons are handled before evaluation.
-		if qaSecond && !bartzSuitable(s.selected.ClassID, d) {
+		if (qaSecond || qaKnight && (slot == 7 || slot == 8)) && !bartzSuitable(class, d) {
+			return 0
+		}
+		if keepSword && slot == 7 && d.weaponType != "SWORD" {
 			return 0
 		}
 		if slot == 7 && (d.stats["pAtkSpd"] <= 0 || d.stats["pAtkRange"] <= 0 || d.bow && b.arrowFor(d.grade) == nil) {
@@ -156,6 +230,9 @@ func (s *play) gearEvaluator() func(*held) int64 {
 		if prev := worn[slot]; prev != nil {
 			if prev.def.category == 3 {
 				return 0
+			}
+			if slot == 7 && v.ObjectID > 0 && (recoverShield || recoverSting) {
+				return delta
 			}
 			delta -= score(prev.def)
 		} else if slot == 7 {

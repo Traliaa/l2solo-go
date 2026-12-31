@@ -157,9 +157,12 @@ func TestFighterPathsWorld(t *testing.T) {
 		kill := func(id int32) {
 			t.Helper()
 			n := visit(id)
-			must(s.land(n, time.Now(), n.maxHP))
+			now := time.Now()
+			must(s.land(n, now, n.maxHP))
+			must(s.knightTick(now.Add(2500 * time.Millisecond)))
 			after := s.pathState(q)
-			must(s.land(n, time.Now(), n.maxHP))
+			must(s.land(n, now, n.maxHP))
+			must(s.knightTick(now.Add(2500 * time.Millisecond)))
 			if s.pathState(q) != after {
 				t.Fatal("corpse replay")
 			}
@@ -552,9 +555,15 @@ func TestKnightPathCreditAfterDeath(t *testing.T) {
 				return tc.roll
 			}
 			hit := s.knightPathHit(tc.mob)
+			now := time.Unix(100, 0)
+			s.queueKnightPath(hit, now)
+			s.queueKnightPath(hit, now)
 			s.health = 0
-			e, ok := hit.take(s)
-			if !ok || s.ownsCharacter() || e.roll != tc.roll {
+			if _, _, ok := s.nextKnightPath(now.Add(2499 * time.Millisecond)); ok || draws != 0 || len(s.pathKills) != 1 {
+				t.Fatal("early or duplicate event")
+			}
+			q, e, ok := s.nextKnightPath(now.Add(2500 * time.Millisecond))
+			if !ok || q != tc.q || s.ownsCharacter() || e.roll != tc.roll || len(s.pathKills) != 0 {
 				t.Fatal("lost kill or allowed live action", e)
 			}
 			next, _ := s.pathState(tc.q).advance(tc.q, e, tc.class, 20)

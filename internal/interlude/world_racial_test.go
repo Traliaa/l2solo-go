@@ -251,47 +251,50 @@ func testRacialHunt(t *testing.T, g *Game) {
 
 func TestRacialObjectives(t *testing.T) {
 	for _, paths := range []map[int32]firstPath{firstPaths, alternatives} {
-		checkObjectives(t, paths)
+		for base, p := range paths {
+			completeFirstPath(t, base, p)
+		}
 	}
 }
-func checkObjectives(t *testing.T, paths map[int32]firstPath) {
-	for base, p := range paths {
-		ids := elvenItems[p.quest]
-		var state fighterState
-		count := func(id int32) int32 {
-			for i, k := range ids {
-				if k == id {
-					return state.items[i]
-				}
-			}
-			return 0
-		}
-		if starterFor(p.class) != base {
-			t.Fatal("origin", p.class)
-		}
-		for cycle := 0; cycle < 100 && count(ids[len(ids)-1]) == 0; cycle++ {
-			step := racialObjective(p.quest, state.stage, count)
-			if len(step.mobs) > 0 {
-				mob := step.mobs[0]
-				if mob == 27045 {
-					// Two deterministic goblin rolls produce a temporary leader.
-					for range 2 {
-						state, _ = state.advance(p.quest, pathEvent{20320, pathKill, 0}, base, 19)
-					}
-				}
-				state, _ = state.advance(p.quest, pathEvent{mob, pathKill, 0}, base, 19)
-			} else {
-				for _, cmd := range step.commands {
-					var page string
-					state, page = state.advance(p.quest, pathEvent{step.npc, cmd, 0}, base, 19)
-					if page == "" {
-						t.Fatal("invalid dialogue", base, step.npc, cmd)
-					}
-				}
+
+func completeFirstPath(t *testing.T, base int32, p firstPath) fighterState {
+	t.Helper()
+	ids := elvenItems[p.quest]
+	var state fighterState
+	count := func(id int32) int32 {
+		for i, k := range ids {
+			if k == id {
+				return state.items[i]
 			}
 		}
-		if state.stage != 0 || count(ids[len(ids)-1]) != 1 {
-			t.Fatal("missing proof", base, state)
+		return 0
+	}
+	if starterFor(p.class) != base {
+		t.Fatal("origin", p.class)
+	}
+	for cycle := 0; cycle < 100 && count(ids[len(ids)-1]) == 0; cycle++ {
+		step := racialObjective(p.quest, state.stage, count)
+		if len(step.mobs) > 0 {
+			mob := step.mobs[0]
+			if mob == 27045 {
+				// Two deterministic goblin rolls produce a temporary leader.
+				for range 2 {
+					state, _ = state.advance(p.quest, pathEvent{20320, pathKill, 0}, base, 19)
+				}
+			}
+			state, _ = state.advance(p.quest, pathEvent{mob, pathKill, 0}, base, 19)
+		} else {
+			for _, cmd := range step.commands {
+				var page string
+				state, page = state.advance(p.quest, pathEvent{step.npc, cmd, 0}, base, 19)
+				if page == "" {
+					t.Fatal("invalid dialogue", base, step.npc, cmd)
+				}
+			}
 		}
 	}
+	if state.stage != 0 || count(ids[len(ids)-1]) != 1 {
+		t.Fatal("missing proof", base, state)
+	}
+	return state
 }

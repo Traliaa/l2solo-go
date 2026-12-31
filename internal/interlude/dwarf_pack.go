@@ -106,9 +106,21 @@ func warsmithTrial(q int32) bool { return q == 216 || q == 221 || q == 231 }
 
 // Java addKillId for the three Artisan trials, including shared monsters.
 func warsmithHunt(id int32) bool {
+	return warsmithTarget(216, id) || warsmithTarget(221, id) || warsmithTarget(231, id)
+}
+
+func warsmithTarget(q, id int32) bool {
 	switch id {
-	case 20079, 20080, 20083, 20154, 20155, 20156, 20168, 20200, 20201, 20202, 20269, 20270, 20271, 20223, 20228, 20157, 20230, 20232, 20234, 20231, 20233, 20225, 20229, 27133:
-		return true
+	case 20079, 20080, 20083, 20168, 20200, 20201, 20202, 20269, 20270, 20271:
+		return q == 216
+	case 20154, 20155, 20156:
+		return q == 216 || q == 221
+	case 20223, 20228, 20157, 20230, 20232, 20234, 20231:
+		return q == 221
+	case 20233:
+		return q == 221 || q == 231
+	case 20225, 20229, 27133:
+		return q == 231
 	}
 	return false
 }

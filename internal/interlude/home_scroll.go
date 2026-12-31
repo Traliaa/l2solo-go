@@ -51,6 +51,12 @@ func (s *play) useHomeScroll(item *held, now time.Time) error {
 	if _, ok := s.game.geo.entrySurface(dest); !ok {
 		return s.send(packet{37})
 	}
+	return s.startEscapeScroll(item, now, 2214, level, func(at time.Time) (point, bool) {
+		return dest, s.canUseHomeScroll(at)
+	})
+}
+
+func (s *play) startEscapeScroll(item *held, now time.Time, skill, level int32, destination func(time.Time) (point, bool)) error {
 	if err := s.stopAttack(); err != nil {
 		return err
 	}
@@ -68,11 +74,12 @@ func (s *play) useHomeScroll(item *held, now time.Time) error {
 	c := s.selected
 	from := position(c)
 	s.ready = now.Add(20 * time.Second)
-	s.pending = []impact{{at: s.ready, spell: &attackSkill{id: 2214, rank: level}, support: func(at time.Time) error {
-		if !s.canUseHomeScroll(at) || position(s.selected) != from {
+	s.pending = []impact{{at: s.ready, spell: &attackSkill{id: skill, rank: level}, support: func(at time.Time) error {
+		dest, ok := destination(at)
+		if !ok || position(s.selected) != from {
 			return s.send(packet{0x49}.ints(c.ObjectID))
 		}
 		return s.travelNear(dest, 0)
 	}}}
-	return s.send(s.bag().list(0), packet{0x48}.ints(c.ObjectID, c.ObjectID, 2214, level, 20000, 0, from.x, from.y, from.z, 0, from.x, from.y, from.z), packet{0x76}.ints(c.ObjectID, 2214, level, 1, c.ObjectID))
+	return s.send(s.bag().list(0), packet{0x48}.ints(c.ObjectID, c.ObjectID, skill, level, 20000, 0, from.x, from.y, from.z, 0, from.x, from.y, from.z), packet{0x76}.ints(c.ObjectID, skill, level, 1, c.ObjectID))
 }

@@ -235,6 +235,73 @@ func TestQAMissingBypass(t *testing.T) {
 	}
 }
 
+func TestQASmithAssignments(t *testing.T) {
+	for _, tc := range []struct {
+		quest int32
+		steps [][]int32
+	}{
+		{221, [][]int32{
+			{3246}, {3252}, {-3252, 3258}, {3253}, {3255}, {-3255, 3254}, {-3253, -3254, 3259},
+			{3263}, {-3263, 3260}, {3257}, {-3257, 3261}, {3256}, {-3256, 3262},
+			{-3246, -3258, -3259, -3260, -3261, -3262, 3241}, {3242}, {3428}, {-3428, 3244},
+			{3264}, {3265}, {3266}, {-3264, -3265, -3266, 3267}, {-3267, 3243},
+		}},
+		{231, [][]int32{
+			{2869}, {2870}, {-2869, -2870, 2868}, {-2868, 2864},
+			{2871}, {-2871, 2916}, {-2916, 2872}, {-2872, 2866},
+			{2873}, {-2873, 2875}, {2876}, {2877}, {2878}, {-2875, -2876, -2877, -2878, 2874}, {-2874, 2865},
+		}},
+	} {
+		bag := map[int32]int32{}
+		count := func(id int32) int32 { return bag[id] }
+		now := time.Unix(1, 0)
+		var w qaWatch
+		p := qaProgress{class: 56, level: 40, quest: tc.quest, stage: 1}
+		observe := func() (string, bool) {
+			now = now.Add(qaInterval)
+			p.goal = qaObjective(tc.quest, 1, count)
+			return w.observe(now, qaPaths[4], p)
+		}
+		observe()
+		for _, step := range tc.steps {
+			old := p.goal
+			for _, id := range step {
+				if id < 0 {
+					delete(bag, -id)
+				} else {
+					bag[id]++
+				}
+			}
+			if reason, stop := observe(); reason != "progress" || stop || old.advances(p.goal) {
+				t.Fatal(tc.quest, step, old, p.goal, reason, stop)
+			}
+		}
+		if qaObjective(tc.quest, 0, count) != (qaGoal{}) {
+			t.Fatal("inactive trial", tc.quest)
+		}
+	}
+}
+
+func TestQASmithAssignmentLossIsNotProgress(t *testing.T) {
+	for _, tc := range []struct{ quest, marker, item int32 }{
+		{221, 3264, 3265}, {231, 2875, 2876},
+	} {
+		bag := map[int32]int32{tc.marker: 1, tc.item: 4, 57: 5000, 1867: 100}
+		var w qaWatch
+		p := qaProgress{class: 56, level: 40, quest: tc.quest, stage: 1}
+		for i := 0; i <= qaLimit; i++ {
+			p.goal = qaObjective(tc.quest, 1, func(id int32) int32 { return bag[id] })
+			reason, stop := w.observe(time.Unix(1, 0).Add(time.Duration(i)*qaInterval), qaPaths[4], p)
+			if i > 0 && (reason != "transfer_stalled" || stop != (i == qaLimit)) {
+				t.Fatal(tc.quest, i, reason, stop)
+			}
+			bag[tc.marker] = int32(i % 2)
+			bag[57] -= 50
+			bag[1867]++
+		}
+	}
+}
+
 func TestQASmithQuotas(t *testing.T) {
 	for _, tc := range []struct{ quest, stage, marker, item, limit int32 }{
 		{216, 5, 3127, 3128, 30}, {216, 5, 3129, 3132, 70}, {216, 5, 3135, 3136, 70},

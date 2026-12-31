@@ -5,22 +5,56 @@ import "time"
 // Optional errands must leave time for hunting even if successive clicks
 // keep alternating between two sides of an obstacle.
 type qaTravel struct {
-	goal        point
-	best        float64
-	deadline    time.Time
-	rejected    int
-	failures    int
-	reason      string
-	npc         int32
-	huntUntil   time.Time
-	huntXP      int64
-	lessonRetry qaLessonRetry
+	lakinField              bool
+	lakinWait               time.Time
+	materialQuote           *int32
+	lakinHome               bool
+	lakinRetry              time.Time
+	dionPaid, dionReturn    bool
+	crumaMoving, crumaHome  bool
+	crumaField              bool
+	crumaWait               time.Time
+	crumaNext, crumaRetry   time.Time
+	holyRetry, supplyPickup time.Time
+	holyRecall              time.Time
+	holyOnFoot              bool
+	goal                    point
+	best                    float64
+	deadline                time.Time
+	rejected                int
+	failures                int
+	reason                  string
+	npc                     int32
+	huntUntil               time.Time
+	huntXP                  int64
+	lessonRetry             qaLessonRetry
 
 	lastGoal, lastClick, failedField point
 	hasClick, hasFailedField         bool
 	gateRetry                        map[*npc]time.Time
-	failedUntil                      time.Time
+	recentFields                     [3]qaFailedField
 	watchingField                    bool
+}
+
+type qaFailedField struct {
+	at   point
+	when time.Time
+}
+
+// A second approach can consume the whole one-minute exclusion of the
+// first field. Keep older failures as fallbacks until one QA window passes.
+func (q *qaTravel) fieldFailure(at point, now time.Time) (skip, fallback bool) {
+	for _, field := range q.recentFields {
+		if field.when.IsZero() {
+			break
+		}
+		age := now.Sub(field.when)
+		if age < 0 || age >= qaInterval || absDelta(at.z, field.at.z) > 64 || distance3(at, field.at) >= 900 {
+			continue
+		}
+		return age < time.Minute, true
+	}
+	return false, false
 }
 
 func (q *qaTravel) rejectGate(gate *npc, from, dest point, now time.Time) {
@@ -193,6 +227,23 @@ func (t *huntingParty) qaTripWalk(dest point, now time.Time) (bool, error) {
 	trip := t.trip
 	s := trip.actor
 	if !t.qaOptionalTrip() {
+		if trip.step.holyBook && qaIvoryFloor(dest) {
+			if !s.qaCanApproachIvory(dest, now) {
+				t.qaFinishHolyTrip(now, true)
+				return false, nil
+			}
+			if via, ok := s.game.geo.qaIvoryTurn(position(s.selected)); ok {
+				return true, s.walkCourseLeg(via, now)
+			}
+			if !qaIvoryFloor(position(s.selected)) {
+				gate, index, ok := t.campus.qaIvoryLeg(s, dest, now)
+				if !ok {
+					t.qaFinishHolyTrip(now, true)
+					return false, nil
+				}
+				return true, s.walkViaGate(dest, gate, index, now)
+			}
+		}
 		if s.qaPilot && !trip.back && trip.target != nil && !trip.target.monster() && distance3(position(s.selected), dest) <= 900 {
 			if at, ok := s.game.geo.qaTalkPoint(position(s.selected), dest); ok {
 				dest = at
@@ -291,7 +342,8 @@ func (t *huntingParty) qaAvoidField(now time.Time, gate *npc) bool {
 	q.failures++
 	q.reason, q.npc = "field_no_approach", 0
 	q.failedField, q.hasFailedField = t.home, true
-	q.failedUntil = now.Add(time.Minute)
+	copy(q.recentFields[1:], q.recentFields[:])
+	q.recentFields[0] = qaFailedField{at: t.home, when: now}
 	q.resetLeg()
 	s.huntWalk = huntWalk{}
 	t.survey.avoid, t.survey.until = t.home, now.Add(time.Minute)

@@ -4,7 +4,7 @@ package interlude
 // abnormal group and rank tables for the starter and advanced trees.
 func advancedModifier(id int32) bool {
 	switch id {
-	case 1040, 1068, 1164, 1304:
+	case 77, 91, 1040, 1068, 1164, 1304:
 		return true
 	}
 	return secondBoon(id).ranks != 0

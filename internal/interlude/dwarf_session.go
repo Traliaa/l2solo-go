@@ -12,6 +12,7 @@ import (
 )
 
 type dwarfStep struct {
+	credit                    *trialKill
 	forest                    forestStatus
 	choice                    destinyChoice
 	sub                       bool
@@ -309,6 +310,10 @@ func (s *play) dwarfTalk(n *npc, q dwarfQuest, a string) error {
 	return s.showPage(n, h)
 }
 func (s *play) dwarfKill(n *npc, spoiled bool) error {
+	return s.dwarfKillAt(n, spoiled, time.Now())
+}
+
+func (s *play) dwarfKillAt(n *npc, spoiled bool, now time.Time) error {
 	if n.dwarfOwner != 0 {
 		if s.actor.id != n.dwarfOwner {
 			return nil
@@ -418,6 +423,10 @@ func (s *play) dwarfKill(n *npc, spoiled bool) error {
 					return nil
 				}
 			}
+		}
+		if warsmithTrial(q.id) {
+			s.queueTrialKill(n, int(q.id), now, 0, 0, spoiled)
+			continue
 		}
 		x := dwarfStep{q: q.id, n: n.data.ID, action: "kill", spoiled: spoiled}
 		if err := s.runDwarf(&x); err != nil && !errors.Is(err, errRefused) {
@@ -686,8 +695,28 @@ func (s *play) runDwarf(x *dwarfStep) error {
 	return s.runDwarfWith(x, s.exchange)
 }
 
+func (s *play) runDwarfCredit(c *trialKill) error {
+	if c == nil || !warsmithTrial(int32(c.quest)) || !warsmithHunt(c.mob) {
+		return nil
+	}
+	x := dwarfStep{credit: c, q: int32(c.quest), n: c.mob, action: "kill", spoiled: c.spoiled}
+	err := s.runDwarfWith(&x, s.exchange)
+	if errors.Is(err, errRefused) {
+		return nil
+	}
+	return err
+}
+
 func (s *play) runDwarfWith(x *dwarfStep, exchange func(func(context.Context, *storage.Queries) error) error) error {
-	if !s.ownsCharacter() || !dwarfClass(x.q, s.selected.ClassID) {
+	// Only a settled trial kill may still count after the killer dies.
+	if c := x.credit; c != nil {
+		if !warsmithTrial(x.q) || x.action != "kill" || c.quest != int(x.q) || c.mob != x.n || !c.valid(s) || s.journal[x.q] != c.stage {
+			return errRefused
+		}
+	} else if !s.ownsCharacter() {
+		return errRefused
+	}
+	if !dwarfClass(x.q, s.selected.ClassID) {
 		return errRefused
 	}
 	if destinyQuest(x.q) && (s.game.dwarves == nil || !s.game.dwarves.destiny) {
@@ -951,6 +980,9 @@ func (s *play) runDwarfWith(x *dwarfStep, exchange func(func(context.Context, *s
 	}
 	if warsmithTrial(x.q) && x.first && x.stage == 1 && s.career != nil && s.career.paid != nil {
 		s.career.paid[band(int(x.q))] = true
+	}
+	if warsmithTrial(x.q) && (x.action == "abort" || s.journal[x.q] != dwarfCond(x.q, x.stage)) {
+		s.cancelTrialKills(int(x.q))
 	}
 	s.journal[x.q] = dwarfCond(x.q, x.stage)
 	if x.q == 631 {

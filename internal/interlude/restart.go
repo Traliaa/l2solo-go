@@ -36,9 +36,13 @@ func (m *restartMap) load(root string) error {
 		var doc struct {
 			Enabled bool `xml:"enabled,attr"`
 			Regions []struct {
-				BBS   int32  `xml:"bbs,attr"`
-				Name  string `xml:"name,attr"`
-				Maps  []xy   `xml:"map"`
+				BBS  int32  `xml:"bbs,attr"`
+				Name string `xml:"name,attr"`
+				// MapRegionData uses uppercase coordinates, unlike territory nodes.
+				Maps []struct {
+					X int32 `xml:"X,attr"`
+					Y int32 `xml:"Y,attr"`
+				} `xml:"map"`
 				Spawn []struct {
 					X       int32 `xml:"X,attr"`
 					Y       int32 `xml:"Y,attr"`
@@ -60,7 +64,7 @@ func (m *restartMap) load(root string) error {
 		for _, r := range doc.Regions {
 			m.bbs[r.Name] = r.BBS
 			for _, k := range r.Maps {
-				m.grid[k] = r.Name
+				m.grid[xy{k.X, k.Y}] = r.Name
 			}
 			for _, p := range r.Spawn {
 				if !p.Chaotic {
@@ -83,6 +87,16 @@ func (m *restartMap) load(root string) error {
 	return nil
 }
 func (m *restartMap) town(p point, race int32) []point {
+	town := m.townName(p, race)
+	if len(m.towns[town]) == 0 {
+		town = "talking_island_town"
+	}
+	return m.towns[town]
+}
+
+// Item casts need to distinguish a missing destination from the emergency
+// fallback used to revive a dead player.
+func (m *restartMap) townName(p point, race int32) string {
 	name := [...]string{"HUMAN", "ELF", "DARK_ELF", "ORC", "DWARF"}[race]
 	town := m.grid[xy{(p.x >> 15) + 20, (p.y >> 15) + 18}]
 	for _, z := range m.zones {
@@ -100,10 +114,7 @@ func (m *restartMap) town(p point, race int32) []point {
 	if alt := m.bans[town][name]; alt != "" {
 		town = alt
 	}
-	if len(m.towns[town]) == 0 {
-		town = "talking_island_town"
-	}
-	return m.towns[town]
+	return town
 }
 func (s *play) restoreLife(hp float64, level int32) {
 	s.reviveOffer = false

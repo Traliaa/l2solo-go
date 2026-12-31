@@ -204,7 +204,21 @@ func (s *play) attackWithSkill(now time.Time, n *npc) (bool, error) {
 	}
 	base := s.base()
 	if s.qaPilot {
-		if id := s.qaSelfSkill(now, base); id != 0 {
+		id := s.qaSelfSkill(now, base)
+		if id == 262 {
+			// ONE requires an explicit self target. Restore only the visible
+			// hunt target after the cast has captured its recipient.
+			old := s.target
+			err := s.partySkill(now, s.selected.ObjectID, id)
+			if err == nil && n != nil && old == n.id && s.visible[old] == n && s.target != old {
+				err = s.action(packet{4}.ints(old, 0, 0, 0).bytes(0), now)
+			}
+			return len(s.pending) > 0, err
+		}
+		if id == 0 && s.qaArrowReady(now, n, base) {
+			id = 112
+		}
+		if id != 0 {
 			err := s.action(packet{0x2f}.ints(id, 0).bytes(0), now)
 			return len(s.pending) > 0, err
 		}
@@ -212,9 +226,17 @@ func (s *play) attackWithSkill(now time.Time, n *npc) (bool, error) {
 	if s.bartzCombatEnabled(n) {
 		return s.bartzAttack(now, n)
 	}
+	if id := s.qaSecondStrike(now, n, base); id != 0 {
+		err := s.partySkill(now, n.id, id)
+		return len(s.pending) > 0 || s.closingOn != nil, err
+	}
 	for _, d := range base.skills {
 		switch d.ID {
 		case 3, 16, 29, 56, 70, 1177, 1090, 1147:
+		case 100:
+			if !s.qaPilot || !qaFirstLesson(base.class, d.ID) {
+				continue
+			}
 		default:
 			continue
 		}

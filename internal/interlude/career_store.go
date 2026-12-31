@@ -101,6 +101,16 @@ func (s *play) saveCareer(id int, before pr.Progress, after pr.Transition, promo
 // Lock the character before inspecting the quest, inventory and counters.
 // A second session cannot commit a stale same-stage kill or repeat a reward.
 func (s *play) persistCareer(id int, before pr.Progress, after pr.Transition, promote int) error {
+	if !s.ownsSessionCharacter() {
+		return errRefused
+	}
+	return s.persistCareerEvent(id, before, after, promote, nil, s.base().level)
+}
+
+func (s *play) persistCareerEvent(id int, before pr.Progress, after pr.Transition, promote int, credit *trialKill, level int32) error {
+	if credit != nil && !credit.permits(s, id, before, after, promote) {
+		return errRefused
+	}
 	// A death callback may only update quest variables for the same
 	// character. Ordinary exchanges still require a living actor.
 	loss := id == 230 && s.health == 0 && before.Stage > 0 && after.Stage == before.Stage &&
@@ -108,7 +118,7 @@ func (s *play) persistCareer(id int, before pr.Progress, after pr.Transition, pr
 		s.inside && s.selected != nil && s.actor != nil && s.actor.id == s.selected.ObjectID &&
 		s.actor.owner == s.user && s.selected.OwnerName == s.user && s.career != nil &&
 		s.career.worlds[230]["deathListener"] == int(s.selected.ObjectID)
-	if before.Stage < 0 || (!s.ownsCharacter() && !loss) {
+	if before.Stage < 0 || (!s.ownsCharacter() && !loss && credit == nil) {
 		return errRefused
 	}
 	var gain storage.AwardInterludeRow
@@ -118,7 +128,7 @@ func (s *play) persistCareer(id int, before pr.Progress, after pr.Transition, pr
 		if err != nil {
 			return err
 		}
-		if actor.ClassID != s.selected.ClassID || s.game.classes[actor.ClassID].atXP(actor.Xp).level != s.base().level {
+		if actor.ClassID != s.selected.ClassID || s.game.classes[actor.ClassID].atXP(actor.Xp).level != level {
 			return errRefused
 		}
 		rows, err := q.CharacterQuests(ctx, storage.CharacterQuestsParams{ObjectID: cid, OwnerName: s.user})
@@ -171,10 +181,19 @@ func (s *play) persistCareer(id int, before pr.Progress, after pr.Transition, pr
 			return err
 		}
 		actual := map[int]int{}
+		var hand int32
 		for _, x := range list {
 			if x.CharacterID == cid {
 				actual[int(x.ItemID)] += int(x.Quantity)
+				if x.EquippedSlot == 7 {
+					hand = x.ItemID
+				}
 			}
+		}
+		// Totals alone cannot distinguish the required weapon in the bag
+		// from one equipped at callback time. Zeruel uses the attack instead.
+		if credit != nil && (id == 212 && credit.mob == 27119 || id == 218 && credit.mob == 27077) && hand != s.dutyHand() {
+			return errRefused
 		}
 		if !maps.Equal(actual, before.Bag) {
 			return errRefused
@@ -278,6 +297,9 @@ func (s *play) persistCareer(id int, before pr.Progress, after pr.Transition, pr
 	})
 	if err != nil {
 		return err
+	}
+	if before.Stage != after.Stage {
+		s.cancelTrialKills(id)
 	}
 	s.journal[id] = int32(after.Stage)
 	s.career.vars[id] = after.Vars

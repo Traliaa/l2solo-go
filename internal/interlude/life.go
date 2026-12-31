@@ -18,6 +18,8 @@ type life struct {
 	visualLevel     int32
 	paceWalk        bool
 	huntWatch       huntWatch
+	pathKills       []*knightPathCredit
+	trialKills      []*trialKill
 	hero            bool
 	arenaStatus     string
 	retailState
@@ -209,6 +211,7 @@ func (s *play) enter() {
 	s.mp = int32(t.mp)
 }
 func (s *play) leave() {
+	s.trialKills = nil
 	if s.qaPilot {
 		s.qaCrystal = qaCrystalRun{}
 		s.qaPair = qaPairState{}
@@ -253,6 +256,13 @@ func (s *play) leave() {
 func (s *play) vitals() packet {
 	return packet{14}.ints(s.selected.ObjectID, 2, 9, int32(math.Round(s.health)), 11, s.mp)
 }
+
+// CT0 Formulas.calcMpRegen floors the base before stat modifiers.
+// Equipment and Focus Mind add to regMp before the movement multiplier.
+func (t template) manaRegen(base, power, movement float64) float64 {
+	return (max(1, base)*power*t.mpFactor + t.pass.mpRegen + t.setRegen) * movement
+}
+
 func (s *play) setMana(v float64) {
 	v = max(0, v)
 	s.mp = int32(v)
@@ -469,7 +479,7 @@ func (s *play) updateLife(now time.Time) error {
 		}
 		for !now.Before(s.regen) {
 			s.health = s.recoverHP(t.hp, (max(1, g.HPRegen*level*t.mods.conAt(t.con)+bonus)*t.regenHPFactor()+t.pass.hpRegen)*mult)
-			s.setMana(min(t.mp, float64(s.mp)+s.mpPart+(max(1, s.powerStat(4702, "regMp", 1)*g.MPRegen*level*factor(&t.mods.men, t.men))*t.mpFactor+t.pass.mpRegen)*mult+t.setRegen))
+			s.setMana(min(t.mp, float64(s.mp)+s.mpPart+t.manaRegen(g.MPRegen*(level*factor(&t.mods.men, t.men)), s.powerStat(4702, "regMp", 1), mult)))
 			s.regen = s.regen.Add(regenPeriod)
 		}
 	}
