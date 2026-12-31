@@ -505,6 +505,12 @@ func (s *play) updateLife(now time.Time) error {
 	// the level at entry or the last completed update, not just oldLevel.
 	previous := s.visualLevel
 	s.visualLevel = t.level
+	if previous > 0 && t.level > previous && s.health > 0 {
+		caps, _, _ := s.attributes()
+		s.health = s.recoverHP(caps.hp, caps.hp)
+		s.setMana(caps.mp)
+		changed = true
+	}
 	if previous > 0 && t.level > previous && !s.actor.mapBot {
 		msg := packet{0x2d}.ints(s.selected.ObjectID, 15)
 		if err := s.send(s.info(), s.base().skillList(), msg); err != nil {

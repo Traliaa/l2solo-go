@@ -16,6 +16,8 @@
  let bank=$state.raw<{images:string[],ids:Record<string,number>,names:Record<string,number>,skillArt?:Record<string,{index:number,level?:number,items?:string[]}>}>()
  let training=$state.raw<ComponentProps<typeof SkillTraining>['data'] & {summaries:Record<string,string>,npc?:ComponentProps<typeof NpcSkillUsers>['index']}>()
  let trainingError=$state(false),descriptionError=$state(false)
+ type LocalText={name:string,en:string[],ru:string[]}
+ let localText=$state.raw<LocalText>()
  let descriptions=$state.raw<string[]>([])
  let detail=$state(false),search=$state(''),globalSearch=$state(''),searchOpen=$state(false)
  type Source={id:number,name:string,level:number,raid:boolean,kind:string,chance:number,javaChance?:number,rollThreshold?:number,low:number,high:number}
@@ -202,6 +204,18 @@
   return ()=>stop.abort()
  })
  $effect(()=>{
+  localText=undefined
+  if(!detail||!entry||(kind!=='items'&&kind!=='skills'))return
+  const stop=new AbortController()
+  const {code,name}=entry
+  read('media?file=text-'+kind+'-'+Math.floor(Number(code)/100)+'.json',stop.signal)
+   .then((rows:Record<string,LocalText>)=>{
+    const row=rows[code]
+    if(!stop.signal.aborted&&row?.name===name&&Array.isArray(row.ru)&&Array.isArray(row.en))localText=row
+   }).catch(()=>{/* Optional translations may be absent on older servers. */})
+  return ()=>stop.abort()
+ })
+ $effect(()=>{
   extra=undefined;extraError=false;descriptions=[];descriptionError=false
   if(detail&&entry&&kind==='skills'){
    const stop=new AbortController()
@@ -385,11 +399,17 @@
         {:else}<p>{t('Загрузка обучения…','Loading training…')}</p>{/if}
         <small>{training?.summaries[entry.code]?t('Описание по данным CT0','Summary from CT0 data'):t('Описание CT0','CT0 description')}</small>
         {#if !en&&training?.summaries[entry.code]}<p>{training.summaries[entry.code]}</p>
+        {:else if !en&&localText?.ru.length}
+         {#each localText.ru as line}<p>{line}</p>{/each}
         {:else if descriptionError}<p>{t('Описание недоступно','Description unavailable')}</p>
         {:else}{#each descriptions as desc}<p>{desc.replace(/^Level /,t('Уровень ','Level '))}</p>{/each}{/if}
         <p><a target="_blank" rel="noopener noreferrer" href="https://l2db.ru/skills/tree/_/interlude">{t('Дерево навыков Interlude','Interlude skill tree')} · L2DB ↗</a></p>
        {/if}
        {#if kind==='items'}
+        {#if localText}
+         <small>{t('Описание','Description')}</small>
+         {#each (en?localText.en:localText.ru) as line}<p>{line}</p>{/each}
+        {/if}
         {#if extra}{#each ['drop','spoil'] as method}
          <small>{method==='drop'?t('Добыча','Dropped by'):t('Спойл','Spoiled from')} · {t('Базовый шанс за один розыгрыш','Base chance per roll')}</small>
          <div class="sources">{#each extra.sources.filter(r=>r.kind===method) as r}

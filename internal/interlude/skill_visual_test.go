@@ -202,3 +202,42 @@ func TestCastGaugeWindStrike(t *testing.T) {
 		t.Fatal("wind strike impact", s.mp, len(s.pending))
 	}
 }
+
+func TestHumanMysticLevelRecovery(t *testing.T) {
+	s, _, _ := animationFixture(t)
+	cls := s.game.classes[0]
+	cls.curve = &experienceData{Max: 5, ToLevel: []int64{0, 0, 68, 200, 400}}
+	cls.gains = map[int]levelGain{2: {HP: 120, MP: 90}, 3: {HP: 145, MP: 105}, 4: {HP: 170, MP: 130}}
+	s.game.classes[10] = cls
+	s.selected.ClassID = 10
+	tick := func() {
+		t.Helper()
+		if err := s.updateLife(time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	drain := func() { s.health = 18; s.setMana(3.5); s.regen = time.Now().Add(time.Hour) }
+	full := func() {
+		t.Helper()
+		caps, _, _ := s.attributes()
+		if caps.hp <= 18 || caps.mp <= 3 || s.health != caps.hp || float64(s.mp)+s.mpPart != caps.mp {
+			t.Fatalf("hp %v/%v mp %v/%v", s.health, caps.hp, float64(s.mp)+s.mpPart, caps.mp)
+		}
+	}
+	drain()
+	tick()
+	if s.health != 18 || s.mp != 3 {
+		t.Fatal("entry")
+	}
+	s.actor.progress.Store(&storage.AwardInterludeRow{Xp: 68})
+	tick()
+	full()
+	drain()
+	tick()
+	if s.health != 18 || s.mp != 3 {
+		t.Fatal("duplicate refill")
+	}
+	s.selected.Xp = 400
+	tick()
+	full()
+}

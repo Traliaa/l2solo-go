@@ -70,9 +70,12 @@ func install(client *http.Client, link, dest string) error {
 func downloadLimited(client *http.Client, link, path, sum string, maxSize int64) error {
 	res, err := client.Get(link)
 	if err != nil {
-		return err
+		return transferError(err)
 	}
 	defer res.Body.Close()
+	if res.StatusCode >= 500 && res.StatusCode < 600 {
+		return fmt.Errorf("%w: %s", ErrUnavailable, res.Status)
+	}
 	if res.StatusCode != 200 || res.ContentLength < 1 || res.ContentLength > maxSize {
 		return errors.New("неверный ответ сервера загрузки")
 	}
@@ -86,7 +89,7 @@ func downloadLimited(client *http.Client, link, path, sum string, maxSize int64)
 		n, e := io.CopyN(io.MultiWriter(hash, f), res.Body, min(32<<20, res.ContentLength-total))
 		if e != nil {
 			_ = f.Close()
-			return e
+			return transferError(e)
 		}
 		total += n
 		fmt.Printf("\rЗагрузка %d / %d МБ", total>>20, res.ContentLength>>20)

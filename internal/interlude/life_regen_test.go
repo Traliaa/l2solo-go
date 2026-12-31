@@ -21,7 +21,8 @@ func TestRegenCurrentArmorAndLevel(t *testing.T) {
 	}
 	check(now, 0)
 	s.actor.publishAward(storage.AwardInterludeRow{Xp: 68, Sp: 2})
-	check(now.Add(time.Second), 0)
+	check(now.Add(time.Second), 150)
+	s.mp = 0 // Spend the refill before checking the existing regeneration deadline.
 	if s.actor.here.Load().level != 2 || s.selected.Sp != 2 || s.regen != now.Add(regenPeriod) {
 		t.Fatal("late level or wrong deadline")
 	}

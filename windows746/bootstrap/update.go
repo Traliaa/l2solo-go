@@ -2,6 +2,7 @@ package bootstrap
 
 import (
 	"archive/zip"
+	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
@@ -135,11 +136,20 @@ func Check(root, edition string) (*Plan, error) {
 	return check(client, origin+"Patch-"+edition, root, edition, key)
 }
 func check(client *http.Client, url, root, edition string, key ed25519.PublicKey) (*Plan, error) {
-	res, err := client.Get(url + ".json")
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url+".json", nil)
 	if err != nil {
 		return nil, err
 	}
+	res, err := client.Do(req)
+	if err != nil {
+		return nil, transferError(err)
+	}
 	defer res.Body.Close()
+	if res.StatusCode >= 500 && res.StatusCode < 600 {
+		return nil, fmt.Errorf("%w: %s", ErrUnavailable, res.Status)
+	}
 	if res.StatusCode == 404 {
 		return nil, fmt.Errorf("патч %s ещё не опубликован. Файлы не изменены", edition)
 	}
@@ -148,7 +158,7 @@ func check(client *http.Client, url, root, edition string, key ed25519.PublicKey
 	}
 	raw, err := io.ReadAll(io.LimitReader(res.Body, 2<<20))
 	if err != nil {
-		return nil, err
+		return nil, transferError(err)
 	}
 	m, err := parse(raw, edition, key)
 	if err != nil {

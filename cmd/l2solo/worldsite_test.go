@@ -173,10 +173,16 @@ func TestAtlasEndpoints(t *testing.T) {
 		}
 	}
 	dir := t.TempDir()
-	if e := os.WriteFile(dir+"/tiles.json", []byte("{}"), 0600); e != nil {
-		t.Fatal(e)
+	for _, filename := range []string{"tiles.json", "text-items-1.json", "text-skills-15.json"} {
+		if e := os.WriteFile(dir+"/"+filename, []byte("{}"), 0600); e != nil {
+			t.Fatal(e)
+		}
 	}
-	for path, status := range map[string]int{"tiles.json": 200, "missing.png": 400, "../tiles.json": 400, "item6579.json": 404, "/etc/passwd": 400, "": 400} {
+	for path, status := range map[string]int{
+		"tiles.json": 200, "text-items-1.json": 200, "text-skills-15.json": 200,
+		"text-items-../1.json": 400, "text-other-1.json": 400, "text-items-2.json": 404,
+		"missing.png": 400, "../tiles.json": 400, "item6579.json": 404, "/etc/passwd": 400, "": 400,
+	} {
 		w := httptest.NewRecorder()
 		atlasMedia(dir, nil)(w, httptest.NewRequest("GET", "/world/api/media?file="+path, nil))
 		if w.Code != status {

@@ -171,6 +171,9 @@ func (p *gamePack) loadVillageWeapon(root string, q dwarfQuest, pages map[string
 			return fmt.Errorf("quest %d missing link %s", q.id, link[0])
 		}
 	}
+	if q.id == 104 {
+		localizeMirrors(pages)
+	}
 	for _, id := range npcs {
 		extra[id] = true
 	}
