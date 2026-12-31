@@ -28,7 +28,7 @@ func (t *worldTrio) acceptStallOrder(s *play, r goodsRequest) {
 		return
 	}
 	own, theirs, left, ok := s.privateOrder(r)
-	if !ok {
+	if !ok || !t.giranStalls.meet.accepts(s, r, own, theirs) {
 		r.result <- errRefused
 		return
 	}

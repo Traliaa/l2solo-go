@@ -169,6 +169,9 @@ func (s *play) bartzTradeReply(q botQuestion, id int32, sender string) bool {
 	var line string
 	var selected goodsLine
 	var handled bool
+	if desk := s.bazaar.meet; desk != nil && desk.replyLocked(s, player, old, q) {
+		return true
+	}
 	offers := g.server.ID == 1 && os.Getenv("L2SOLO_BARTZ_LAST_OFFER") == "1"
 	if offers && old != nil {
 		yes, cancel := lastOfferIntent(key)
@@ -241,7 +244,7 @@ func (s *play) bartzTradeReply(q botQuestion, id int32, sender string) bool {
 			s.tradeQuestions[0] = bartzTradeQuestion{player: player, item: item, until: q.at.Add(150 * time.Second), object: selected.object, enchant: selected.enchant}
 			old = &s.tradeQuestions[0]
 		}
-		if offers && old != nil && (item > 0 || total) {
+		if (offers || s.bazaar.meet != nil) && old != nil && (item > 0 || total) {
 			s.rememberOffer(old, key, total, q.at)
 		}
 	}
