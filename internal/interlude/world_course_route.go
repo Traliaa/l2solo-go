@@ -269,7 +269,7 @@ func (m *courseMap) gate(s *play, to point, now time.Time) (*npc, int) {
 			continue
 		}
 		for i, d := range s.game.gates[n.data.ID] {
-			if !d.allowed(level) || d.cost(level, now) > s.count(57) {
+			if !d.allowed(level) || d.normalCost(level, s.activeSlot > 0, now) > s.count(57) {
 				continue
 			}
 			dest := point{d.X, d.Y, d.Z}
