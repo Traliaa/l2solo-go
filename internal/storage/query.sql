@@ -308,6 +308,17 @@ AND i.object_id=$3 AND i.item_id=1060 AND i.quantity=1;
 SELECT t.* FROM interlude_tutorial t JOIN interlude_characters c ON c.object_id=t.character_id
 WHERE c.object_id=$1 AND c.owner_name=$2;
 
+-- Q00255.ucMemo belongs to the tutorial script, not the visible journal.
+-- name: ReadTutorialMemo :one
+SELECT q.stage FROM interlude_quests q JOIN interlude_characters c ON c.object_id=q.character_id
+WHERE c.object_id=$1 AND c.owner_name=$2 AND q.quest_id=255;
+
+-- name: SetTutorialReminder :execrows
+INSERT INTO interlude_quests(character_id,quest_id,stage)
+SELECT c.object_id,255,3 FROM interlude_characters c JOIN interlude_tutorial t ON t.character_id=c.object_id
+WHERE c.object_id=$1 AND c.owner_name=$2 AND t.stage=$3 AND t.stage IN (3,4)
+ON CONFLICT(character_id,quest_id) DO UPDATE SET stage=3 WHERE interlude_quests.stage IN (3,4);
+
 -- name: StartTutorial :execrows
 INSERT INTO interlude_tutorial(character_id,stage)
 SELECT object_id,1 FROM interlude_characters WHERE object_id=$1 AND owner_name=$2

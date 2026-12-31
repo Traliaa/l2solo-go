@@ -1006,6 +1006,7 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
 		now := time.Now()
 		out = append(out, wolf...)
 		out = append(out, s.restoreGuide(now)...)
+		out = append(out, s.restoreTutorialMark()...)
 		out = append(out, s.coolTimes(now))
 		if !s.potion.next.IsZero() {
 			out = append(out, s.potion.regenPacket())

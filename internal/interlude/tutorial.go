@@ -13,6 +13,7 @@ import (
 )
 
 type tutorialState struct {
+	tutorialMemo             int32
 	quest                    storage.InterludeTutorial
 	reminder, masterReminder time.Time
 	guideReady               bool
@@ -126,6 +127,32 @@ func (s *play) restoreGuide(now time.Time) []packet {
 	return nil
 }
 
+// Q00255 UC after the Q00999 gemstone exchange. The question is
+// independent of the village radar and is acknowledged only by QM12.
+func (s *play) restoreTutorialMark() []packet {
+	if s.game.tutorial == nil || s.quest.Stage < 3 || s.tutorialMemo != 3 || s.base().level >= 6 {
+		return nil
+	}
+	s.question = 12
+	return []packet{packet{0xa1}.ints(12), questSound(), packet{0xa2}.ints(0)}
+}
+
+func tutorialHelper(id int32) int32 {
+	switch id {
+	case 30011, 30012, 30056:
+		return 30009
+	case 30018, 30020, 30021:
+		return 30019
+	case 30401, 30402, 30403:
+		return 30400
+	case 30404:
+		return 30131
+	case 30574:
+		return 30575
+	}
+	return id
+}
+
 func (s *play) firstLesson(id int32) (string, error) {
 	t := s.base()
 	shots := s.noviceShots()
@@ -153,8 +180,7 @@ func (s *play) firstLesson(id int32) (string, error) {
 			}
 			return fmt.Sprintf("%d-%02d", id, page), nil
 		}
-		isHelper := id == v.helper || id >= 30401 && id <= 30403 && v.helper == 30400 || id == 30404 && v.helper == 30131
-		if !isHelper {
+		if tutorialHelper(id) != v.helper {
 			continue
 		}
 		if t.level >= 10 || s.quest.Stage == 4 {
@@ -296,6 +322,25 @@ func (s *play) tutorialHint(b []byte) error {
 			}
 		}
 	case 7:
+		if s.game.q != nil {
+			if err := s.setTutorialReminder(s.ctx, s.game.q, 4); err != nil {
+				return err
+			}
+		}
+		s.tutorialMemo = 3
+		name = "tutorial_15"
+	case 12:
+		if s.tutorialMemo != 3 || s.quest.Stage < 3 {
+			return s.send(packet{37})
+		}
+		n, err := s.game.q.AdvanceCharacterQuest(s.ctx, storage.AdvanceCharacterQuestParams{OwnerName: s.user, ObjectID: s.selected.ObjectID, QuestID: 255, PreviousStage: 3, NextStage: 4})
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return s.send(packet{37})
+		}
+		s.tutorialMemo = 4
 		name = "tutorial_15"
 	}
 	s.question = 0
