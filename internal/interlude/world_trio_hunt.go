@@ -187,7 +187,8 @@ func (t *huntingParty) pulse(now time.Time) error {
 						continue
 					}
 					if !s.game.autoLoot && d.owner == s.actor.id && s.canReceivePile(d) && distance3(position(s.selected), d.point) <= 800 && now.Sub(d.at) >= 500*time.Millisecond {
-						return s.process(s.ctx, packet{4}.ints(id, 0, 0, 0).bytes(0))
+						// The pickup approach must start on the same clock as advance.
+						return s.processAt(s.ctx, packet{4}.ints(id, 0, 0, 0).bytes(0), now)
 					}
 				}
 			}

@@ -66,7 +66,7 @@ func (check *crumaLootCheck) settle(t *testing.T, s *play, now time.Time, tick f
 		t.Fatal("continued after recipe", check.draws)
 	}
 	var drop *pile
-	if mode == "ground" || mode == "restart" {
+	if mode == "ground" || mode == "restart" || mode == "craft" {
 		if len(g.ground.items) != 1 {
 			t.Fatal("ground drops", len(g.ground.items))
 		}
@@ -200,5 +200,32 @@ func checkCrumaRestart(t *testing.T, s *play, v *pile, open func() *sql.DB) {
 	}
 	if err := s.loadBags(s.ctx); err != nil || s.count(1805) != 1 {
 		t.Fatal("duplicate after replay", err)
+	}
+}
+
+// Stop before collection. This tests the approach clock independently of
+// the random scatter in the PostgreSQL encounter.
+func TestQAPickupPulseClock(t *testing.T) {
+	s := qaMidHunter(t, qaPaths[4])
+	s.writes = nil
+	s.health = 100
+	s.selected.Xp = 2400
+	geo, err := parseRegion(flatMap(spawnZ))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.game.geo = geo
+	from := position(s.selected)
+	s.cell = cellID(from)
+	now := time.Now().Add(-time.Minute)
+	v := &pile{point: point{from.x + 160, from.y, from.z}, at: now.Add(-time.Second), duration: 5 * time.Minute, item: 57, count: 1, owner: s.actor.id, saved: true}
+	s.game.ground.publish([]*pile{v})
+	party := huntingParty{members: []*play{s}, home: from}
+	if err := party.pulse(now); err != nil || s.picking != v.id || !s.move.start.Equal(now) {
+		t.Fatal("pickup approach clock", s.picking, s.move.start.Sub(now), err)
+	}
+	s.advance(now.Add(3 * time.Second))
+	if !s.withinPickupRange(v.point) || s.count(57) != 0 {
+		t.Fatal("pickup approach did not finish")
 	}
 }
