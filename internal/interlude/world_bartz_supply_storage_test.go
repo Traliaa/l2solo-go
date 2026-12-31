@@ -98,6 +98,7 @@ func verifyRaidKitStorage(t *testing.T, w *worldTrio, now time.Time, guards int)
 
 func testClanFundStorage(t *testing.T, w *worldTrio, guest *play, now time.Time) {
 	t.Helper()
+	t.Setenv(clanBudgetFlag, os.Getenv("TEST_TRIO_CLAN_BUDGET"))
 	p := w.parties[0]
 	lead, member := p.members[0], p.members[1]
 	if got, err := w.tryBartzClanRecruit(now); err != nil || got != p || member.actor.clan.id != lead.actor.id || member.actor.clan.leader {
@@ -106,6 +107,12 @@ func testClanFundStorage(t *testing.T, w *worldTrio, guest *play, now time.Time)
 	n := &npc{id: 810021, point: position(member.selected), data: &npcData{ID: 30140, Type: "Warehouse", pages: map[int]string{0: `<html><body><a action="bypass -h npc_%objectId%_DepositC" msg="1039">Deposit</a></body></html>`}}}
 	n.x += 100
 	member.visible = map[int32]*npc{n.id: n}
+	wantDeposit, wantWallet := 27323, int32(72647)
+	if os.Getenv("TEST_TRIO_CLAN_BUDGET") == "1" {
+		// 100000 minus 18000 living reserve, 30 fee and 5400 for level 20.
+		wantDeposit, wantWallet = 12761, 87209
+		checkStaleClanBudget(t, lead, member, n, now)
+	}
 	// Fail the warehouse insert after debiting the donor's bag. Sequence
 	// increments survive rollback and prove the test reached the write.
 	if _, err := w.g.db.ExecContext(t.Context(), `CREATE SEQUENCE fund_attempt;
@@ -139,8 +146,8 @@ func testClanFundStorage(t *testing.T, w *worldTrio, guest *play, now time.Time)
 	err := w.g.db.QueryRowContext(t.Context(), `SELECT (SELECT count(*) FROM interlude_members WHERE clan=$1),
 	(SELECT coalesce(sum(quantity),0) FROM interlude_warehouse_items WHERE clan_id=$1 AND item_id=57),
 	(SELECT count(*) FROM interlude_members WHERE member=$2)`, lead.actor.id, guest.actor.id).Scan(&count, &balance, &outsiders)
-	if err != nil || count != 2 || balance != 27323 || member.count(57) != 72647 || outsiders != 0 || guest.actor.clan.id != 0 {
+	if err != nil || count != 2 || balance != wantDeposit || member.count(57) != wantWallet || outsiders != 0 || guest.actor.clan.id != 0 {
 		t.Fatal("clan balances", err, count, balance, member.count(57), outsiders)
 	}
-	t.Log("one bot admitted, player excluded, rollback verified, deposit 27323, wallet 72647, fee 30, no repeat")
+	t.Logf("one bot admitted, player excluded, rollback verified, deposit %d, wallet %d, fee 30, no repeat", balance, member.count(57))
 }
