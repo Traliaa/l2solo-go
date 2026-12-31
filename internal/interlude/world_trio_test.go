@@ -207,6 +207,18 @@ func TestWorldOneTrio(t *testing.T) {
 			testBartzNearbyStorage(t, g)
 			return
 		}
+		if os.Getenv("TEST_TRIO_HUNT_LESSON") == "1" {
+			testBartzHuntLessonStorage(t, g)
+			return
+		}
+		if os.Getenv("TEST_TRIO_OFFICER") == "1" {
+			testBartzOfficerStorage(t, g)
+			return
+		}
+		if os.Getenv("TEST_TRIO_RECIPE_DEPOT") == "1" {
+			testBartzRecipeDepotStorage(t, g)
+			return
+		}
 		if os.Getenv("TEST_TRIO_TOWN_NAMES") == "1" {
 			testBartzTownNamesStorage(t, g)
 			return
