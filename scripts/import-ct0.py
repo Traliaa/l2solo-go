@@ -120,7 +120,7 @@ allowed = re.compile(
     r"scripts/quests/Q00413_PathOfTheShillienOracle/(?:30330-(?:0[1-9]|02a|06[ab]|10)|30375-0[1-8]|30377-0[1-7])\.htm|"
     r"scripts/quests/Q00410_PathOfThePalusKnight/(?:30329-(?:0[1-9]|02a|1[0-2])|30422-0[1-6])\.htm|"
     r"scripts/quests/Q00411_PathOfTheAssassin/(?:30416-(?:0[1-9]|02a|1[01])|30419-(?:0[1-9]|1[01])|30382-0[1-9])\.htm|"
-    r"scripts/village_master/DarkElfChange1/(?:30290|30297|30462)-(?:0[1-9]|[12][0-9]|3[023])\.html|"
+    r"scripts/village_master/DarkElfChange1/(?:30290|30297|30462)-(?:0[1-9]|[12][0-9]|3[0-3])\.html|"
     r"scripts/quests/Q00408_PathOfTheElvenWizard/(?:30414-(?:0[1-9]|02a|1[013-9]|20|2[4-7])|(?:30157|30371)-0[1-4]|30423-0[1-3])\.htm|"
     r"scripts/quests/Q00409_PathOfTheElvenOracle/(?:30293-(?:0[1-9]|02a)|30424-0[1-9]|30428-0[1-6])\.htm|"
     r"scripts/village_master/ElfHumanWizardChange1/(?:30037|30070|30289|32095|32098)-(?:0[89]|1[0-4]|2[6-9]|3[0-3])\.htm|"
