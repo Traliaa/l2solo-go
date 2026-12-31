@@ -44,6 +44,18 @@ func TestDestinyLiveCastle(t *testing.T) {
 	if p.gludio == nil {
 		t.Skip("prepare_castle.py required")
 	}
+	for item := int32(4422); item <= 4424; item++ {
+		w := p.petFor(item)
+		if w == nil || w.npc.Level != 55 || len(w.base) != p.experience.PetMax+1 || len(w.levels) != len(w.base) {
+			t.Fatal("missing strider stats", item)
+		}
+		for level := 55; level < p.experience.PetMax; level++ {
+			base, stats := w.base[level], w.levels[level]
+			if int32(base.hp) != stats["org_hp"] || int32(base.attack) != stats["org_pattack"] || int32(base.defence) != stats["org_pdefend"] || int32(base.magic) != stats["org_mattack"] || int32(base.mDef) != stats["org_mdefend"] {
+				t.Fatal("strider level", item, level)
+			}
+		}
+	}
 	var created bool
 	t.Cleanup(func() {
 		for _, sql := range []string{"DELETE FROM interlude_attackers WHERE clan=$1", "DELETE FROM interlude_castles WHERE castle=1 AND ($1::integer=lord OR lord IS NULL)", "DELETE FROM interlude_members WHERE clan=$1", "DELETE FROM interlude_clans WHERE leader=$1"} {

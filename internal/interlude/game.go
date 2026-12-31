@@ -12,6 +12,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/time/rate"
@@ -26,6 +27,7 @@ type pass struct {
 }
 
 type Game struct {
+	athrea athreaWorld
 	forest forestWorld
 
 	autoLoot      bool
@@ -35,12 +37,14 @@ type Game struct {
 	gmPractice    bool
 	olympiadLimit int32
 	matchmaking
+	sepulcherEntry    tombEntry
 	partyGuard        sync.RWMutex // publishes all membership changes before a kill is split
 	wolves            wolfWorld
 	duels             duelRegistry
 	indexEffects      sync.Once
 	effectIndex       map[[2]int32]herbEffect
 	stopContest       func()
+	allyMu            sync.RWMutex // Membership commits and publication precede the next invite or chat snapshot.
 	animations        animationHub
 	spirits           dutySpirits
 	catches           map[*npc]*catchTimer
@@ -53,13 +57,16 @@ type Game struct {
 	ground            lootStore
 	db                *sql.DB
 	gamePack
-	reference time.Time
-	ln        net.Listener
-	q         *storage.Queries
-	server    storage.InterludeServersRow
-	mu        sync.Mutex
-	pending   map[string]pass
-	active    map[string]bool
+	reference     time.Time
+	ln            net.Listener
+	q             *storage.Queries
+	server        storage.InterludeServersRow
+	mu            sync.Mutex
+	botSaveFailed atomic.Bool
+	controls      *sql.DB
+	connections   map[*worldConnection]struct{}
+	pending       map[string]pass
+	active        map[string]bool
 }
 
 func ListenGame(ctx context.Context, bind string, db *sql.DB, row storage.InterludeServersRow, geoDir, root string) (*Game, error) {
@@ -127,6 +134,10 @@ func ListenGame(ctx context.Context, bind string, db *sql.DB, row storage.Interl
 	}
 	if row.ID > 0 && row.ID <= 255 && int(row.Port) == ln.Addr().(*net.TCPAddr).Port {
 		g := &Game{autoLoot: true, gmPractice: os.Getenv("CT0_GM_MATCH_TEST") == "1" && ln.Addr().(*net.TCPAddr).IP.IsLoopback(), olympiadLimit: limit, db: db, gamePack: pack, reference: midnight(time.Now()), ln: ln, q: q, server: row, pending: make(map[string]pass), active: make(map[string]bool)}
+		if err := g.initTombs(probe, time.Now()); err != nil {
+			_ = ln.Close()
+			return nil, err
+		}
 		if pack.fishing != nil && pack.fishing.angling != nil && pack.fishing.angling.contest {
 			if err := g.startContest(ctx); err != nil {
 				_ = ln.Close()
@@ -199,6 +210,9 @@ func (g *Game) Issue(user string, d *login.Directory, loginKey []byte) []byte {
 }
 
 func (g *Game) take(user string, key []byte) *login.Directory {
+	return g.redeem(user, key, nil)
+}
+func (g *Game) redeem(user string, key []byte, client *worldConnection) *login.Directory {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	v, ok := g.pending[user]
@@ -207,6 +221,12 @@ func (g *Game) take(user string, key []byte) *login.Directory {
 	}
 	delete(g.pending, user)
 	g.active[user] = true
+	if client != nil {
+		if g.connections == nil {
+			g.connections = make(map[*worldConnection]struct{})
+		}
+		g.connections[client] = struct{}{}
+	}
 	return v.dir
 }
 
@@ -315,19 +335,23 @@ func (g *Game) handle(ctx context.Context, c net.Conn, trace *connectionTrace) e
 		return errPacket
 	}
 	trace.stage = "ticket"
-	dir := g.take(user, key[:16])
+	client := &worldConnection{conn: c, done: make(chan struct{})}
+	dir := g.redeem(user, key[:16], client)
 	if dir == nil {
 		return errPacket
 	}
-	defer func() { g.mu.Lock(); delete(g.active, user); g.mu.Unlock() }()
+	defer g.releaseClient(user, client)
 	trace.stage = "characters"
 	session := play{ctx: ctx, stream: s, game: g, dir: dir, user: user, id: int32(le.Uint32(key[4:]))}
 	defer func() {
 		if err := session.saveSkillState(ctx, time.Now()); err != nil {
+			client.failed = true
 			slog.Warn("skill state save failed", "object_id", session.selected.ObjectID)
 		}
 		session.leave()
-		_ = session.savePosition(ctx)
+		if session.savePosition(ctx) != nil {
+			client.failed = true
+		}
 	}()
 	if err = session.check(ctx); err != nil {
 		return err
@@ -408,6 +432,7 @@ type play struct {
 	// Live sessions keep the standard random source. No network configuration.
 	combatRoll   func(int32) int32
 	dropRoll     func() float64
+	oathOffer    *sealRun
 	hidingNPC    *npc
 	forestActive bool
 	digUntil     time.Time
@@ -558,6 +583,9 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
 		if b[0] == 0x4b {
 			return s.finishRotation(b)
 		}
+		if b[0] == 0x88 {
+			return s.requestAllyCrest(b)
+		}
 		// CT0 RequestShowMiniMap is a view request even during a shop or
 		// fishing session. Seven Signs is not scheduled, use period zero.
 		if b[0] == 0xcd {
@@ -690,6 +718,8 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
 				return s.send(packet{37})
 			}
 			return s.community("_bbshome")
+		case 0xc1, 0xc2:
+			return s.macroRequest(ctx, b)
 		case 0x33, 0x35:
 			return s.shortcutRequest(ctx, b)
 		case 0x3c:
@@ -699,6 +729,10 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
 			return s.sendRoster()
 		case 0x24:
 			return s.socialRequest(b)
+		case 0x87:
+			return s.setAllyCrest(b)
+		case 0x82, 0x83, 0x84, 0x85, 0x86, 0x8e:
+			return s.allianceRequest(b)
 		case 0x25, 0x26, 0xa4, 0xa5:
 			return s.clanRequest(b)
 		case 0x29, 0x2a, 0x2b, 0x2c:
@@ -707,12 +741,15 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
 			}
 			return nil
 		case 0x6f, 0x70, 0x71, 0xaa:
-			return s.matchRequest(b)
+			return s.matchRequest(ctx, b)
 		case 0x63:
 			return s.send(s.journal.list())
 		case 0x64:
 			return s.abortStory(b)
 		case 0xd0:
+			if len(b) >= 3 && le.Uint16(b[1:]) == 0x19 && s.game.dwarves != nil && s.game.dwarves.pages[118] != nil {
+				return s.setAcademyMaster(b[3:])
+			}
 			if len(b) >= 3 && le.Uint16(b[1:]) == 0x2f {
 				if len(b) != 24 {
 					return errPacket
@@ -729,7 +766,7 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
 			if len(b) >= 3 {
 				switch le.Uint16(b[1:]) {
 				case 1, 2, 3, 13, 14, 15, 20, 21, 22, 23, 38:
-					return s.matchRequest(b)
+					return s.matchRequest(ctx, b)
 				}
 			}
 			if len(b) >= 3 && le.Uint16(b[1:]) == 4 {
@@ -972,6 +1009,9 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
 			t := s.base()
 			s.health, s.mp = t.hp, int32(t.mp)
 		}
+		if err := s.resumeTrial(ctx); err != nil {
+			return err
+		}
 		if err := s.resumeTutorial(ctx); err != nil {
 			return err
 		}
@@ -983,22 +1023,28 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
 		if err != nil {
 			return err
 		}
+		macros, err := s.macroInit(ctx)
+		if err != nil {
+			slog.Warn("macro load failed", "character", s.selected.ObjectID, "server", s.game.server.ID)
+		}
 		shortcuts, err := s.shortcutInit(ctx)
 		if err != nil {
 			slog.Warn("shortcut load failed", "character", s.selected.ObjectID, "server", s.game.server.ID)
 			shortcuts = packet{0x45}.ints(0)
 		}
 		slog.Info("Interlude EnterWorld", "object_id", s.selected.ObjectID)
-		out := []packet{s.info(), s.bag().list(0), shortcuts, s.base().skillList(), s.journal.list(), location(*s.selected)}
+		out := []packet{s.info(), s.bag().list(0)}
+		out = append(out, macros...)
+		out = append(out, shortcuts, s.base().skillList(), s.journal.list(), location(*s.selected))
 		if s.health <= 0 {
 			out = append(out, s.deathPacket())
 		}
 		if s.actor.clan.id != 0 {
-			roster, e := s.rosterPacket()
+			roster, e := s.rosterPackets()
 			if e != nil {
 				return e
 			}
-			out = append(out, roster)
+			out = append(out, roster...)
 		}
 		if s.raidPenalty > 0 {
 			out = append(out, s.penaltyStatus())

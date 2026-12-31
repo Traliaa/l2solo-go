@@ -100,6 +100,7 @@ func runWorker(id string) error {
 	if ctx.Err() != nil {
 		return nil
 	}
+	game.SetSessionControl(accounts)
 	game.WatchRates(ctx, accounts)
 	if target, ok := workerTarget(config.Row.ID, config.Row.Port); ok {
 		stop := startWorldSource(game, db, target)

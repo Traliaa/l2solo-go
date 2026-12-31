@@ -64,6 +64,10 @@ func (s *play) shortcutEntry(kind, slot, id int32, init bool, skills []skillDefi
 		if rank > 0 {
 			return p.ints(rank).bytes(0).ints(1)
 		}
+	case 4:
+		if id >= firstMacroID {
+			return p.ints(1)
+		}
 	case 3:
 		// Action zero is sit/stand.
 		if id <= 65535 {
@@ -132,7 +136,24 @@ func (s *play) shortcutRequest(parent context.Context, b packet) error {
 		if entry == nil {
 			return fail()
 		}
-		n, err := s.game.q.SetShortcut(ctx, storage.SetShortcutParams{CharacterID: s.selected.ObjectID, OwnerName: s.user, ClassSlot: s.activeSlot, PositionID: slot, Kind: kind, TargetID: id})
+		args := storage.SetShortcutParams{CharacterID: s.selected.ObjectID, OwnerName: s.user, ClassSlot: s.activeSlot, PositionID: slot, Kind: kind, TargetID: id}
+		if kind == 4 {
+			_, err := s.changeMacros(ctx, func(q *storage.Queries, book *macroBook) error {
+				if book.index(id) < 0 {
+					return errRefused
+				}
+				n, err := q.SetShortcut(ctx, args)
+				if err == nil && n != 1 {
+					return errRefused
+				}
+				return err
+			})
+			if err != nil {
+				return fail()
+			}
+			return s.send(append(packet{0x44}, entry...))
+		}
+		n, err := s.game.q.SetShortcut(ctx, args)
 		if err == nil && n == 1 {
 			return s.send(append(packet{0x44}, entry...))
 		}

@@ -17,7 +17,7 @@ type clanRecord struct {
 	name     string
 }
 
-var clanRaiseCosts = [...]struct{ sp, item, count int32 }{{20000, 57, 650000}, {100000, 57, 2500000}, {350000, 1419, 1}, {1000000, 3874, 1}}
+var clanRaiseCosts = [...]struct{ sp, item, count int32 }{{20000, 57, 650000}, {100000, 57, 2500000}, {350000, 1419, 1}, {1000000, 3874, 1}, {2500000, 3870, 1}}
 
 func clanCapacity(rank int32) int32 {
 	return [...]int32{10, 15, 20, 30, 40}[min(4, max(0, rank))]
@@ -31,6 +31,8 @@ func (s *play) resumeClan() error {
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
 	defer cancel()
+	s.game.allyMu.RLock()
+	defer s.game.allyMu.RUnlock()
 	c, err := s.game.q.LiveClan(ctx, s.actor.id)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
@@ -41,8 +43,16 @@ func (s *play) resumeClan() error {
 		s.clanGrowth = bartzClanGrowth{}
 		s.actor.clanUpdate.Store(nil)
 	}
+	prior := s.actor.clan.id
+	s.actor.allyID.store(c.Alliance, c.AllyCrestID)
 	s.actor.clan = clanRecord{c.Leader, c.Rank, c.Leader == s.actor.id, c.Name}
 	s.game.mu.Unlock()
+	if c.Imperium && c.Rank >= 5 && c.Reputation >= 0 {
+		return s.send(imperiumList())
+	}
+	if prior != 0 && (prior != c.Leader || c.Imperium) {
+		return s.send(extended(0x39).ints(0))
+	}
 	return nil
 }
 func (s *play) clanMenu(html string) string {
@@ -50,8 +60,14 @@ func (s *play) clanMenu(html string) string {
 	link := "<br>Clan " + c.name
 	if c.id == 0 {
 		link = `<br><edit var="cl" width=120><a action="bypass -h ClanCreate $cl">Create clan</a>`
-	} else if c.leader && c.rank < 4 {
+	} else if c.leader && c.rank < 5 {
 		link = fmt.Sprintf(`<br>%s lv.%d <a action="bypass -h ClanRaise %d">Raise level</a>`, c.name, c.rank, c.rank)
+	}
+	if c.leader && c.rank >= 5 {
+		link = fmt.Sprintf(`<br><a action="bypass -h npc_%%objectId%%_learn_clan_skills">Clan %s</a>`, c.name)
+		if s.game.dwarves != nil && s.game.dwarves.academyLink != "" {
+			link += "<br>" + s.game.dwarves.academyLink
+		}
 	}
 	return strings.Replace(html, "</body>", link+"</body>", 1)
 }
@@ -68,7 +84,7 @@ func (s *play) clanMaster(cmd string) error {
 		if c.id != 0 || !clanName.MatchString(name) || !strings.Contains(s.page, "ClanCreate $cl") {
 			return s.send(packet{37})
 		}
-	} else if !c.leader || c.rank >= 4 || cmd != fmt.Sprintf("ClanRaise %d", c.rank) || !hasBypass(s.page, cmd) {
+	} else if !c.leader || c.rank >= 5 || cmd != fmt.Sprintf("ClanRaise %d", c.rank) || !hasBypass(s.page, cmd) {
 		return s.send(packet{37})
 	}
 	s.page = ""
@@ -122,6 +138,14 @@ func (s *play) applyClanSP(sp int32) {
 		s.actor.progress.CompareAndSwap(prior, nil)
 	}
 }
+
+// Called under Game.mu. An invitation belongs to the original live
+// participant, not a later session of the same character.
+func (g *Game) validClanInvite(i clanInvitation, now time.Time) bool {
+	return i.clan && i.from != nil && g.chat[i.from] != nil && i.from.clan.leader &&
+		i.from.clan.id == i.from.id && (!i.academy || i.from.clan.rank >= 5) && now.Before(i.until)
+}
+
 func (s *play) clanRequest(b []byte) error {
 	fail := func() error { return s.send(packet{37}) }
 	if len(s.game.nobleSkills) == 0 || !s.ownsCharacter() {
@@ -138,7 +162,7 @@ func (s *play) clanRequest(b []byte) error {
 		}
 		g.mu.Lock()
 		i := a.clanInvite
-		valid := i.clan && g.chat[i.from] != nil && i.from.clan.leader && s.commandTime().Before(i.until)
+		valid := g.validClanInvite(i, s.commandTime())
 		if s.worldBot {
 			r := a.roster()
 			valid = valid && s.clanGrowth.inviter == i.from && i.from.worldHunter && i.from.mapBot &&
@@ -151,7 +175,7 @@ func (s *play) clanRequest(b []byte) error {
 		if !valid || le.Uint32(b[1:]) == 0 {
 			return fail()
 		}
-		err = s.exchange(func(ctx context.Context, q *storage.Queries) error {
+		err = s.exchangeTx(func(ctx context.Context, q *storage.Queries, tx *sql.Tx) error {
 			c, e := q.LockClan(ctx, i.from.id)
 			if e != nil {
 				return e
@@ -165,6 +189,15 @@ func (s *play) clanRequest(b []byte) error {
 					return errRefused
 				}
 			}
+			g.mu.Lock()
+			valid := g.validClanInvite(i, s.commandTime())
+			g.mu.Unlock()
+			if !valid {
+				return errRefused
+			}
+			if i.academy || c.Rank >= 5 && s.game.dwarves != nil && s.game.dwarves.pages[118] != nil {
+				return s.enlistWithAcademy(ctx, q, tx, c, i.academy)
+			}
 			_, e = q.Enlist(ctx, storage.EnlistParams{Member: a.id, Clan: c.Leader, Capacity: clanCapacity(c.Rank)})
 			return e
 		})
@@ -172,7 +205,11 @@ func (s *play) clanRequest(b []byte) error {
 		if len(b) != 1 || a.clan.leader {
 			return fail()
 		}
-		_, err = g.q.LeaveClan(ctx, a.id)
+		if g.dwarves != nil && (g.dwarves.pages[501] != nil || g.dwarves.pages[503] != nil) {
+			err = s.leaveProofClan()
+		} else {
+			_, err = g.q.LeaveClan(ctx, a.id)
+		}
 	case 0xa5:
 		if len(b) != 13 || le.Uint32(b[1:]) != 1 || !a.clan.leader || g.gludio == nil || le.Uint32(b[9:]) > 1 {
 			return fail()
@@ -213,7 +250,7 @@ func (s *play) clanRequest(b []byte) error {
 	return s.send(s.info())
 }
 
-func (s *play) rosterPacket() (packet, error) {
+func (s *play) rosterPackets() ([]packet, error) {
 	g := s.game
 	ctx, cancel := context.WithTimeout(s.ctx, 2*time.Second)
 	defer cancel()
@@ -222,10 +259,24 @@ func (s *play) rosterPacket() (packet, error) {
 		return nil, e
 	}
 	if len(rows) == 0 {
-		return packet{0x82}, nil
+		return []packet{{0x82}}, nil
 	}
 	c := rows[0]
-	p := packet{0x53}.ints(0, c.Leader, 0).text(c.ClanName).text(c.Name).ints(0, c.Rank, 0, 0, 0, 0, 0, 0, 0).text("").ints(0, 0, int32(len(rows)))
+	var academy string
+	var pupils map[int32]bool
+	count := int32(len(rows))
+	if c.Rank >= 5 && g.dwarves != nil && g.dwarves.pages[118] != nil {
+		academy, pupils, e = s.academyRoster(ctx, c.Leader)
+		if e != nil {
+			return nil, e
+		}
+		for _, m := range rows {
+			if pupils[m.ObjectID] {
+				count--
+			}
+		}
+	}
+	p := packet{0x53}.ints(0, c.Leader, 0).text(c.ClanName).text(c.Name).ints(0, c.Rank, 0, 0, 0, c.Reputation, 0, 0, c.Alliance).text(c.AllyName).ints(c.AllyCrestID, 0, count)
 	online := map[int32]int32{}
 	g.mu.Lock()
 	for a := range g.chat {
@@ -234,19 +285,28 @@ func (s *play) rosterPacket() (packet, error) {
 		}
 	}
 	g.mu.Unlock()
+	out := []packet{nil}
+	if academy != "" {
+		out = append(out, extended(0x3f).ints(1, -1).text(academy).text(""))
+	}
 	for _, m := range rows {
 		t := g.classes[m.ClassID].atXP(m.Xp)
+		if pupils[m.ObjectID] {
+			out = append(out, packet{0x55}.text(m.Name).ints(t.level, m.ClassID, 0, 1, online[m.ObjectID], -1))
+			continue
+		}
 		p = p.text(m.Name).ints(t.level, m.ClassID, m.Sex, t.race, online[m.ObjectID], 0)
 	}
-	return p, nil
+	out[0] = p
+	return out, nil
 }
 func (s *play) sendRoster() error {
 	if s.actor.clan.id == 0 {
 		return s.send(packet{0x82})
 	}
-	p, e := s.rosterPacket()
+	p, e := s.rosterPackets()
 	if e != nil {
 		return e
 	}
-	return s.send(p)
+	return s.send(p...)
 }

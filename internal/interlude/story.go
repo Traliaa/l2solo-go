@@ -65,7 +65,7 @@ func (p *gamePack) loadStories(root string) error {
 }
 
 func (s *play) resumeStories(ctx context.Context) error {
-	if s.game.stories == nil && len(s.game.darkRepeat) == 0 {
+	if s.game.stories == nil && s.game.dwarves == nil && len(s.game.darkRepeat) == 0 {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -130,7 +130,7 @@ func (s *play) resumeStories(ctx context.Context) error {
 		if s.game.dwarves != nil {
 			for _, q := range dwarfQuests {
 				if r.QuestID == q.id {
-					if (q.id >= 11 && q.id <= 25 || q.id >= 31 && q.id <= 39 || familyRoutes[q.id] != nil || homeQuest(q.id) || villageOrIsland(q.id) || baitFor(q.id) != nil) && s.game.dwarves.pages[q.id] == nil {
+					if s.game.dwarves.pages[q.id] == nil {
 						continue
 					}
 					if (q.id == 609 || q.id == 615) && r.Stage == 102 {
@@ -143,7 +143,7 @@ func (s *play) resumeStories(ctx context.Context) error {
 						s.maestroAccepted = r.Stage == 101
 					}
 					stage := dwarfCond(q.id, r.Stage)
-					if stage < -1 || stage > map[int32]int32{11: 2, 12: 2, 13: 1, 14: 1, 15: 2, 16: 6, 17: 5, 18: 2, 19: 1, 20: 2, 21: 7, 22: 16, 23: 10, 24: 11, 25: 18, 27: 2, 28: 2, 29: 2, 30: 2, 31: 7, 32: 8, 33: 5, 34: 6, 35: 4, 36: 3, 37: 7, 38: 7, 39: 5, 42: 5, 43: 5, 44: 5, 45: 6, 46: 6, 47: 6, 48: 6, 49: 6, 50: 2, 51: 2, 52: 2, 53: 2, 101: 5, 102: 6, 103: 8, 104: 3, 105: 4, 106: 4, 108: 12, 107: 7, 109: 3, 110: 1, 111: 12, 115: 12, 116: 2, 117: 10, 348: 24, 234: 10, 235: 8, 241: 21, 242: 11, 246: 6, 247: 2, 373: 1, 216: 6, 221: 9, 225: 19, 231: 2, 99: 20, 100: 20, 605: 2, 611: 2, 609: 3, 615: 3, 624: 2, 631: 2}[q.id] {
+					if stage < -1 || stage > map[int32]int32{501: 4, 503: 13, 11: 2, 12: 2, 13: 1, 14: 1, 15: 2, 16: 6, 17: 5, 18: 2, 19: 1, 20: 2, 21: 7, 22: 16, 23: 10, 24: 11, 25: 18, 27: 2, 28: 2, 29: 2, 30: 2, 31: 7, 32: 8, 33: 5, 34: 6, 35: 4, 36: 3, 37: 7, 38: 7, 39: 5, 42: 5, 43: 5, 44: 5, 45: 6, 46: 6, 47: 6, 48: 6, 49: 6, 50: 2, 51: 2, 52: 2, 53: 2, 101: 5, 102: 6, 103: 8, 104: 3, 105: 4, 106: 4, 108: 12, 107: 7, 109: 3, 110: 1, 111: 12, 115: 12, 116: 2, 117: 10, 118: 8, 112: 1, 113: 1, 114: 27, 119: 2, 120: 25, 121: 1, 619: 1, 620: 2, 348: 24, 234: 10, 235: 8, 241: 21, 242: 11, 246: 6, 247: 2, 373: 1, 216: 6, 221: 9, 225: 19, 231: 2, 99: 20, 100: 20, 605: 2, 611: 2, 609: 3, 615: 3, 624: 2, 631: 2}[q.id] {
 						return fmt.Errorf("invalid dwarf stage %d/%d", q.id, stage)
 					}
 					s.journal[q.id] = stage
@@ -151,7 +151,10 @@ func (s *play) resumeStories(ctx context.Context) error {
 						s.publishMeatQuest()
 					}
 					s.rememberDestiny(q.id, r.Stage)
-					if q.id == 117 || q.id == 103 || q.id == 111 || q.id == 38 || q.id == 39 || q.id == 32 || q.id >= 34 && q.id <= 36 || q.id >= 50 && q.id <= 53 {
+					if q.id == 619 || q.id == 117 || q.id == 118 || q.id == 103 || q.id == 111 || q.id == 38 || q.id == 39 || q.id == 32 || q.id >= 34 && q.id <= 36 || q.id >= 50 && q.id <= 53 {
+						if q.id == 118 {
+							stage = r.Stage
+						} // Keep the armor choice private to the saved stage.
 						s.actor.rememberCollection(q.id, stage)
 					}
 				}

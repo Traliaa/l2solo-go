@@ -35,9 +35,22 @@ func TestCommandChannel(t *testing.T) {
 		t.Fatal("missing rights")
 	}
 	a.bags = map[int32]bag{1: {{InterludeItem: storage.InterludeItem{ItemID: 8871, Quantity: 1, EquippedSlot: -1}}}}
-	request(a, invite)
+	// Exercise the roster state machine separately from PostgreSQL authorization.
+	if !g.match(a.actor, 13, invite[3:], time.Now(), canInviteMPCC(storage.MPCCRightsRow{Guide: a.count(8871) > 0})) {
+		t.Fatal("invite")
+	}
+	// A positive response must consume the invitation even when the
+	// leader has lost authorization while the guest was deciding.
+	if g.match(c.actor, 14, packet{}.ints(1), time.Now(), false) || a.actor.cc != nil || c.actor.cc != nil || a.actor.invite != nil || c.actor.invite != nil {
+		t.Fatal("accepted or retained a revoked invitation")
+	}
+	if !g.match(a.actor, 13, invite[3:], time.Now(), true) {
+		t.Fatal("reinvite")
+	}
 	request(c, packet{0x2a}.ints(1))
-	request(c, ex(14).ints(1))
+	if !g.match(c.actor, 14, packet{}.ints(1), time.Now(), true) {
+		t.Fatal("accept")
+	}
 	if c.actor.cc == nil || a.actor.cc != d.actor.cc || a.count(8871) != 1 || !a.actor.roster().contains(4) {
 		t.Fatal("join")
 	}

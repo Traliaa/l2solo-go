@@ -106,6 +106,10 @@ func (s *play) travelTo(at point, fee int32) error {
 	if err != nil {
 		return s.exchangeResult(err)
 	}
+	return s.finishTravel(at)
+}
+func (s *play) finishTravel(at point) error {
+	c := s.selected
 	c.PosX, c.PosY, c.PosZ, c.Heading = at.x, at.y, at.z, 0
 	s.move = motion{}
 	s.target, s.picking, s.approaching = 0, 0, 0

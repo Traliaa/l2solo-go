@@ -5,7 +5,7 @@ package interlude
 // neither account data nor references to mutable inventory or session fields.
 type peerLook struct {
 	store                                            *privateStore
-	clanID, relation, mount                          int32
+	clanID, allyID, allyCrest, relation, mount       int32
 	noble, hero                                      byte
 	originalClass                                    int32
 	glow                                             byte
@@ -73,7 +73,7 @@ func (s *play) publishPeer() {
 	c := s.selected
 	t, _, _ := s.attributes()
 	v := peerView{maxLoad: t.maxLoad, traits: t.traits, mp: s.mp, maxMP: int32(t.mp), petDead: s.pet.dead || s.petDead(), partyMP: s.mp, partyMax: int32(t.mp), bowGuard: siegeGuard(s.boosts), seat: s.seat, defence: t.defence, evasion: t.evasion, currentCP: s.currentNobleCP(t), pet: s.pet, level: t.level, con: t.con, men: t.men, intel: t.intel, mDef: t.mDef, point: position(c), heading: c.Heading, hp: int32(s.health), maxHP: int32(t.hp), dead: s.health <= 0, blessing: s.reviveOffer,
-		peerLook: peerLook{match: s.actor.roomFlag(), clanID: t.clanID, relation: t.relation, mount: t.mount, noble: t.noble, hero: t.hero, originalClass: t.originalClass, name: c.Name, race: t.race, sex: c.Sex, class: c.ClassID, hair: c.Hair, color: c.Color, face: c.Face,
+		peerLook: peerLook{match: s.actor.roomFlag(), clanID: t.clanID, allyID: t.allyID, allyCrest: t.allyCrest, relation: t.relation, mount: t.mount, noble: t.noble, hero: t.hero, originalClass: t.originalClass, name: c.Name, race: t.race, sex: c.Sex, class: c.ClassID, hair: c.Hair, color: c.Color, face: c.Face,
 			run: t.run, walk: t.walk, swimRun: t.swimRun, swimWalk: t.swimWalk, pSpeed: t.pSpeed, mSpeed: t.mSpeed, cp: int32(t.cp),
 			speed: t.mods.dexAt(t.dex), attackSpeed: t.atkSpeedRatio, radius: t.radius[c.Sex], height: t.height[c.Sex], walking: s.walking}}
 	if s.actor.roster() != nil {
@@ -202,7 +202,7 @@ func (v *peerView) info(id int32) packet {
 	p = p.ints(v.gear[:]...).zero(12*4).ints(0, 0, v.mSpeed, v.pSpeed, 0, 0)
 	fr, fw := flySpeeds(v.mount, v.run, v.walk)
 	p = p.ints(v.run, v.walk, v.swimRun, v.swimWalk, 0, 0, fr, fw).doubles(v.speed, v.attackSpeed, v.radius, v.height)
-	p = p.ints(v.hair, v.color, v.face).text("").ints(v.clanID, 0, 0, 0, v.relation)
+	p = p.ints(v.hair, v.color, v.face).text("").ints(v.clanID, 0, v.allyID, v.allyCrest, v.relation)
 	run, dead := byte(1), byte(0)
 	if v.walking {
 		run = 0

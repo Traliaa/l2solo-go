@@ -13,12 +13,15 @@ import (
 
 type dwarfStep struct {
 	credit                    *trialKill
+	proof                     *clanTrial
+	oath                      oathContext
 	forest                    forestStatus
 	choice                    destinyChoice
 	sub                       bool
 	bit                       int32
 	q, n, stage, class, level int32
 	race                      int32
+	pavelDone                 bool
 	baitCompleted             bool
 	formalStage               int32
 	noviceAwards              int
@@ -70,11 +73,20 @@ func (x *dwarfStep) start(page string, diamonds int32) {
 	}
 }
 func dwarfCond(q, stage int32) int32 {
+	if q == 118 {
+		return oathCondition(stage)
+	}
 	if q == 116 && stage == winterPaid {
 		return 1
 	}
 	if q == 115 && stage > 700 && stage <= 731 {
 		return 7
+	}
+	if q == 120 {
+		return researchCondition(stage)
+	}
+	if q == 114 {
+		return managerCondition(stage)
 	}
 	if q == 102 && stage > medicineBase && stage < medicineBase+allMedicines {
 		return 5
@@ -125,11 +137,11 @@ func dwarfClass(q, c int32) bool {
 	if darkVillage[q].start != 0 {
 		return true
 	}
-	if destinyQuest(q) {
+	if clanProof(q) || northernQuest(q) || destinyQuest(q) {
 		return true
 	}
 	switch q {
-	case 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 115, 116, 117, 605, 609, 611, 615, 624, 631:
+	case 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 115, 116, 117, 118, 605, 609, 611, 615, 624, 631:
 		// These quests check level and alliance marks, never the player class.
 		return true
 	case 216, 221:
@@ -150,6 +162,42 @@ func (s *play) dwarfDialog(cmd string) (bool, error) {
 	if n == nil || !s.ownsCharacter() || n != s.pageSource || !hasBypass(s.page, cmd) {
 		return false, nil
 	}
+	if n.tomb != nil && n.data.ID == 31452 {
+		if !s.inTombWith(n, s.commandTime()) {
+			return true, s.send(packet{37})
+		}
+		pages := s.game.dwarves.ghostPages
+		switch cmd {
+		case "Script":
+			if s.journal[620] == 2 {
+				return true, s.showPage(n, pages["31452-02.htm"])
+			}
+			return true, s.showPage(n, pages["31452-01.htm"])
+		case "Script Q00620_FourGoblets 31452-05.htm":
+			k := "31452-05.htm"
+			if s.pathRoll(2) == 0 {
+				k = fmt.Sprintf("31452-%02d.htm", 3+s.pathRoll(2))
+			}
+			return true, s.showPage(n, pages[k])
+		case "Script Q00620_FourGoblets EXIT":
+			s.pageSource = nil
+			s.page = ""
+			return true, s.travelTo(point{169590, -90218, -2914}, 0)
+		}
+		return true, s.send(packet{37})
+	}
+	if cmd == tombGateCommand && s.game.dwarves.gatePages[n.data.ID] != "" {
+		return true, s.openTombGate(n, s.commandTime())
+	}
+	if pages := s.game.dwarves.managers[n.data.ID]; pages != nil {
+		switch cmd {
+		case "Script":
+			return true, s.showPage(n, pages["quest"])
+		case tombEnter:
+			return true, s.enterTomb(n, pages)
+		}
+		return false, nil
+	}
 	if n.data.ID == 30556 && n != s.game.currentToma(time.Now()) {
 		return true, s.send(packet{37})
 	}
@@ -162,12 +210,19 @@ func (s *play) dwarfDialog(cmd string) (bool, error) {
 			return true, s.send(packet{37})
 		}
 	}
-	obiArtisan := n.data.ID == 32052 && s.game.report.OrcPaths && s.game.report.Artisan && artisanTalk[32052][s.journal[418]] != ""
-	if obiArtisan && cmd == artisanScript+"talk" {
-		return true, s.fighterEvent(418, pathEvent{npc: 32052, cmd: "Script"}, n)
+	sharedArtisan := (n.data.ID == 32052 || n.data.ID == 30298) && s.game.report.OrcPaths && s.game.report.Artisan && artisanTalk[n.data.ID][s.journal[418]] != ""
+	if sharedArtisan && cmd == artisanScript+"talk" {
+		return true, s.fighterEvent(418, pathEvent{npc: n.data.ID, cmd: "Script"}, n)
 	}
 	var matches []dwarfQuest
 	for _, q := range dwarfQuests {
+		if q.id == 114 && n.data.ID == managerNewyear && s.journal[114] != 21 && s.journal[114] != 22 {
+			continue
+		}
+		// Moira must still accept the final novice profession hand-ins.
+		if q.id == 113 && n.data.ID == 31979 && s.moiraProfession() {
+			continue
+		}
 		// Do not hide either mandatory Testimony of Trust hand-in at Thifiell.
 		if q.id == 106 && n.data.ID == 30358 && (s.journal[217] == 4 || s.journal[217] == 8) {
 			continue
@@ -182,7 +237,7 @@ func (s *play) dwarfDialog(cmd string) (bool, error) {
 		completedTruth := q.id == 21 && s.journal[21] < 0 && n.data.ID == 31328
 		completedLidia := q.id == 23 && s.journal[23] < 0 && n.data.ID == 31386
 		completedForest := q.id == 24 && s.journal[24] < 0 && n.data.ID == 31522
-		available := completedLidia || completedForest || s.journal[q.id] > 0 || q.start == n.data.ID || completedTruth
+		available := q.id == 501 && n.data.ID == 30757 || completedLidia || completedForest || s.journal[q.id] > 0 || q.start == n.data.ID || completedTruth
 		if !available || !s.game.dwarves.talks[q.id][n.data.ID] || !dwarfClass(q.id, s.selected.ClassID) {
 			continue
 		}
@@ -223,7 +278,7 @@ func (s *play) dwarfDialog(cmd string) (bool, error) {
 		matches = append(matches, dwarfQuest{id: 426, name: shotQuestName, start: n.data.ID})
 	}
 	if len(matches) > 0 && cmd == "Script" {
-		if obiArtisan {
+		if sharedArtisan {
 			matches = append(matches, dwarfQuest{id: 418, name: artisanName})
 		}
 		if n.data.ID == 30116 && s.duty != nil && s.journal[212] > 0 {
@@ -252,7 +307,35 @@ func (s *play) dwarfDialog(cmd string) (bool, error) {
 	return false, nil
 }
 func (s *play) dwarfTalk(n *npc, q dwarfQuest, a string) error {
+	if q.id == 503 && n.data.ID == 30765 {
+		w := &s.game.spirits
+		w.mu.Lock()
+		end := w.live[n]
+		w.mu.Unlock()
+		if !s.commandTime().Before(end) {
+			return s.send(packet{37})
+		}
+	}
+	if q.id == 118 && n.data.ID == 30298 {
+		if a == "30298-10.html" || a == "sponsor" {
+			return s.oathTalk(n, a)
+		}
+		if a == "talk" && s.actor.clan.id != 0 {
+			ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
+			defer cancel()
+			id, err := s.oathPartner(ctx, s.game.db, true, false)
+			if err != nil {
+				return err
+			}
+			if id != 0 {
+				return s.oathTalk(n, "sponsor")
+			}
+		}
+	}
 	if s.journal[q.id] < 0 {
+		if q.id == 119 {
+			return s.showPage(n, s.game.dwarves.pages[119]["31453-00b.htm"])
+		}
 		if q.id == 23 && n.data.ID == 31386 {
 			return s.showPage(n, s.game.dwarves.pages[23]["31386-04.htm"])
 		}
@@ -271,6 +354,10 @@ func (s *play) dwarfTalk(n *npc, q dwarfQuest, a string) error {
 	var err error
 	if q.id == 23 && (x.n == 31523 || x.n == 31524) || q.id == 22 && (x.n == 31334 || x.n == 31527 || x.n == 31528) {
 		err = s.forestDialog(n, &x)
+	} else if clanProof(q.id) {
+		err = s.trialStep(&x, n)
+	} else if q.id == 118 {
+		err = s.oathStep(&x, n)
 	} else {
 		err = s.runDwarf(&x)
 	}
@@ -282,6 +369,16 @@ func (s *play) dwarfTalk(n *npc, q dwarfQuest, a string) error {
 	}
 	if x.teleport {
 		return nil
+	}
+	// The detector changes hands on plain talk. Java returns no HTML here.
+	if q.id == 114 && x.n == managerStone && x.action == "talk" && dwarfCond(114, x.stage) == 18 && x.page == "" {
+		s.page = ""
+		return nil
+	}
+	if q.id == 120 {
+		if err := s.researchEffect(n, x.page); err != nil {
+			return err
+		}
 	}
 	if q.id == 32 && x.page == "30094-13.htm" {
 		if err := s.send(packet{0x98}.ints(0).text("ItemSound.quest_middle").zero(24)); err != nil {
@@ -314,6 +411,21 @@ func (s *play) dwarfKill(n *npc, spoiled bool) error {
 }
 
 func (s *play) dwarfKillAt(n *npc, spoiled bool, now time.Time) error {
+	if s.game.dwarves != nil && s.game.dwarves.pages[503] != nil {
+		if id := n.data.ID; id >= 27178 && id <= 27180 {
+			s.game.spirits.claim(n, s.commandTime())
+		}
+		if r, ok := ambitionDrops[n.data.ID]; ok {
+			if err := s.ambitionKill(n, r); err != nil {
+				return err
+			}
+		}
+	}
+	if s.game.dwarves != nil && s.game.dwarves.pages[501] != nil && s.journal[501] > 0 && (allianceHerb(n.data.ID) != 0 || n.data.ID >= 27173 && n.data.ID <= 27177) {
+		if err := s.trialStep(&dwarfStep{q: 501, n: n.data.ID, action: "kill"}, n); err != nil && !errors.Is(err, errRefused) {
+			return err
+		}
+	}
 	if n.dwarfOwner != 0 {
 		if s.actor.id != n.dwarfOwner {
 			return nil
@@ -321,6 +433,16 @@ func (s *play) dwarfKillAt(n *npc, spoiled bool, now time.Time) error {
 		_, live := s.game.spirits.claim(n, time.Now())
 		if !live {
 			return nil
+		}
+	}
+	if n.tomb == nil && relicMob(n.data.ID) && s.game.dwarves != nil && s.game.dwarves.pages[619] != nil {
+		if err := s.relicKill(n); err != nil {
+			return err
+		}
+	}
+	if s.game.dwarves != nil && s.game.dwarves.pages[118] != nil && ((s.journal[118] == 1 || s.journal[118] == 2 && s.count(8062) < 10) && n.data.ID >= 20919 && n.data.ID <= 20921 || (s.journal[118] == 7 || s.journal[118] == 8 && s.count(8063) < 8) && n.data.ID == 20927) {
+		if err := s.oathStep(&dwarfStep{q: 118, n: n.data.ID, action: "kill"}, n); err != nil && !errors.Is(err, errRefused) {
+			return err
 		}
 	}
 	if (n.data.ID == 22023 || n.data.ID == 22024) && s.game.dwarves != nil && s.game.dwarves.pages[117] != nil {
@@ -332,6 +454,9 @@ func (s *play) dwarfKillAt(n *npc, spoiled bool, now time.Time) error {
 		if err := s.elrokianKill(n, drop); err != nil {
 			return err
 		}
+	}
+	if item := sepulcherGoblet(n.data.ID); n.tomb == nil && item != 0 && s.game.dwarves != nil && s.game.dwarves.pages[620] != nil {
+		return s.awardGoblets(item)
 	}
 	if q := villageKills[n.data.ID]; q == 103 && s.game.darkPages[103] == nil && s.game.dwarves != nil && s.game.dwarves.pages[103] != nil {
 		if err := s.craftsmanKill(n); err != nil {
@@ -371,6 +496,12 @@ func (s *play) dwarfKillAt(n *npc, spoiled bool, now time.Time) error {
 			return s.baitKill(r)
 		}
 	}
+	if n.data.ID == managerGolem {
+		if n.dwarfOwner == s.actor.id && s.journal[114] == 10 {
+			return s.runDwarf(&dwarfStep{q: 114, n: managerGolem, action: "kill"})
+		}
+		return nil
+	}
 	if n.data.ID == 27218 {
 		if n != s.hidingNPC || s.journal[25] != 7 {
 			return nil
@@ -407,7 +538,7 @@ func (s *play) dwarfKillAt(n *npc, spoiled bool, now time.Time) error {
 		return nil
 	}
 	for _, q := range dwarfQuests {
-		if q.id >= 11 && q.id <= 25 || q.id >= 31 && q.id <= 39 || familyRoutes[q.id] != nil || homeQuest(q.id) || villageOrIsland(q.id) || baitFor(q.id) != nil {
+		if q.id >= 11 && q.id <= 25 || q.id >= 31 && q.id <= 39 || familyRoutes[q.id] != nil || homeQuest(q.id) || northernQuest(q.id) || villageOrIsland(q.id) || baitFor(q.id) != nil {
 			continue
 		}
 		if destinyQuest(q.id) || s.journal[q.id] <= 0 || !dwarfClass(q.id, s.selected.ClassID) {
@@ -436,9 +567,17 @@ func (s *play) dwarfKillAt(n *npc, spoiled bool, now time.Time) error {
 	return nil
 }
 func (x *dwarfStep) fullBag() bool {
-	return darkVillage[x.q].start != 0 || formalSteps[x.q] != nil || x.q == 38 || x.q == 39 || familyRoutes[x.q] != nil || homeQuest(x.q) || villageOrIsland(x.q)
+	return clanProof(x.q) || darkVillage[x.q].start != 0 || formalSteps[x.q] != nil || x.q == 38 || x.q == 39 || familyRoutes[x.q] != nil || homeQuest(x.q) || northernQuest(x.q) || villageOrIsland(x.q)
 }
 func (x *dwarfStep) resolve() {
+	if x.q == 503 {
+		x.ambition()
+		return
+	}
+	if x.q == 501 {
+		x.allianceProof()
+		return
+	}
 	if x.action == "abort" {
 		// These parts consume a unique invitation at start. The preceding
 		// non-repeatable quest cannot issue a replacement after cancellation.
@@ -462,6 +601,20 @@ func (x *dwarfStep) resolve() {
 		x.sealTalk()
 	case 8:
 		x.adventureBegins()
+	case 619:
+		x.relicsOfEmpire()
+	case 620:
+		x.fourGoblets()
+	case 119:
+		x.lastPrince()
+	case 120:
+		x.pavelResearch()
+	case 121:
+		x.pavelGiant()
+	case 114:
+		x.oldManager()
+	case 112, 113:
+		x.northernDelivery()
 	case 101:
 		x.solidarity()
 	case 102:
@@ -484,6 +637,8 @@ func (x *dwarfStep) resolve() {
 		x.winterGoods()
 	case 117:
 		x.oceanStars()
+	case 118:
+		x.leadAndBeLed()
 	case 111:
 		x.huntersProof()
 	case 105:
@@ -575,6 +730,10 @@ func (x *dwarfStep) cleanup() {
 			remove = id >= 1081 && id <= 1083
 		case 8:
 			remove = id == 7573
+		case 503:
+			remove = id >= 3839 && id <= 3847 || id >= 3866 && id <= 3869
+		case 501:
+			remove = id >= 3832 && id <= 3837 || id == 3872 || id == 3873
 		case 108:
 			remove = id >= 1559 && id <= 1571
 		case 107:
@@ -589,8 +748,22 @@ func (x *dwarfStep) cleanup() {
 			remove = id == 8098
 		case 117:
 			remove = id == 8495 || id == 8488
+		case 118:
+			remove = id == 8062 || id == 8063
 		case 111:
 			remove = id >= 8768 && id <= 8773
+		case 619:
+			remove = id == 7254
+		case 620:
+			remove = id >= 7255 && id <= 7259 || id == 7261
+		case 119:
+			remove = id == 7262
+		case 120:
+			remove = id >= 8058 && id <= 8060 || id >= 8290 && id <= 8292
+		case 114:
+			remove = id == 8090 || id == 8091 || id >= 8287 && id <= 8289
+		case 113:
+			remove = id == 8086
 		case 103:
 			remove = id >= 968 && id <= 974 || id == 1107
 		case 105:
@@ -692,6 +865,9 @@ func (x *dwarfStep) cleanup() {
 	}
 }
 func (s *play) runDwarf(x *dwarfStep) error {
+	if clanProof(x.q) {
+		return s.trialStep(x, nil)
+	}
 	return s.runDwarfWith(x, s.exchange)
 }
 
@@ -708,12 +884,14 @@ func (s *play) runDwarfCredit(c *trialKill) error {
 }
 
 func (s *play) runDwarfWith(x *dwarfStep, exchange func(func(context.Context, *storage.Queries) error) error) error {
+	// The statue grants its symbol four seconds after a potentially lethal cast.
+	pendingSymbol := x.q == 501 && (x.action == "symbol" || x.action == "sacrifice") && s.trial.due > 0 && s.inside && s.selected != nil && s.actor != nil && s.actor.id == s.selected.ObjectID && s.actor.owner == s.user && s.selected.OwnerName == s.user
 	// Only a settled trial kill may still count after the killer dies.
 	if c := x.credit; c != nil {
 		if !warsmithTrial(x.q) || x.action != "kill" || c.quest != int(x.q) || c.mob != x.n || !c.valid(s) || s.journal[x.q] != c.stage {
 			return errRefused
 		}
-	} else if !s.ownsCharacter() {
+	} else if !pendingSymbol && !s.ownsCharacter() {
 		return errRefused
 	}
 	if !dwarfClass(x.q, s.selected.ClassID) {
@@ -753,6 +931,12 @@ func (s *play) runDwarfWith(x *dwarfStep, exchange func(func(context.Context, *s
 		for _, row := range rows {
 			if (dark || villageWeapon(x.q)) && darkShotsReceived(row) {
 				x.noviceAwards++
+			}
+			if x.q == 118 && row.QuestID == 123 {
+				x.oath.other = row.Stage
+			}
+			if (x.q == 114 && row.QuestID == 121) || (x.q == 120 && row.QuestID == 114) {
+				x.pavelDone = row.Stage == -1
 			}
 			if row.QuestID == 37 {
 				x.formalStage = row.Stage
@@ -941,6 +1125,9 @@ func (s *play) runDwarfWith(x *dwarfStep, exchange func(func(context.Context, *s
 	}
 	if x.q == 115 && changed && x.spawn == 32019 {
 		s.game.suspiciousMan(x.stage, time.Now())
+	}
+	if x.q == 114 && (x.spawn == managerGolem || x.action == "abort") {
+		s.managerGuardian(x)
 	} else if x.q == 25 && x.spawn != 0 {
 		s.spawnHiding(x.spawn)
 	} else if x.q == 348 && x.spawn != 0 {
@@ -1031,6 +1218,13 @@ func (s *play) runDwarfWith(x *dwarfStep, exchange func(func(context.Context, *s
 		msg := packet{0x2d}.ints(id, 3)
 		s.game.broadcast(s.actor, position(s.selected), msg)
 		out = append(out, msg)
+	}
+	if x.q == 118 && x.action == "kill" {
+		sound := "ItemSound.quest_itemget"
+		if x.stage == 2 || oathCondition(x.stage) == 8 {
+			sound = "ItemSound.quest_middle"
+		}
+		out = append(out, packet{0x98}.ints(0).text(sound).zero(24))
 	}
 	if dark && x.action == "kill" {
 		out = append(out, darkSound(x.q != 165 && x.q != 169 || x.delta[1031] > 0 || x.q == 165 && x.stage == 2))

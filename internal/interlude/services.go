@@ -203,6 +203,7 @@ func (p *gamePack) loadTaxes(dir string) error {
 
 type npcMenu struct {
 	warehouse                       *warehouseWindow
+	pledgeTrainer                   *npc
 	petVendor                       int32
 	shotVendor                      int32
 	smith                           int32
@@ -232,6 +233,8 @@ func (s *play) service(cmd string) error {
 	switch action {
 	case "Link default/SupportMagic.htm", "Link default/BlessingOfProtection.htm", "GiveBlessing":
 		return s.newbieGuideAction(n, action)
+	case "learn_clan_skills":
+		return s.offerImperium(n)
 	}
 	if action == "multisell 101" && n == s.pageSource && s.ownsCharacter() && s.game.dwarves != nil && s.game.dwarves.petManagers[n.data.ID] && n.data.Type == "PetManager" {
 		s.petVendor = n.id

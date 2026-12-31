@@ -29,14 +29,15 @@ type snapshot struct {
 	Revision  int64
 }
 type console struct {
-	db       *sql.DB
-	gateway  botconfig.Gateway
-	accounts *players.Service
-	q        *storage.Queries
-	start    time.Time
-	enabled  bool
-	settings atomic.Pointer[storage.CurrentRow]
-	live     atomic.Pointer[snapshot]
+	confirmations worldConfirmations
+	db            *sql.DB
+	gateway       botconfig.Gateway
+	accounts      *players.Service
+	q             *storage.Queries
+	start         time.Time
+	enabled       bool
+	settings      atomic.Pointer[storage.CurrentRow]
+	live          atomic.Pointer[snapshot]
 }
 
 func (a *console) status() snapshot {
@@ -201,6 +202,7 @@ func (a *console) handler(login *auth) http.Handler {
 	mux.HandleFunc("PUT /api/directory/block", private)
 	mux.HandleFunc("POST /api/directory/servers", private)
 	mux.HandleFunc("POST /api/directory/control", private)
+	mux.HandleFunc("POST /api/directory/world-action", private)
 	mux.HandleFunc("GET /api/directory/servers", private)
 	mux.HandleFunc("GET /metrics", private)
 	mux.HandleFunc("GET /api/status", private)

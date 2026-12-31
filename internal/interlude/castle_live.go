@@ -92,7 +92,6 @@ func (p *gamePack) loadCastle(root string) error {
 
 type castleClock struct {
 	postings    []hiredGuard
-	single      bool
 	mu          sync.Mutex
 	next, start time.Time
 	current     *NobleField
@@ -185,7 +184,7 @@ func (s *play) refreshCastle(now time.Time) (*NobleField, error) {
 				return nil, err
 			}
 			if len(ids) > 0 {
-				c.current, c.single = g.newPhase(row, ids, nil)
+				c.current = g.newPhase(row, ids, nil)
 				if c.current == nil {
 					return nil, fmt.Errorf("invalid castle defences")
 				}

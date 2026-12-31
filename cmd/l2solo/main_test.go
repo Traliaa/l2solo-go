@@ -87,11 +87,15 @@ func TestPostgres(t *testing.T) {
 	if !t.Run("Wizard schema", func(t *testing.T) { testWizardSchema(t, db) }) {
 		return
 	}
+	if !t.Run("Academy upgrade", func(t *testing.T) { testAcademyUpgrade(t, db) }) {
+		return
+	}
 	for range 2 {
 		if err := goose.Up(db, "migrations"); err != nil {
 			t.Fatal(err)
 		}
 	}
+	t.Run("World wipe isolation", func(t *testing.T) { testWorldWipeIsolation(t, db) })
 	t.Run("HF5 catalog", func(t *testing.T) { testHF5Catalog(t, db) })
 	t.Run("bot profile", func(t *testing.T) { testBots(t, db) })
 	t.Run("player login", func(t *testing.T) { testPlayerLogin(t, db) })

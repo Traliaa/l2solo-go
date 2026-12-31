@@ -70,6 +70,17 @@ func (q *Queries) ActivateClass(ctx context.Context, arg ActivateClassParams) (i
 	return result.RowsAffected()
 }
 
+const activeAllyPenalty = `-- name: ActiveAllyPenalty :one
+SELECT kind FROM interlude_ally_penalties WHERE clan=$1 AND expires_at>statement_timestamp()
+`
+
+func (q *Queries) ActiveAllyPenalty(ctx context.Context, clan int32) (int32, error) {
+	row := q.db.QueryRowContext(ctx, activeAllyPenalty, clan)
+	var kind int32
+	err := row.Scan(&kind)
+	return kind, err
+}
+
 const activeErrands = `-- name: ActiveErrands :many
 SELECT actor, field_x, field_y, field_z, vendor, shop, heading_back FROM public.bot_errands WHERE actor=ANY(string_to_array($1::text,',')::integer[])
 `
@@ -257,6 +268,101 @@ func (q *Queries) AdvanceTutorial(ctx context.Context, arg AdvanceTutorialParams
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const allianceClanByName = `-- name: AllianceClanByName :one
+SELECT leader FROM interlude_clans WHERE lower(name)=lower($1::text)
+`
+
+func (q *Queries) AllianceClanByName(ctx context.Context, name string) (int32, error) {
+	row := q.db.QueryRowContext(ctx, allianceClanByName, name)
+	var leader int32
+	err := row.Scan(&leader)
+	return leader, err
+}
+
+const allianceCrest = `-- name: AllianceCrest :one
+SELECT image FROM interlude_ally_crests WHERE crest_id=$1
+`
+
+func (q *Queries) AllianceCrest(ctx context.Context, crestID int32) ([]byte, error) {
+	row := q.db.QueryRowContext(ctx, allianceCrest, crestID)
+	var image []byte
+	err := row.Scan(&image)
+	return image, err
+}
+
+const allianceMembers = `-- name: AllianceMembers :many
+SELECT a.name AS ally_name,a.leader AS ally,c.leader,c.rank,c.name AS clan_name,p.name AS leader_name,m.member
+FROM interlude_members self
+JOIN interlude_clans own ON own.leader=self.clan
+JOIN interlude_alliances a ON a.leader=own.alliance
+JOIN interlude_clans c ON c.alliance=a.leader
+JOIN interlude_characters p ON p.object_id=c.leader
+JOIN interlude_members m ON m.clan=c.leader
+WHERE self.member=$1
+ORDER BY (c.leader=a.leader) DESC,c.leader,m.member
+`
+
+type AllianceMembersRow struct {
+	AllyName   string `json:"ally_name"`
+	Ally       int32  `json:"ally"`
+	Leader     int32  `json:"leader"`
+	Rank       int32  `json:"rank"`
+	ClanName   string `json:"clan_name"`
+	LeaderName string `json:"leader_name"`
+	Member     int32  `json:"member"`
+}
+
+func (q *Queries) AllianceMembers(ctx context.Context, member int32) ([]AllianceMembersRow, error) {
+	rows, err := q.db.QueryContext(ctx, allianceMembers, member)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AllianceMembersRow{}
+	for rows.Next() {
+		var i AllianceMembersRow
+		if err := rows.Scan(
+			&i.AllyName,
+			&i.Ally,
+			&i.Leader,
+			&i.Rank,
+			&i.ClanName,
+			&i.LeaderName,
+			&i.Member,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const allyOffer = `-- name: AllyOffer :one
+SELECT a.name FROM interlude_alliances a
+JOIN interlude_clans c ON c.leader=a.leader AND c.alliance=a.leader
+JOIN interlude_clans guest ON guest.leader=$1 AND guest.alliance=0
+WHERE a.leader=$2 AND c.rank>=5
+AND (SELECT count(*) FROM interlude_clans x WHERE x.alliance=a.leader)<3
+`
+
+type AllyOfferParams struct {
+	Guest  int32 `json:"guest"`
+	Leader int32 `json:"leader"`
+}
+
+func (q *Queries) AllyOffer(ctx context.Context, arg AllyOfferParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, allyOffer, arg.Guest, arg.Leader)
+	var name string
+	err := row.Scan(&name)
+	return name, err
 }
 
 const applyDefender = `-- name: ApplyDefender :one
@@ -779,21 +885,27 @@ func (q *Queries) CharacterQuests(ctx context.Context, arg CharacterQuestsParams
 }
 
 const clanRoster = `-- name: ClanRoster :many
-SELECT p.object_id,p.name,p.class_id,p.sex,p.xp,c.leader,c.name AS clan_name,c.rank
+SELECT p.object_id,p.name,p.class_id,p.sex,p.xp,c.leader,c.name AS clan_name,c.rank,c.reputation,c.alliance,coalesce(a.name,'')::text AS ally_name,
+ coalesce(ac.crest_id,0)::integer AS ally_crest_id
 FROM interlude_members m JOIN interlude_characters p ON p.object_id=m.member
-JOIN interlude_clans c ON c.leader=m.clan WHERE c.leader=$1
+JOIN interlude_clans c ON c.leader=m.clan LEFT JOIN interlude_alliances a ON a.leader=c.alliance
+LEFT JOIN interlude_ally_crests ac ON ac.leader=a.leader WHERE c.leader=$1
 ORDER BY (p.object_id=c.leader) DESC,p.object_id
 `
 
 type ClanRosterRow struct {
-	ObjectID int32  `json:"object_id"`
-	Name     string `json:"name"`
-	ClassID  int32  `json:"class_id"`
-	Sex      int32  `json:"sex"`
-	Xp       int64  `json:"xp"`
-	Leader   int32  `json:"leader"`
-	ClanName string `json:"clan_name"`
-	Rank     int32  `json:"rank"`
+	ObjectID    int32  `json:"object_id"`
+	Name        string `json:"name"`
+	ClassID     int32  `json:"class_id"`
+	Sex         int32  `json:"sex"`
+	Xp          int64  `json:"xp"`
+	Leader      int32  `json:"leader"`
+	ClanName    string `json:"clan_name"`
+	Rank        int32  `json:"rank"`
+	Reputation  int32  `json:"reputation"`
+	Alliance    int32  `json:"alliance"`
+	AllyName    string `json:"ally_name"`
+	AllyCrestID int32  `json:"ally_crest_id"`
 }
 
 func (q *Queries) ClanRoster(ctx context.Context, leader int32) ([]ClanRosterRow, error) {
@@ -814,6 +926,10 @@ func (q *Queries) ClanRoster(ctx context.Context, leader int32) ([]ClanRosterRow
 			&i.Leader,
 			&i.ClanName,
 			&i.Rank,
+			&i.Reputation,
+			&i.Alliance,
+			&i.AllyName,
+			&i.AllyCrestID,
 		); err != nil {
 			return nil, err
 		}
@@ -878,6 +994,15 @@ func (q *Queries) ClassStorageAccess(ctx context.Context) (bool, error) {
 	var ready bool
 	err := row.Scan(&ready)
 	return ready, err
+}
+
+const clearAllyPenalty = `-- name: ClearAllyPenalty :exec
+DELETE FROM interlude_ally_penalties WHERE clan=$1
+`
+
+func (q *Queries) ClearAllyPenalty(ctx context.Context, clan int32) error {
+	_, err := q.db.ExecContext(ctx, clearAllyPenalty, clan)
+	return err
 }
 
 const clearClassTraining = `-- name: ClearClassTraining :exec
@@ -1171,6 +1296,31 @@ func (q *Queries) DecayPet(ctx context.Context, arg DecayPetParams) (int64, erro
 	return column_1, err
 }
 
+const deleteAllianceCrest = `-- name: DeleteAllianceCrest :exec
+DELETE FROM interlude_ally_crests WHERE leader=$1
+`
+
+func (q *Queries) DeleteAllianceCrest(ctx context.Context, leader int32) error {
+	_, err := q.db.ExecContext(ctx, deleteAllianceCrest, leader)
+	return err
+}
+
+const deleteMacroShortcuts = `-- name: DeleteMacroShortcuts :exec
+DELETE FROM interlude_shortcuts s USING interlude_characters c
+ WHERE s.character_id=c.object_id AND s.character_id=$1 AND c.owner_name=$2 AND s.kind=4 AND s.target_id=$3
+`
+
+type DeleteMacroShortcutsParams struct {
+	CharacterID int32  `json:"character_id"`
+	OwnerName   string `json:"owner_name"`
+	TargetID    int32  `json:"target_id"`
+}
+
+func (q *Queries) DeleteMacroShortcuts(ctx context.Context, arg DeleteMacroShortcutsParams) error {
+	_, err := q.db.ExecContext(ctx, deleteMacroShortcuts, arg.CharacterID, arg.OwnerName, arg.TargetID)
+	return err
+}
+
 const deleteShortcut = `-- name: DeleteShortcut :exec
 DELETE FROM interlude_shortcuts s USING interlude_characters c
  WHERE s.character_id=c.object_id AND s.character_id=$1 AND c.owner_name=$2 AND s.class_slot=$3 AND s.position_id=$4
@@ -1191,6 +1341,44 @@ func (q *Queries) DeleteShortcut(ctx context.Context, arg DeleteShortcutParams) 
 		arg.PositionID,
 	)
 	return err
+}
+
+const detachAllyClans = `-- name: DetachAllyClans :many
+UPDATE interlude_clans c SET alliance=0
+WHERE c.alliance=$1::integer
+ AND ($2::integer=0 OR c.leader=$2)
+ AND EXISTS (SELECT FROM interlude_alliances a WHERE a.leader=$1)
+ AND EXISTS (SELECT FROM interlude_members m WHERE m.member=$3::integer AND m.clan=m.member)
+RETURNING c.leader
+`
+
+type DetachAllyClansParams struct {
+	Root   int32 `json:"root"`
+	Target int32 `json:"target"`
+	Actor  int32 `json:"actor"`
+}
+
+func (q *Queries) DetachAllyClans(ctx context.Context, arg DetachAllyClansParams) ([]int32, error) {
+	rows, err := q.db.QueryContext(ctx, detachAllyClans, arg.Root, arg.Target, arg.Actor)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int32{}
+	for rows.Next() {
+		var leader int32
+		if err := rows.Scan(&leader); err != nil {
+			return nil, err
+		}
+		items = append(items, leader)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const directoryAccess = `-- name: DirectoryAccess :one
@@ -1582,6 +1770,27 @@ type FormerLordAttacksParams struct {
 func (q *Queries) FormerLordAttacks(ctx context.Context, arg FormerLordAttacksParams) error {
 	_, err := q.db.ExecContext(ctx, formerLordAttacks, arg.StartAt, arg.Clan)
 	return err
+}
+
+const foundAlliance = `-- name: FoundAlliance :one
+INSERT INTO interlude_alliances(leader,name)
+SELECT c.leader,$2::text FROM interlude_clans c
+JOIN interlude_members m ON m.member=c.leader AND m.clan=c.leader
+WHERE c.leader=$1 AND c.rank>=5 AND c.alliance=0
+AND NOT EXISTS(SELECT FROM interlude_clans x WHERE x.alliance=c.leader)
+ON CONFLICT DO NOTHING RETURNING leader
+`
+
+type FoundAllianceParams struct {
+	Leader int32  `json:"leader"`
+	Name   string `json:"name"`
+}
+
+func (q *Queries) FoundAlliance(ctx context.Context, arg FoundAllianceParams) (int32, error) {
+	row := q.db.QueryRowContext(ctx, foundAlliance, arg.Leader, arg.Name)
+	var leader int32
+	err := row.Scan(&leader)
+	return leader, err
 }
 
 const foundClan = `-- name: FoundClan :one
@@ -2122,6 +2331,42 @@ func (q *Queries) IssueLogin(ctx context.Context, arg IssueLoginParams) (int64, 
 	return result.RowsAffected()
 }
 
+const joinAlliance = `-- name: JoinAlliance :one
+UPDATE interlude_clans c SET alliance=$1::integer
+WHERE c.leader=$2 AND c.alliance=0
+AND EXISTS(SELECT FROM interlude_alliances a JOIN interlude_members m ON m.member=a.leader AND m.clan=a.leader
+ WHERE a.leader=$1)
+AND EXISTS(SELECT FROM interlude_members m WHERE m.member=c.leader AND m.clan=c.leader)
+AND (SELECT count(*) FROM interlude_clans x WHERE x.alliance=$1)<3
+RETURNING c.leader
+`
+
+type JoinAllianceParams struct {
+	Ally  int32 `json:"ally"`
+	Guest int32 `json:"guest"`
+}
+
+func (q *Queries) JoinAlliance(ctx context.Context, arg JoinAllianceParams) (int32, error) {
+	row := q.db.QueryRowContext(ctx, joinAlliance, arg.Ally, arg.Guest)
+	var leader int32
+	err := row.Scan(&leader)
+	return leader, err
+}
+
+const learnClanImperium = `-- name: LearnClanImperium :execrows
+UPDATE interlude_clans c SET imperium=true
+WHERE c.leader=$1 AND c.rank>=5 AND c.reputation>=0 AND NOT c.imperium
+AND EXISTS (SELECT FROM interlude_members m WHERE m.member=c.leader AND m.clan=c.leader)
+`
+
+func (q *Queries) LearnClanImperium(ctx context.Context, leader int32) (int64, error) {
+	result, err := q.db.ExecContext(ctx, learnClanImperium, leader)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const learnedSkills = `-- name: LearnedSkills :many
 SELECT s.character_id, s.skill_id, s.skill_level FROM interlude_training s JOIN interlude_characters c ON c.object_id=s.character_id
 WHERE c.owner_name=$1 AND c.object_id=$2 ORDER BY s.skill_id
@@ -2324,17 +2569,33 @@ func (q *Queries) ListShortcuts(ctx context.Context, arg ListShortcutsParams) ([
 }
 
 const liveClan = `-- name: LiveClan :one
-SELECT c.leader, c.name, c.rank, c.alliance FROM interlude_clans c JOIN interlude_members m ON c.leader=m.clan WHERE m.member=$1
+SELECT c.leader,c.name,c.rank,c.alliance,c.imperium,c.reputation,
+ coalesce(ac.crest_id,0)::integer AS ally_crest_id
+FROM interlude_clans c JOIN interlude_members m ON c.leader=m.clan
+LEFT JOIN interlude_ally_crests ac ON ac.leader=c.alliance WHERE m.member=$1
 `
 
-func (q *Queries) LiveClan(ctx context.Context, member int32) (InterludeClan, error) {
+type LiveClanRow struct {
+	Leader      int32  `json:"leader"`
+	Name        string `json:"name"`
+	Rank        int32  `json:"rank"`
+	Alliance    int32  `json:"alliance"`
+	Imperium    bool   `json:"imperium"`
+	Reputation  int32  `json:"reputation"`
+	AllyCrestID int32  `json:"ally_crest_id"`
+}
+
+func (q *Queries) LiveClan(ctx context.Context, member int32) (LiveClanRow, error) {
 	row := q.db.QueryRowContext(ctx, liveClan, member)
-	var i InterludeClan
+	var i LiveClanRow
 	err := row.Scan(
 		&i.Leader,
 		&i.Name,
 		&i.Rank,
 		&i.Alliance,
+		&i.Imperium,
+		&i.Reputation,
+		&i.AllyCrestID,
 	)
 	return i, err
 }
@@ -2567,7 +2828,7 @@ func (q *Queries) LockBowItems(ctx context.Context, arg LockBowItemsParams) ([]I
 }
 
 const lockClan = `-- name: LockClan :one
-SELECT leader, name, rank, alliance FROM interlude_clans WHERE leader=$1 FOR UPDATE
+SELECT leader, name, rank, alliance, imperium, reputation FROM interlude_clans WHERE leader=$1 FOR UPDATE
 `
 
 func (q *Queries) LockClan(ctx context.Context, leader int32) (InterludeClan, error) {
@@ -2578,6 +2839,8 @@ func (q *Queries) LockClan(ctx context.Context, leader int32) (InterludeClan, er
 		&i.Name,
 		&i.Rank,
 		&i.Alliance,
+		&i.Imperium,
+		&i.Reputation,
 	)
 	return i, err
 }
@@ -3045,6 +3308,45 @@ func (q *Queries) LockWorkshopRecipe(ctx context.Context, arg LockWorkshopRecipe
 	return recipe_id, err
 }
 
+const mPCCRights = `-- name: MPCCRights :one
+SELECT COALESCE(c.rank, 0)::integer AS clan_level,
+       COALESCE(c.leader = p.object_id, false)::boolean AS clan_leader,
+       EXISTS (SELECT FROM interlude_items WHERE character_id=p.object_id AND item_id=8871 AND quantity>0 AND equipped_slot=-1) AS guide,
+       EXISTS (SELECT FROM interlude_quests WHERE character_id=p.object_id AND quest_id=247 AND stage=-1) AS noble,
+       COALESCE(c.imperium AND c.rank>=5 AND c.reputation>=0, false)::boolean AS imperium
+FROM interlude_characters p
+LEFT JOIN interlude_members m ON m.member=p.object_id
+LEFT JOIN interlude_clans c ON c.leader=m.clan
+WHERE p.object_id=$1 AND p.owner_name=$2
+`
+
+type MPCCRightsParams struct {
+	ObjectID  int32  `json:"object_id"`
+	OwnerName string `json:"owner_name"`
+}
+
+type MPCCRightsRow struct {
+	ClanLevel  int32 `json:"clan_level"`
+	ClanLeader bool  `json:"clan_leader"`
+	Guide      bool  `json:"guide"`
+	Noble      bool  `json:"noble"`
+	Imperium   bool  `json:"imperium"`
+}
+
+// Clan skills are granted by current membership, never by character training.
+func (q *Queries) MPCCRights(ctx context.Context, arg MPCCRightsParams) (MPCCRightsRow, error) {
+	row := q.db.QueryRowContext(ctx, mPCCRights, arg.ObjectID, arg.OwnerName)
+	var i MPCCRightsRow
+	err := row.Scan(
+		&i.ClanLevel,
+		&i.ClanLeader,
+		&i.Guide,
+		&i.Noble,
+		&i.Imperium,
+	)
+	return i, err
+}
+
 const marketPetControl = `-- name: MarketPetControl :one
 SELECT EXISTS (
  SELECT control_id FROM interlude_profession_pets WHERE control_id=$1::integer
@@ -3490,7 +3792,7 @@ func (q *Queries) RaidTimerAccess(ctx context.Context) (sql.NullBool, error) {
 }
 
 const raiseClan = `-- name: RaiseClan :one
-UPDATE interlude_clans SET rank=rank+1 WHERE leader=$1 AND rank=$2 AND rank<4 RETURNING rank
+UPDATE interlude_clans SET rank=rank+1 WHERE leader=$1 AND rank=$2 AND rank<5 RETURNING rank
 `
 
 type RaiseClanParams struct {
@@ -3503,6 +3805,28 @@ func (q *Queries) RaiseClan(ctx context.Context, arg RaiseClanParams) (int32, er
 	var rank int32
 	err := row.Scan(&rank)
 	return rank, err
+}
+
+const readMacros = `-- name: ReadMacros :one
+SELECT m.next_id,m.entries FROM interlude_macros m JOIN interlude_characters c ON c.object_id=m.character_id
+ WHERE m.character_id=$1 AND c.owner_name=$2
+`
+
+type ReadMacrosParams struct {
+	CharacterID int32  `json:"character_id"`
+	OwnerName   string `json:"owner_name"`
+}
+
+type ReadMacrosRow struct {
+	NextID  int32           `json:"next_id"`
+	Entries json.RawMessage `json:"entries"`
+}
+
+func (q *Queries) ReadMacros(ctx context.Context, arg ReadMacrosParams) (ReadMacrosRow, error) {
+	row := q.db.QueryRowContext(ctx, readMacros, arg.CharacterID, arg.OwnerName)
+	var i ReadMacrosRow
+	err := row.Scan(&i.NextID, &i.Entries)
+	return i, err
 }
 
 const readTutorial = `-- name: ReadTutorial :one
@@ -3649,6 +3973,17 @@ func (q *Queries) RejectDefender(ctx context.Context, arg RejectDefenderParams) 
 	var clan int32
 	err := row.Scan(&clan)
 	return clan, err
+}
+
+const removeAlliance = `-- name: RemoveAlliance :one
+DELETE FROM interlude_alliances WHERE leader=$1 RETURNING leader
+`
+
+func (q *Queries) RemoveAlliance(ctx context.Context, leader int32) (int32, error) {
+	row := q.db.QueryRowContext(ctx, removeAlliance, leader)
+	var leader_2 int32
+	err := row.Scan(&leader_2)
+	return leader_2, err
 }
 
 const removeStack = `-- name: RemoveStack :execrows
@@ -3922,6 +4257,41 @@ func (q *Queries) SaveActiveClass(ctx context.Context, arg SaveActiveClassParams
 	return result.RowsAffected()
 }
 
+const saveAllianceCrest = `-- name: SaveAllianceCrest :one
+INSERT INTO interlude_ally_crests(leader,image)
+SELECT a.leader,$1::bytea FROM interlude_alliances a WHERE a.leader=$2
+ON CONFLICT(leader) DO UPDATE SET crest_id=excluded.crest_id,image=excluded.image
+RETURNING crest_id
+`
+
+type SaveAllianceCrestParams struct {
+	Image  []byte `json:"image"`
+	Leader int32  `json:"leader"`
+}
+
+func (q *Queries) SaveAllianceCrest(ctx context.Context, arg SaveAllianceCrestParams) (int32, error) {
+	row := q.db.QueryRowContext(ctx, saveAllianceCrest, arg.Image, arg.Leader)
+	var crest_id int32
+	err := row.Scan(&crest_id)
+	return crest_id, err
+}
+
+const saveAllyPenalty = `-- name: SaveAllyPenalty :exec
+INSERT INTO interlude_ally_penalties(clan,kind,expires_at) VALUES($1,$2,$3)
+ON CONFLICT(clan) DO UPDATE SET kind=excluded.kind, expires_at=excluded.expires_at
+`
+
+type SaveAllyPenaltyParams struct {
+	Clan      int32     `json:"clan"`
+	Kind      int32     `json:"kind"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+func (q *Queries) SaveAllyPenalty(ctx context.Context, arg SaveAllyPenaltyParams) error {
+	_, err := q.db.ExecContext(ctx, saveAllyPenalty, arg.Clan, arg.Kind, arg.ExpiresAt)
+	return err
+}
+
 const saveBotAid = `-- name: SaveBotAid :execrows
 INSERT INTO public.bot_aid_memory(world,helper,witness,trust,aids,helped_at,cast_ns)
 VALUES (1,$1,$2,$3,$4,$5,$6)
@@ -4046,6 +4416,33 @@ func (q *Queries) SaveInterludePosition(ctx context.Context, arg SaveInterludePo
 		arg.OwnerName,
 		arg.QaDionLeg,
 		arg.QaDionUntilMs,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const saveMacros = `-- name: SaveMacros :execrows
+INSERT INTO interlude_macros(character_id,next_id,entries)
+ SELECT c.object_id,$1::integer,$2::jsonb FROM interlude_characters c
+ WHERE c.object_id=$3 AND c.owner_name=$4
+ ON CONFLICT(character_id) DO UPDATE SET next_id=excluded.next_id,entries=excluded.entries
+`
+
+type SaveMacrosParams struct {
+	NextID      int32           `json:"next_id"`
+	Entries     json.RawMessage `json:"entries"`
+	CharacterID int32           `json:"character_id"`
+	OwnerName   string          `json:"owner_name"`
+}
+
+func (q *Queries) SaveMacros(ctx context.Context, arg SaveMacrosParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, saveMacros,
+		arg.NextID,
+		arg.Entries,
+		arg.CharacterID,
+		arg.OwnerName,
 	)
 	if err != nil {
 		return 0, err

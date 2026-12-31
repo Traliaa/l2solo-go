@@ -143,9 +143,9 @@ func (m *bartzMass) gather(p *huntingParty, now time.Time) (bool, error) {
 	return waiting, nil
 }
 
-// Use the very same Strategy Guide check and invitation handlers as
-// matchRequest. Hold Game.mu over both actions so no human invitation can
-// intervene and be accepted by the automated group.
+// Bartz requires the commander's Strategy Guide for both the invitation
+// and its acceptance. The bot loop owns these bags. Keep Game.mu across
+// both actions so a player's invitation cannot replace the bot's.
 func openMassChannel(seats []bartzSeat, now time.Time, coalition *raidCoalition) *channelView {
 	lead := seats[0].leader
 	g := lead.game
@@ -167,7 +167,7 @@ func openMassChannel(seats []bartzSeat, now time.Time, coalition *raidCoalition)
 	for _, seat := range seats[1:] {
 		a := seat.leader.actor
 		if !g.match(lead.actor, 13, packet{}.text(a.name), now, lead.count(8871) > 0) ||
-			!g.match(a, 14, packet{}.ints(1), now, false) {
+			!g.match(a, 14, packet{}.ints(1), now, lead.count(8871) > 0) {
 			if lead.actor.invite != nil {
 				g.clearInvite(lead.actor, false)
 			}

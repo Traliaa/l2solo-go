@@ -17,7 +17,7 @@ func (g *Game) qaEnabled() bool {
 	return g.server.ID == 1 && os.Getenv("L2SOLO_WORLD_ONE_QA") == "1"
 }
 
-// A missing relation on the pre-073 release is distinct from a failed read.
+// A missing relation on the pre-082 release is distinct from a failed read.
 // Use the lock-owning connection so a lost backend stops the pilot.
 func qaControl(ctx context.Context, c *sql.Conn) error {
 	q, cancel := context.WithTimeout(ctx, 2*time.Second)

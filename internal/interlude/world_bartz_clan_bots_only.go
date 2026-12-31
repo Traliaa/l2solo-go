@@ -17,7 +17,7 @@ type clanFundRosterReader interface {
 // Diplomacy.botsOnly is a veto inside the existing DepositC transaction.
 // warehouseOwner already holds the clan lock. The party is not the roster:
 // even an absent member outside the trio may be a player.
-func (f *bartzClanPledge) checkClanBotsOnly(ctx context.Context, q clanFundRosterReader, live storage.InterludeClan) error {
+func (f *bartzClanPledge) checkClanBotsOnly(ctx context.Context, q clanFundRosterReader, live storage.LiveClanRow) error {
 	g := f.leader.game
 	if g.server.ID != 1 || os.Getenv(clanBotsOnlyFlag) != "1" {
 		return nil

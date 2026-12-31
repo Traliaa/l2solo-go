@@ -2,12 +2,14 @@ package interlude
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
-	"l2solo/internal/gamedata"
-	"l2solo/internal/storage"
 	"sync/atomic"
 	"time"
+
+	"l2solo/internal/gamedata"
+	"l2solo/internal/storage"
 )
 
 type castleWall struct {
@@ -75,27 +77,20 @@ func (m *castleMap) prepareArmy() error {
 	}
 	return nil
 }
-func (g *Game) newPhase(row storage.InterludeCastle, rows []storage.SiegeClansRow, old *NobleField) (*NobleField, bool) {
+func (g *Game) newPhase(row storage.InterludeCastle, rows []storage.SiegeClansRow, old *NobleField) *NobleField {
 	levels, hired, err := decodeDefences(row, g.gludio)
 	if err != nil {
-		return nil, false
+		return nil
 	}
 	m := g.gludio
 	c := CastleField{Inside: insideAreas(m.Zone), Headquarters: insideAreas(m.HQ), Attackers: map[int32]bool{}, Defenders: map[int32]bool{}, GateID: 19210001, GateX: m.Gate[0], GateY: m.Gate[1], GateZ: m.Gate[2], GateHP: m.HP, GateDef: m.Defence}
 	if row.Lord.Valid {
 		c.Defenders[row.Lord.Int32] = true
 	}
-	var alliance int32
-	united := true
 	for _, r := range rows {
 		if r.Defending || r.Clan == row.Lord.Int32 {
 			c.Defenders[r.Clan] = true
 			continue
-		}
-		if len(c.Attackers) == 0 {
-			alliance = r.Alliance
-		} else if alliance == 0 || alliance != r.Alliance {
-			united = false
 		}
 		c.Attackers[r.Clan] = true
 	}
@@ -146,7 +141,7 @@ func (g *Game) newPhase(row storage.InterludeCastle, rows []storage.SiegeClansRo
 	}
 	g.spawnCastleArmy(f, hired, levels, old)
 	f.castle.GateHP = f.durability[c.GateID]
-	return f, len(c.Defenders) == 0 && united
+	return f
 }
 
 func (s *play) transferGludio(ctx context.Context, f *NobleField) error {
@@ -157,19 +152,28 @@ func (s *play) transferGludio(ctx context.Context, f *NobleField) error {
 	if c.current != f {
 		return errRefused
 	}
-	tx, e := g.db.BeginTx(ctx, nil)
+	// Alliance changes during Seal of Ruler count until capture. Use the
+	// same snapshot for the victory decision and SwitchGludio, even if a
+	// clan joins or leaves between the two SQL statements.
+	tx, e := g.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
 	if e != nil {
 		return e
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := g.q.WithTx(tx)
 	id := s.actor.id
-	if _, e = q.EngraveGludio(ctx, storage.EngraveGludioParams{StartAt: f.start, Phase: f.phase, Winner: id, FinalWin: c.single}); e != nil {
+	phase := storage.SiegeClansParams{Castle: 1, StartAt: f.start}
+	current, e := q.SiegeClans(ctx, phase)
+	if e != nil {
+		return e
+	}
+	finalWin := gludioImmediateVictory(f.lord, id, current)
+	if _, e = q.EngraveGludio(ctx, storage.EngraveGludioParams{StartAt: f.start, Phase: f.phase, Winner: id, FinalWin: finalWin}); e != nil {
 		return e
 	}
 	var row storage.InterludeCastle
 	var sides []storage.SiegeClansRow
-	if !c.single {
+	if !finalWin {
 		if f.lord > 0 {
 			if e = q.FormerLordAttacks(ctx, storage.FormerLordAttacksParams{StartAt: f.start, Clan: f.lord}); e != nil {
 				return e
@@ -182,7 +186,7 @@ func (s *play) transferGludio(ctx context.Context, f *NobleField) error {
 		if e != nil {
 			return e
 		}
-		sides, e = q.SiegeClans(ctx, storage.SiegeClansParams{Castle: 1, StartAt: f.start})
+		sides, e = q.SiegeClans(ctx, phase)
 		if e != nil {
 			return e
 		}
@@ -190,11 +194,11 @@ func (s *play) transferGludio(ctx context.Context, f *NobleField) error {
 	if e = tx.Commit(); e != nil {
 		return e
 	}
-	if c.single {
+	if finalWin {
 		f.End()
 		c.current = nil
 	} else {
-		c.current, c.single = g.newPhase(row, sides, f)
+		c.current = g.newPhase(row, sides, f)
 	}
 	c.next = time.Time{}
 	s.battlefield = c.current

@@ -86,7 +86,7 @@ func (p *gamePack) loadDestiny(root string, d *dwarfPack) error {
 		def.pages = map[int]string{0: destinyMenu("")}
 		d.summons[id] = def
 	}
-	for _, r := range [][2]int32{{1419, 1419}, {3874, 3874}, {8594, 8599}, {2131, 2131}, {5806, 5806}, {1785, 1785}, {3031, 3031}, {5592, 5592}, {1061, 1061}, {1831, 1831}, {4287, 4295}, {4397, 4399}, {1460, 1460}, {4665, 4673}, {5011, 5011}, {5904, 5905}, {6007, 6034}, {6317, 6322}, {7587, 7599}, {7677, 7679}, {7694, 7694}, {729, 729}} {
+	for _, r := range [][2]int32{{1419, 1419}, {3870, 3870}, {3874, 3874}, {8594, 8599}, {2131, 2131}, {5806, 5806}, {1785, 1785}, {3031, 3031}, {5592, 5592}, {1061, 1061}, {1831, 1831}, {4287, 4295}, {4397, 4399}, {1460, 1460}, {4665, 4673}, {5011, 5011}, {5904, 5905}, {6007, 6034}, {6317, 6322}, {7587, 7599}, {7677, 7679}, {7694, 7694}, {729, 729}} {
 		for id := r[0]; id <= r[1]; id++ {
 			if _, ok := p.defs[id]; !ok {
 				item, e := p.readItem(root, id)
@@ -97,7 +97,7 @@ func (p *gamePack) loadDestiny(root string, d *dwarfPack) error {
 			}
 		}
 	}
-	for _, id := range []int32{79, 97, 171, 175, 210, 234, 268, 287, 2626, 7883, 7889, 7893, 7901, 80, 288, 98, 150, 212, 235, 269, 2504, 5233, 7884, 7894, 7899} {
+	for _, id := range []int32{8176, 8871, 79, 97, 171, 175, 210, 234, 268, 287, 2626, 7883, 7889, 7893, 7901, 80, 288, 98, 150, 212, 235, 269, 2504, 5233, 7884, 7894, 7899} {
 		if _, ok := p.defs[id]; !ok {
 			item, e := p.readItem(root, id)
 			if e != nil {
@@ -109,6 +109,19 @@ func (p *gamePack) loadDestiny(root string, d *dwarfPack) error {
 	return nil
 }
 func (p *gamePack) destinyBosses(root string) error {
+	for _, i := range []int{1, 2, 3, 4} {
+		page, err := os.ReadFile(filepath.Join(root, "data/scripts/village_master/AllianceMaster", fmt.Sprintf("9001-%02d.htm", i)))
+		if i == 3 && os.IsNotExist(err) {
+			continue
+		}
+		if i == 1 && os.IsNotExist(err) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		p.alliancePages[i] = string(page)
+	}
 	raw, e := os.ReadFile(filepath.Join(root, "data/destiny.json"))
 	if e != nil {
 		return e

@@ -231,7 +231,9 @@ func (p *gamePack) loadPet(root string, control, npcID, start int32, file string
 			w.stats["load"] = int32(v)
 		}
 	}
-	if !baby && control != collarID && (control < 3500 || control > 3502) {
+	// Striders use the full CT0 stat table, including float bases for career combat.
+	strider := control >= 4422 && control <= 4424
+	if !baby && !strider && control != collarID && (control < 3500 || control > 3502) {
 		if control == manacles {
 			start = 1
 		}

@@ -34,7 +34,7 @@ func TestBartzClanBotsOnly(t *testing.T) {
 			w, f, _, _ := clanFundFixture(t)
 			t.Setenv(clanBotsOnlyFlag, "1")
 			g, l, d := w.g, f.leader.actor, f.donor.actor
-			c := storage.InterludeClan{Leader: l.id, Rank: l.clan.rank, Name: l.clan.name}
+			c := storage.LiveClanRow{Leader: l.id, Rank: l.clan.rank, Name: l.clan.name}
 			row := func(a *participant) storage.ClanRosterRow {
 				return storage.ClanRosterRow{ObjectID: a.id, Name: a.name, Leader: c.Leader, Rank: c.Rank, ClanName: c.Name}
 			}

@@ -260,3 +260,27 @@ func TestBartzMassRights(t *testing.T) {
 		}
 	}
 }
+
+func TestBartzMassGuideAfterSelection(t *testing.T) {
+	w, _ := massHunters(t, 2, false)
+	now := time.Now()
+	w.beginHunts()
+	var seats []bartzSeat
+	for _, p := range w.parties {
+		seat, ok := w.massSeat(p, now)
+		if !ok {
+			t.Fatal("party not ready")
+		}
+		seats = append(seats, seat)
+	}
+	seats = massSeats(seats)
+	if len(seats) != 2 {
+		t.Fatal("missing parties")
+	}
+	lead, guest := seats[0].leader, seats[1].leader
+	guest.bags = map[int32]bag{guest.actor.id: lead.bag()}
+	lead.bags = nil
+	if openMassChannel(seats, now, nil) != nil || lead.actor.invite != nil || guest.actor.invite != nil || lead.actor.cc != nil || guest.actor.cc != nil {
+		t.Fatal("guest guide authorized the commander")
+	}
+}

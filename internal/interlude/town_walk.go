@@ -38,7 +38,7 @@ func loadTownRoutes(dir string) (townRoutes, error) {
 			Stops []townStop `xml:"point"`
 		} `xml:"route"`
 	}
-	if err := readDataXML(filepath.Join(dir, "Routes.xml"), &doc); err != nil {
+	if err := readExtraDefinition(filepath.Dir(dir), "Routes.xml", &doc); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
 		}

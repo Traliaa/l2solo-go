@@ -29,14 +29,15 @@ type social struct {
 	clanGrowth      bartzClanGrowth
 	orderReplyAfter time.Time
 	partyWindow
-	inbox       chan packet
-	flood       *rate.Limiter
-	boardChecks *rate.Limiter
-	approaching int32
-	pageSource  *npc
-	pathDraw    func(int) int
-	wizardRoll  func() int
-	page        string
+	inbox                   chan packet
+	flood                   *rate.Limiter
+	crestReads, crestWrites *rate.Limiter
+	boardChecks             *rate.Limiter
+	approaching             int32
+	pageSource              *npc
+	pathDraw                func(int) int
+	wizardRoll              func() int
+	page                    string
 }
 
 func (s *play) joinChat() {
@@ -82,11 +83,14 @@ func (s *play) say(b []byte) error {
 	}
 	// Keep the menu command private even when a different chat tab is active.
 	switch le.Uint32(tail) {
-	case 0, 1, 3, 4, 8:
+	case 0, 1, 3, 4, 8, 9:
 		cmd := strings.TrimSpace(text)
 		if strings.EqualFold(cmd, "//admin") || strings.EqualFold(cmd, ".admin") {
 			return s.gmCommand("//admin")
 		}
+	}
+	if le.Uint32(tail) == 9 {
+		return s.allianceView(text)
 	}
 	if le.Uint32(tail) == 4 {
 		return s.clanMessage(text)
@@ -158,6 +162,15 @@ func (g *Game) broadcastWithin(sender *participant, from point, msg packet, radi
 func (s *play) socialTick() error {
 	if s.actor != nil && s.actor.clanUpdate.Load() != nil {
 		if err := s.syncBartzClanRank(); err != nil {
+			return err
+		}
+	}
+	if s.actor != nil && s.actor.allyRefresh.Swap(false) && s.actor.clan.id != 0 {
+		s.publishPeer()
+		if err := s.send(s.info()); err != nil {
+			return err
+		}
+		if err := s.sendRoster(); err != nil {
 			return err
 		}
 	}
@@ -266,6 +279,9 @@ func (s *play) talk(n *npc, page int) error {
 	}
 	if n == nil || n.monster() || n.id != s.target || distance3(position(s.selected), n.location()) > 250 {
 		return s.send(packet{37})
+	}
+	if n.tomb != nil {
+		return s.tombChest(n, s.commandTime())
 	}
 	if (n.data.ID == 35100 || n.data.ID == 35102) && s.game.gludio != nil {
 		return s.defencePage(n)
@@ -445,8 +461,14 @@ func (s *play) bypass(b []byte) error {
 	if len(rest) == 0 && strings.HasPrefix(cmd, "Gludio ") {
 		return s.manageGludio(cmd, nil)
 	}
+	if len(rest) == 0 && (strings.HasPrefix(cmd, "Script AllianceMaster") || strings.Contains(cmd, "_create_ally ") || strings.HasSuffix(cmd, "_dissolve_ally")) {
+		return s.allyDialog(cmd)
+	}
 	if len(rest) == 0 && cmd == "RideWyvern" {
 		return s.wyvern()
+	}
+	if len(rest) == 0 && (cmd == academyOpen || cmd == academyCancel || strings.HasPrefix(cmd, "npc_") && strings.Contains(cmd, "_create_academy ")) {
+		return s.academyMaster(cmd)
 	}
 	if len(rest) == 0 && (strings.HasPrefix(cmd, "ClanCreate ") || strings.HasPrefix(cmd, "ClanRaise ")) {
 		return s.clanMaster(cmd)

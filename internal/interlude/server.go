@@ -141,7 +141,7 @@ func (g *Game) Host(parent context.Context, loginAddr net.Addr, ready func()) er
 	if err := g.restoreVisible(ctx); err != nil {
 		return err
 	}
-	if groups == nil && (g.trioEnabled() || g.qaEnabled()) {
+	if groups == nil && (g.controls != nil || g.populationEnabled()) {
 		if g.trioEnabled() {
 			g.dialogue = make(chan botQuestion, 3)
 			stopped := make(chan struct{})
@@ -149,7 +149,7 @@ func (g *Game) Host(parent context.Context, loginAddr net.Addr, ready func()) er
 			defer func() { cancel(); <-stopped }()
 		}
 		done := make(chan struct{})
-		go func() { defer close(done); g.runTrio(ctx) }()
+		go func() { defer close(done); g.manageSessions(ctx) }()
 		defer func() { cancel(); <-done }()
 	}
 	ready()

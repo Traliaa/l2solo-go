@@ -40,6 +40,11 @@ func (s *play) advance(now time.Time) {
 	}
 	last := len(s.move.path) - 1
 	p := s.move.path[min(i, last)]
+	if s.tombBlocks(position(s.selected), p, now) {
+		s.move.path = nil
+		s.move.remaining = nil
+		return
+	}
 	s.selected.PosX, s.selected.PosY, s.selected.PosZ = p.x, p.y, p.z
 	if i >= last {
 		s.move.path = nil
@@ -126,12 +131,26 @@ func (s *play) movement(b []byte, now time.Time) []packet {
 }
 
 // Flush before releasing the account lock, including on socket close.
-func (s *play) savePosition(ctx context.Context) error {
+func (s *play) savePosition(ctx context.Context) (saveErr error) {
+	if s.worldBot {
+		defer func() {
+			if saveErr != nil {
+				s.game.botSaveFailed.Store(true)
+			}
+		}()
+	}
 	if !s.move.dirty {
 		return nil
 	}
 	if s.mount == 12621 {
 		return nil
+	}
+	if s.actor != nil && s.game.sepulcherEntry.stage != nil {
+		s.actor.tombMove.Lock()
+		defer s.actor.tombMove.Unlock()
+		if s.actor.tombMoving {
+			return nil
+		}
 	}
 	s.advance(time.Now())
 	s.move.path = nil
@@ -263,7 +282,7 @@ func (s *play) beginSegment(now time.Time, groundClick bool) packet {
 			}
 			path = leg
 		}
-		if len(path) == 0 || s.castleBlocks(path) {
+		if len(path) == 0 || s.castleBlocks(path) || s.tombBlocks(from, path[len(path)-1], now) {
 			if groundClick {
 				s.move.remaining = nil
 				return nil

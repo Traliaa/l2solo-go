@@ -2,6 +2,7 @@ package interlude
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"math"
 	"os"
@@ -1099,33 +1100,6 @@ func TestDestinyMultiCastle(t *testing.T) {
 
 }
 
-func TestGludioImmediateVictory(t *testing.T) {
-	g := &Game{}
-	g.gludio = &castleMap{}
-	for _, tc := range []struct {
-		name           string
-		first, second  int32
-		defender, want bool
-	}{
-		{"one alliance", 7, 7, false, true},
-		{"unaffiliated", 0, 0, false, false},
-		{"two alliances", 7, 8, false, false},
-		{"one independent", 7, 0, false, false},
-		{"defended", 7, 7, true, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			rows := []storage.SiegeClansRow{{Clan: 1, Alliance: tc.first}, {Clan: 2, Alliance: tc.second}}
-			if tc.defender {
-				rows = append(rows, storage.SiegeClansRow{Clan: 3, Defending: true})
-			}
-			_, got := g.newPhase(storage.InterludeCastle{}, rows, nil)
-			if got != tc.want {
-				t.Fatalf("immediate victory = %v, want %v", got, tc.want)
-			}
-		})
-	}
-}
-
 func TestGludioContracts(t *testing.T) {
 	for _, tc := range []struct {
 		name              string
@@ -1179,5 +1153,76 @@ func TestGludioPowerTime(t *testing.T) {
 	w.Magic = false
 	if hit, _ := w.timing(1200); hit != 500 {
 		t.Fatal(hit)
+	}
+}
+
+func TestGludioVictoryAtCapture(t *testing.T) {
+	dsn := os.Getenv("TEST_QUEST404_DB")
+	if dsn == "" {
+		t.Skip("requires disposable PostgreSQL")
+	}
+	for _, tc := range []struct {
+		name          string
+		before, after int32
+		final         bool
+	}{
+		{"leave during siege", 7, 0, false},
+		{"join during siege", 0, 7, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			db, err := sql.Open("pgx", dsn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if e := db.Close(); e != nil {
+					t.Error(e)
+				}
+			}()
+			// Keep the temporary siege tables on one connection across capture and reload.
+			db.SetMaxOpenConns(1)
+			const winner, other int32 = 1, 2
+			exec := func(query string, args ...any) {
+				t.Helper()
+				if _, err := db.ExecContext(ctx, query, args...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, table := range []string{"interlude_castles", "interlude_clans", "interlude_attackers"} {
+				exec("CREATE TEMP TABLE " + table + " (LIKE " + table + " INCLUDING ALL)")
+			}
+			exec("INSERT INTO pg_temp.interlude_castles(castle,start_at) VALUES(1,now()-interval '10 minutes')")
+			exec("INSERT INTO pg_temp.interlude_clans(leader,name,rank,alliance) VALUES($1,'Alpha',4,7),($2,'Beta',4,$3)", winner, other, tc.before)
+			exec("INSERT INTO pg_temp.interlude_attackers(castle,start_at,clan) SELECT castle,start_at,leader FROM pg_temp.interlude_castles CROSS JOIN pg_temp.interlude_clans")
+			g := &Game{db: db, q: storage.New(db)}
+			g.gludio = &castleMap{}
+			s := &play{game: g, ctx: ctx, life: life{actor: &participant{id: winner}}}
+			f, err := s.refreshCastle(time.Now())
+			if err != nil || f == nil || len(f.castle.Attackers) != 2 {
+				t.Fatalf("expected two attackers at start, err=%v", err)
+			}
+			s.battlefield = f
+			exec("UPDATE pg_temp.interlude_clans SET alliance=$1 WHERE leader=$2", tc.after, other)
+			if err := s.transferGludio(ctx, f); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.transferGludio(ctx, f); err != errRefused {
+				t.Fatalf("replayed capture: %v", err)
+			}
+			row, err := g.q.CastleStatus(ctx, 1)
+			if err != nil || !row.Lord.Valid || row.Lord.Int32 != winner || !f.retired.Load() {
+				t.Fatalf("capture failed: lord=%v err=%v", row.Lord, err)
+			}
+			next := s.battlefield
+			if tc.final {
+				if next != nil || row.Phase != 0 || !row.StartAt.After(time.Now()) {
+					t.Fatal("united attackers should end the siege")
+				}
+			} else if next == nil || row.Phase != 1 || !row.StartAt.Equal(f.start) || !next.castle.Defenders[winner] || !next.castle.Attackers[other] {
+				t.Fatal("former ally should attack the new lord in phase 1")
+			}
+		})
 	}
 }

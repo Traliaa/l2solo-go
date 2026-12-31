@@ -18,6 +18,9 @@ func (n *npc) partyShares(r *partyRoster, total int64, finisher *participant, ex
 	var over bool
 	var members []share
 	for _, a := range r.members {
+		if n.tomb != nil && !n.tomb.eligible(a) {
+			continue
+		}
 		d := n.damage[a]
 
 		p := a.here.Load()
@@ -279,6 +282,9 @@ func (s *play) distributeLoot(r *partyRoster, loot map[int32]int32, center point
 	return nil
 }
 func (s *play) syncPartyLoot() error {
+	if err := s.syncAmbition(); err != nil {
+		return err
+	}
 	if s.actor == nil || !s.actor.lootDirty.Swap(false) {
 		return nil
 	}
@@ -288,7 +294,7 @@ func (s *play) syncPartyLoot() error {
 	}
 	// Snapshot notifications before the inventory read. A concurrent grant
 	// that arrives later sets lootDirty again for the next tick.
-	pending := [6 + len(baitRoutes) + len(s.actor.formal)]struct {
+	pending := [7 + len(baitRoutes) + len(s.actor.formal)]struct {
 		id    int32
 		run   *sealRun
 		ready bool
@@ -302,6 +308,7 @@ func (s *play) syncPartyLoot() error {
 		p.id = d.quest
 		p.run = s.actor.formal[d.quest-34].Load()
 	}
+	pending[len(pending)-5].id, pending[len(pending)-5].run = 118, s.actor.oath.Load()
 	pending[len(pending)-4].id, pending[len(pending)-4].run = 117, s.actor.ocean.Load()
 	pending[len(pending)-3].id, pending[len(pending)-3].run = 111, s.actor.elrokian.Load()
 	pending[len(pending)-2].id, pending[len(pending)-2].run = 38, s.actor.fangs.Load()
@@ -338,6 +345,13 @@ func (s *play) syncPartyLoot() error {
 	}
 	for _, v := range pending {
 		if v.run == nil {
+			continue
+		}
+		if v.id == 118 {
+			if v.ready && s.actor.oath.Load() == v.run && s.journal[118] == v.run.stage {
+				s.journal[118] = 6
+				msgs = append(msgs, packet{0x98}.ints(0).text("ItemSound.quest_middle").zero(24))
+			}
 			continue
 		}
 		stage := int32(1)

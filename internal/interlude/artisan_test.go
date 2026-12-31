@@ -92,6 +92,9 @@ func TestArtisanWorld(t *testing.T) {
 					t.Helper()
 					visit(id)
 					click("Script")
+					if hasBypass(s.page, artisanScript+"talk") {
+						click(artisanScript + "talk")
+					}
 					for _, page := range strings.Fields(pages) {
 						cmd := artisanScript + artisanFile(id, page)
 						if !hasBypass(s.page, cmd) {

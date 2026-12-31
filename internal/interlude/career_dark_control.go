@@ -18,7 +18,9 @@ func (d skillDefinition) bindMedusa(w *attackSkill, p map[*int32]string) error {
 	p[&w.escape], p[&w.activation], p[&w.levelBonus], p[&w.elementPower] = d.AreaRange, d.Activation, d.LevelBonus, d.ElementPower
 	return nil
 }
-func (n *npc) stone(now time.Time) bool { return now.Before(n.curses["TURN_STONE"].until) }
+func (n *npc) stone(now time.Time) bool {
+	return n.tombFrozen > now.UnixMilli() && n.tombFrozen != 0 || now.Before(n.curses["TURN_STONE"].until)
+}
 func (s *play) medusaPeer(h impact, t template, now time.Time, roll func(int) int) {
 	w := h.spell
 	p := s.vengeanceTarget(w)

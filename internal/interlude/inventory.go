@@ -483,6 +483,9 @@ func (s *play) changeGear(ctx context.Context, b []byte) error {
 	if target != nil && b[0] == 0x14 && target.ItemID == 736 {
 		return s.useTownScroll(target, s.commandTime())
 	}
+	if target != nil && b[0] == 0x14 && target.ItemID == 3889 && s.game.dwarves != nil && s.game.dwarves.pages[501] != nil {
+		return s.cureProof(target)
+	}
 	if target != nil && b[0] == 0x14 && target.ItemID >= 7554 && target.ItemID <= 7558 {
 		return s.useHomeScroll(target, s.commandTime())
 	}
