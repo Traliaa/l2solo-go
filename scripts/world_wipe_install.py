@@ -11,10 +11,12 @@ or host reboot. No world command, role creation or password change.
 import argparse
 import ctypes as C
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
 import re
+import socket
 import subprocess
 import sys
 import tempfile
@@ -170,16 +172,18 @@ def login_socket(supervisor, supervisor_unit, expected=None):
     return matches[0]
 
 
-def inspect(role, supervisor_unit="l2login.service", standby=False):
+def inspect(role, supervisor_unit="l2login.service", standby=False, direct=False, runtime_host=None):
     require(role in ("l2solo_panel", "soloapp"), "dedicated panel role required")
     require(
         re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.@-]{0,245}\.service", supervisor_unit),
         "invalid supervisor unit",
     )
+    require(not direct or standby, "direct TCP requires --standby-cgroup")
+    require(not runtime_host or direct, "--runtime-host requires --direct-tcp")
     panel = process("l2panel-web.service", (b"admin",))
     if standby:
         require(role == "l2solo_panel", "standby requires dedicated l2solo_panel")
-        return inspect_standby(role, supervisor_unit, panel)
+        return inspect_standby(role, supervisor_unit, panel, direct, runtime_host)
     supervisor = process(
         supervisor_unit, (b"supervisor", b"supervisor-standby", b"login-server")
     )
@@ -202,6 +206,8 @@ def inspect(role, supervisor_unit="l2login.service", standby=False):
         require(other != role, "panel DB role must be exclusive")
         require(peer.stat().st_uid != panel_uid, "dedicated panel OS user required")
     folder, inode = login_socket(supervisor, supervisor_unit)
+    require(Path(folder).name == runtime_dir_name(supervisor.stat().st_uid, *target),
+            "worker DB endpoint mismatch")
     require(
         unit(supervisor_unit, "MainPID") == supervisor.name
         and unit("l2panel-web.service", "MainPID") == panel.name,
@@ -215,7 +221,8 @@ BEGIN;
 SET LOCAL search_path=pg_catalog,pg_temp;
 SET LOCAL lock_timeout='2s';
 SET LOCAL statement_timeout='5s';
-SELECT set_config('l2solo.install_manager', :'manager',true) AS manager_setting,
+SELECT set_config('l2solo.install_tcp', :'tcp',true) AS tcp_setting,
+       set_config('l2solo.install_manager', :'manager',true) AS manager_setting,
        set_config('l2solo.install_role', :'panel',true) AS role_setting,
        set_config('l2solo.install_endpoint', (:'HOST'=:'expected_host' AND :'PORT'=:'expected_port')::text,true) AS endpoint_setting,
        set_config('l2solo.install_database', :'database',true) AS db_setting \\gset
@@ -250,6 +257,12 @@ BEGIN
   OR EXISTS(SELECT FROM pg_proc p,LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) x
      WHERE p.oid=f AND (x.grantee NOT IN (p.proowner,r) OR (x.grantee=r AND x.is_grantable)))
   OR EXISTS(SELECT FROM pg_roles WHERE oid<>r AND NOT rolsuper AND pg_has_role(oid,r,'MEMBER'))
+  OR (current_setting('l2solo.install_tcp')<>'' AND NOT EXISTS(
+    SELECT FROM pg_stat_activity a WHERE a.datname=current_database()
+    AND a.pid=current_setting('l2solo.install_manager')::integer
+    AND jsonb_build_array(host(inet_server_addr()),inet_server_port(),host(a.client_addr),
+        a.client_port,a.usename)=current_setting('l2solo.install_tcp')::jsonb
+    AND a.client_addr=inet_client_addr()))
   OR NOT EXISTS(SELECT FROM pg_locks WHERE locktype='advisory' AND granted
      AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
      AND (current_setting('l2solo.install_manager')='0' OR pid=current_setting('l2solo.install_manager')::integer)
@@ -271,7 +284,7 @@ COMMIT;
 """
 
 
-def sql(role, target, text, manager=0):
+def sql(role, target, text, manager=0, tcp=None):
     require(os.environ.get("PGSERVICE"), "set PGSERVICE for the migration owner")
     return subprocess.check_output(
         [
@@ -283,6 +296,8 @@ def sql(role, target, text, manager=0):
             "panel=" + role,
             "-v",
             "manager=" + str(manager),
+            "-v",
+            "tcp=" + (json.dumps(tcp) if tcp else ""),
             "-v",
             "database=" + target[2],
             "-v",
@@ -302,6 +317,9 @@ def main():
     parser.add_argument("--supervisor-unit", default="l2login.service")
     parser.add_argument("--standby-cgroup", action="store_true",
                         help="verify two standbys and login-worker using local PostgreSQL peers")
+    parser.add_argument("--direct-tcp", action="store_true",
+                        help="verify remote PostgreSQL using direct IPv4 socket tuples")
+    parser.add_argument("--runtime-host", help="exact single pgx host for runtimeDir")
     modes = parser.add_mutually_exclusive_group(required=True)
     for mode in ("enable", "check", "revoke"):
         modes.add_argument("--" + mode, action="store_true")
@@ -311,18 +329,22 @@ def main():
         sql(args.role, ("", "", ""), REVOKE)
         PROOF.unlink(missing_ok=True)
         return
-    proof, target = inspect(args.role, args.supervisor_unit, args.standby_cgroup)
+    options = (args.role, args.supervisor_unit, args.standby_cgroup, args.direct_tcp, args.runtime_host)
+    proof, target = inspect(*options)
     manager = int(proof["ManagerPID"]) if args.standby_cgroup else 0
     require(not args.standby_cgroup or manager > 1, "invalid manager backend")
-    owner = sql(args.role, target, PREFLIGHT + "ROLLBACK;", manager=manager)
+    tcp = proof.get("ManagerTCP")
+    require(not args.direct_tcp or tcp, "missing manager TCP identity")
+    owner = sql(args.role, target, PREFLIGHT + "ROLLBACK;", manager=manager, tcp=tcp)
     require(owner and "\n" not in owner, "unexpected migration owner")
     if args.check:
         print("World wipe prerequisites verified. No changes.")
         return
     require(
-        (proof, target) == inspect(args.role, args.supervisor_unit, args.standby_cgroup),
+        (proof, target) == inspect(*options),
         "service identity changed during preflight",
     )
+    proof.pop("ManagerTCP", None)
     proof["Owner"] = owner
     with tempfile.NamedTemporaryFile(mode="w", dir="/run", delete=False) as f:
         try:
@@ -334,7 +356,7 @@ def main():
             # waiting for a file that could not be installed.
             os.replace(f.name, PROOF)
             try:
-                sql(args.role, target, PREFLIGHT + GRANT, manager=manager)
+                sql(args.role, target, PREFLIGHT + GRANT, manager=manager, tcp=tcp)
             except BaseException:
                 # A lost COMMIT acknowledgement also invalidates local use.
                 PROOF.unlink(missing_ok=True)
@@ -344,11 +366,13 @@ def main():
 
 
 # No environment, stdin, SQL text or credentials from the target services.
-# The owner service must connect directly to the same local PostgreSQL.
+# The owner service must connect directly to the same PostgreSQL server.
 SNAPSHOT = """
 BEGIN READ ONLY;
 SET LOCAL search_path=pg_catalog,pg_temp;
 SELECT json_build_object('target',json_build_array(:'HOST',:'PORT',current_database()),
+ 'server',json_build_array(host(inet_server_addr()),inet_server_port(),host(inet_client_addr())),
+ 'clients',json_object_agg(a.pid::text,json_build_array(host(a.client_addr),a.client_port)),
  'sessions',json_agg(json_build_array(a.pid,a.usename,EXISTS(
  SELECT FROM pg_locks l WHERE l.pid=a.pid AND l.locktype='advisory'
  AND l.database=a.datid AND l.classid=751006 AND l.objid=2106 AND l.objsubid=2
@@ -357,6 +381,60 @@ SELECT json_build_object('target',json_build_array(:'HOST',:'PORT',current_datab
  AND a.usename IN (:'panel','sologin','l2solo_game');
 ROLLBACK;
 """
+
+
+def runtime_dir_name(uid, host, port, db):
+    # Match runtimeDir(cfg) in cmd/l2solo/worker_socket.go exactly. pgx keeps
+    # the configured hostname; a resolved address is not interchangeable.
+    key = f"{host}:{int(port)}/{db}".encode("utf-8")
+    return f"l2-{uid}-{hashlib.sha256(key).digest()[:8].hex()}"
+
+
+def single_address(host, port):
+    require(re.fullmatch(r"[a-zA-Z0-9._-]+", host), "invalid direct host")
+    addresses = {row[4][0] for row in socket.getaddrinfo(
+        host, port, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP
+    )}
+    require(len(addresses) == 1, "ambiguous PostgreSQL address")
+    return addresses.pop()
+
+
+def tcp4_endpoint(address, port):
+    require(address and isinstance(port, int) and 0 < port <= 65535,
+            "missing TCP tuple or insufficient pg_stat_activity visibility")
+    ip = ipaddress.IPv4Address(address)
+    require(not (ip.is_multicast or ip.is_unspecified or ip.is_loopback), "invalid remote address")
+    # /proc/net/tcp prints a native-endian word followed by a numeric port.
+    return f"{int.from_bytes(ip.packed, sys.byteorder):08X}:{port:04X}"
+
+
+def direct_clients(snapshot, runtime_host):
+    host, port, _ = snapshot["target"]
+    server, server_port, source = snapshot["server"]
+    require(server and source and server != source and str(server_port) == port,
+            "owner endpoint differs from PostgreSQL; direct connection required")
+    require(all(single_address(h, server_port) == server for h in {host, runtime_host}),
+            "configured host differs from PostgreSQL")
+    remote = tcp4_endpoint(server, server_port)
+    sockets = {}
+    for line in Path("/proc/net/tcp").read_text().splitlines()[1:]:
+        f = line.split()
+        if f[2] == remote and f[3] == "01" and f[9] != "0":
+            key = (f[1], f[2])
+            require(key not in sockets, "ambiguous established TCP tuple")
+            sockets[key] = f[9]
+    clients = {}
+    used = set()
+    for pid, _, _ in snapshot["sessions"] or []:
+        address, client_port = snapshot["clients"][str(pid)]
+        require(address == source, "client IP mismatch or pg_stat_activity unavailable")
+        key = (tcp4_endpoint(address, client_port), remote)
+        inode = sockets.get(key)
+        require(inode and inode not in used and pid not in clients,
+                "no unique direct client socket; check NAT or proxy")
+        clients[pid] = inode
+        used.add(inode)
+    return clients
 
 
 def local_peers(host, port):
@@ -405,7 +483,7 @@ def bind_sessions(role, sessions, clients, panel, standbys, login):
     return elected[0], manager
 
 
-def inspect_standby(role, name, panel):
+def inspect_standby(role, name, panel, direct, runtime_host):
     require(unit(name, "ActiveState") == "active" and unit(name, "MainPID") == "0",
             "expected active service with MainPID=0")
     procs = group_processes(name)
@@ -429,17 +507,24 @@ def inspect_standby(role, name, panel):
     snapshot = json.loads(sql(role, ("", "", ""), SNAPSHOT))
     host, port, db = target = tuple(snapshot["target"])
     sessions = snapshot["sessions"] or []
-    peers = local_peers(host, port)
-    clients = {pid: backend_client(pid, peers) for pid, _, _ in sessions}
+    if direct:
+        clients = direct_clients(snapshot, runtime_host or host)
+    else:
+        peers = local_peers(host, port)
+        clients = {pid: backend_client(pid, peers) for pid, _, _ in sessions}
     supervisor, manager = bind_sessions(role, sessions, clients, panel, standbys, login)
     folder, inode = login_socket(supervisor, name, login)
-    digest = hashlib.sha256(f"{host}:{port}/{db}".encode()).hexdigest()[:16]
-    require(Path(folder).name == f"l2-{uid}-{digest}", "worker DB endpoint mismatch")
+    require(Path(folder).name == runtime_dir_name(uid, runtime_host or host, port, db),
+            "worker DB endpoint mismatch")
     require(unit(name, "MainPID") == "0" and unit("l2panel-web.service", "MainPID") == panel.name,
             "service restarted during inspection")
-    return dict(Role=role, Database=db, Directory=folder, Inode=inode,
-                ManagerPID=manager, Supervisor=supervisor.name, Worker=login.name,
-                Panel=panel.name), target
+    proof = dict(Role=role, Database=db, Directory=folder, Inode=inode,
+                 ManagerPID=manager, Supervisor=supervisor.name, Worker=login.name,
+                 Panel=panel.name)
+    if direct:
+        game = next(user for pid, user, _ in sessions if pid == manager)
+        proof["ManagerTCP"] = snapshot["server"][:2] + snapshot["clients"][str(manager)] + [game]
+    return proof, target
 
 
 if __name__ == "__main__":

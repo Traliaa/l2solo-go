@@ -22,11 +22,11 @@ class WorldWipeInstallation(unittest.TestCase):
         return proc
 
     def test_supervisor_unit_and_panel_role(self):
-        target = ("db", "5432", "solo")
+        target = ("127.0.0.1", "5432", "solo")
         panel = self.proc(25, 1001)
         game = self.proc(26, 1002)
         observer = self.proc(27, 1003)
-        socket = Mock(return_value=("/run/test", "99"))
+        socket = Mock(return_value=("/run/" + install["runtime_dir_name"](1002, *target), "99"))
         unit = Mock(side_effect=["loaded", "not-found", "26", "25"])
         process = Mock(side_effect=[panel, game, observer])
         with patch.dict(
@@ -43,6 +43,22 @@ class WorldWipeInstallation(unittest.TestCase):
         self.assertEqual(proof["Role"], "l2solo_panel")
         self.assertEqual(process.call_args_list[1].args[0], "l2solo.service")
         socket.assert_called_once_with(game, "l2solo.service")
+
+    def test_foreground_proxy_requires_exact_runtime_directory(self):
+        target = ("ha.example", "6432", "solo")
+        for port in ("6432", "5432"):
+            folder = "/run/" + install["runtime_dir_name"](1002, target[0], port, target[2])
+            with patch.dict(
+                functions, process=Mock(side_effect=[self.proc(25, 1001), self.proc(26, 1002)]),
+                unit=Mock(side_effect=["not-found", "not-found", "26", "25"]),
+                conninfo=Mock(side_effect=[("l2solo_panel", target), ("l2solo_game", target)]),
+                login_socket=Mock(return_value=(folder, "99")),
+            ):
+                if port == "6432":
+                    self.assertEqual(install["inspect"]("l2solo_panel")[1], target)
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "endpoint mismatch"):
+                        install["inspect"]("l2solo_panel")
 
     def test_no_pid_or_arbitrary_unit_fallback(self):
         with patch.dict(functions, unit=Mock(side_effect=["active", "0"])):
@@ -251,7 +267,12 @@ class StandbyInstallation(unittest.TestCase):
 
         def snapshot(*args):
             self.assertEqual(args[2], install["SNAPSHOT"])
-            return json.dumps(dict(target=target, sessions=self.sessions))
+            return json.dumps(dict(
+                target=target, sessions=self.sessions,
+                server=["192.0.2.10", 5432, "192.0.2.20"],
+                clients={str(pid): ["192.0.2.20", 49152+i]
+                         for i, (pid, _, _) in enumerate(self.sessions)}
+            ))
 
         socket = Mock(return_value=(folder, "777"))
         with patch.dict(
@@ -266,12 +287,89 @@ class StandbyInstallation(unittest.TestCase):
             proof, _ = install["inspect"](self.role, "l2login.service", True)
             self.assertEqual(proof["ManagerPID"], 100)
             socket.assert_called_once_with(self.active, "l2login.service", self.login)
+            target[0] = "owner.example"
+            rows = "".join(f"{i}: 140200C0:C00{i} 0A0200C0:1538 01 x x x x x {i+1}\n"
+                           for i in range(3))
+            directory = install["runtime_dir_name"](42, "primary.example", 5432, "solo")
+            socket.return_value = ("/custom/root/" + directory, "777")
+            with patch.object(Path, "read_text", return_value="header\n" + rows), patch(
+                "socket.getaddrinfo", return_value=[(0, 0, 0, "", ("192.0.2.10", 5432))]
+            ):
+                proof, _ = install["inspect"](self.role, "l2login.service", True,
+                                              True, "primary.example")
+                self.assertEqual(proof["ManagerTCP"], [
+                    "192.0.2.10", 5432, "192.0.2.20", 49152, "l2solo_game"
+                ])
+                with self.assertRaisesRegex(RuntimeError, "endpoint mismatch"):
+                    install["inspect"](self.role, "l2login.service", True, True)
+            target[0] = "127.0.0.1"
             socket.return_value = (folder + "0", "777")
             with self.assertRaisesRegex(RuntimeError, "endpoint mismatch"):
                 install["inspect"](self.role, "l2login.service", True)
             group.append(Path("/proc/99"))
             with self.assertRaisesRegex(RuntimeError, "topology"):
                 install["inspect"](self.role, "l2login.service", True)
+
+
+class DirectPostgres(unittest.TestCase):
+    def setUp(self):
+        self.target = ["primary.example", "5432", "solo"]
+        self.server = ["192.0.2.10", 5432, "192.0.2.20"]
+        self.snapshot = dict(
+            target=self.target, server=self.server,
+            clients={"7": ["192.0.2.20", 49152]},
+            sessions=[[7, "l2solo_game", True]],
+        )
+        self.row = " 1: 140200C0:C000 0A0200C0:1538 01 x x x x x 8788\n"
+
+    def resolve(self, rows=None, addresses=("192.0.2.10",)):
+        info = [(0, 0, 0, "", (ip, 5432)) for ip in addresses]
+        with patch("socket.getaddrinfo", return_value=info), patch.object(
+            Path, "read_text", return_value="header\n" + (self.row if rows is None else rows)
+        ):
+            return install["direct_clients"](self.snapshot, "game-db.example")
+
+    def test_exact_tuple(self):
+        self.assertEqual(self.resolve(), {7: "8788"})
+        self.assertIn("a.client_addr=inet_client_addr()", install["PREFLIGHT"])
+        self.assertIn("a.client_port,a.usename", install["PREFLIGHT"])
+
+    def test_nat_proxy_and_hidden_sessions(self):
+        for addr, port in ((None, None), ("192.0.2.21", 49152), ("192.0.2.20", 49153)):
+            self.snapshot["clients"]["7"] = [addr, port]
+            with self.assertRaises(RuntimeError):
+                self.resolve()
+        self.target[1] = "6432"
+        with self.assertRaisesRegex(RuntimeError, "endpoint differs"):
+            self.resolve()
+
+    def test_missing_ambiguous_stale_or_wrong_socket(self):
+        for rows in ("", self.row*2, self.row.replace(" 01 ", " 06 "),
+                     self.row.replace("1538", "1920"), self.row.replace("0A02", "0B02"),
+                     self.row.replace("8788", "0")):
+            with self.assertRaises(RuntimeError):
+                self.resolve(rows)
+        self.snapshot["clients"]["8"] = self.snapshot["clients"]["7"]
+        self.snapshot["sessions"].append([8, "l2solo_panel", False])
+        with self.assertRaises(RuntimeError):
+            self.resolve()
+
+    def test_ambiguous_or_different_host(self):
+        for addresses in (("192.0.2.10", "192.0.2.11"), ("192.0.2.11",)):
+            with self.assertRaises(RuntimeError):
+                self.resolve(addresses=addresses)
+
+    def test_runtime_directory_uses_pgx_hostname(self):
+        name = install["runtime_dir_name"]
+        expected = hashlib.sha256(b"game-db.example:5432/solo").hexdigest()[:16]
+        self.assertEqual(name(42, "game-db.example", "5432", "solo"), "l2-42-" + expected)
+        self.assertNotEqual(name(42, "192.0.2.10", "5432", "solo"), "l2-42-" + expected)
+
+    def test_direct_mode_requires_standby(self):
+        with self.assertRaisesRegex(RuntimeError, "standby"):
+            install["inspect"]("l2solo_panel", direct=True)
+        with self.assertRaisesRegex(RuntimeError, "direct-tcp"):
+            install["inspect"]("l2solo_panel", runtime_host="db.example")
 
 
 if __name__ == "__main__":
