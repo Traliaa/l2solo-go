@@ -85,6 +85,13 @@ func (t *huntingParty) pulse(now time.Time) error {
 	if err := t.aid(now); err != nil {
 		return err
 	}
+	for _, s := range t.members {
+		if s.huntWalk.defense != nil {
+			if busy, err := t.bartzFieldDefense(s, now); busy || err != nil {
+				return err
+			}
+		}
+	}
 	if busy, err := t.bartzRaidPulse(now); busy || err != nil {
 		return err
 	}
