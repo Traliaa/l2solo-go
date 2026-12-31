@@ -194,25 +194,8 @@ func TestQACGradeLakin(t *testing.T) {
 	n.hp = 100
 	pulse(false)
 	s.qaStartRing(m, n, now)
-	// Lakin's full 12 groups. Only the eighth random sample varies.
-	roll := func(sample float64) dropEntry {
-		i := 0
-		drops := n.data.roll(s.base().level, func() float64 {
-			i++
-			if i == 8 {
-				return sample
-			}
-			return .999
-		})
-		for _, v := range drops {
-			if v.ID == 883 {
-				return v
-			}
-		}
-		return dropEntry{}
-	}
-	ring := roll(.00035)
-	if roll(.00036).ID != 0 || ring.ID != 883 || ring.Min != 1 || ring.Max != 1 {
+	ring := qaLakinRoll(s, n, .00035)
+	if qaLakinRoll(s, n, .00036).ID != 0 || ring.ID != 883 || ring.Min != 1 || ring.Max != 1 {
 		t.Fatal("jewelry roll")
 	}
 	v := &pile{item: ring.ID, count: ring.Min, source: n.id, owner: s.actor.id, at: time.Now(), point: n.location(), duration: 5 * time.Minute, token: newDropToken()}
@@ -289,4 +272,22 @@ func TestQACGradeLakin(t *testing.T) {
 	if s.count(1459) != 40 || s.count(1464) != 476 || s.count(1785) != 0 || s.mp != 0 {
 		t.Fatal("craft", s.count(1459), s.count(1464), s.count(1785), s.mp)
 	}
+}
+
+// Lakin's full 12 groups. Only the eighth random sample varies.
+func qaLakinRoll(s *play, n *npc, sample float64) dropEntry {
+	i := 0
+	drops := n.data.roll(s.base().level, func() float64 {
+		i++
+		if i == 8 {
+			return sample
+		}
+		return .999
+	})
+	for _, v := range drops {
+		if v.ID == 883 {
+			return v
+		}
+	}
+	return dropEntry{}
 }

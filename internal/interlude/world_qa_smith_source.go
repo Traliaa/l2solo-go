@@ -18,7 +18,7 @@ func (t *huntingParty) qaSmithMaterial() int32 {
 	if id := s.qaShotScroll(); id != 0 && s.game.defs[id].stackable && s.canReceivePile(&pile{item: id, count: 1}) {
 		return id
 	}
-	if s.qaCrystal.drop == nil && s.qaCrystal.receipt.ObjectID == 0 && !t.campus.ingredients[883] && s.qaCSpare() && s.canReceivePile(&pile{item: 883, count: 1}) {
+	if s.qaCrystal.drop == nil && s.qaCrystal.receipt.ObjectID == 0 && !t.campus.ingredients[883] && s.qaWantsCRing() && s.canReceivePile(&pile{item: 883, count: 1}) {
 		return 883
 	}
 	return 0

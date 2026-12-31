@@ -42,8 +42,8 @@ func (s *play) qaCScroll() *held {
 }
 
 // Only the unenchanted Aquastone Ring from the 0.1.27 template is in
-// scope. Both permanent ring slots must already be at least as good.
-func (s *play) qaCSpare() bool {
+// scope. This identifies a useful drop, never permission to destroy it.
+func (s *play) qaCRingEligible() bool {
 	if !slices.Contains(s.botBook, int32(21)) || s.qaCRecipe().ID != 21 || !s.game.defs[1459].stackable {
 		return false
 	}
@@ -53,6 +53,43 @@ func (s *play) qaCSpare() bool {
 	if id != 1459 || yield != 41 || rank != 2 || d.slot != 4 || d.mask != 48 || d.category != 2 || d.stats["mDef"] != 26 || d.price != 103000 || d.noSale || d.noTrade || d.noDrop || d.handler != "" || d.etcType != "" || d.petRestricted || d.petSpecies != "" {
 		return false
 	}
+	return true
+}
+
+// Let ordinary UseItem resolve any pending upgrade before another hunt.
+// A blocked pair or unusable spare must not provoke repeated travel.
+func (s *play) qaCRingPending() bool {
+	if s.qaPair.restore.ObjectID != 0 {
+		return true
+	}
+	if s.count(883) == 0 {
+		return false
+	}
+	score := s.gearEvaluator()
+	for i, h := range s.bag() {
+		if h.ItemID == 883 && score(&s.bag()[i]) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *play) qaWantsCRing() bool {
+	if !s.qaCRingEligible() {
+		return false
+	}
+	if s.qaRingSlotsReady() {
+		return true
+	}
+	return !s.qaCRingPending() && s.candidateScore()(883) > 0
+}
+
+// Conversion requires a fresh receipt and two permanent occupied slots.
+func (s *play) qaCSpare() bool {
+	return s.qaCRingEligible() && s.qaRingSlotsReady()
+}
+
+func (s *play) qaRingSlotsReady() bool {
 	var worn [2]int32
 	for _, h := range s.bag() {
 		if h.ItemID == 1459 {

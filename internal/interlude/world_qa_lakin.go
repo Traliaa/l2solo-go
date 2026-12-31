@@ -140,6 +140,9 @@ func (t *huntingParty) qaLakinPulse(s *play, now time.Time) (bool, error) {
 	// Do not walk back across the valley on every ordinary miss.
 	// The CT0 respawn delay is 25s. Allow one local search window,
 	// still yielding to normal hunting, before giving up this field.
+	if target == nil && !q.lakinHome && s.qaCRingEligible() && s.qaCRingPending() {
+		return false, nil
+	}
 	if target == nil && !q.lakinHome && q.lakinField && distance3(from, road[len(road)-1]) <= 1200 && t.qaSmithMaterial() == 883 {
 		if q.lakinWait.IsZero() {
 			q.lakinWait = now.Add(35 * time.Second)
