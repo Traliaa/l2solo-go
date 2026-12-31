@@ -378,7 +378,20 @@ func testBartzRaidStorage(t *testing.T, g *Game) {
 				}
 				victim = guard
 				t.Log("distance before Aggression", distance3(position(p.raid.mainTank().selected), guard.location()))
+				// A coalition may already have aggro on the other guard.
+				// Give the medic a clear lead over passive aggro, well
+				// below the 3403 hate of the actual Aggression skill.
+				guard.mu.Lock()
 				guard.provoke(p.raid.medic.actor)
+				highest := guard.scriptedHate
+				for _, hate := range guard.hate {
+					highest = max(highest, hate)
+				}
+				guard.hate[p.raid.medic.actor] = highest + 100
+				guard.mu.Unlock()
+				if !p.raid.healerThreat(guard) {
+					t.Fatal("fixture did not establish a live threat to the medic")
+				}
 			} else if pullTick >= 0 && i == pullTick+1 && p.raid.target != guard {
 				t.Fatal("ignored guard threatening medic", i, p.raid.healerThreat(guard), distance3(position(p.raid.mainTank().selected), guard.location()), p.raid.target == nil)
 			}
