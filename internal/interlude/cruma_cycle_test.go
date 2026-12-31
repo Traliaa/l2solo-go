@@ -11,12 +11,12 @@ import (
 // Exercise the ordinary 200 ms QA scheduler and the synchronous reward path.
 // A disposable database and flat tile isolate combat from room navigation.
 func checkCrumaCycle(t *testing.T, root string, d *npcData) {
-	for _, mode := range []string{"combat", "miss", "ground", "auto", "restart", "craft"} {
+	for _, mode := range []string{"combat", "miss", "ground", "auto", "restart", "craft", "death"} {
 		t.Run(mode, func(t *testing.T) { runCrumaHunt(t, root, d, mode) })
 	}
 }
 func runCrumaHunt(t *testing.T, root string, d *npcData, mode string) {
-	ctx, open, db, key := questDBFixture(t, mode == "craft")
+	ctx, open, db, key := questDBFixture(t, mode == "craft" || mode == "death")
 	curve, err := loadExperience(root)
 	if err != nil || curve == nil || curve.Max <= 42 {
 		t.Fatal("experience", err)
@@ -76,7 +76,7 @@ func runCrumaHunt(t *testing.T, root string, d *npcData, mode string) {
 	if mode != "combat" {
 		recipe = prepareCrumaLoot(t, root, s, n, mode)
 	}
-	if mode == "craft" {
+	if mode == "craft" || mode == "death" {
 		s.selected.Name = path.name
 		s.move.dirty = true
 	}
@@ -100,6 +100,8 @@ func runCrumaHunt(t *testing.T, root string, d *npcData, mode string) {
 	t.Cleanup(s.leave)
 	if mode == "craft" {
 		prepareCrumaSmith(t, s, root)
+	} else if mode == "death" {
+		s.restoreVitals()
 	}
 	s.publishPeer()
 	a := qaActor{path: path}
@@ -169,5 +171,7 @@ func runCrumaHunt(t *testing.T, root string, d *npcData, mode string) {
 	}
 	if mode == "craft" {
 		checkCrumaSmith(t, s, root, open(), now)
+	} else if mode == "death" {
+		checkCrumaQADeath(t, s, n, open(), now, xp)
 	}
 }
