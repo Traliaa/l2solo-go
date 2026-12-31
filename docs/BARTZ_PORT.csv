@@ -17,7 +17,7 @@
 "Campaign.java","3b3749cd31d798e34c7600198e93a64a6eb6b2505af01d4668952bfe97b43daa","pending",
 "Captain.java","87b3cffa8a5c02f7fad56d52584e25ffabd9472ecea47db3915f919ed43db146","pending",
 "ChatFlow.java","8ce45de5996d03c3793c80614624940933e367f8b2e6222c53a4de2eb212acc3","partial","world_bartz_talk.go, social.go"
-"CircleAid.java","d685b3e3e5174135650ea43aa8244a03c6c7be753928b4f2dff7e8624de66d32","pending",
+"CircleAid.java","d685b3e3e5174135650ea43aa8244a03c6c7be753928b4f2dff7e8624de66d32","partial","world_bartz_clan_fund.go"
 "CircleClan.java","89f8b8283dc9f59eee69e20927d753850d6f18324863cf910bfa7bc50d1d020d","partial","world_bartz_clan_recruit.go, world_bartz_guild_recruit.go"
 "CircleInvite.java","a9c293cfbf13c4c8f2e63898b6fb09c95f0c679266d5f6dcf4869ade48f8aafa","partial","world_bartz_clan_routine.go"
 "CircleLife.java","59a422829a387e74f7dca41c49826ffdcc3df32cb903c3c936ceb08f7138b636","pending",
@@ -49,7 +49,7 @@
 "FieldDefense.java","dded0d57835fd79572e7f92e44d2b1e98b40211079f98e2478640cfeb414f1b0","pending",
 "FieldGrowth.java","a059237c1a9d48c9c3294a7242731ba9943fa15fe70f53e397c989829423b1b6","partial","world_bartz_growth.go, world_bartz_stall.go, world_trio_hunt.go"
 "FieldRally.java","53a2c755995b9e860165bb22847189c197683bc82d1636a3d18c54892ca7f67c","partial","world_bartz_lead.go, world_trio_hunt.go"
-"Footpath.java","e9f69660b8320598aed23b04aec5f05b7970db8dd1e895b78e60b4f3be0bacd2","pending",
+"Footpath.java","e9f69660b8320598aed23b04aec5f05b7970db8dd1e895b78e60b4f3be0bacd2","partial","world_bartz_footpath.go, world_bartz_raid_route.go"
 "Front.java","9208397943b2d05caf266c2400e09c2566e3cb375150fcf2058e4a0b924930df","pending",
 "FrostPass.java","22dce090d173bdcd346cc28cdcd8c0ea691d2d19385faa7300535b7381ad405f","excluded",
 "GearDeal.java","52be41668dd63c52c3d3e8351b8a46d3176ca1052e6bd4000ae1b1adf3b5a9f0","pending",
@@ -164,7 +164,7 @@
 "Seat.java","27e0e0206cd84c80e62a78dfba10904ed9ad7d945b250342d7585305abab120b","pending",
 "ShopKits.java","4ab0b1b9444af78e3d43c091f38e2315e8e51d24241ccc953ff5e0fae48a243d","partial","world_bartz_kit.go"
 "ShotPouch.java","28962c3f2a1060deea026cab94dacf686a3729b40bd0e574bc0b12e7ca712215","partial","world_bartz_shots.go, world_town.go"
-"ShotTrade.java","45c471c62cfb2ce7e7772cdf97f73a73c5b1fd16a00bd7a0ef59ff49adf83d7c","pending",
+"ShotTrade.java","45c471c62cfb2ce7e7772cdf97f73a73c5b1fd16a00bd7a0ef59ff49adf83d7c","partial","world_bartz_giran_shot_trade.go, world_bartz_giran_stall.go"
 "Skirmish.java","ada8f1d3b0d5c76056e60c4c929ebcb8f8f80fe45b03b38c10e8706586f537dc","pending",
 "Social.java","8c6ad4ca2854c87c154110eaadadfb9b8685bc51ed50200da7b73964324aabff","pending",
 "SoloBots.java","91a87a43841c7487eb47a7ec0626981c2c27371fbfc1a0ce19b8e17cfb60fc75","partial","pace.go, world_bartz_chat.go, world_bartz_talk.go, world_bartz_stall.go"

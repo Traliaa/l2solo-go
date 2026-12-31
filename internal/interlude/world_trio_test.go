@@ -191,6 +191,10 @@ func TestWorldOneTrio(t *testing.T) {
 		if os.Getenv("TEST_TRIO_AFTER") == "1" || os.Getenv("TEST_TRIO_TRADETALK") == "1" || os.Getenv("TEST_TRIO_SHIFT") == "1" {
 			t.Setenv("TEST_TRIO_STALLS", "1")
 		}
+		if os.Getenv("TEST_TRIO_FOOTPATH") == "1" {
+			testBartzFootpathStorage(t, g)
+			return
+		}
 		if os.Getenv("TEST_TRIO_ROUTE") == "1" {
 			testBartzRouteStorage(t, g)
 			return
