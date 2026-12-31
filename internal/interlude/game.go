@@ -540,6 +540,16 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
 		if err := s.syncPartyLoot(); err != nil {
 			return err
 		}
+		// CT0 ValidatePosition ignores the old map while teleporting.
+		// Creature.moveToLocation also rejects input until Appearing.
+		if a := s.arrival; a != nil && !a.ready && s.commandTime().Before(a.deadline) {
+			switch b[0] {
+			case 0x48:
+				return nil
+			case 0x01:
+				return s.send(packet{37})
+			}
+		}
 		// Release a rotation even when a new state blocks other actions.
 		if b[0] == 0x4b {
 			return s.finishRotation(b)
@@ -566,7 +576,10 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
 		if s.actor != nil && s.health <= 0 && b[0] == 0xc5 && s.partyOffer != nil {
 			return s.answerPartyRaise(b)
 		}
-		if s.actor != nil && s.health <= 0 && b[0] != 0x46 && b[0] != 0x0f {
+		// CT0 Appearing completes an outstanding teleport even if the player
+		// died during map loading. Keep all other dead-player restrictions.
+		appearing := s.arrival != nil && len(b) == 1 && b[0] == 0x30
+		if s.actor != nil && s.health <= 0 && b[0] != 0x46 && b[0] != 0x0f && !appearing {
 			return s.rejectInventory(b, "dead")
 		}
 		if s.actor != nil && s.actor.goods != nil {
@@ -912,7 +925,7 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
 			}
 			return s.send(s.movement(b, s.commandTime())...)
 		case 0x30:
-			if s.arrival != nil && len(b) == 1 {
+			if appearing {
 				s.arrival.ready = true
 			}
 			s.advance(time.Now())
