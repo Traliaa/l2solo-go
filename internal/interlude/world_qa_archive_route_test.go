@@ -177,7 +177,7 @@ func runDutyArchive(t *testing.T, s *play, root, dir string) {
 	herod := false
 	var last int32
 	observer := &dutyJournalSink{}
-	s.stream.Conn = observer
+	s.Conn = observer
 	var xp int64
 	var sp int32
 	observer.observe = func() {
@@ -185,7 +185,7 @@ func runDutyArchive(t *testing.T, s *play, root, dir string) {
 		if last == stage {
 			return
 		}
-		if stage != last+1 && !(last == 18 && stage == -1) || s.count(7562) != 45 {
+		if stage != last+1 && (last != 18 || stage != -1) || s.count(7562) != 45 {
 			t.Fatal("unexpected stage or duplicate diamonds", last, stage, s.count(7562))
 		}
 		last = stage
@@ -240,7 +240,7 @@ func runDutyArchive(t *testing.T, s *play, root, dir string) {
 			// planner must reacquire it from another Hangman Tree.
 			login()
 			rejoined = true
-			s.stream.Conn = observer
+			s.Conn = observer
 			p = huntingParty{members: []*play{s}, campus: m, home: position(s.selected)}
 			step := s.careerStep(m)
 			if s.journal[212] != 8 || s.count(2639) != 1 || s.count(2636) != 1 || len(step.mobs) != 1 || step.mobs[0] != 20144 {

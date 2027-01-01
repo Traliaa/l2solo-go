@@ -113,7 +113,8 @@ jobs:
               path = "TalkingIsland/TalkingIsland" if town == "TalkingIsland" else f"{town}Territory/{town}Village"
               files.add(f"spawns/{path}NPCs.xml")
           files.update({"stats/players/skillTrees/StartingClass/HumanFighter.xml", "stats/players/skillTrees/1stClass/HumanKnight.xml"})
-          files.update(f"stats/skills/{lo:05}-{lo+99:05}.xml" for lo in (0,100,200,2200))
+          files.update(f"stats/skills/{lo:05}-{lo+99:05}.xml" for lo in (0,100,200,1000,1100,1200,1300,1400,2200))
+          files.update({"html/trainer/30033.htm", "stats/statBonus.xml", "stats/hitConditionBonus.xml", "stats/players/skillTrees/StartingClass/HumanMystic.xml"})
           files.update({"SkillLearn.xml", "html/trainer/30691.htm", "stats/npcs/30600-30699.xml"})
           files.update({"stats/npcs/30200-30299.xml", "stats/npcs/31600-31699.xml", "html/merchant/31670.htm", "buylists/3167000.xml"})
           files.update(f"stats/items/{lo:05}-{lo+99:05}.xml" for lo in (100,200,1300,1800,2000,2100,2200,2500,5200,7800,8600))
@@ -151,7 +152,8 @@ jobs:
               dest.parent.mkdir(parents=True, exist_ok=True)
               dest.write_bytes(raw)
           PY
-          TEST_TUTORIAL_DB="$DATABASE_URL" go test -count=1 -run '^Test(TutorialMemoCT0|OrdinaryContestedCT0|OrdinaryTransferCT0|AdditionalTransferCT0|OrcRaiderObjectiveCT0|DarkStarterReturn|OrdinaryFighterMasterCT0|OrdinaryKnightLessonCT0|SupplyKnight|ShadowCombatKnight|NormalParentsCT0|OrdinaryQ411RouteCT0)$' ./internal/interlude | sed -E 's/^ +(tutorial_memo|world_profession_master|world_contested|world_knight_transfer|world_additional_transfer|world_qa_objectives_route|world_knight_lesson|world_supply_knight|world_shadow_combat|world_normal_parents|world_qa_normal_route)_test.go:([0-9]+): /::error file=internal\/interlude\/\1_test.go,line=\2::/'
+          TEST_CT0_IMPORT_PYTHON="$(command -v python3)" TEST_SHADOW_XML="$QA_TUTORIAL_DATA/data" go test -v -count=1 -run '^TestShadowWeaponArchive$' ./internal/interlude
+          TEST_TUTORIAL_DB="$DATABASE_URL" go test -count=1 -run '^Test(TutorialMemoCT0|OrdinaryContestedCT0|OrdinaryTransferCT0|AdditionalTransferCT0|OrcRaiderObjectiveCT0|DarkStarterReturn|OrdinaryFighterMasterCT0|OrdinaryKnightLessonCT0|SupplyKnight|ShadowCombatKnight|NormalParentsCT0|OrdinaryQ411RouteCT0|ArchiveWizardAfterTransfer)$' ./internal/interlude | sed -E 's/^ +(tutorial_memo|world_profession_master|world_contested|world_knight_transfer|world_additional_transfer|world_qa_objectives_route|world_knight_lesson|world_supply_knight|world_shadow_combat|world_normal_parents|world_qa_normal_route)_test.go:([0-9]+): /::error file=internal\/interlude\/\1_test.go,line=\2::/'
           export DATABASE_URL='postgres://postgres:ci@localhost/ct0_knight?sslmode=disable'
           psql 'postgres://postgres:ci@localhost/postgres?sslmode=disable' -v ON_ERROR_STOP=1 -c 'CREATE DATABASE ct0_knight' -c 'CREATE ROLE l2solo_game' -c 'CREATE ROLE l2solo_web'
           bin/l2solo migrate
