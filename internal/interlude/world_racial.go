@@ -113,11 +113,7 @@ func (s *play) racialStep(class, level int32, alt bool) courseStep {
 		return dialog(p.master, p.script, fmt.Sprintf("%s %d-%s", p.script, p.master, p.choice), p.script+" "+p.answer)
 	}
 	stage := s.journal[p.quest]
-	step := racialObjective(p.quest, stage, s.count)
-	if s.qaPilot && p.quest == 418 && step.npc == 32052 {
-		step.choice = artisanScript + "talk"
-	}
-	return step
+	return racialObjective(p.quest, stage, s.count)
 }
 func huntForCourse(ids ...int32) courseStep { return courseStep{mobs: ids} }
 func pathDialog(id int32, script, pages string) courseStep {
@@ -232,7 +228,11 @@ func racialObjective(q, stage int32, count func(int32) int32) courseStep {
 		for _, c := range artisanChains {
 			if c.stage == stage {
 				_, pages, _ := strings.Cut(c.pages, " ")
-				return pathDialog(c.id, artisanScript, pages)
+				step := pathDialog(c.id, artisanScript, pages)
+				if c.id == 30298 || c.id == 32052 {
+					step.choice = artisanScript + "talk"
+				}
+				return step
 			}
 		}
 	}

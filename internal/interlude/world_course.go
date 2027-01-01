@@ -76,7 +76,7 @@ func (s *play) careerStep(m *courseMap) courseStep {
 			return courseStep{mobs: mobs}
 		}
 		step := dialog(id, "Script")
-		if s.qaPilot && id == 30332 {
+		if id == 30332 {
 			step.choice = knightScript + "talk"
 		}
 		for _, page := range pages {
@@ -215,6 +215,11 @@ func (s *play) nextLesson() skillLearn {
 }
 
 // Re-open the menu on each visit. Never issue an unadvertised bypass.
+// Shared menus may disappear when a competing quest is no longer available.
+func (s *play) courseChoice(n *npc, step courseStep) bool {
+	return n != nil && step.choice != "" && s.pageSource == n && hasBypass(s.page, step.choice)
+}
+
 func (s *play) visitCourse(n *npc, step courseStep, now time.Time) error {
 	if n == nil || n.data == nil || n.monster() || s.visible[n.id] != n || s.game.geo == nil || !s.game.geo.canSeeTarget(position(s.selected), n.location()) || distance3(position(s.selected), n.location()) > 250 {
 		return nil
@@ -253,7 +258,7 @@ func (s *play) visitCourse(n *npc, step courseStep, now time.Time) error {
 		if err := s.process(s.ctx, packet{0x21}.text(cmd)); err != nil {
 			return err
 		}
-		if cmd == "Script" && step.choice != "" && (!s.qaPilot || s.pageSource == n) && hasBypass(s.page, step.choice) {
+		if cmd == "Script" && s.courseChoice(n, step) {
 			if err := s.process(s.ctx, packet{0x21}.text(step.choice)); err != nil {
 				return err
 			}
