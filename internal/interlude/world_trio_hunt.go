@@ -79,7 +79,11 @@ func (t *huntingParty) pulse(now time.Time) error {
 			if err := t.leaveBartzRaid(now); err != nil {
 				return err
 			}
-			return t.recoverMember(now, s)
+			if err := t.recoverMember(now, s); err != nil {
+				return err
+			}
+			t.resetRestartedCourse(s)
+			return nil
 		}
 	}
 	t.rescueID = 0
