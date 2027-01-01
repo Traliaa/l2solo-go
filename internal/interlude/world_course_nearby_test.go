@@ -20,7 +20,7 @@ func checkCourseRidge(t *testing.T, mode string) {
 			b = cell(b, z+256, 15)
 			continue
 		}
-		if mode != "detour" && x >= 4 && x <= 6 && y >= 2 && y <= 4 && !(x == 5 && y == 3) {
+		if mode != "detour" && x >= 4 && x <= 6 && y >= 2 && y <= 4 && (x != 5 || y != 3) {
 			b = cell(b, z+256, 0)
 			continue
 		}
