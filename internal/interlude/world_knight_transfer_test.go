@@ -677,10 +677,14 @@ func checkTransferCT0(t *testing.T, quest int32) {
 	}
 	checkProgress()
 	xp = s.selected.Xp
-	must(s.savePosition(ctx))
-	// Persist vitals before leave, as worldTrio does on disconnect.
-	must(s.saveSkillState(ctx, now))
-	login()
+	reconnect := func() {
+		t.Helper()
+		w := &worldTrio{g: g, members: []*play{s}}
+		must(w.close())
+		s = nil
+		login()
+	}
+	reconnect()
 	checkProgress()
 	if s.ownsCharacter() || s.health != 0 || s.selected.Xp != xp {
 		t.Fatal("dead knight reentry", s.health, s.selected.Xp-xp)
@@ -689,10 +693,7 @@ func checkTransferCT0(t *testing.T, quest int32) {
 	if !s.ownsCharacter() || s.health != s.base().hp*.65 || distance3(position(s.selected), town) > 75 {
 		t.Fatal("town restart", s.health, position(s.selected))
 	}
-	must(s.savePosition(ctx))
-	// Persist vitals before leave, as worldTrio does on disconnect.
-	must(s.saveSkillState(ctx, now))
-	login()
+	reconnect()
 	checkProgress()
 	if !s.ownsCharacter() || s.health != s.base().hp*.65 || s.selected.Xp != xp || distance3(position(s.selected), town) > 75 {
 		t.Fatal("revived knight reentry", s.health, s.selected.Xp-xp, position(s.selected))
