@@ -207,14 +207,14 @@ func knightNextField(t *testing.T, p *huntingParty, root string, old *npc, logou
 		now = now.Add(250 * time.Millisecond)
 		alive := n.health(now, 0) > 0
 		must(p.pulse(now))
-		if i == 0 {
-			t.Log("transition decision", p.fieldFound, p.home, p.fieldLevel)
+		if i == 0 || i == 90 || i == 300 {
+			t.Log("transition decision", i, p.fieldFound, p.home, p.fieldLevel, position(s.selected), n.hp, s.health, s.mp, cast, kills, p.focus == n)
 		}
 		if p.fieldFound && p.home == n.point {
 			planned = true
 		}
 		if p.focus == old || old.hp != old.maxHP || s.health <= 0 {
-			t.Fatal("wrong field or defeated", p.fieldLevel, p.home, old.hp, s.health)
+			t.Fatal("wrong field or defeated", i, p.fieldLevel, p.home, old.hp, s.health, n.hp, s.dutyHand(), kills, cast, position(s.selected))
 		}
 		if alive && n.hp == 0 {
 			kills++
