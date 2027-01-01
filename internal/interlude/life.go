@@ -112,7 +112,10 @@ func (t template) atXP(xp int64) template {
 	return t
 }
 func (s *play) base() template {
-	t := s.game.classes[s.selected.ClassID].atXP(s.selected.Xp)
+	return s.baseAtXP(s.selected.Xp)
+}
+func (s *play) baseAtXP(xp int64) template {
+	t := s.game.classes[s.selected.ClassID].atXP(xp)
 	if s.activeSlot > 0 {
 		t.race = s.game.classes[s.baseClass].race
 		t.originalClass = s.baseClass
@@ -137,7 +140,9 @@ func (s *play) base() template {
 	return t
 }
 func (s *play) attributes() (template, int32, int32) {
-	t := s.base()
+	return s.attributesFrom(s.base())
+}
+func (s *play) attributesFrom(t template) (template, int32, int32) {
 	t.pass.currentHP = s.health
 	t.pass.lowHP = t.hp > 0 && s.health*100 <= 30*t.hp
 	t.pass.moving = len(s.move.path) > 0
