@@ -523,14 +523,7 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 		if s.inside && t.qaOptionalTrip() {
 			return t.qaLeaveTown(now, "deadline")
 		}
-		if s.inside {
-			if err := s.finishErrand(); err != nil {
-				return true, err
-			}
-		}
-		t.trip = nil
-		t.nextCourse = now.Add(time.Minute)
-		return false, nil
+		return t.stopCourse(now)
 	}
 	if len(s.trialKills) > 0 || len(s.pathKills) > 0 || s.knight != nil && len(s.knight.pending) > 0 {
 		return true, nil
@@ -555,12 +548,7 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 		if t.qaOptionalTrip() {
 			return t.qaLeaveTown(now, "stationary")
 		}
-		if err := s.finishErrand(); err != nil {
-			return true, err
-		}
-		t.trip = nil
-		t.nextCourse = now.Add(time.Minute)
-		return false, nil
+		return t.stopCourse(now)
 	}
 	if trip.ivoryWalk != nil {
 		return t.qaIvoryPulse(now)

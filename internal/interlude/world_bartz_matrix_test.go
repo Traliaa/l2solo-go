@@ -181,6 +181,8 @@ func runBartzCluster(t *testing.T, initdb, ctl, binary, scenario string) {
 		test("TestBotPotionPostgres")
 		env = append(env, "TEST_BOT_REJOIN_DB="+dsn)
 		test("TestBotInterruptedLootPostgres")
+		env = append(env, "TEST_BOT_FIELD_DB="+dsn)
+		test("TestBotMysticFieldPostgres")
 	}
 	if scenario == "CLAN_FUND" || scenario == "CLAN_FUND+CLAN_BUDGET" {
 		env = append(env, "TEST_QUEST404_DB="+dsn)
