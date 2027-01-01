@@ -632,4 +632,41 @@ func checkTransferCT0(t *testing.T, quest int32) {
 	}
 	login()
 	promote(30288, 1161)
+	// Resume ordinary field combat in the same character's restored session.
+	// No target, party focus, course or quest state is preselected.
+	rows, e := readXMLNPCBatch(filepath.Join(dir, "stats/npcs/20700-20799.xml"))
+	must(e)
+	var raider *npc
+	for _, data := range rows {
+		if data.ID != 20775 {
+			continue
+		}
+		hp := int32(float64(float32(data.Stats.HP.Value)) * g.mods.conAt(data.Stats.Con))
+		raider = &npc{id: 992775, data: data, point: point{pos.x + 32, pos.y, pos.z}, hp: hp, maxHP: hp, respawn: 30 * time.Second}
+		break
+	}
+	if raider == nil || raider.maxHP < 282 || s.base().level != 20 || s.qaPilot || s.journal[402] != 0 {
+		t.Fatal("post-transfer field setup")
+	}
+	xp, sp := s.selected.Xp, s.selected.Sp
+	cell := cellID(raider.point)
+	g.npcs[cell] = append(g.npcs[cell], raider)
+	g.mobiles = []*npc{raider}
+	s.visible[raider.id] = raider
+	s.combatRoll = func(k int32) int32 { return k / 2 }
+	engaged := false
+	for i := 0; i < 1200 && raider.hp > 0 && s.health > 0; i++ {
+		now = now.Add(200 * time.Millisecond)
+		must(party.pulse(now))
+		if party.focus == raider && s.auto == raider {
+			engaged = true
+		}
+	}
+	if !engaged || raider.hp != 0 || s.health <= 0 {
+		t.Fatal("field combat", engaged, s.health, raider.hp, raider.maxHP, s.target, s.dutyHand(), party.trip != nil)
+	}
+	login()
+	if s.selected.ClassID != 4 || s.selected.Xp != xp+599 || s.selected.Sp != sp+25 || s.count(1169) != 0 || s.count(8869) != 15 || s.journal[402] != 0 {
+		t.Fatal("field reward", s.selected.ClassID, s.selected.Xp-xp, s.selected.Sp-sp, s.count(1169), s.count(8869), s.journal[402])
+	}
 }
