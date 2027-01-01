@@ -29,6 +29,49 @@ type courseStep struct {
 }
 
 func dialog(id int32, commands ...string) courseStep { return courseStep{npc: id, commands: commands} }
+
+func (m *courseMap) firstMysticChange(s *play, class int32) courseStep {
+	if s.game.levian == nil || s.game.classes[class].class != class {
+		return courseStep{}
+	}
+	page, success := 2, 20
+	switch class {
+	case 11:
+	case 15:
+		if !s.game.report.ClericQuest {
+			return courseStep{}
+		}
+		page, success = 5, 24
+	default:
+		return courseStep{}
+	}
+	last := fmt.Sprintf("%s %d", levianScript, class)
+	var best courseStep
+	var distance float64
+	var local bool
+	from := position(s.selected)
+	// Match the exact instance that the ordinary course lookup would visit.
+	// Older packs may only have Levian's human menu.
+	for _, id := range mageMasters {
+		n := m.find(s, courseStep{npc: id}, time.Time{})
+		if n == nil {
+			continue
+		}
+		menu := s.game.humanMenu(n)
+		next := fmt.Sprintf("%s %d-%02d.htm", levianScript, id, page)
+		if menu[success] == "" || !hasBypass(menu[0], levianScript) || !hasBypass(menu[1], next) || !hasBypass(menu[page], last) {
+			continue
+		}
+		to := n.location()
+		d := distance3(from, to)
+		near := d <= 250 && s.visible[n.id] == n && s.game.geo != nil && s.game.geo.canSeeTarget(from, to)
+		if best.npc == 0 || near && !local || near == local && d < distance {
+			best, distance, local = dialog(id, levianScript, next, last), d, near
+		}
+	}
+	return best
+}
+
 func (s *play) careerStep(m *courseMap) courseStep {
 	if !s.worldBot || s.game.server.ID != 1 || !s.ownsCharacter() {
 		return courseStep{}
@@ -86,7 +129,7 @@ func (s *play) careerStep(m *courseMap) courseStep {
 	case class == 10 && (expanded && !alt || s.user == "world1_trio_2") && s.game.report.WizardQuest && s.journal[405] == 0:
 		if s.count(q404.Proof) > 0 {
 			if level >= 20 {
-				return dialog(30037, levianScript, levianScript+" 30037-02.htm", levianScript+" 11")
+				return m.firstMysticChange(s, 11)
 			}
 			break
 		}
@@ -105,7 +148,7 @@ func (s *play) careerStep(m *courseMap) courseStep {
 	case class == 10 && (alt || s.user == "world1_trio_3") && s.game.report.ClericQuest && s.journal[404] == 0:
 		if s.count(markOfFate) > 0 {
 			if level >= 20 {
-				return dialog(30037, levianScript, levianScript+" 30037-05.htm", levianScript+" 15")
+				return m.firstMysticChange(s, 15)
 			}
 			break
 		}
