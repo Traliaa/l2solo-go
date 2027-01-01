@@ -440,13 +440,16 @@ func checkStarterPulse(t *testing.T, login func(), current **play, helper, maste
 	hp := int32(data.Stats.HP.Value)
 	mob := &npc{id: 70002, point: pos, data: data, hp: hp, maxHP: hp, respawn: 15 * time.Second}
 	s.game.ground.items = map[int32]*pile{}
-	s.cell = cellID(pos)
-	s.visible[master.id] = master
-	s.visible[mob.id] = mob
-	s.dropRoll = func() float64 { return .999999 }
-	s.combatRoll = func(k int32) int32 { return k / 2 }
 	m := &courseMap{racial: true, byID: map[int32][]*npc{helper.data.ID: {helper}, master.data.ID: {master}, 18342: {mob}}}
-	party := huntingParty{members: []*play{s}, campus: m, home: pos}
+	start := func() huntingParty {
+		s.cell = cellID(pos)
+		s.visible[master.id] = master
+		s.visible[mob.id] = mob
+		s.dropRoll = func() float64 { return .999999 }
+		s.combatRoll = func(k int32) int32 { return k / 2 }
+		return huntingParty{members: []*play{s}, campus: m, home: position(s.selected)}
+	}
+	party := start()
 	now := time.Now()
 	kills := 0
 	for i := 0; i < 750 && s.quest.Stage < 4; i++ {
@@ -466,5 +469,47 @@ func checkStarterPulse(t *testing.T, login func(), current **play, helper, maste
 	s = *current
 	if s.quest.Stage != 4 || s.count(6353) != 0 || s.count(v.letter) != 0 || s.selected.Xp != 58 || s.selected.Sp != 54 || !hasTutorialShots(s, 2) {
 		t.Fatal("pulse saved", s.user, s.quest, s.selected.Xp, s.selected.Sp, s.count(5789), s.count(5790))
+	}
+	// A new party must return to ordinary combat after the script ends.
+	// Keep the same dead gremlin and its respawn clock across EnterWorld.
+	if s.base().level != 1 || s.base().curve.ToLevel[2] != 68 {
+		t.Fatal("wrong level before third fight", s.user)
+	}
+	party = start()
+	for i := 0; i < 750 && s.selected.Xp == 58; i++ {
+		before := mob.hp
+		if err := party.pulse(now); err != nil {
+			t.Fatal("after hand-in", s.user, i, err)
+		}
+		if before > 0 && mob.hp == 0 {
+			kills++
+		}
+		now = now.Add(200 * time.Millisecond)
+	}
+	if kills != 3 || s.health <= 0 || s.base().level != 2 {
+		t.Fatal("ordinary third fight", s.user, kills, s.health, s.selected.Xp, s.target, mob.hp, party.trip != nil, party.resting)
+	}
+	// Each successful charge sends MagicSkillUse, including auto-reload
+	// before logout. Price those events using the actual equipped weapon.
+	shot, other, remaining := int32(5789), int32(5790), int32(400)
+	if s.selected.ClassID == 10 {
+		shot, other, remaining = 5790, 5789, 200
+	}
+	d := s.game.defs[shot]
+	cost := s.shotCost(d)
+	id := s.selected.ObjectID
+	prefix := packet{0x48}.ints(id, id, d.shotSkill, d.shotLevel)
+	for _, frame := range s.stream.Conn.(*kreedSink).frames {
+		if len(frame) > 2 && bytes.HasPrefix(frame[2:], prefix) {
+			remaining -= cost
+		}
+	}
+	if cost <= 0 || remaining <= 0 || s.count(shot) != remaining || s.count(other) != 0 {
+		t.Fatal("shot accounting", s.user, cost, remaining, s.count(shot), s.count(other))
+	}
+	login()
+	s = *current
+	if s.base().level != 2 || s.selected.Xp != 87 || s.selected.Sp != 56 || s.quest.Stage != 4 || s.count(6353) != 0 || s.count(v.letter) != 0 || s.count(shot) != remaining || s.count(other) != 0 {
+		t.Fatal("level two saved", s.user, s.quest, s.selected.Xp, s.selected.Sp, s.count(5789), s.count(5790))
 	}
 }
