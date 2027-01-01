@@ -156,7 +156,11 @@ func TestQAPathsPostgres(t *testing.T) {
 		if e != nil {
 			return e
 		}
-		defer tx.Rollback()
+		defer func() {
+			if err := tx.Rollback(); err != nil && err != sql.ErrTxDone {
+				t.Error(err)
+			}
+		}()
 		if _, e = tx.ExecContext(ctx, "SET LOCAL ROLE l2solo_game"); e != nil {
 			return e
 		}

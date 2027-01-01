@@ -86,7 +86,7 @@ jobs:
           set -o pipefail
           export TEST_QUEST404_DB='postgres://postgres:ci@localhost/ct0_checks?sslmode=disable&options=-c%20l2solo.cruma%3Don'
           go test -v -count=1 -run '^Test(LionheartFieldCT0|OrdinaryCrystalOffersCT0)$' ./internal/interlude | sed -E 's/^ +(lionheart_field|excuro|cruma_cycle|cruma_loot|cruma_craft|world_crystal_offers)_test.go:([0-9]+): /::error file=internal\/interlude\/\1_test.go,line=\2::/'
-      - name: Check CT0 tutorial reentry on five starting routes
+      - name: Check CT0 starter reentry and first professions
         env:
           DATABASE_URL: postgres://postgres:ci@localhost/ct0_tutorial?sslmode=disable
         run: |
@@ -101,7 +101,7 @@ jobs:
           import reference
           root = Path(os.environ["QA_TUTORIAL_DATA"])
           files = {"stats/players/experience.xml", "stats/players/initialEquipment.xml", "spawns/Others/Gremlins.xml", "html/villagemaster/30288.htm"}
-          files.update(f"stats/players/templates/1stClass/{name}.xml" for name in ("Artisan","Cleric","Assassin","ElvenScout","OrcRaider","ElvenKnight","PalusKnight"))
+          files.add("html/villagemaster/30498.htm")
           for folder,ids in {"merchant":(30253,),"default":(30017,30408,30416,30419,30422,30426),"guard":(30333,30337,30382),"trainer":(30298,30527,30317,30327,30328,30329,30501,30570),"villagemaster":(30499,30290,30500)}.items():
               files.update(f"html/{folder}/{id}.htm" for id in ids)
           files.update(f"html/default/{id}.htm" for id in (30391,30409,30410,30411,30412,30413))
@@ -114,6 +114,8 @@ jobs:
           def needed(k):
               return k.startswith("dist/game/data/") and (k[15:] in files or k.startswith((
                   "dist/game/data/stats/players/templates/StartingClass/",
+                  "dist/game/data/stats/players/templates/1stClass/",
+                  "dist/game/data/scripts/village_master/DwarfWarehouseChange1/30498-",
                   "dist/game/data/scripts/village_master/ElfHumanFighterChange1/30288-",
                   "dist/game/data/scripts/village_master/ElfHumanWizardChange1/30037-",
                   "dist/game/data/scripts/quests/Q00404_PathOfTheHumanWizard/",
@@ -138,7 +140,7 @@ jobs:
               dest.parent.mkdir(parents=True, exist_ok=True)
               dest.write_bytes(raw)
           PY
-          TEST_TUTORIAL_DB="$DATABASE_URL" go test -v -count=1 -run '^Test(TutorialMemoCT0|OrdinaryContestedCT0|OrdinaryTransferCT0|DarkStarterReturn|OrdinaryFighterMasterCT0)$' ./internal/interlude | sed -E 's/^ +(tutorial_memo|world_profession_master|world_contested|world_knight_transfer)_test.go:([0-9]+): /::error file=internal\/interlude\/\1_test.go,line=\2::/'
+          TEST_TUTORIAL_DB="$DATABASE_URL" go test -v -count=1 -run '^Test(TutorialMemoCT0|OrdinaryContestedCT0|OrdinaryTransferCT0|AdditionalTransferCT0|DarkStarterReturn|OrdinaryFighterMasterCT0)$' ./internal/interlude | sed -E 's/^ +(tutorial_memo|world_profession_master|world_contested|world_knight_transfer|world_additional_transfer)_test.go:([0-9]+): /::error file=internal\/interlude\/\1_test.go,line=\2::/'
       - name: Test release gate
         run: python3 -m unittest discover -s ops
       - name: Build deployment binary with embedded Svelte
