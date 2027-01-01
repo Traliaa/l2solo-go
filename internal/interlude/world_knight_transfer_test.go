@@ -137,6 +137,10 @@ func checkTransferCT0WithFollowup(t *testing.T, quest int32, followup func(*play
 }
 
 func checkTransferCT0(t *testing.T, quest int32, shadow bool, followup func(*play, string)) {
+	transferSession(t, quest, shadow, followup, false)
+}
+
+func transferSession(t *testing.T, quest int32, shadow bool, followup func(*play, string), generated bool) {
 	var parent, child int32
 	var className, owner string
 	var folders map[int32]string
@@ -170,6 +174,11 @@ func checkTransferCT0(t *testing.T, quest int32, shadow bool, followup func(*pla
 		folders = map[int32]string{30570: "trainer", 30501: "trainer", 30500: "villagemaster"}
 	}
 	root, dsn := os.Getenv("QA_TUTORIAL_DATA"), os.Getenv("TEST_TUTORIAL_DB")
+	wantDB := "ct0_tutorial"
+	if generated {
+		dsn = os.Getenv("TEST_KNIGHT_DB")
+		wantDB = "ct0_knight"
+	}
 	if root == "" || dsn == "" {
 		t.Skip("requires disposable CT0 tutorial database")
 	}
@@ -189,7 +198,7 @@ func checkTransferCT0(t *testing.T, quest int32, shadow bool, followup func(*pla
 	}()
 	var name string
 	must(db.QueryRowContext(ctx, "SELECT current_database()").Scan(&name))
-	if name != "ct0_tutorial" {
+	if name != wantDB {
 		t.Fatal("requires isolated database")
 	}
 	g := &Game{db: db, q: storage.New(db)}
@@ -309,14 +318,19 @@ func checkTransferCT0(t *testing.T, quest int32, shadow bool, followup func(*pla
 	d, err := g.readItem(root, 8869)
 	must(err)
 	g.defs[8869] = d
-	g.geo, err = parseRegion(flatMap(-4000))
-	must(err)
 	pos := point{regionX + 128, regionY + 128, -4000}
 	if quest == 411 && followup != nil {
 		// The training fixture puts the quest monster 24 units east.
 		pos = point{moonstone411.x - 24, moonstone411.y, moonstone411.z}
-		g.geo, err = parseRegion(flatMap(int16(pos.z)))
-		must(err)
+	}
+	var actor int32
+	if generated {
+		must(db.QueryRowContext(ctx, "SELECT r.actor,c.pos_x,c.pos_y,c.pos_z FROM world_one_population_ready r JOIN interlude_characters c ON c.object_id=r.actor WHERE r.slot=25 AND r.username=$1 AND c.class_id=0 AND c.xp=0", owner).Scan(&actor, &pos.x, &pos.y, &pos.z))
+		t.Log("generated actor", actor, "class 0 XP 0 spawn", pos)
+	}
+	g.geo, err = parseRegion(flatMap(int16(pos.z)))
+	must(err)
+	if quest == 411 && followup != nil {
 		g.geo = &region{tiles: map[[2]int32]*region{{19, 20}: g.geo}}
 	}
 	campus := &courseMap{racial: true, populationSecond: true, knight: true, byID: map[int32][]*npc{}}
@@ -344,20 +358,22 @@ func checkTransferCT0(t *testing.T, quest int32, shadow bool, followup func(*pla
 		visible[n.id] = n
 	}
 
-	_, err = db.ExecContext(ctx, "INSERT INTO player_accounts(username,password_hash,disabled) VALUES ($1,'fixture',true)", owner)
-	must(err)
-	defer func() {
-		if _, e := db.Exec("DELETE FROM interlude_characters WHERE owner_name=$1", owner); e != nil {
-			t.Error(e)
+	if !generated {
+		_, err = db.ExecContext(ctx, "INSERT INTO player_accounts(username,password_hash,disabled) VALUES ($1,'fixture',true)", owner)
+		must(err)
+		defer func() {
+			if _, e := db.Exec("DELETE FROM interlude_characters WHERE owner_name=$1", owner); e != nil {
+				t.Error(e)
+			}
+			if _, e := db.Exec("DELETE FROM player_accounts WHERE username=$1", owner); e != nil {
+				t.Error(e)
+			}
+		}()
+		created, err := g.q.CreateInterludeCharacter(ctx, storage.CreateInterludeCharacterParams{OwnerName: owner, Name: className, ClassID: parent, PosX: pos.x, PosY: pos.y, PosZ: pos.z, StarterBar: json.RawMessage("[]")})
+		must(err)
+		if created != 1 {
+			t.Fatal("fixture creation")
 		}
-		if _, e := db.Exec("DELETE FROM player_accounts WHERE username=$1", owner); e != nil {
-			t.Error(e)
-		}
-	}()
-	created, err := g.q.CreateInterludeCharacter(ctx, storage.CreateInterludeCharacterParams{OwnerName: owner, Name: className, ClassID: parent, PosX: pos.x, PosY: pos.y, PosZ: pos.z, StarterBar: json.RawMessage("[]")})
-	must(err)
-	if created != 1 {
-		t.Fatal("fixture creation")
 	}
 	var s *play
 	var party huntingParty
@@ -370,6 +386,9 @@ func checkTransferCT0(t *testing.T, quest int32, shadow bool, followup func(*pla
 		must(s.list(ctx))
 		must(s.process(ctx, packet{13}.ints(0)))
 		must(s.process(ctx, packet{3}))
+		if generated && (s.selected.ObjectID != actor || !s.worldBot || s.qaPilot) {
+			t.Fatal("actor changed", actor, s.selected.ObjectID)
+		}
 		s.publishPeer()
 		s.visible = visible
 		party = huntingParty{members: []*play{s}, campus: campus, home: pos}
@@ -798,6 +817,17 @@ func checkTransferCT0(t *testing.T, quest int32, shadow bool, followup func(*pla
 		if s.dutyHand() != 8821 || s.itemObject(8821) != sword || remaining() != 89 || s.shadowDue[sword].IsZero() {
 			t.Fatal("shadow reconnect")
 		}
+	}
+	if generated {
+		knightContinuity(t, &party, root, raider)
+		xp, sp, cash := s.selected.Xp, s.selected.Sp, s.count(57)
+		must((&worldTrio{g: g, members: []*play{s}}).close())
+		s = nil
+		login()
+		if s.selected.ClassID != 4 || s.selected.Xp != xp || s.selected.Sp != sp || s.count(57) != cash || s.count(8869) != 14 || s.itemObject(8821) != sword || s.count(1097) != 0 || !slices.ContainsFunc(s.learned, func(d skillDefinition) bool { return d.ID == 70 && d.DisplayLevel == 2 }) {
+			t.Fatal("continuity after login", actor, s.selected.Xp, s.selected.Sp, s.count(57), s.dutyHand())
+		}
+		return
 	}
 	cell := cellID(raider.point)
 	g.npcs[cell] = append(g.npcs[cell], raider)
