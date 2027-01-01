@@ -61,9 +61,27 @@ func checkTutorialMemo(t *testing.T, ordinary bool) {
 		t.Fatal("missing NPC", id)
 		return nil
 	}
-	for race, path := range []string{"TalkingIsland/TalkingIsland", "ElvenTerritory/ElvenVillage", "DarkElfTerritory/DarkElfVillage", "OrcTerritory/OrcVillage", "DwarvenTerritory/DwarvenVillage"} {
-		class := []int32{0, 18, 31, 44, 53}[race]
-		lesson := lessons[[]int{0, 2, 3, 4, 5}[race]]
+	// Slots mirror world_one_population.sql. Classes without a slot only
+	// run the packet checks, never a fictional ordinary population.
+	for _, tc := range []struct {
+		class, slot, weapon int32
+		index               int
+		path                string
+	}{
+		{0, 19, 2369, 0, "TalkingIsland/TalkingIsland"},
+		{10, 4, 6, 1, "TalkingIsland/TalkingIsland"},
+		{18, 5, 2369, 2, "ElvenTerritory/ElvenVillage"},
+		{25, 0, 0, 2, "ElvenTerritory/ElvenVillage"},
+		{31, 6, 2369, 3, "DarkElfTerritory/DarkElfVillage"},
+		{38, 0, 0, 3, "DarkElfTerritory/DarkElfVillage"},
+		{44, 7, 2368, 4, "OrcTerritory/OrcVillage"},
+		{49, 0, 0, 4, "OrcTerritory/OrcVillage"},
+		{53, 8, 2370, 5, "DwarvenTerritory/DwarvenVillage"},
+	} {
+		if ordinary && tc.slot == 0 {
+			continue
+		}
+		class, path, lesson := tc.class, tc.path, lessons[tc.index]
 		g := &Game{db: db, q: storage.New(db), autoLoot: true}
 		g.defs = itemDefs{}
 		g.kits = map[int32]json.RawMessage{class: json.RawMessage("[]")}
@@ -104,7 +122,7 @@ func checkTutorialMemo(t *testing.T, ordinary bool) {
 		ctx := t.Context()
 		owner := fmt.Sprintf("tutorial_%d", class)
 		if ordinary {
-			owner = fmt.Sprintf("w1_starter_%d", []int{19, 5, 6, 7, 8}[race])
+			owner = fmt.Sprintf("w1_starter_%d", tc.slot)
 			g.server.ID = 1
 			geo, e := parseRegion(flatMap(int16(pos.z)))
 			must(e)
@@ -155,14 +173,11 @@ func checkTutorialMemo(t *testing.T, ordinary bool) {
 						eq[item.ItemID] += item.Quantity
 					}
 				}
-				weapon := int32(2369)
-				if class == 44 {
-					weapon = 2368
+				shirt, pants := int32(1146), int32(1147)
+				if class == 10 {
+					shirt, pants = 425, 461
 				}
-				if class == 53 {
-					weapon = 2370
-				}
-				if eq[1146] != 1 || eq[1147] != 1 || eq[weapon] != 1 {
+				if eq[shirt] != 1 || eq[pants] != 1 || eq[tc.weapon] != 1 {
 					t.Fatal("starter kit", class)
 				}
 			}
@@ -185,7 +200,7 @@ func checkTutorialMemo(t *testing.T, ordinary bool) {
 			continue
 		}
 		must(s.talk(helper, 0))
-		if s.quest.Stage != 1 || s.count(6353) != 0 || s.count(5789) != 0 {
+		if s.quest.Stage != 1 || s.count(6353) != 0 || s.count(5789) != 0 || s.count(5790) != 0 {
 			t.Fatal("start", class, s.quest)
 		}
 		data := npcAt(18342)
@@ -232,8 +247,8 @@ func checkTutorialMemo(t *testing.T, ordinary bool) {
 			t.Helper()
 			got, err := storage.New(reader).ReadTutorialMemo(ctx, storage.ReadTutorialMemoParams{ObjectID: s.selected.ObjectID, OwnerName: owner})
 			must(err)
-			if got != memo || s.quest.Stage != 3 || s.count(lesson.letter) != 1 || s.count(6353) != 0 || s.count(5789) != 200 || s.selected.Xp != 58 || s.selected.Sp != 4 {
-				t.Fatal("exchange", class, got, s.quest, s.count(lesson.letter), s.count(5789), s.selected.Xp, s.selected.Sp)
+			if got != memo || s.quest.Stage != 3 || s.count(lesson.letter) != 1 || s.count(6353) != 0 || !hasTutorialShots(s) || s.selected.Xp != 58 || s.selected.Sp != 4 {
+				t.Fatal("exchange", class, got, s.quest, s.count(lesson.letter), s.count(5789), s.count(5790), s.selected.Xp, s.selected.Sp)
 			}
 		}
 		verify(3)
@@ -346,7 +361,17 @@ func checkOrdinaryTutorial(t *testing.T, current **play, login func(), helper *n
 	}
 	login()
 	reset()
-	if s.quest.Stage != 3 || s.count(6353) != 0 || s.count(v.letter) != 1 || s.count(5789) != 200 || s.selected.Xp != 58 || s.selected.Sp != 4 || s.nearbyTutorial(m, now) != nil || len(s.restoreTutorialMark()) != 3 {
-		t.Fatal("ordinary exchange", s.user, s.quest, s.count(6353), s.count(v.letter), s.count(5789), s.selected.Xp, s.selected.Sp)
+	if s.quest.Stage != 3 || s.count(6353) != 0 || s.count(v.letter) != 1 || !hasTutorialShots(s) || s.selected.Xp != 58 || s.selected.Sp != 4 || s.nearbyTutorial(m, now) != nil || len(s.restoreTutorialMark()) != 3 {
+		t.Fatal("ordinary exchange", s.user, s.quest, s.count(6353), s.count(v.letter), s.count(5789), s.count(5790), s.selected.Xp, s.selected.Sp)
+	}
+}
+
+// Q00999 helper exchange, distinct from the later village guide bonus.
+func hasTutorialShots(s *play) bool {
+	switch s.selected.ClassID {
+	case 10, 25, 38, 49:
+		return s.count(5790) == 100 && s.count(5789) == 0
+	default:
+		return s.count(5789) == 200 && s.count(5790) == 0
 	}
 }
