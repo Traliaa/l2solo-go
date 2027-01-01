@@ -14,9 +14,13 @@ import (
 )
 
 // Exercise the actual exchange and QM packet without booting a world.
-// Each test uses a real creation point inside a Gremlin territory.
-// Damage starts at the server's land handler, not a simulated client.
+// Real creation points inside Gremlin territories. The packet subtest
+// starts at land. Ordinary world bots go through the course and attack handlers.
 func TestTutorialMemoCT0(t *testing.T) {
+	t.Run("ordinary", func(t *testing.T) { checkTutorialMemo(t, true) })
+	t.Run("packet", func(t *testing.T) { checkTutorialMemo(t, false) })
+}
+func checkTutorialMemo(t *testing.T, ordinary bool) {
 	root, dsn := os.Getenv("QA_TUTORIAL_DATA"), os.Getenv("TEST_TUTORIAL_DB")
 	if root == "" || dsn == "" {
 		t.Skip("requires archived CT0 and disposable ct0_tutorial")
@@ -57,16 +61,40 @@ func TestTutorialMemoCT0(t *testing.T) {
 		t.Fatal("missing NPC", id)
 		return nil
 	}
-	for race, path := range []string{"TalkingIsland/TalkingIsland", "ElvenTerritory/ElvenVillage", "DarkElfTerritory/DarkElfVillage", "OrcTerritory/OrcVillage", "DwarvenTerritory/DwarvenVillage"} {
-		class := []int32{0, 18, 31, 44, 53}[race]
-		lesson := lessons[[]int{0, 2, 3, 4, 5}[race]]
+	// Slots mirror world_one_population.sql. Classes without a slot only
+	// run the packet checks, never a fictional ordinary population.
+	for _, tc := range []struct {
+		class, slot, weapon int32
+		index               int
+		path                string
+	}{
+		{0, 19, 2369, 0, "TalkingIsland/TalkingIsland"},
+		{10, 4, 6, 1, "TalkingIsland/TalkingIsland"},
+		{18, 5, 2369, 2, "ElvenTerritory/ElvenVillage"},
+		{25, 0, 0, 2, "ElvenTerritory/ElvenVillage"},
+		{31, 6, 2369, 3, "DarkElfTerritory/DarkElfVillage"},
+		{38, 0, 0, 3, "DarkElfTerritory/DarkElfVillage"},
+		{44, 7, 2368, 4, "OrcTerritory/OrcVillage"},
+		{49, 0, 0, 4, "OrcTerritory/OrcVillage"},
+		{53, 8, 2370, 5, "DwarvenTerritory/DwarvenVillage"},
+	} {
+		if ordinary && tc.slot == 0 {
+			continue
+		}
+		class, path, lesson := tc.class, tc.path, lessons[tc.index]
 		g := &Game{db: db, q: storage.New(db), autoLoot: true}
 		g.defs = itemDefs{}
 		g.kits = map[int32]json.RawMessage{class: json.RawMessage("[]")}
-		must(g.loadTutorial(root))
 		base := classes[class]
 		base.curve, base.mods = curve, &statMods{}
 		g.classes, g.mods = roster{class: base}, base.mods
+		if ordinary {
+			must(g.loadEquipment(root))
+			if len(g.kits[class]) == 0 {
+				t.Fatal("missing starter kit", class)
+			}
+		}
+		must(g.loadTutorial(root))
 		var spawns spawnList
 		must(readDataXML(filepath.Join(root, "data/spawns", path+"NPCs.xml"), &spawns))
 		helper := &npc{id: 70001, data: npcAt(lesson.helper)}
@@ -79,7 +107,7 @@ func TestTutorialMemoCT0(t *testing.T) {
 		}
 		var pos point
 		for _, p := range base.points {
-			if distance3(p, helper.point) > 140 {
+			if ordinary && p != base.points[0] || !ordinary && distance3(p, helper.point) > 140 {
 				continue
 			}
 			for _, z := range zones.Groups {
@@ -93,6 +121,13 @@ func TestTutorialMemoCT0(t *testing.T) {
 		}
 		ctx := t.Context()
 		owner := fmt.Sprintf("tutorial_%d", class)
+		if ordinary {
+			owner = fmt.Sprintf("w1_starter_%d", tc.slot)
+			g.server.ID = 1
+			geo, e := parseRegion(flatMap(int16(pos.z)))
+			must(e)
+			g.geo = &region{tiles: map[[2]int32]*region{{(pos.x >> 15) + 20, (pos.y >> 15) + 18}: geo}}
+		}
 		_, err := db.ExecContext(ctx, "INSERT INTO player_accounts(username,password_hash,disabled) VALUES ($1,'fixture',true)", owner)
 		must(err)
 		t.Cleanup(func() {
@@ -113,14 +148,39 @@ func TestTutorialMemoCT0(t *testing.T) {
 		login := func() {
 			t.Helper()
 			if s != nil {
+				if ordinary {
+					must(s.saveSkillState(ctx, time.Now()))
+					pos = position(s.selected)
+					must(s.savePosition(ctx))
+				}
 				s.leave()
 			}
 			chars, err := g.q.InterludeCharacters(ctx, owner)
 			must(err)
 			sink = &kreedSink{}
 			s = &play{game: g, ctx: ctx, user: owner, stream: &stream{Conn: sink}, inside: true, chars: chars, selected: &chars[0], visible: map[int32]*npc{helper.id: helper}, target: helper.id}
+			if ordinary {
+				s.worldBot = true
+				s.target = 0
+			}
 			must(s.loadBags(ctx))
 			s.enter()
+			if ordinary {
+				s.restoreVitals()
+				eq := map[int32]int32{}
+				for _, item := range s.bag() {
+					if item.EquippedSlot >= 0 {
+						eq[item.ItemID] += item.Quantity
+					}
+				}
+				shirt, pants := int32(1146), int32(1147)
+				if class == 10 {
+					shirt, pants = 425, 461
+				}
+				if eq[shirt] != 1 || eq[pants] != 1 || eq[tc.weapon] != 1 {
+					t.Fatal("starter kit", class)
+				}
+			}
 			must(s.resumeTutorial(ctx))
 			if position(s.selected) != pos {
 				t.Fatal("unexpected movement", class)
@@ -134,8 +194,13 @@ func TestTutorialMemoCT0(t *testing.T) {
 				t.Fatal("unregistered helper", class, id)
 			}
 		}
+		if ordinary {
+			checkOrdinaryTutorial(t, &s, login, helper, npcAt(18342), lesson)
+			s.leave()
+			continue
+		}
 		must(s.talk(helper, 0))
-		if s.quest.Stage != 1 || s.count(6353) != 0 || s.count(5789) != 0 {
+		if s.quest.Stage != 1 || s.count(6353) != 0 || s.count(5789) != 0 || s.count(5790) != 0 {
 			t.Fatal("start", class, s.quest)
 		}
 		data := npcAt(18342)
@@ -182,8 +247,8 @@ func TestTutorialMemoCT0(t *testing.T) {
 			t.Helper()
 			got, err := storage.New(reader).ReadTutorialMemo(ctx, storage.ReadTutorialMemoParams{ObjectID: s.selected.ObjectID, OwnerName: owner})
 			must(err)
-			if got != memo || s.quest.Stage != 3 || s.count(lesson.letter) != 1 || s.count(6353) != 0 || s.count(5789) != 200 || s.selected.Xp != 58 || s.selected.Sp != 4 {
-				t.Fatal("exchange", class, got, s.quest, s.count(lesson.letter), s.count(5789), s.selected.Xp, s.selected.Sp)
+			if got != memo || s.quest.Stage != 3 || s.count(lesson.letter) != 1 || s.count(6353) != 0 || !hasTutorialShots(s) || s.selected.Xp != 58 || s.selected.Sp != 4 {
+				t.Fatal("exchange", class, got, s.quest, s.count(lesson.letter), s.count(5789), s.count(5790), s.selected.Xp, s.selected.Sp)
 			}
 		}
 		verify(3)
@@ -210,5 +275,103 @@ func TestTutorialMemoCT0(t *testing.T) {
 			t.Fatal("replayed hint", class)
 		}
 		s.leave()
+	}
+}
+
+func checkOrdinaryTutorial(t *testing.T, current **play, login func(), helper *npc, data *npcData, v lesson) {
+	t.Helper()
+	s := *current
+	now := time.Now()
+	pos := position(s.selected)
+	hp := int32(data.Stats.HP.Value)
+	mob := &npc{id: 70002, point: pos, data: data, hp: hp, maxHP: hp, respawn: 15 * time.Second}
+	s.game.ground.items = map[int32]*pile{}
+	m := &courseMap{racial: true, byID: map[int32][]*npc{helper.data.ID: {helper}, 18342: {mob}}}
+	var party huntingParty
+	reset := func() {
+		s = *current
+		s.visible[mob.id] = mob
+		s.dropRoll = func() float64 { return .999999 }
+		s.combatRoll = func(k int32) int32 { return k / 2 }
+		party = huntingParty{members: []*play{s}, campus: m, home: pos}
+	}
+	reset()
+	delete(s.visible, helper.id)
+	if s.nearbyTutorial(m, now) != nil {
+		t.Fatal("invisible helper")
+	}
+	s.visible[helper.id] = helper
+	course := func() {
+		t.Helper()
+		_, err := party.coursePulse(now)
+		if err != nil {
+			t.Fatal("course", err)
+		}
+	}
+	if v.race == 3 && distance3(pos, helper.point) <= 220 {
+		t.Fatal("expected walk from Orc spawn", pos)
+	}
+	for i := 0; i < 30 && s.quest.Stage == 0; i++ {
+		s.advance(now)
+		course()
+		now = now.Add(200 * time.Millisecond)
+	}
+	if v.race == 3 && position(s.selected) == pos {
+		t.Fatal("no approach to Orc helper")
+	}
+	if s.quest.Stage != 1 || s.qaPilot || s.count(6353) != 0 {
+		t.Fatal("ordinary start", s.user, s.quest, s.target, party.trip != nil)
+	}
+	for fight := 1; fight <= 2; fight++ {
+		login()
+		reset()
+		now = now.Add(16 * time.Second)
+		if mob.health(now, 0) != hp {
+			t.Fatal("respawn", s.user)
+		}
+		hits := 0
+		for i := 0; i < 300 && mob.hp > 0; i++ {
+			before := mob.hp
+			s.advance(now)
+			course()
+			now = now.Add(200 * time.Millisecond)
+			if err := s.tick(now); err != nil {
+				t.Fatal("combat", s.user, err)
+			}
+			if mob.hp < before {
+				hits++
+			}
+		}
+		if hits < 1 || mob.hp != 0 || s.health <= 0 {
+			t.Fatal("ordinary hunt", fight, s.user, mob.hp, hits, s.health, s.target, s.quest)
+		}
+		if err := s.syncLoot(now); err != nil {
+			t.Fatal(err)
+		}
+		if s.count(6353) != int32(fight-1) {
+			t.Fatal("auto pickup", fight, s.user, s.count(6353))
+		}
+	}
+	login()
+	reset()
+	for i := 0; i < 30 && s.quest.Stage == 2; i++ {
+		s.advance(now)
+		course()
+		now = now.Add(200 * time.Millisecond)
+	}
+	login()
+	reset()
+	if s.quest.Stage != 3 || s.count(6353) != 0 || s.count(v.letter) != 1 || !hasTutorialShots(s) || s.selected.Xp != 58 || s.selected.Sp != 4 || s.nearbyTutorial(m, now) != nil || len(s.restoreTutorialMark()) != 3 {
+		t.Fatal("ordinary exchange", s.user, s.quest, s.count(6353), s.count(v.letter), s.count(5789), s.count(5790), s.selected.Xp, s.selected.Sp)
+	}
+}
+
+// Q00999 helper exchange, distinct from the later village guide bonus.
+func hasTutorialShots(s *play) bool {
+	switch s.selected.ClassID {
+	case 10, 25, 38, 49:
+		return s.count(5790) == 100 && s.count(5789) == 0
+	default:
+		return s.count(5789) == 200 && s.count(5790) == 0
 	}
 }

@@ -409,6 +409,10 @@ func (t *huntingParty) chooseCourse(now time.Time) *courseTrip {
 			var step courseStep
 			profession := false
 			if quest {
+				if trip := s.nearbyTutorial(t.campus, now); trip != nil {
+					t.turn = (index + 1) % len(t.members)
+					return trip
+				}
 				step = s.careerStep(t.campus)
 				profession = (step.npc != 0 || len(step.mobs) > 0) && s.ordinaryFirstCourse(t.campus)
 				if step.use == 0 && step.npc == 0 && len(step.mobs) == 0 {
