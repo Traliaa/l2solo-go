@@ -13,7 +13,7 @@ func TestOrdinaryKnightContinuity(t *testing.T) {
 	transferSession(t, 402, true, nil, true)
 }
 
-func knightContinuity(t *testing.T, p *huntingParty, root string, n *npc) {
+func knightContinuity(t *testing.T, p *huntingParty, root string, n *npc) time.Time {
 	s := p.members[0]
 	g := s.game
 	must := func(err error) {
@@ -55,6 +55,26 @@ func knightContinuity(t *testing.T, p *huntingParty, root string, n *npc) {
 	xp, sp := s.selected.Xp, s.selected.Sp
 	start := time.Now()
 	now := start
+	// A pulse may collect adena and pay for a book. Observe committed
+	// deltas separately in the disposable ct0_knight database.
+	_, err := g.db.ExecContext(s.ctx, `CREATE TABLE knight_cash(actor integer, delta integer);
+    CREATE FUNCTION knight_cash_log() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      INSERT INTO knight_cash VALUES(COALESCE(NEW.character_id,OLD.character_id),
+        COALESCE(NEW.quantity,0)-COALESCE(OLD.quantity,0));
+      RETURN NULL;
+    END $$;
+    CREATE TRIGGER knight_cash_change AFTER INSERT OR UPDATE OF quantity ON interlude_items
+      FOR EACH ROW WHEN(NEW.item_id=57) EXECUTE FUNCTION knight_cash_log();
+    CREATE TRIGGER knight_cash_delete AFTER DELETE ON interlude_items
+      FOR EACH ROW WHEN(OLD.item_id=57) EXECUTE FUNCTION knight_cash_log();`)
+	must(err)
+	defer func() {
+		_, e := g.db.ExecContext(s.ctx, `DROP TRIGGER knight_cash_change ON interlude_items;
+        DROP TRIGGER knight_cash_delete ON interlude_items;
+        DROP FUNCTION knight_cash_log(); DROP TABLE knight_cash;`)
+		must(e)
+	}()
 	var earned, spent, rank int32
 	engaged := false
 	weapon, coupons := s.itemObject(8821), s.count(8869)
@@ -62,7 +82,7 @@ func knightContinuity(t *testing.T, p *huntingParty, root string, n *npc) {
 	for i := 0; i < 32000; i++ {
 		now = now.Add(500 * time.Millisecond)
 		n.health(now, 0)
-		before := s.count(57)
+		beforeBook := s.count(1097)
 		alive := n.hp > 0
 		must(p.pulse(now))
 		if alive && n.hp == 0 {
@@ -84,13 +104,11 @@ func knightContinuity(t *testing.T, p *huntingParty, root string, n *npc) {
 		if s.health <= 0 {
 			t.Fatal("defeated", s.selected.Xp-xp, n.hp, s.dutyHand(), earned, now.Sub(start))
 		}
-		if delta := s.count(57) - before; delta > 0 {
-			earned += delta
-		} else if delta < 0 {
-			if spent != 0 || delta != -605 || s.count(1097) != 1 {
-				t.Fatal("unexpected purchase", delta, spent, before, s.count(1097))
+		if s.count(1097) > beforeBook {
+			if spent != 0 || s.count(1097) != 1 {
+				t.Fatal("duplicate book purchase")
 			}
-			spent -= delta
+			spent = 605
 		}
 		for _, v := range s.learned {
 			if v.ID == 70 && v.DisplayLevel > rank {
@@ -104,9 +122,17 @@ func knightContinuity(t *testing.T, p *huntingParty, root string, n *npc) {
 			break
 		}
 	}
+	var paid, charges int32
+	must(g.db.QueryRowContext(s.ctx, `SELECT coalesce(sum(delta) FILTER(WHERE delta>0),0),
+        coalesce(-sum(delta) FILTER(WHERE delta<0),0),count(*) FILTER(WHERE delta<0)
+        FROM knight_cash WHERE actor=$1`, s.selected.ObjectID).Scan(&earned, &paid, &charges))
+	if paid != 605 || paid != spent || charges != 1 {
+		t.Fatal("book debits", paid, charges)
+	}
 	kills := defeats
 	if !engaged || kills < 2 || rank != 2 || s.selected.Xp != xp+kills*599 || s.selected.Sp != sp+int32(kills)*25-4600 || earned-spent != s.count(57) || s.count(1169) != 0 {
 		t.Fatal("field", engaged, kills, rank, s.selected.Xp-xp, s.selected.Sp-sp, earned, spent, s.health, n.hp, s.dutyHand(), p.trip != nil, p.resting, now.Sub(start))
 	}
 	t.Log("coupons", coupons, "actor", s.selected.ObjectID, "class", s.selected.ClassID, "level", s.base().level, "XP", xp, s.selected.Xp, "SP", sp, s.selected.Sp, "kills", kills, "adena", earned, spent, s.count(57), "Drain", rank, "elapsed", now.Sub(start))
+	return now
 }
