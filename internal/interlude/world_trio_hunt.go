@@ -82,7 +82,10 @@ func (t *huntingParty) pulse(now time.Time) error {
 			if err := t.recoverMember(now, s); err != nil {
 				return err
 			}
-			t.resetRestartedCourse(s)
+			// A pending resurrection also returns nil from recoverMember.
+			if s.health > 0 {
+				t.resetRestartedCourse(s)
+			}
 			return nil
 		}
 	}

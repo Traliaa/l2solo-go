@@ -11,6 +11,10 @@ func TestOrdinaryCourseRestart(t *testing.T) {
 	}
 }
 
+func TestOrdinaryCourseAwaitingRaise(t *testing.T) {
+	checkCourseRestart(t, "raising")
+}
+
 func checkCourseRestart(t *testing.T, mode string) {
 	geo, err := parseRegion(flatMap(spawnZ))
 	if err != nil {
@@ -37,6 +41,16 @@ func checkCourseRestart(t *testing.T, mode string) {
 	step := dialog(30332, "Script")
 	trip := &courseTrip{actor: s, step: step, profession: true, target: m.find(s, step, now), until: now.Add(8 * time.Minute)}
 	p := &huntingParty{members: []*play{s}, campus: m, trip: trip, home: from, nextCourse: now.Add(10 * time.Second)}
+	if mode == "raising" {
+		helper := &play{ctx: t.Context(), stream: &stream{Conn: &packetSink{}}, game: g, user: "w1_starter_5", worldBot: true, inside: true,
+			selected: &character{OwnerName: "w1_starter_5", Name: "Medic", ObjectID: 2, PosX: from.x, PosY: from.y, PosZ: from.z}, visible: make(map[int32]*npc), cell: cellID(from)}
+		helper.enter()
+		defer helper.leave()
+		p.members = append(p.members, helper)
+		if !p.assemble(now) {
+			t.Fatal("missing party")
+		}
+	}
 	if busy, err := p.coursePulse(now); err != nil || !busy || len(s.move.path) == 0 || !s.qaTravel.hasClick {
 		t.Fatal("no approach", busy, err)
 	}
@@ -51,6 +65,11 @@ func checkCourseRestart(t *testing.T, mode string) {
 	}
 	firstPlan := p.nextCourse
 	switch mode {
+	case "raising":
+		// Model only an already pending impact. No skill is taught or resolved.
+		helper := p.members[1]
+		helper.target = s.actor.id
+		helper.pending = []impact{{at: now.Add(time.Second), heal: &skillDefinition{ID: 1016}, support: func(time.Time) error { return errRefused }}}
 	case "expired":
 		now = trip.until
 	case "missing":
@@ -68,6 +87,12 @@ func checkCourseRestart(t *testing.T, mode string) {
 	}
 	if err := p.pulse(now); err != nil {
 		t.Fatal(err)
+	}
+	if mode == "raising" {
+		if s.health > 0 || !p.members[1].raising() || p.trip != trip || p.trip.target != target || p.nextCourse != firstPlan || !s.qaTravel.hasClick || s.huntWalk.retry.IsZero() {
+			t.Fatal("lost route while waiting for resurrection")
+		}
+		return
 	}
 	if mode == "refused" {
 		if s.health > 0 || p.trip != trip || !s.qaTravel.hasClick {
