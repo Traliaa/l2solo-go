@@ -130,7 +130,7 @@ func checkShadowWalk(t *testing.T, s *play, master *npc, now time.Time) {
 	vendor := &npc{id: master.id, data: master.data, point: from}
 	m := &courseMap{racial: true, byID: map[int32][]*npc{30288: {vendor}}}
 	for _, offset := range []int32{0, 4001, 1200} {
-		vendor.point.x = from.x + offset
+		vendor.x = from.x + offset
 		trip := s.shadowTrip(m, now)
 		if offset == 1200 {
 			if trip == nil || trip.target != vendor || trip.step.shadowField == nil || *trip.step.shadowField != from {
