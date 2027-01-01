@@ -398,6 +398,20 @@ func (s *play) ordinaryFirstCourse(m *courseMap) bool {
 	return false
 }
 
+// A successful town restart invalidates the approach from the old field.
+// Leave the planning clock, failed gate cooldowns and party camp intact.
+func (t *huntingParty) resetRestartedCourse(s *play) {
+	trip := t.trip
+	if trip == nil || trip.actor != s || !trip.profession || trip.back || trip.step.restock != nil || trip.step.lesson.ID != 0 ||
+		s.qaPilot || !s.worldBot || s.game.server.ID != 1 || !strings.HasPrefix(s.user, "w1_starter_") || !s.ownsCharacter() {
+		return
+	}
+	t.trip = nil
+	s.huntWalk = huntWalk{farm: s.huntWalk.farm, defense: s.huntWalk.defense}
+	s.qaTravel.hasClick = false
+	s.qaTravel.lastClick, s.qaTravel.lastGoal = point{}, point{}
+}
+
 func (t *huntingParty) chooseCourse(now time.Time) *courseTrip {
 	for _, quest := range []bool{true, false} {
 		for i := range t.members {
