@@ -9,7 +9,7 @@
 
 ## Контрольные точки
 
-- 1–19. Только исходная экипировка и добыча. Фиксировать NPC, добычу, расходы и повторный вход. Серверный [тест урока](../internal/interlude/tutorial_memo_test.go) охватывает девять классов через packet с заданным уроном через land. В ordinary для 0, 10, 18, 31, 44, 53 проверяются выбор наставника, бой через coursePulse и tick, подбор, обмен, сдача письма и повторный вход. У 25, 38, 49 нет слота в world_one_population.sql. Гремлин и наставник заданы в области видимости, поверхность плоская, броски фиксированы. Автономный путь до 19 не подтверждён.
+- 1–19. Только исходная экипировка и добыча. Фиксировать NPC, добычу, расходы и повторный вход. Серверный [тест урока](../internal/interlude/tutorial_memo_test.go) охватывает девять классов через packet с заданным уроном через land. В ordinary для 0, 10, 18, 31, 44, 53 проверяются выбор наставника, бой через coursePulse и tick, подбор, обмен, сдача письма и повторный вход. У 25, 38, 49 нет слота в world_one_population.sql. Гремлин и наставник заданы в области видимости, поверхность плоская, броски фиксированы. В pulse те же шесть стартовых классов достигли уровня 2 с 87 XP и 56 SP после повторного входа. Автономный путь до 19 не подтверждён.
 - 19–20. Взять первый квест, исполнить условия, сдать, получить знак. У подходящего мастера с уровня 20 проверить расход знака и класс после повторного входа.
 - 20–39. Обучение за накопленные SP, фактическое оружие, броня и расходники. Начинать испытания с 35, 37, 39 при выполнении условий Java. Возврат после смерти и после разрыва проверять до и после выдачи знаков.
 - 39–40+. Сдать испытания. Для перехода нужны три знака, подходящий родитель, уровень от 40 и разрешённый мастер. Проверить списания, сохранение класса, навыки и следующий бой без повторных наград.
@@ -19,6 +19,15 @@
 неподтверждёнными. Нет полного свидетельства ни для одной из 31 целей.
 Числа дерева показывают количество записей skill до 40 включительно для трёх классов,
 включая автообучение. Это не число выученных навыков.
+
+В [TestOrdinaryTransferCT0](../internal/interlude/world_knight_transfer_test.go)
+на [073a131](https://github.com/Traliaa/l2solo-go/actions/runs/53082639324)
+прошли девять первых профессий из 18, все девять доступных обычной популяции.
+В таблице пометка «I — стенд PostgreSQL» означает наличие сценария для первой
+профессии. Он общий для всех её специализаций. Пометка «II — нет» означает,
+что этот сценарий заканчивается до второй профессии. Опыт до 20 получен
+в упрощённых боях. NPC размещены в зоне видимости, квестовые убийства переданы
+обработчикам. Проверены диалог, обмен знака, класс и повторный вход.
 
 [TEST_TRIO_FIVE](BOT_CLIENT_CHECKS.md) использовал ускоренную шкалу XP и условного учителя.
 Номер остановки описывает первую профессию из этого опыта, не отдельную попытку
@@ -37,37 +46,37 @@ SQL I и SQL II показывают наличие пары стартовог�
 
 |Старт|Q999, тест|19–20 квест → знак → класс|35/37/39|40+ знаки → класс|Скрипты мастеров|Деревья|SQL I / Go II / SQL II|Свидетельство или пробел|
 |---|---|---|---|---|---|---|---|---|
-|0 HumanFighter|packet + ordinary|Q401 → 1145 → 1 Warrior|211/217/222|2627/2734/2762 → 2 Gladiator|ElfHumanFighterChange1 / ElfHumanFighterChange2|44/104/25|нет / нет / нет|не проверено|
-|0 HumanFighter|packet + ordinary|Q401 → 1145 → 1 Warrior|211/217/223|2627/2734/3276 → 3 Warlord|ElfHumanFighterChange1 / ElfHumanFighterChange2|44/104/20|нет / нет / нет|не проверено|
-|0 HumanFighter|packet + ordinary|Q402 → 1161 → 4 HumanKnight|212/217/226|2633/2734/2820 → 5 Paladin|ElfHumanFighterChange1 / ElfHumanFighterChange2|44/93/25|да / да / да|есть план первой, вторую сверить|
-|0 HumanFighter|packet + ordinary|Q402 → 1161 → 4 HumanKnight|212/217/229|2633/2734/3307 → 6 DarkAvenger|ElfHumanFighterChange1 / ElfHumanFighterChange2|44/93/29|да / да / да|есть план первой, вторую сверить|
-|0 HumanFighter|packet + ordinary|Q403 → 1190 → 7 Rogue|213/217/225|2673/2734/2809 → 8 TreasureHunter|ElfHumanFighterChange1 / ElfHumanFighterChange2|44/95/19|нет / нет / нет|не проверено|
-|0 HumanFighter|packet + ordinary|Q403 → 1190 → 7 Rogue|213/217/224|2673/2734/3293 → 9 Hawkeye|ElfHumanFighterChange1 / ElfHumanFighterChange2|44/95/16|нет / нет / нет|не проверено|
-|10 HumanMystic|packet + ordinary|Q404 → 1292 → 11 HumanWizard|214/217/228|2674/2734/2840 → 12 Sorcerer|ElfHumanWizardChange1 / ElfHumanWizardChange2|49/122/29|да / да / да|сценарий до 11, стоп Q214 до смены|
-|10 HumanMystic|packet + ordinary|Q404 → 1292 → 11 HumanWizard|214/217/229|2674/2734/3307 → 13 Necromancer|ElfHumanWizardChange1 / ElfHumanWizardChange2|49/122/27|да / да / да|сценарий до 11, стоп Q214 до смены|
-|10 HumanMystic|packet + ordinary|Q404 → 1292 → 11 HumanWizard|214/217/230|2674/2734/3336 → 14 Warlock|ElfHumanWizardChange1 / ElfHumanWizardChange2|49/122/28|да / да / да|сценарий до 11, стоп Q214 до смены|
-|10 HumanMystic|packet + ordinary|Q405 → 1201 → 15 Cleric|215/217/226|2721/2734/2820 → 16 Bishop|ElfHumanWizardChange1 / ElfHumanClericChange2|49/120/32|да / да / да|есть план первой, вторую сверить|
-|10 HumanMystic|packet + ordinary|Q405 → 1201 → 15 Cleric|215/217/227|2721/2734/2821 → 17 Prophet|ElfHumanWizardChange1 / ElfHumanClericChange2|49/120/29|да / да / да|есть план первой, вторую сверить|
-|18 ElvenFighter|packet + ordinary|Q406 → 1204 → 19 ElvenKnight|212/218/226|2633/3140/2820 → 20 TempleKnight|ElfHumanFighterChange1 / ElfHumanFighterChange2|48/91/27|да / да / да|сценарий до 19, стоп Q212 до смены|
-|18 ElvenFighter|packet + ordinary|Q406 → 1204 → 19 ElvenKnight|211/218/222|2627/3140/2762 → 21 Swordsinger|ElfHumanFighterChange1 / ElfHumanFighterChange2|48/91/16|да / да / да|сценарий до 19, стоп Q212 до смены|
-|18 ElvenFighter|packet + ordinary|Q407 → 1217 → 22 ElvenScout|213/218/225|2673/3140/2809 → 23 PlainsWalker|ElfHumanFighterChange1 / ElfHumanFighterChange2|48/125/26|да / да / да|есть план первой, вторую сверить|
-|18 ElvenFighter|packet + ordinary|Q407 → 1217 → 22 ElvenScout|213/218/224|2673/3140/3293 → 24 SilverRanger|ElfHumanFighterChange1 / ElfHumanFighterChange2|48/125/23|да / да / да|есть план первой, вторую сверить|
+|0 HumanFighter|packet + ordinary + pulse|Q401 → 1145 → 1 Warrior|211/217/222|2627/2734/2762 → 2 Gladiator|ElfHumanFighterChange1 / ElfHumanFighterChange2|44/104/25|нет / нет / нет|не проверено|
+|0 HumanFighter|packet + ordinary + pulse|Q401 → 1145 → 1 Warrior|211/217/223|2627/2734/3276 → 3 Warlord|ElfHumanFighterChange1 / ElfHumanFighterChange2|44/104/20|нет / нет / нет|не проверено|
+|0 HumanFighter|packet + ordinary + pulse|Q402 → 1161 → 4 HumanKnight|212/217/226|2633/2734/2820 → 5 Paladin|ElfHumanFighterChange1 / ElfHumanFighterChange2|44/93/25|да / да / да|I — стенд PostgreSQL, II — нет|
+|0 HumanFighter|packet + ordinary + pulse|Q402 → 1161 → 4 HumanKnight|212/217/229|2633/2734/3307 → 6 DarkAvenger|ElfHumanFighterChange1 / ElfHumanFighterChange2|44/93/29|да / да / да|I — стенд PostgreSQL, II — нет|
+|0 HumanFighter|packet + ordinary + pulse|Q403 → 1190 → 7 Rogue|213/217/225|2673/2734/2809 → 8 TreasureHunter|ElfHumanFighterChange1 / ElfHumanFighterChange2|44/95/19|нет / нет / нет|не проверено|
+|0 HumanFighter|packet + ordinary + pulse|Q403 → 1190 → 7 Rogue|213/217/224|2673/2734/3293 → 9 Hawkeye|ElfHumanFighterChange1 / ElfHumanFighterChange2|44/95/16|нет / нет / нет|не проверено|
+|10 HumanMystic|packet + ordinary + pulse|Q404 → 1292 → 11 HumanWizard|214/217/228|2674/2734/2840 → 12 Sorcerer|ElfHumanWizardChange1 / ElfHumanWizardChange2|49/122/29|да / да / да|I — стенд PostgreSQL, II — нет · сценарий до 11, стоп Q214 до смены|
+|10 HumanMystic|packet + ordinary + pulse|Q404 → 1292 → 11 HumanWizard|214/217/229|2674/2734/3307 → 13 Necromancer|ElfHumanWizardChange1 / ElfHumanWizardChange2|49/122/27|да / да / да|I — стенд PostgreSQL, II — нет · сценарий до 11, стоп Q214 до смены|
+|10 HumanMystic|packet + ordinary + pulse|Q404 → 1292 → 11 HumanWizard|214/217/230|2674/2734/3336 → 14 Warlock|ElfHumanWizardChange1 / ElfHumanWizardChange2|49/122/28|да / да / да|I — стенд PostgreSQL, II — нет · сценарий до 11, стоп Q214 до смены|
+|10 HumanMystic|packet + ordinary + pulse|Q405 → 1201 → 15 Cleric|215/217/226|2721/2734/2820 → 16 Bishop|ElfHumanWizardChange1 / ElfHumanClericChange2|49/120/32|да / да / да|I — стенд PostgreSQL, II — нет|
+|10 HumanMystic|packet + ordinary + pulse|Q405 → 1201 → 15 Cleric|215/217/227|2721/2734/2821 → 17 Prophet|ElfHumanWizardChange1 / ElfHumanClericChange2|49/120/29|да / да / да|I — стенд PostgreSQL, II — нет|
+|18 ElvenFighter|packet + ordinary + pulse|Q406 → 1204 → 19 ElvenKnight|212/218/226|2633/3140/2820 → 20 TempleKnight|ElfHumanFighterChange1 / ElfHumanFighterChange2|48/91/27|да / да / да|I — стенд PostgreSQL, II — нет · сценарий до 19, стоп Q212 до смены|
+|18 ElvenFighter|packet + ordinary + pulse|Q406 → 1204 → 19 ElvenKnight|211/218/222|2627/3140/2762 → 21 Swordsinger|ElfHumanFighterChange1 / ElfHumanFighterChange2|48/91/16|да / да / да|I — стенд PostgreSQL, II — нет · сценарий до 19, стоп Q212 до смены|
+|18 ElvenFighter|packet + ordinary + pulse|Q407 → 1217 → 22 ElvenScout|213/218/225|2673/3140/2809 → 23 PlainsWalker|ElfHumanFighterChange1 / ElfHumanFighterChange2|48/125/26|да / да / да|I — стенд PostgreSQL, II — нет|
+|18 ElvenFighter|packet + ordinary + pulse|Q407 → 1217 → 22 ElvenScout|213/218/224|2673/3140/3293 → 24 SilverRanger|ElfHumanFighterChange1 / ElfHumanFighterChange2|48/125/23|да / да / да|I — стенд PostgreSQL, II — нет|
 |25 ElvenMystic|packet|Q408 → 1230 → 26 ElvenWizard|214/218/228|2674/3140/2840 → 27 Spellsinger|ElfHumanWizardChange1 / ElfHumanWizardChange2|47/115/32|нет / нет / нет|не проверено|
 |25 ElvenMystic|packet|Q408 → 1230 → 26 ElvenWizard|214/218/230|2674/3140/3336 → 28 ElementalSummoner|ElfHumanWizardChange1 / ElfHumanWizardChange2|47/115/29|нет / нет / нет|не проверено|
 |25 ElvenMystic|packet|Q409 → 1235 → 29 ElvenOracle|215/218/226|2721/3140/2820 → 30 ElvenElder|ElfHumanWizardChange1 / ElfHumanClericChange2|47/125/28|нет / нет / нет|не проверено|
-|31 DarkFighter|packet + ordinary|Q410 → 1244 → 32 PalusKnight|212/219/229|2633/3172/3307 → 33 ShillienKnight|DarkElfChange1 / DarkElfChange2|48/92/29|да / да / да|сценарий до 32, стоп Q212 до смены|
-|31 DarkFighter|packet + ordinary|Q410 → 1244 → 32 PalusKnight|211/219/222|2627/3172/2762 → 34 Bladedancer|DarkElfChange1 / DarkElfChange2|48/92/18|да / да / да|сценарий до 32, стоп Q212 до смены|
-|31 DarkFighter|packet + ordinary|Q411 → 1252 → 35 Assassin|213/219/225|2673/3172/2809 → 36 AbyssWalker|DarkElfChange1 / DarkElfChange2|48/127/27|да / да / да|есть план первой, вторую сверить|
-|31 DarkFighter|packet + ordinary|Q411 → 1252 → 35 Assassin|213/219/224|2673/3172/3293 → 37 PhantomRanger|DarkElfChange1 / DarkElfChange2|48/127/25|да / да / да|есть план первой, вторую сверить|
+|31 DarkFighter|packet + ordinary + pulse|Q410 → 1244 → 32 PalusKnight|212/219/229|2633/3172/3307 → 33 ShillienKnight|DarkElfChange1 / DarkElfChange2|48/92/29|да / да / да|I — стенд PostgreSQL, II — нет · сценарий до 32, стоп Q212 до смены|
+|31 DarkFighter|packet + ordinary + pulse|Q410 → 1244 → 32 PalusKnight|211/219/222|2627/3172/2762 → 34 Bladedancer|DarkElfChange1 / DarkElfChange2|48/92/18|да / да / да|I — стенд PostgreSQL, II — нет · сценарий до 32, стоп Q212 до смены|
+|31 DarkFighter|packet + ordinary + pulse|Q411 → 1252 → 35 Assassin|213/219/225|2673/3172/2809 → 36 AbyssWalker|DarkElfChange1 / DarkElfChange2|48/127/27|да / да / да|I — стенд PostgreSQL, II — нет|
+|31 DarkFighter|packet + ordinary + pulse|Q411 → 1252 → 35 Assassin|213/219/224|2673/3172/3293 → 37 PhantomRanger|DarkElfChange1 / DarkElfChange2|48/127/25|да / да / да|I — стенд PostgreSQL, II — нет|
 |38 DarkMystic|packet|Q412 → 1261 → 39 DarkWizard|214/219/228|2674/3172/2840 → 40 Spellhowler|DarkElfChange1 / DarkElfChange2|49/121/30|нет / нет / нет|не проверено|
 |38 DarkMystic|packet|Q412 → 1261 → 39 DarkWizard|214/219/230|2674/3172/3336 → 41 PhantomSummoner|DarkElfChange1 / DarkElfChange2|49/121/29|нет / нет / нет|не проверено|
 |38 DarkMystic|packet|Q413 → 1270 → 42 ShillienOracle|215/219/227|2721/3172/2821 → 43 ShillienElder|DarkElfChange1 / DarkElfChange2|49/124/25|нет / нет / нет|не проверено|
-|44 OrcFighter|packet + ordinary|Q414 → 1592 → 45 OrcRaider|211/220/223|2627/3203/3276 → 46 Destroyer|OrcChange1 / OrcChange2|37/111/26|да / да / да|сценарий до 45, стоп Q211 до смены|
-|44 OrcFighter|packet + ordinary|Q415 → 1615 → 47 OrcMonk|211/220/222|2627/3203/2762 → 48 Tyrant|OrcChange1 / OrcChange2|37/74/22|нет / нет / нет|не проверено|
+|44 OrcFighter|packet + ordinary + pulse|Q414 → 1592 → 45 OrcRaider|211/220/223|2627/3203/3276 → 46 Destroyer|OrcChange1 / OrcChange2|37/111/26|да / да / да|I — стенд PostgreSQL, II — нет · сценарий до 45, стоп Q211 до смены|
+|44 OrcFighter|packet + ordinary + pulse|Q415 → 1615 → 47 OrcMonk|211/220/222|2627/3203/2762 → 48 Tyrant|OrcChange1 / OrcChange2|37/74/22|нет / нет / нет|не проверено|
 |49 OrcMystic|packet|Q416 → 1631 → 50 OrcShaman|215/220/232|2721/3203/3390 → 51 Overlord|OrcChange1 / OrcChange2|41/105/37|нет / нет / нет|не проверено|
 |49 OrcMystic|packet|Q416 → 1631 → 50 OrcShaman|215/220/233|2721/3203/2879 → 52 Warcryer|OrcChange1 / OrcChange2|41/105/32|нет / нет / нет|не проверено|
-|53 DwarvenFighter|packet + ordinary|Q417 → 1642 → 54 Scavenger|216/221/225|3119/3238/2809 → 55 BountyHunter|DwarfWarehouseChange1 / DwarfWarehouseChange2|25/86/21|нет / нет / нет|не проверено|
-|53 DwarvenFighter|packet + ordinary|Q418 → 1635 → 56 Artisan|216/221/231|3119/3238/2867 → 57 Warsmith|DwarfBlacksmithChange1 / DwarfBlacksmithChange2|25/87/21|да / да / да|сценарий до 56, стоп Q216 до смены|
+|53 DwarvenFighter|packet + ordinary + pulse|Q417 → 1642 → 54 Scavenger|216/221/225|3119/3238/2809 → 55 BountyHunter|DwarfWarehouseChange1 / DwarfWarehouseChange2|25/86/21|нет / нет / нет|не проверено|
+|53 DwarvenFighter|packet + ordinary + pulse|Q418 → 1635 → 56 Artisan|216/221/231|3119/3238/2867 → 57 Warsmith|DwarfBlacksmithChange1 / DwarfBlacksmithChange2|25/87/21|да / да / да|I — стенд PostgreSQL, II — нет · сценарий до 56, стоп Q216 до смены|
 
 ## Квесты
 
