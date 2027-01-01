@@ -17,10 +17,12 @@ import (
 // Real creation points inside Gremlin territories. The packet subtest
 // starts at land. Ordinary world bots go through the course and attack handlers.
 func TestTutorialMemoCT0(t *testing.T) {
-	t.Run("ordinary", func(t *testing.T) { checkTutorialMemo(t, true) })
-	t.Run("packet", func(t *testing.T) { checkTutorialMemo(t, false) })
+	for _, mode := range []string{"ordinary", "packet", "pulse"} {
+		t.Run(mode, func(t *testing.T) { checkTutorialMemo(t, mode) })
+	}
 }
-func checkTutorialMemo(t *testing.T, ordinary bool) {
+func checkTutorialMemo(t *testing.T, mode string) {
+	ordinary := mode != "packet"
 	root, dsn := os.Getenv("QA_TUTORIAL_DATA"), os.Getenv("TEST_TUTORIAL_DB")
 	if root == "" || dsn == "" {
 		t.Skip("requires archived CT0 and disposable ct0_tutorial")
@@ -198,6 +200,11 @@ func checkTutorialMemo(t *testing.T, ordinary bool) {
 			if page != "" || s.quest.Stage != 0 {
 				t.Fatal("unregistered helper", class, id)
 			}
+		}
+		if mode == "pulse" {
+			checkStarterPulse(t, login, &s, helper, spawn(70003, lesson.master), npcAt(18342), lesson)
+			s.leave()
+			continue
 		}
 		if ordinary {
 			checkOrdinaryTutorial(t, &s, login, helper, spawn(70003, lesson.master), npcAt(18342), lesson)
@@ -409,5 +416,44 @@ func hasTutorialShots(s *play, grants int32) bool {
 		return s.count(5790) == 100*grants && s.count(5789) == 0
 	default:
 		return s.count(5789) == 200*grants && s.count(5790) == 0
+	}
+}
+
+// Start with the nearby NPCs already visible. The scheduler alone must
+// talk, fight, wait for the real respawn, collect and hand in the letter.
+func checkStarterPulse(t *testing.T, login func(), current **play, helper, master *npc, data *npcData, v lesson) {
+	t.Helper()
+	s := *current
+	pos := position(s.selected)
+	hp := int32(data.Stats.HP.Value)
+	mob := &npc{id: 70002, point: pos, data: data, hp: hp, maxHP: hp, respawn: 15 * time.Second}
+	s.game.ground.items = map[int32]*pile{}
+	s.cell = cellID(pos)
+	s.visible[master.id] = master
+	s.visible[mob.id] = mob
+	s.dropRoll = func() float64 { return .999999 }
+	s.combatRoll = func(k int32) int32 { return k / 2 }
+	s.publishPeer()
+	m := &courseMap{racial: true, byID: map[int32][]*npc{helper.data.ID: {helper}, master.data.ID: {master}, 18342: {mob}}}
+	party := huntingParty{members: []*play{s}, campus: m, home: pos}
+	now := time.Now()
+	kills := 0
+	for i := 0; i < 750 && s.quest.Stage < 4; i++ {
+		before := mob.hp
+		if err := party.pulse(now); err != nil {
+			t.Fatal("starter pulse", s.user, s.quest, i, err)
+		}
+		if before > 0 && mob.hp == 0 {
+			kills++
+		}
+		now = now.Add(200 * time.Millisecond)
+	}
+	if s.quest.Stage != 4 || kills != 2 || s.health <= 0 || s.qaPilot {
+		t.Fatal("pulse progress", s.user, s.quest, kills, s.health, s.selected.Xp, s.target, s.count(6353), s.count(v.letter), party.trip != nil)
+	}
+	login()
+	s = *current
+	if s.quest.Stage != 4 || s.count(6353) != 0 || s.count(v.letter) != 0 || s.selected.Xp != 58 || s.selected.Sp != 54 || !hasTutorialShots(s, 2) {
+		t.Fatal("pulse saved", s.user, s.quest, s.selected.Xp, s.selected.Sp, s.count(5789), s.count(5790))
 	}
 }
