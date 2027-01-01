@@ -245,10 +245,12 @@ func (step fighterStep) menu(dir string, id int32) (fighterMenu, error) {
 	return m, nil
 }
 
-func (m fighterMenu) knightChoice(id, class int32) string {
+func (m fighterMenu) firstFighterChoice(id, class int32) string {
 	start, choice := 1, 5
 	if class == 19 {
 		start, choice = 11, 12
+	} else if class == 22 {
+		start, choice = 11, 15
 	} else if class != 4 {
 		return ""
 	}
@@ -276,8 +278,8 @@ func (p *gamePack) checkKnightTransfers() error {
 			if !ok || m.class != 4 || n.data.Type != "VillageMasterFighter" {
 				continue
 			}
-			human = human || m.knightChoice(id, 4) != ""
-			elf = elf || m.knightChoice(id, 19) != ""
+			human = human || m.firstFighterChoice(id, 4) != ""
+			elf = elf || m.firstFighterChoice(id, 19) != ""
 			if human && elf {
 				return nil
 			}
