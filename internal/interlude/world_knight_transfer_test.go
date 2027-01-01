@@ -378,6 +378,20 @@ func checkTransferCT0(t *testing.T, quest int32, shadow bool) {
 	if s.base().level != 20 {
 		t.Fatal("training not persisted", s.base().level, s.selected.Xp)
 	}
+	if shadow {
+		master := campus.byID[30288][0]
+		must(s.action(packet{4}.ints(master.id, 0, 0, 0).bytes(0), time.Now()))
+		must(s.talk(master, 0))
+		must(s.process(ctx, packet{0x21}.text("Script ShadowWeapons")))
+		if s.page != g.shadow.pages["exchange_no.html"] || s.shadowVendor != 0 {
+			t.Fatal("no coupon menu")
+		}
+		must(s.process(ctx, packet{0xa7}.ints(306893001, 1, 1)))
+		if s.itemObject(8821) != 0 || s.count(8869) != 0 {
+			t.Fatal("free weapon")
+		}
+		login()
+	}
 	startXP, startSP := s.selected.Xp, int64(s.selected.Sp)
 	now := time.Now()
 	visit := func(id int32) {
@@ -657,6 +671,24 @@ func checkTransferCT0(t *testing.T, quest int32, shadow bool) {
 	}
 	xp, sp := s.selected.Xp, s.selected.Sp
 	var sword int32
+	remaining := func() int32 {
+		t.Helper()
+		var left int32
+		for _, v := range s.bag() {
+			if v.ItemID != 8821 {
+				continue
+			}
+			if left != 0 || v.Quantity != 1 || v.ObjectID != sword {
+				t.Fatal("duplicate or replaced shadow sword")
+			}
+			left = v.def.shadowMinutes
+			wire := v.appendInventoryItem(nil)
+			if int32(le.Uint32(wire[len(wire)-4:])) != left {
+				t.Fatal("inventory mana")
+			}
+		}
+		return left
+	}
 	if shadow {
 		now = time.Now()
 		master := campus.byID[30288][0]
@@ -674,7 +706,7 @@ func checkTransferCT0(t *testing.T, quest int32, shadow bool) {
 		}
 		must(s.process(ctx, packet{0xa7}.ints(306893001, 1, 2)))
 		must(s.process(ctx, selectSword))
-		if s.count(8869) != 15 || s.count(8821) != 0 {
+		if s.count(8869) != 15 || s.itemObject(8821) != 0 {
 			t.Fatal("invalid choice accepted")
 		}
 		login()
@@ -683,17 +715,17 @@ func checkTransferCT0(t *testing.T, quest int32, shadow bool) {
 			must(party.pulse(now))
 		}
 		sword = s.itemObject(8821)
-		if sword <= 0 || s.count(8869) != 14 || s.dutyHand() != 8821 || s.count(2369) != 1 || s.findItem(8821).def.shadowMinutes != 89 {
+		if sword <= 0 || s.count(8869) != 14 || s.dutyHand() != 8821 || s.count(2369) != 1 || remaining() != 89 {
 			t.Fatal("ordinary exchange", sword, s.count(8869), s.dutyHand(), s.count(2369), s.shadowList, party.trip != nil)
 		}
 		must(s.process(ctx, selectSword))
-		if s.count(8869) != 14 || s.count(8821) != 1 || s.shadowTrip(campus, now) != nil {
+		if s.count(8869) != 14 || remaining() != 89 || s.shadowTrip(campus, now) != nil {
 			t.Fatal("repeated exchange")
 		}
 		must((&worldTrio{g: g, members: []*play{s}}).close())
 		s = nil
 		login()
-		if s.dutyHand() != 8821 || s.itemObject(8821) != sword || s.findItem(8821).def.shadowMinutes != 89 || s.shadowDue[sword].IsZero() {
+		if s.dutyHand() != 8821 || s.itemObject(8821) != sword || remaining() != 89 || s.shadowDue[sword].IsZero() {
 			t.Fatal("shadow reconnect")
 		}
 	}
@@ -722,11 +754,11 @@ func checkTransferCT0(t *testing.T, quest int32, shadow bool) {
 		}
 		due := s.shadowDue[sword]
 		must(s.shadowTick(due))
-		if s.findItem(8821).def.shadowMinutes != 89 {
+		if remaining() != 89 {
 			t.Fatal("early tick")
 		}
 		must(s.shadowTick(due.Add(time.Millisecond)))
-		if s.findItem(8821).def.shadowMinutes != 88 {
+		if remaining() != 88 {
 			t.Fatal("minute tick")
 		}
 		use := packet{0x14}.ints(sword, 0)
@@ -735,25 +767,25 @@ func checkTransferCT0(t *testing.T, quest int32, shadow bool) {
 			t.Fatal("shadow unequip")
 		}
 		must(s.shadowTick(s.shadowDue[sword].Add(time.Millisecond)))
-		if s.findItem(8821).def.shadowMinutes != 87 || len(s.shadowDue) != 0 {
+		if remaining() != 87 || len(s.shadowDue) != 0 {
 			t.Fatal("last queued tick")
 		}
 		must(s.process(ctx, use))
-		if s.dutyHand() != 8821 || s.findItem(8821).def.shadowMinutes != 86 {
+		if s.dutyHand() != 8821 || remaining() != 86 {
 			t.Fatal("re-equip")
 		}
 		due = s.shadowDue[sword]
 		must(s.shadowTick(due.Add(84*time.Minute + time.Millisecond)))
-		if s.findItem(8821).def.shadowMinutes != 1 {
+		if remaining() != 1 {
 			t.Fatal("last minute")
 		}
 		must(s.shadowTick(s.shadowDue[sword].Add(time.Millisecond)))
-		if s.dutyHand() == 8821 || s.count(8821) != 0 || s.count(2369) != 1 || len(s.shadowDue) != 0 {
+		if s.dutyHand() == 8821 || s.itemObject(8821) != 0 || s.count(2369) != 1 || len(s.shadowDue) != 0 {
 			t.Fatal("expiry")
 		}
 		login()
 		must(s.process(ctx, use))
-		if s.count(8821) != 0 || s.count(8869) != 14 || s.selected.Xp != xp+599 || s.selected.Sp != sp+25 {
+		if s.itemObject(8821) != 0 || s.count(8869) != 14 || s.selected.Xp != xp+599 || s.selected.Sp != sp+25 {
 			t.Fatal("expired item restored")
 		}
 		return
