@@ -107,6 +107,10 @@ def build():
     test = (DOC.parent / "internal/interlude/world_knight_transfer_test.go").read_text(encoding="utf-8")
     cases = re.search(r'func TestOrdinaryTransferCT0\([^}]+?range \[\]int32\{([0-9, ]+)\}', test)
     transfers = {int(i) for i in cases[1].split(',')}
+    extra = (DOC.parent / "internal/interlude/world_additional_transfer_test.go").read_text(encoding="utf-8")
+    scripted = {int(i) for i in re.findall(r'(?m)^\s*\{(4\d\d), ', extra.split("func (tc extraPath)")[0])}
+    if transfers & scripted or transfers | scripted != set(range(401, 419)):
+        raise ValueError("check CT0 first-transfer scenario inventory")
     rows = []
     for second, qs in sorted(trials.items()):
         first = classes[second][1]
@@ -136,6 +140,8 @@ def build():
             status = f'сценарий до {first}, стоп Q{SCENARIO[first]} до смены'
         if q in transfers:
             status = 'I — стенд PostgreSQL, II — нет' + (' · ' + status if first in SCENARIO else '')
+        if q in scripted:
+            status = 'I — дополнительный сценарий, II — нет'
         start_check = 'packet' if base in (25, 38, 49) else 'packet + ordinary + pulse'
         marks = '/'.join(str(proofs[x]) for x in qs)
         stages = '/'.join(map(str, qs))
@@ -186,6 +192,11 @@ def main():
 в упрощённых боях. NPC размещены в зоне видимости. В последующей проверке
 для 20775, 27024 и 20359 используются атаки через party.pulse и противники
 с 3 HP, для остальных целей сохранены сценарные события убийства. Проверены диалог, обмен знака, класс и повторный вход.
+
+Ещё девять первых профессий проверяются отдельно через
+[TestAdditionalTransferCT0](qa-ai-paths-route.md). Их строки помечены
+«дополнительный сценарий». Покрытие первой смены на стенде составляет 18/18,
+из них 9/18 доступны обычному планировщику при текущем допуске SQL.
 
 [TEST_TRIO_FIVE](BOT_CLIENT_CHECKS.md) использовал ускоренную шкалу XP и условного учителя.
 Номер остановки описывает первую профессию из этого опыта, не отдельную попытку
