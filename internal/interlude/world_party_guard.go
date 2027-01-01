@@ -23,7 +23,11 @@ func (t *huntingParty) coverParty(now time.Time) error {
 		return nil
 	}
 	var tank, healer *play
+	recovering := false
 	for _, s := range t.members {
+		if s.worldBot && s.health <= 0 {
+			recovering = true
+		}
 		if s.health <= 0 || !s.worldBot {
 			continue
 		}
@@ -151,6 +155,11 @@ func (t *huntingParty) coverParty(now time.Time) error {
 			}
 			return tank.partySkill(now, target.id, id)
 		}
+	}
+	// A healer's attacker is already the focus. While a bot is dead,
+	// pulse returns through recoverMember before the normal focus attack.
+	if recovering && best == 3 && !tank.qaPilot && tank.game.server.ID == 1 {
+		return tank.engageMob(target, now)
 	}
 	if target != t.focus && tank.auto != target {
 		if err := tank.stopAttack(); err != nil {
