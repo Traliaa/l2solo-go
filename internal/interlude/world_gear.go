@@ -62,11 +62,15 @@ func (s *play) gearUpgrade() int32 {
 		}
 		return 0
 	}
+	reserveBow := s.reserveKadeshBow()
 	// The quest evaluator checks the weapon actually worn at the hit.
 	if s.career != nil {
 		for _, id := range s.careerQuests() {
 			if id >= 211 && id <= 233 && s.journal[id] > 0 {
 				for item := int32(3029); item >= 3026; item-- {
+					if item == 3028 && reserveBow && s.dutyHand() != 3028 && !s.needsKadeshBow(time.Now()) {
+						continue
+					}
 					if v := s.findItem(item); v != nil && v.def.slot == 7 {
 						return v.ObjectID
 					}
@@ -83,6 +87,9 @@ func (s *play) gearUpgrade() int32 {
 	var gain int64
 	for i := range b {
 		v := &b[i]
+		if reserveBow && v.ItemID == 3028 {
+			continue
+		}
 		if paired && s.qaPair.blocked[v.ObjectID] {
 			continue
 		}
