@@ -14,8 +14,8 @@ import (
 )
 
 // Exercise the actual exchange and QM packet without booting a world.
-// Each test uses a real creation point inside a Gremlin territory.
-// Damage starts at the server's land handler, not a simulated client.
+// Real creation points inside Gremlin territories. The packet subtest
+// starts at land. Ordinary world bots go through the course and attack handlers.
 func TestTutorialMemoCT0(t *testing.T) {
 	t.Run("ordinary", func(t *testing.T) { checkTutorialMemo(t, true) })
 	t.Run("packet", func(t *testing.T) { checkTutorialMemo(t, false) })
@@ -67,10 +67,16 @@ func checkTutorialMemo(t *testing.T, ordinary bool) {
 		g := &Game{db: db, q: storage.New(db), autoLoot: true}
 		g.defs = itemDefs{}
 		g.kits = map[int32]json.RawMessage{class: json.RawMessage("[]")}
-		must(g.loadTutorial(root))
 		base := classes[class]
 		base.curve, base.mods = curve, &statMods{}
 		g.classes, g.mods = roster{class: base}, base.mods
+		if ordinary {
+			must(g.loadEquipment(root))
+			if len(g.kits[class]) == 0 {
+				t.Fatal("missing starter kit", class)
+			}
+		}
+		must(g.loadTutorial(root))
 		var spawns spawnList
 		must(readDataXML(filepath.Join(root, "data/spawns", path+"NPCs.xml"), &spawns))
 		helper := &npc{id: 70001, data: npcAt(lesson.helper)}
@@ -83,7 +89,7 @@ func checkTutorialMemo(t *testing.T, ordinary bool) {
 		}
 		var pos point
 		for _, p := range base.points {
-			if distance3(p, helper.point) > 140 {
+			if ordinary && p != base.points[0] || !ordinary && distance3(p, helper.point) > 140 {
 				continue
 			}
 			for _, z := range zones.Groups {
@@ -124,6 +130,11 @@ func checkTutorialMemo(t *testing.T, ordinary bool) {
 		login := func() {
 			t.Helper()
 			if s != nil {
+				if ordinary {
+					must(s.saveSkillState(ctx, time.Now()))
+					pos = position(s.selected)
+					must(s.savePosition(ctx))
+				}
 				s.leave()
 			}
 			chars, err := g.q.InterludeCharacters(ctx, owner)
@@ -136,6 +147,12 @@ func checkTutorialMemo(t *testing.T, ordinary bool) {
 			}
 			must(s.loadBags(ctx))
 			s.enter()
+			if ordinary {
+				s.restoreVitals()
+				if s.count(1146) != 1 || s.count(1147) != 1 || s.count(2369)+s.count(2370) != 1 {
+					t.Fatal("starter kit", class)
+				}
+			}
 			must(s.resumeTutorial(ctx))
 			if position(s.selected) != pos {
 				t.Fatal("unexpected movement", class)
@@ -247,6 +264,7 @@ func checkOrdinaryTutorial(t *testing.T, current **play, login func(), helper *n
 		s = *current
 		s.visible[mob.id] = mob
 		s.dropRoll = func() float64 { return .999999 }
+		s.combatRoll = func(k int32) int32 { return k / 2 }
 		party = huntingParty{members: []*play{s}, campus: m, home: pos}
 	}
 	reset()
@@ -262,7 +280,17 @@ func checkOrdinaryTutorial(t *testing.T, current **play, login func(), helper *n
 			t.Fatal("course", err)
 		}
 	}
-	course()
+	if v.race == 3 && distance3(pos, helper.point) <= 220 {
+		t.Fatal("expected walk from Orc spawn", pos)
+	}
+	for i := 0; i < 30 && s.quest.Stage == 0; i++ {
+		s.advance(now)
+		course()
+		now = now.Add(200 * time.Millisecond)
+	}
+	if v.race == 3 && position(s.selected) == pos {
+		t.Fatal("no approach to Orc helper")
+	}
 	if s.quest.Stage != 1 || s.qaPilot || s.count(6353) != 0 {
 		t.Fatal("ordinary start", s.user, s.quest, s.target, party.trip != nil)
 	}
@@ -276,6 +304,7 @@ func checkOrdinaryTutorial(t *testing.T, current **play, login func(), helper *n
 		hits := 0
 		for i := 0; i < 300 && mob.hp > 0; i++ {
 			before := mob.hp
+			s.advance(now)
 			course()
 			now = now.Add(200 * time.Millisecond)
 			if err := s.tick(now); err != nil {
@@ -297,7 +326,11 @@ func checkOrdinaryTutorial(t *testing.T, current **play, login func(), helper *n
 	}
 	login()
 	reset()
-	course()
+	for i := 0; i < 30 && s.quest.Stage == 2; i++ {
+		s.advance(now)
+		course()
+		now = now.Add(200 * time.Millisecond)
+	}
 	login()
 	reset()
 	if s.quest.Stage != 3 || s.count(6353) != 0 || s.count(v.letter) != 1 || s.count(5789) != 200 || s.selected.Xp != 58 || s.selected.Sp != 4 || s.nearbyTutorial(m, now) != nil || len(s.restoreTutorialMark()) != 3 {

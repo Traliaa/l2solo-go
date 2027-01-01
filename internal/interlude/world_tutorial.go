@@ -47,7 +47,10 @@ func (s *play) nearbyTutorial(m *courseMap, now time.Time) *courseTrip {
 			continue
 		}
 		if step.npc != 0 {
-			if n.data.ID != step.npc || n.monster() || d > 220 || !s.game.geo.canSeeTarget(from, to) {
+			// The ordinary Orc spawn is just outside the planner's 220-unit
+			// interaction radius. Allow a short verified walk, never remote talk.
+			if n.data.ID != step.npc || n.monster() || d > 300 || !s.game.geo.canSeeTarget(from, to) ||
+				d > 220 && !s.game.geo.canMoveToTarget(from, to, geoPolicy{}) {
 				continue
 			}
 		} else {
