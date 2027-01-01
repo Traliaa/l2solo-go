@@ -101,6 +101,7 @@ allowed = re.compile(
     r"scripts/quests/Q00104_SpiritOfMirrors/(?:30017-0[0-5]|3004[135]-01)\.htm|"
     r"html/fisherman/3157[0247]\.htm|"
     r"scripts/ai/areas/BeastFarm/Tunatun/31537\.html|"
+    r"multisell/30689300[123]\.xml|"
     r"scripts/custom/ShadowWeapons/exchange_(?:no|d|c|both)\.html|"
     r"scripts/ai/others/Abercrombie/31555-0[179]\.html|"
     r"Routes\.xml|SkillLearn\.xml|MerchantPriceConfig\.xml|zones/(?:custom_town|water|custom_water)\.xml|buylists/\d+\.xml|teleporters/town/\d+\.xml|html/teleporter/teleports\.htm|html/trainer/\d+-noteach\.htm|"
