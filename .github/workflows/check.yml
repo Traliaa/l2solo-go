@@ -159,7 +159,7 @@ jobs:
             -c "INSERT INTO game_servers(id,name,address,port,chronicle) VALUES (1,'Solo','127.0.0.1',7777,'interlude')" \
             -f scripts/world_one_trio.sql -f scripts/world_one_population.sql \
             -c "UPDATE bot_profile SET settings=jsonb_build_object('BotPopulation.enabled','true','BotPopulation.maxPlayingPopulation','25') WHERE server_id=1; SELECT ensure_world_one_starters(25,25)"
-          TEST_KNIGHT_DB="$DATABASE_URL" go test -v -count=1 -run '^TestOrdinaryKnightContinuity$' ./internal/interlude | sed -E 's/^ +(world_knight_continuity|world_knight_transfer|world_knight_lesson)_test.go:([0-9]+): /::error file=internal\/interlude\/\1_test.go,line=\2::/'
+          TEST_KNIGHT_DB="$DATABASE_URL" go test -v -count=1 -run '^TestOrdinaryKnightContinuity$' ./internal/interlude | sed -E 's/^ +(world_knight_continuity_test.go:[0-9]+: coupons .*)/::notice::\1/;s/^ +(world_knight_continuity|world_knight_transfer|world_knight_lesson)_test.go:([0-9]+): /::error file=internal\/interlude\/\1_test.go,line=\2::/'
       - name: Test release gate
         run: python3 -m unittest discover -s ops
       - name: Build deployment binary with embedded Svelte

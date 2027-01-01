@@ -1,6 +1,39 @@
 package interlude
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
+
+func TestOrdinaryShadowPullWindow(t *testing.T) {
+	g := &Game{}
+	g.server.ID = 1
+	s := &play{game: g, worldBot: true, user: "w1_starter_25", selected: &character{ObjectID: 5}, bags: map[int32]bag{5: make(bag, 1)}, shadowDue: map[int32]time.Time{7: time.Now().Add(time.Second)}}
+	v := &s.bag()[0]
+	v.ObjectID, v.EquippedSlot, v.ShadowMinutes = 7, 7, 1
+	if !s.lastShadowMinute() {
+		t.Fatal("unprotected last minute")
+	}
+	v.ShadowMinutes = 2
+	if s.lastShadowMinute() {
+		t.Fatal("too early")
+	}
+	v.ShadowMinutes = 1
+	v.EquippedSlot = -1
+	if s.lastShadowMinute() {
+		t.Fatal("unequipped")
+	}
+	v.EquippedSlot = 7
+	s.qaPilot = true
+	if s.lastShadowMinute() {
+		t.Fatal("QA policy changed")
+	}
+	s.qaPilot = false
+	delete(s.shadowDue, 7)
+	if s.lastShadowMinute() {
+		t.Fatal("no scheduled expiry")
+	}
+}
 
 func TestOrdinaryShadowPreference(t *testing.T) {
 	for class, want := range map[int32]int32{
