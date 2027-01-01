@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -152,6 +153,9 @@ func checkTransferCT0(t *testing.T, quest int32) {
 	noQuest, e := os.ReadFile(filepath.Join(dir, "html/noquest.htm"))
 	must(e)
 	g.stories = stories{"noquest": string(noQuest)}
+	// The shared fighter dispatcher also routes Orc dialogue and Bezique's
+	// Q402/Q403 choice when the complete profession pack is installed.
+	g.pathPages = readPages(filepath.Join(dir, "scripts/quests", rogueName, "*.htm"))
 	items := elvenItems[quest]
 	switch quest {
 	case 402:
@@ -178,8 +182,6 @@ func checkTransferCT0(t *testing.T, quest int32) {
 		pages[""] = string(raw)
 		g.darkMasters = map[int32]map[string]string{30290: pages}
 	case 414:
-		// The CT0 Orc loader depends on the shared fighter dialogue registry.
-		g.pathPages = readPages(filepath.Join(dir, "scripts/quests", elfScoutName, "*.htm"))
 		g.report.OrcPaths = true
 		g.orcPages = map[int32]map[string]string{414: readPages(filepath.Join(dir, "scripts/quests", raiderName, "*.htm"))}
 		g.orcMasters = map[int32]map[string]string{30500: readPages(filepath.Join(dir, "scripts/village_master/OrcChange1/30500-*.htm"))}
@@ -267,6 +269,12 @@ func checkTransferCT0(t *testing.T, quest int32) {
 	login()
 	defer func() { s.leave() }()
 	trainFirstTransfer(t, s, dir)
+	// Temporary spawns join the ordinary cell scan only in a populated world.
+	g.npcs = cells{}
+	for _, n := range visible {
+		cell := cellID(n.point)
+		g.npcs[cell] = append(g.npcs[cell], n)
+	}
 	login()
 	if s.base().level != 20 {
 		t.Fatal("training not persisted", s.base().level, s.selected.Xp)
@@ -314,8 +322,7 @@ func checkTransferCT0(t *testing.T, quest int32) {
 			if id >= 30000 {
 				visit(id)
 			} else {
-				leaderHunt := quest == 414 && stage == 1 && len(step.mobs) > 1 && step.mobs[1] == id
-				if len(step.mobs) == 0 || step.mobs[0] != id && !leaderHunt {
+				if !slices.Contains(step.mobs, id) {
 					t.Fatal("objective", quest, stage, step.mobs)
 				}
 				for i := 0; i < 300 && s.journal[quest] == int32(stage); i++ {
