@@ -681,8 +681,12 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 		// Another hunter claiming the respawn must not redirect us to camp.
 		if enemy != s.actor && s.auto == nil && s.closingOn == nil && trip.profession &&
 			trip.step.trial == 0 && len(trip.step.mobs) > 0 && !s.localMapBot && s.activeSlot == 0 &&
-			s.ordinaryFirstCourse(t.campus) && s.careerStep(t.campus).npc != 0 {
-			return true, t.continueCourse(now)
+			s.ordinaryFirstCourse(t.campus) {
+			// Q410 can also switch species without changing quest stage.
+			step := s.careerStep(t.campus)
+			if step.npc != 0 || len(step.mobs) > 0 && !slices.Contains(step.mobs, n.data.ID) {
+				return true, t.continueCourse(now)
+			}
 		}
 		if enemy != nil && enemy != s.actor {
 			if trip.step.holyBook {
