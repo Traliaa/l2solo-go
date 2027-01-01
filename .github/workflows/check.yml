@@ -104,7 +104,7 @@ jobs:
           files.update(f"html/default/{id}.htm" for id in (30391,30409,30410,30411,30412,30413))
           files.update({"html/noquest.htm","html/villagemaster/30037.htm","stats/players/templates/1stClass/HumanWizard.xml","html/default/30417.htm","html/guard/30332.htm","html/guard/30379.htm","html/villagemaster/30289.htm","stats/players/templates/1stClass/HumanKnight.xml"})
           files.update(f"stats/items/{lo:05}-{lo+99:05}.xml" for lo in (0,400,1000,1100,1200,1400,2300,5500,5700,6300,8500,8800))
-          files.update(f"stats/npcs/{lo:05}-{lo+99:05}.xml" for lo in (18300,30000,30100,30300,30400,30500))
+          files.update(f"stats/npcs/{lo:05}-{lo+99:05}.xml" for lo in (18300,20300,30000,30100,30300,30400,30500))
           for town in ("TalkingIsland", "Elven", "DarkElf", "Orc", "Dwarven"):
               path = "TalkingIsland/TalkingIsland" if town == "TalkingIsland" else f"{town}Territory/{town}Village"
               files.add(f"spawns/{path}NPCs.xml")

@@ -12,8 +12,59 @@ import (
 	"l2solo/internal/storage"
 )
 
-// Isolated admission scenario. Only the initial level and the defeat events
-// are fixtures. Never create proof items, edit quest state or set a promotion.
+// Train through normal attack packets and persisted rewards. As in the
+// first-fight fixture the opponent has one HP, with CT0 identity and rewards.
+func trainHumanTransfer(t *testing.T, s *play, dir string) {
+	t.Helper()
+	if s.selected.Xp != 0 || s.base().level != 1 {
+		t.Fatal("expected beginner", s.selected.Xp, s.base().level)
+	}
+	var doc struct {
+		NPCs []npcData `xml:"npc"`
+	}
+	if err := readDataXML(filepath.Join(dir, "stats/npcs/20300-20399.xml"), &doc); err != nil {
+		t.Fatal(err)
+	}
+	g := s.game
+	s.visible = map[int32]*npc{}
+	n := lessonMob(s, 810777, 0, 16)
+	for i := range doc.NPCs {
+		if d := &doc.NPCs[i]; d.ID == 20359 {
+			n.data.ID, n.data.Level, n.data.Reward = d.ID, d.Level, d.Reward
+			break
+		}
+	}
+	if n.data.ID != 20359 || n.data.Reward.XP <= 0 {
+		t.Fatal("missing CT0 reward for 20359")
+	}
+	n.hp, n.maxHP, n.respawn = 1, 1, time.Second
+	g.npcs = cells{cellID(n.point): {n}}
+	g.mobiles = []*npc{n}
+	defer func() { g.npcs, g.mobiles = nil, nil }()
+	now := time.Now()
+	for i := 0; s.base().level < 20 && i < 12000 && s.health > 0; i++ {
+		now = now.Add(2 * time.Second)
+		n.health(now, 0)
+		if err := s.engageMob(n, now); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.tick(now.Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.action(packet{0x37}.short(0), now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.tick(now.Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if s.base().level != 20 {
+		t.Fatal("training", s.base().level, s.selected.Xp, s.health)
+	}
+}
+
+// The quest defeat events remain fixtures. Never create proof items,
+// edit quest state or set a promotion.
 func TestOrdinaryKnightTransferCT0(t *testing.T) { checkHumanTransfer(t, false) }
 func TestOrdinaryWizardTransferCT0(t *testing.T) { checkHumanTransfer(t, true) }
 
@@ -138,8 +189,6 @@ func checkHumanTransfer(t *testing.T, wizard bool) {
 	if created != 1 {
 		t.Fatal("fixture creation")
 	}
-	_, err = db.ExecContext(ctx, "UPDATE interlude_characters SET xp=$2 WHERE owner_name=$1 AND class_id=$3", owner, curve.ToLevel[20], parent)
-	must(err)
 	var s *play
 	var party huntingParty
 	login := func() {
@@ -157,6 +206,11 @@ func checkHumanTransfer(t *testing.T, wizard bool) {
 	}
 	login()
 	defer func() { s.leave() }()
+	trainHumanTransfer(t, s, dir)
+	login()
+	if s.base().level != 20 {
+		t.Fatal("training not persisted", s.base().level, s.selected.Xp)
+	}
 	now := time.Now()
 	visit := func(id int32) {
 		t.Helper()
