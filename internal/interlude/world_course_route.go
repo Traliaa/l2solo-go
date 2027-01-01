@@ -136,7 +136,7 @@ func (m *courseMap) findTarget(s *play, step courseStep, now time.Time, localOnl
 	from := position(s.selected)
 	distance := math.Inf(1)
 	// Keep the nearest fallback for ordinary detours and distant travel.
-	preferDirect := s.qaKnightHunt(step)
+	preferDirect := localOnly || s.qaKnightHunt(step)
 	bestDirect := false
 	consider := func(group []*npc) {
 		for _, n := range group {
@@ -697,6 +697,15 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 				trip.stalled = time.Time{}
 			} else if maxWait := now.Add(3 * time.Second); trip.stalled.After(maxWait) {
 				trip.stalled = maxWait
+				// The ordinary attack path already tried to go around cover.
+				// Scan once when shortening the deadline, never on every retry.
+				if err == nil && trip.profession && !s.qaPilot && s.worldBot && s.game.server.ID == 1 && s.ownsCharacter() &&
+					strings.HasPrefix(s.user, "w1_starter_") && trip.step.trial == 0 && s.target == n.id &&
+					len(s.move.path)+len(s.move.remaining) == 0 && !s.qaDirectMob(n, from, n.location()) {
+					if next := t.campus.findTarget(s, trip.step, now, true); next != nil {
+						trip.target = next
+					}
+				}
 			}
 			return true, err
 		}
