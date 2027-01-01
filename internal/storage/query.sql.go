@@ -151,7 +151,7 @@ const addInterludeStack = `-- name: AddInterludeStack :one
 UPDATE interlude_items i SET quantity=i.quantity+$5::integer
 FROM interlude_characters c WHERE c.object_id=i.character_id AND i.character_id=$1
 AND c.owner_name=$2 AND i.object_id=$3 AND i.item_id=$4 AND $5::integer>0
-RETURNING i.object_id, i.character_id, i.item_id, i.quantity, i.equipped_slot, i.enchant_level
+RETURNING i.object_id, i.character_id, i.item_id, i.quantity, i.equipped_slot, i.enchant_level, i.shadow_minutes, i.shadow_tick_ms
 `
 
 type AddInterludeStackParams struct {
@@ -178,6 +178,8 @@ func (q *Queries) AddInterludeStack(ctx context.Context, arg AddInterludeStackPa
 		&i.Quantity,
 		&i.EquippedSlot,
 		&i.EnchantLevel,
+		&i.ShadowMinutes,
+		&i.ShadowTickMs,
 	)
 	return i, err
 }
@@ -1605,8 +1607,8 @@ func (q *Queries) EquipPet(ctx context.Context, arg EquipPetParams) (int64, erro
 }
 
 const expireShadowWeapon = `-- name: ExpireShadowWeapon :execrows
-DELETE FROM interlude_items i USING interlude_characters c, interlude_shadow_weapons w
-WHERE i.object_id=$1 AND w.object_id=i.object_id AND w.minutes=$2::int
+DELETE FROM interlude_items i USING interlude_characters c
+WHERE i.object_id=$1 AND i.shadow_minutes=$2::int AND i.shadow_minutes>0
 AND i.character_id=$3 AND c.object_id=i.character_id AND c.owner_name=$4
 `
 
@@ -2465,7 +2467,7 @@ func (q *Queries) LinkPortalPlayer(ctx context.Context, arg LinkPortalPlayerPara
 }
 
 const listInterludeItems = `-- name: ListInterludeItems :many
-SELECT i.object_id, i.character_id, i.item_id, i.quantity, i.equipped_slot, i.enchant_level FROM interlude_items i JOIN interlude_characters c ON c.object_id=i.character_id
+SELECT i.object_id, i.character_id, i.item_id, i.quantity, i.equipped_slot, i.enchant_level, i.shadow_minutes, i.shadow_tick_ms FROM interlude_items i JOIN interlude_characters c ON c.object_id=i.character_id
 WHERE c.owner_name=$1 ORDER BY i.object_id
 `
 
@@ -2485,6 +2487,8 @@ func (q *Queries) ListInterludeItems(ctx context.Context, ownerName string) ([]I
 			&i.Quantity,
 			&i.EquippedSlot,
 			&i.EnchantLevel,
+			&i.ShadowMinutes,
+			&i.ShadowTickMs,
 		); err != nil {
 			return nil, err
 		}
@@ -2739,7 +2743,7 @@ func (q *Queries) LoadVisibleLoot(ctx context.Context) ([]json.RawMessage, error
 }
 
 const lockArmorItems = `-- name: LockArmorItems :many
-SELECT i.object_id, i.character_id, i.item_id, i.quantity, i.equipped_slot, i.enchant_level FROM interlude_items i
+SELECT i.object_id, i.character_id, i.item_id, i.quantity, i.equipped_slot, i.enchant_level, i.shadow_minutes, i.shadow_tick_ms FROM interlude_items i
 JOIN interlude_characters c ON c.object_id=i.character_id
 WHERE c.owner_name=$1 AND i.character_id=$2
 AND (i.equipped_slot IN (10,11) OR i.object_id=$3)
@@ -2768,6 +2772,8 @@ func (q *Queries) LockArmorItems(ctx context.Context, arg LockArmorItemsParams) 
 			&i.Quantity,
 			&i.EquippedSlot,
 			&i.EnchantLevel,
+			&i.ShadowMinutes,
+			&i.ShadowTickMs,
 		); err != nil {
 			return nil, err
 		}
@@ -2810,7 +2816,7 @@ func (q *Queries) LockBotAid(ctx context.Context, arg LockBotAidParams) (time.Ti
 }
 
 const lockBowItems = `-- name: LockBowItems :many
-SELECT i.object_id, i.character_id, i.item_id, i.quantity, i.equipped_slot, i.enchant_level FROM interlude_items i
+SELECT i.object_id, i.character_id, i.item_id, i.quantity, i.equipped_slot, i.enchant_level, i.shadow_minutes, i.shadow_tick_ms FROM interlude_items i
 JOIN interlude_characters c ON c.object_id=i.character_id
 WHERE c.owner_name=$1 AND i.character_id=$2
 AND (i.equipped_slot IN (7,8) OR i.object_id=$3)
@@ -2839,6 +2845,8 @@ func (q *Queries) LockBowItems(ctx context.Context, arg LockBowItemsParams) ([]I
 			&i.Quantity,
 			&i.EquippedSlot,
 			&i.EnchantLevel,
+			&i.ShadowMinutes,
+			&i.ShadowTickMs,
 		); err != nil {
 			return nil, err
 		}
@@ -2872,7 +2880,7 @@ func (q *Queries) LockClan(ctx context.Context, leader int32) (InterludeClan, er
 }
 
 const lockDestinyStock = `-- name: LockDestinyStock :many
-SELECT object_id, character_id, item_id, quantity, equipped_slot, enchant_level FROM interlude_items WHERE character_id=$1 AND equipped_slot=-1
+SELECT object_id, character_id, item_id, quantity, equipped_slot, enchant_level, shadow_minutes, shadow_tick_ms FROM interlude_items WHERE character_id=$1 AND equipped_slot=-1
 AND (item_id IN (57,1061,1831,79,97,171,175,210,234,268,287,2626,7883,7889,7893,7901,1460,5011,5904,5905)
  OR item_id BETWEEN 4287 AND 4295 OR item_id BETWEEN 4397 AND 4399 OR item_id BETWEEN 4665 AND 4673 OR item_id BETWEEN 6007 AND 6034
  OR item_id BETWEEN 6317 AND 6322 OR item_id BETWEEN 7587 AND 7599 OR item_id BETWEEN 7677 AND 7679)
@@ -2895,6 +2903,8 @@ func (q *Queries) LockDestinyStock(ctx context.Context, characterID int32) ([]In
 			&i.Quantity,
 			&i.EquippedSlot,
 			&i.EnchantLevel,
+			&i.ShadowMinutes,
+			&i.ShadowTickMs,
 		); err != nil {
 			return nil, err
 		}
@@ -2910,7 +2920,7 @@ func (q *Queries) LockDestinyStock(ctx context.Context, characterID int32) ([]In
 }
 
 const lockDutyItems = `-- name: LockDutyItems :many
-SELECT object_id, character_id, item_id, quantity, equipped_slot, enchant_level FROM interlude_items WHERE character_id=$1
+SELECT object_id, character_id, item_id, quantity, equipped_slot, enchant_level, shadow_minutes, shadow_tick_ms FROM interlude_items WHERE character_id=$1
 AND (item_id BETWEEN 2633 AND 2646 OR item_id IN (3027,7562))
 ORDER BY object_id FOR UPDATE
 `
@@ -2931,6 +2941,8 @@ func (q *Queries) LockDutyItems(ctx context.Context, characterID int32) ([]Inter
 			&i.Quantity,
 			&i.EquippedSlot,
 			&i.EnchantLevel,
+			&i.ShadowMinutes,
+			&i.ShadowTickMs,
 		); err != nil {
 			return nil, err
 		}
@@ -2946,7 +2958,7 @@ func (q *Queries) LockDutyItems(ctx context.Context, characterID int32) ([]Inter
 }
 
 const lockDwarfStock = `-- name: LockDwarfStock :many
-SELECT object_id, character_id, item_id, quantity, equipped_slot, enchant_level FROM interlude_items WHERE character_id=$1 AND equipped_slot=-1
+SELECT object_id, character_id, item_id, quantity, equipped_slot, enchant_level, shadow_minutes, shadow_tick_ms FROM interlude_items WHERE character_id=$1 AND equipped_slot=-1
 AND (item_id IN (57,1866,1868,3031,1661,7546,7547,1867,2916,3023,3024,3025,3030,3428,6622,7562,7607,7608,6500,6503,6507,6511,7621,7622,7623,7624,7625,7626,7627,7628)
  OR item_id BETWEEN 2784 AND 2809 OR item_id BETWEEN 2864 AND 2878
  OR item_id BETWEEN 3119 AND 3139 OR item_id BETWEEN 3238 AND 3275
@@ -2970,6 +2982,8 @@ func (q *Queries) LockDwarfStock(ctx context.Context, characterID int32) ([]Inte
 			&i.Quantity,
 			&i.EquippedSlot,
 			&i.EnchantLevel,
+			&i.ShadowMinutes,
+			&i.ShadowTickMs,
 		); err != nil {
 			return nil, err
 		}
@@ -2985,7 +2999,7 @@ func (q *Queries) LockDwarfStock(ctx context.Context, characterID int32) ([]Inte
 }
 
 const lockEnchantItems = `-- name: LockEnchantItems :many
-SELECT i.object_id, i.character_id, i.item_id, i.quantity, i.equipped_slot, i.enchant_level FROM interlude_items i
+SELECT i.object_id, i.character_id, i.item_id, i.quantity, i.equipped_slot, i.enchant_level, i.shadow_minutes, i.shadow_tick_ms FROM interlude_items i
 JOIN interlude_characters c ON c.object_id=i.character_id
 WHERE c.object_id=$1 AND c.owner_name=$2
  AND i.object_id IN ($3,$4)
@@ -3020,6 +3034,8 @@ func (q *Queries) LockEnchantItems(ctx context.Context, arg LockEnchantItemsPara
 			&i.Quantity,
 			&i.EquippedSlot,
 			&i.EnchantLevel,
+			&i.ShadowMinutes,
+			&i.ShadowTickMs,
 		); err != nil {
 			return nil, err
 		}
@@ -3085,7 +3101,7 @@ func (q *Queries) LockGludio(ctx context.Context, lord sql.NullInt32) (Interlude
 }
 
 const lockKnightQuestItems = `-- name: LockKnightQuestItems :many
-SELECT object_id, character_id, item_id, quantity, equipped_slot, enchant_level FROM interlude_items WHERE character_id=$1
+SELECT object_id, character_id, item_id, quantity, equipped_slot, enchant_level, shadow_minutes, shadow_tick_ms FROM interlude_items WHERE character_id=$1
 AND (item_id BETWEEN 1161 AND 1179 OR item_id=1271)
 ORDER BY object_id FOR UPDATE
 `
@@ -3106,6 +3122,8 @@ func (q *Queries) LockKnightQuestItems(ctx context.Context, characterID int32) (
 			&i.Quantity,
 			&i.EquippedSlot,
 			&i.EnchantLevel,
+			&i.ShadowMinutes,
+			&i.ShadowTickMs,
 		); err != nil {
 			return nil, err
 		}
@@ -3121,7 +3139,7 @@ func (q *Queries) LockKnightQuestItems(ctx context.Context, characterID int32) (
 }
 
 const lockMarketBag = `-- name: LockMarketBag :many
-SELECT object_id, character_id, item_id, quantity, equipped_slot, enchant_level FROM interlude_items WHERE character_id=$1 ORDER BY object_id FOR UPDATE
+SELECT object_id, character_id, item_id, quantity, equipped_slot, enchant_level, shadow_minutes, shadow_tick_ms FROM interlude_items WHERE character_id=$1 ORDER BY object_id FOR UPDATE
 `
 
 func (q *Queries) LockMarketBag(ctx context.Context, characterID int32) ([]InterludeItem, error) {
@@ -3140,6 +3158,8 @@ func (q *Queries) LockMarketBag(ctx context.Context, characterID int32) ([]Inter
 			&i.Quantity,
 			&i.EquippedSlot,
 			&i.EnchantLevel,
+			&i.ShadowMinutes,
+			&i.ShadowTickMs,
 		); err != nil {
 			return nil, err
 		}
@@ -3237,7 +3257,7 @@ func (q *Queries) LockQuestActor(ctx context.Context, arg LockQuestActorParams) 
 }
 
 const lockTrialItems = `-- name: LockTrialItems :many
-SELECT object_id, character_id, item_id, quantity, equipped_slot, enchant_level FROM interlude_items WHERE character_id=$1
+SELECT object_id, character_id, item_id, quantity, equipped_slot, enchant_level, shadow_minutes, shadow_tick_ms FROM interlude_items WHERE character_id=$1
 AND (item_id BETWEEN 2734 AND 2761 OR item_id BETWEEN 2810 AND 2820 OR item_id IN (57,7562))
 ORDER BY object_id FOR UPDATE
 `
@@ -3258,6 +3278,8 @@ func (q *Queries) LockTrialItems(ctx context.Context, characterID int32) ([]Inte
 			&i.Quantity,
 			&i.EquippedSlot,
 			&i.EnchantLevel,
+			&i.ShadowMinutes,
+			&i.ShadowTickMs,
 		); err != nil {
 			return nil, err
 		}
@@ -3643,7 +3665,7 @@ SELECT c.object_id,57,$3::integer FROM interlude_characters c
 WHERE c.object_id=$1 AND owner_name=$2 AND $3::integer>0
 ON CONFLICT(character_id,item_id) WHERE item_id=57
 DO UPDATE SET quantity=interlude_items.quantity+excluded.quantity
-RETURNING object_id, character_id, item_id, quantity, equipped_slot, enchant_level
+RETURNING object_id, character_id, item_id, quantity, equipped_slot, enchant_level, shadow_minutes, shadow_tick_ms
 `
 
 type PickInterludeAdenaParams struct {
@@ -3662,6 +3684,8 @@ func (q *Queries) PickInterludeAdena(ctx context.Context, arg PickInterludeAdena
 		&i.Quantity,
 		&i.EquippedSlot,
 		&i.EnchantLevel,
+		&i.ShadowMinutes,
+		&i.ShadowTickMs,
 	)
 	return i, err
 }
@@ -3675,7 +3699,7 @@ WHERE b.amount>0
 ORDER BY c.object_id
 ON CONFLICT(character_id,item_id) WHERE item_id=57
 DO UPDATE SET quantity=interlude_items.quantity+excluded.quantity
-RETURNING object_id, character_id, item_id, quantity, equipped_slot, enchant_level
+RETURNING object_id, character_id, item_id, quantity, equipped_slot, enchant_level, shadow_minutes, shadow_tick_ms
 `
 
 func (q *Queries) PickInterludeAdenaBatch(ctx context.Context, entries json.RawMessage) ([]InterludeItem, error) {
@@ -3694,6 +3718,8 @@ func (q *Queries) PickInterludeAdenaBatch(ctx context.Context, entries json.RawM
 			&i.Quantity,
 			&i.EquippedSlot,
 			&i.EnchantLevel,
+			&i.ShadowMinutes,
+			&i.ShadowTickMs,
 		); err != nil {
 			return nil, err
 		}
@@ -4604,10 +4630,10 @@ func (q *Queries) SetGludioDefences(ctx context.Context, arg SetGludioDefencesPa
 }
 
 const setShadowMinutes = `-- name: SetShadowMinutes :execrows
-UPDATE interlude_shadow_weapons w SET minutes=$1,tick_ms=$2
-FROM interlude_items i JOIN interlude_characters c ON c.object_id=i.character_id
-WHERE w.object_id=$3 AND i.object_id=w.object_id AND c.object_id=$4
-AND c.owner_name=$5 AND w.minutes=$6::int
+UPDATE interlude_items i SET shadow_minutes=$1,shadow_tick_ms=$2
+FROM interlude_characters c
+WHERE i.object_id=$3 AND c.object_id=i.character_id AND c.object_id=$4
+AND c.owner_name=$5 AND i.shadow_minutes=$6::int
 `
 
 type SetShadowMinutesParams struct {
@@ -4684,17 +4710,6 @@ func (q *Queries) SetTutorialReminder(ctx context.Context, arg SetTutorialRemind
 		return 0, err
 	}
 	return result.RowsAffected()
-}
-
-const shadowWeapon = `-- name: ShadowWeapon :one
-SELECT object_id, minutes, tick_ms FROM interlude_shadow_weapons WHERE object_id=$1
-`
-
-func (q *Queries) ShadowWeapon(ctx context.Context, objectID int32) (InterludeShadowWeapon, error) {
-	row := q.db.QueryRowContext(ctx, shadowWeapon, objectID)
-	var i InterludeShadowWeapon
-	err := row.Scan(&i.ObjectID, &i.Minutes, &i.TickMs)
-	return i, err
 }
 
 const siegeClans = `-- name: SiegeClans :many
@@ -4970,7 +4985,7 @@ const storeInterludeLoot = `-- name: StoreInterludeLoot :one
 INSERT INTO interlude_items(character_id,item_id,quantity)
 SELECT c.object_id,$3::integer,$4::integer FROM interlude_characters c
 WHERE c.object_id=$1 AND c.owner_name=$2 AND $4::integer>0
-RETURNING object_id, character_id, item_id, quantity, equipped_slot, enchant_level
+RETURNING object_id, character_id, item_id, quantity, equipped_slot, enchant_level, shadow_minutes, shadow_tick_ms
 `
 
 type StoreInterludeLootParams struct {
@@ -4995,6 +5010,8 @@ func (q *Queries) StoreInterludeLoot(ctx context.Context, arg StoreInterludeLoot
 		&i.Quantity,
 		&i.EquippedSlot,
 		&i.EnchantLevel,
+		&i.ShadowMinutes,
+		&i.ShadowTickMs,
 	)
 	return i, err
 }

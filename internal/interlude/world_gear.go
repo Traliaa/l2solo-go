@@ -210,7 +210,7 @@ func (s *play) gearEvaluator() func(*held) int64 {
 	return func(v *held) int64 {
 		d := v.def
 		slot := d.slot
-		if v.EquippedSlot >= 0 || slot < 0 || slot >= 13 || d.category == 3 || d.stackable || d.lure || d.nonCombatRod || d.petRestricted || d.petSpecies != "" || d.potion != nil || !wearableGrade(d.grade, base.level) {
+		if v.EquippedSlot >= 0 || slot < 0 || slot >= 13 || d.category == 3 || d.stackable || d.lure || d.nonCombatRod || d.petRestricted && !s.recoverShadowWeapon(v) || d.petSpecies != "" || d.potion != nil || !wearableGrade(d.grade, base.level) {
 			return 0
 		}
 		// A drop or crafted item must meet the same class restrictions

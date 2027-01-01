@@ -277,12 +277,14 @@ type InterludeGmEvent struct {
 }
 
 type InterludeItem struct {
-	ObjectID     int32 `json:"object_id"`
-	CharacterID  int32 `json:"character_id"`
-	ItemID       int32 `json:"item_id"`
-	Quantity     int32 `json:"quantity"`
-	EquippedSlot int32 `json:"equipped_slot"`
-	EnchantLevel int32 `json:"enchant_level"`
+	ObjectID      int32 `json:"object_id"`
+	CharacterID   int32 `json:"character_id"`
+	ItemID        int32 `json:"item_id"`
+	Quantity      int32 `json:"quantity"`
+	EquippedSlot  int32 `json:"equipped_slot"`
+	EnchantLevel  int32 `json:"enchant_level"`
+	ShadowMinutes int32 `json:"shadow_minutes"`
+	ShadowTickMs  int32 `json:"shadow_tick_ms"`
 }
 
 type InterludeMacro struct {
@@ -350,12 +352,6 @@ type InterludeRaidTimer struct {
 type InterludeRecipe struct {
 	CharacterID int32 `json:"character_id"`
 	RecipeID    int32 `json:"recipe_id"`
-}
-
-type InterludeShadowWeapon struct {
-	ObjectID int32 `json:"object_id"`
-	Minutes  int32 `json:"minutes"`
-	TickMs   int32 `json:"tick_ms"`
 }
 
 type InterludeShortcut struct {
