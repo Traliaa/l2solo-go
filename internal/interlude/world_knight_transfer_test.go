@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -67,7 +68,7 @@ func trainFirstTransfer(t *testing.T, s *play, dir string) {
 // The quest defeat events remain fixtures. Never create proof items,
 // edit quest state or set a promotion.
 func TestOrdinaryTransferCT0(t *testing.T) {
-	for _, q := range []int32{402, 404, 406, 407, 410, 411, 414} {
+	for _, q := range []int32{402, 404, 405, 406, 407, 410, 411, 414} {
 		t.Run(fmt.Sprint(q), func(t *testing.T) { checkTransferCT0(t, q) })
 	}
 }
@@ -82,6 +83,9 @@ func checkTransferCT0(t *testing.T, quest int32) {
 	case 404:
 		parent, child, className, owner = 10, 11, "HumanWizard", "w1_starter_4"
 		folders = map[int32]string{30391: "default", 30409: "default", 30410: "default", 30411: "default", 30412: "default", 30413: "default", 30037: "villagemaster"}
+	case 405:
+		parent, child, className, owner = 10, 15, "Cleric", "w1_starter_9"
+		folders = map[int32]string{30022: "healer", 30030: "healer", 30253: "merchant", 30333: "guard", 30408: "default", 30017: "default", 30037: "villagemaster"}
 	case 406:
 		parent, child, className, owner = 18, 19, "ElvenKnight", "w1_starter_5"
 		folders = map[int32]string{30327: "trainer", 30317: "trainer", 30288: "villagemaster"}
@@ -176,6 +180,16 @@ func checkTransferCT0(t *testing.T, quest int32) {
 		for id := int32(1280); id <= 1292; id++ {
 			items = append(items, id)
 		}
+	case 405:
+		g.report.ClericQuest = true
+		g.clericPages = map[string]string{}
+		for file, html := range readPages(filepath.Join(dir, "scripts/quests", clericQuest, "*.htm")) {
+			g.clericPages[strings.TrimSuffix(file, ".htm")] = html
+		}
+		must(g.loadLevian(root))
+		for id := int32(firstLetter); id <= markOfFate; id++ {
+			items = append(items, id)
+		}
 	case 406, 407:
 		g.report.ElvenPaths = true
 		g.pathPages = readPages(filepath.Join(dir, "scripts/quests", map[int32]string{406: elfKnightName, 407: elfScoutName}[quest], "*.htm"))
@@ -224,7 +238,11 @@ func checkTransferCT0(t *testing.T, quest int32) {
 	campus := &courseMap{racial: true, populationSecond: true, knight: true, byID: map[int32][]*npc{}}
 	visible := map[int32]*npc{}
 	for id, folder := range folders {
-		page, e := os.ReadFile(filepath.Join(dir, "html", folder, fmt.Sprintf("%d.htm", id)))
+		path := filepath.Join(dir, "html", folder, fmt.Sprintf("%d.htm", id))
+		if folder == "healer" {
+			path = filepath.Join(dir, "scripts/ai/others/HealerTrainer", fmt.Sprintf("%d.html", id))
+		}
+		page, e := os.ReadFile(path)
 		must(e)
 		kind := "Folk"
 		switch id {
@@ -296,7 +314,7 @@ func checkTransferCT0(t *testing.T, quest int32) {
 	}
 	promote := func(master, proof int32) {
 		t.Helper()
-		wantSP := startSP + map[int32]int64{402: 1500, 404: 2020, 406: 2280, 407: 1000, 410: 1500, 411: 3930, 414: 2360}[quest]
+		wantSP := startSP + map[int32]int64{402: 1500, 404: 2020, 405: 5610, 406: 2280, 407: 1000, 410: 1500, 411: 3930, 414: 2360}[quest]
 		step := s.careerStep(campus)
 		if step.npc != master || len(step.commands) != 3 || s.selected.ClassID != parent || s.count(proof) != 1 || s.count(8869) != 0 || s.selected.Xp != startXP+3200 || int64(s.selected.Sp) != wantSP {
 			t.Fatal("before transfer", quest, step.npc, s.selected.ClassID, s.count(proof), s.count(8869), s.selected.Xp, s.selected.Sp)
@@ -313,6 +331,45 @@ func checkTransferCT0(t *testing.T, quest int32) {
 		if s.selected.ClassID != child || s.count(proof) != 0 || s.count(8869) != 15 || s.careerStep(campus).npc != 0 || s.selected.Xp != startXP+3200 || int64(s.selected.Sp) != wantSP {
 			t.Fatal("transfer replay", quest, s.selected.ClassID, s.count(proof), s.count(8869), s.selected.Xp, s.selected.Sp)
 		}
+	}
+	if quest == 405 {
+		// Stage 1 has multiple independent talks. Resume between them and
+		// ensure that the detour to Praga does not lose the three books.
+		for _, id := range []int32{30022, 30253, 30030, 30333} {
+			visit(id)
+			login()
+		}
+		if s.journal[405] != 1 || s.count(1195) != 3 || s.count(1194) != 1 || s.count(1199) != 1 || s.count(1198) != 0 {
+			t.Fatal("cleric books", s.journal[405], s.count(1195), s.count(1194), s.count(1199))
+		}
+		step := s.careerStep(campus)
+		if !slices.Equal(step.mobs, []int32{20026, 20029}) {
+			t.Fatal("cleric objective", step.mobs)
+		}
+		for _, id := range step.mobs {
+			must(s.clericEvent(id, clericKill, nil))
+		}
+		login()
+		if s.count(1198) != 1 {
+			t.Fatal("pendant", s.count(1198))
+		}
+		for i, id := range []int32{30333, 30022, 30408, 30017, 30408, 30022} {
+			if s.journal[405] != int32(i+1) {
+				t.Fatal("cleric stage", i, s.journal[405])
+			}
+			visit(id)
+			login()
+		}
+		if s.journal[405] != 0 {
+			t.Fatal("cleric active", s.journal[405])
+		}
+		for id := int32(firstLetter); id < markOfFate; id++ {
+			if s.count(id) != 0 {
+				t.Fatal("retained cleric item", id)
+			}
+		}
+		promote(30037, markOfFate)
+		return
 	}
 	if quest >= 406 {
 		stages := map[int32][]int32{
