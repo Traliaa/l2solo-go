@@ -64,6 +64,7 @@ def build():
     assert len(trials) == 31
     proofs = dict(enumerate(PROOF, 401))
     evidence = []
+    conditions = []
     masters = {}
     for q in [*range(401, 419), *range(211, 234)]:
         key, src = next((k, v) for k, v in files.items() if k.startswith(f'Q{q:05}_'))
@@ -77,6 +78,19 @@ def build():
             args = re.findall(method + r'\((.*?)\);', src, re.S)
             tokens = [a.strip() for arg in args for a in arg.split(',')]
             return ', '.join(dict.fromkeys(values.get(a, a) for a in tokens)) or '—'
+
+        checks = re.findall(r'getQuestItemsCount\(player, (\w+)\)\s*(==|!=|>=|<=|>|<)\s*(\d+)\b', src)
+        tests = [f'{values.get(i, i)} {op} {n}' for i, op, n in checks]
+        args = re.findall(r'(hasQuestItems|hasAtLeastOneQuestItem|takeItems|getQuestItemsCount)\(player, ([^)]+)\)', src)
+        required = []
+        for method, raw in args:
+            fields = raw.split(',') if method.startswith('has') else [raw.split(',')[0]]
+            for field in fields:
+                name = field.strip()
+                required.append(values.get(name, name))
+        items = ', '.join(dict.fromkeys(required)) or '—'
+        predicates = ', '.join(dict.fromkeys(tests)) or '—'
+        conditions.append(f'|{q}|{ids("addTalkId")}|{items}|{predicates}|')
 
         handins = []
         for m in re.finditer(r'giveItems\(player, ' + item + r'\b', src):
@@ -117,27 +131,28 @@ def build():
             status = 'есть план первой, вторую сверить'
         if first in SCENARIO:
             status = f'сценарий до {first}, стоп Q{SCENARIO[first]} до смены'
+        start_check = 'packet' if base in (25, 38, 49) else 'packet + ordinary'
         marks = '/'.join(str(proofs[x]) for x in qs)
         stages = '/'.join(map(str, qs))
         skills = '/'.join(str(trees[i][1]) for i in (base, first, second))
         m1, m2 = master(1, [q]), master(2, qs)
-        rows.append(f'|{label(base)}|Q{q} → {proofs[q]} → {label(first)}|{stages}|'
+        rows.append(f'|{label(base)}|{start_check}|Q{q} → {proofs[q]} → {label(first)}|{stages}|'
                     f'{marks} → {label(second)}|{m1} / {m2}|{skills}|{gates}|{status}|')
 
     if len(allowed) != 26 or len(planned) != 9:
         raise ValueError('update coverage counts')
-    return '\n'.join(rows), '\n'.join(evidence), '\n'.join(
+    return '\n'.join(rows), '\n'.join(evidence), '\n'.join(conditions), '\n'.join(
         f'|{k}|{v}|' for k, v in sorted(masters.items()))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true')
-    rows, evidence, masters = build()
+    rows, evidence, conditions, masters = build()
     output = DOC / 'CT0_BOT_ROUTES.md'
     result = f"""# Interlude 0.1.27 · маршруты обычных ботов
 
-Срез планировщика на 0582d69. Пересборка из корня проекта через
+Проверка допуска по исходникам текущей ветки. Пересборка из корня проекта через
 `python3 docs/ct0_routes.py`, сверка без записи с флагом `--check`.
 Источник иерархии — PlayerClass.java и skillTrees. Для 31 цели использованы тройки из
 [таблицы испытаний](ADVANCED_PROFESSIONS.md). Скрипт проверяет родителя по XML,
@@ -146,7 +161,7 @@ def main():
 
 ## Контрольные точки
 
-- 1–19. Только исходная экипировка и добыча. Фиксировать NPC, добычу, расходы и повторный вход. Серверный [тест урока](../internal/interlude/tutorial_memo_test.go) охватывает 0, 18, 31, 44, 53 на старте. В варианте packet урон задаётся через land. В ordinary проверяются выбор наставника, бой через coursePulse и tick, подбор, обмен и повторный вход. Гремлин и наставник заданы в области видимости, поверхность плоская, броски фиксированы. Автономный путь до 19 не подтверждён.
+- 1–19. Только исходная экипировка и добыча. Фиксировать NPC, добычу, расходы и повторный вход. Серверный [тест урока](../internal/interlude/tutorial_memo_test.go) охватывает девять классов через packet с заданным уроном через land. В ordinary для 0, 10, 18, 31, 44, 53 проверяются выбор наставника, бой через coursePulse и tick, подбор, обмен, сдача письма и повторный вход. У 25, 38, 49 нет слота в world_one_population.sql. Гремлин и наставник заданы в области видимости, поверхность плоская, броски фиксированы. Автономный путь до 19 не подтверждён.
 - 19–20. Взять первый квест, исполнить условия, сдать, получить знак. У подходящего мастера с уровня 20 проверить расход знака и класс после повторного входа.
 - 20–39. Обучение за накопленные SP, фактическое оружие, броня и расходники. Начинать испытания с 35, 37, 39 при выполнении условий Java. Возврат после смерти и после разрыва проверять до и после выдачи знаков.
 - 39–40+. Сдать испытания. Для перехода нужны три знака, подходящий родитель, уровень от 40 и разрешённый мастер. Проверить списания, сохранение класса, навыки и следующий бой без повторных наград.
@@ -172,8 +187,8 @@ SQL I и SQL II показывают наличие пары стартовог�
 родителей 4, 11, 15, 19, 22, 32, 35, 45, 56. Конкретный выбор зависит от конфигурации,
 доступных шаблонов, уже принятых испытаний и номера бота.
 
-|Старт|19–20 квест → знак → класс|35/37/39|40+ знаки → класс|Скрипты мастеров|Деревья|SQL I / Go II / SQL II|Свидетельство или пробел|
-|---|---|---|---|---|---|---|---|
+|Старт|Q999, тест|19–20 квест → знак → класс|35/37/39|40+ знаки → класс|Скрипты мастеров|Деревья|SQL I / Go II / SQL II|Свидетельство или пробел|
+|---|---|---|---|---|---|---|---|---|
 {rows}
 
 ## Квесты
@@ -186,6 +201,20 @@ SQL I и SQL II показывают наличие пары стартовог�
 |ID|Java|Старт|Цели убийств|Сдача|Знак|
 |---|---|---|---|---|---|
 {evidence}
+
+## Промежуточные диалоги и предметы
+
+NPC перечислены по addTalkId. В третьем столбце собраны аргументы hasQuestItems,
+hasAtLeastOneQuestItem, getQuestItemsCount и takeItems. В последнем показаны
+прямые сравнения количества с числом. В Q402 предел в 10 ожерелий ограничивает
+выпадение. Для 1171 порог 10 управляет звуком, а 12 — добычей и сдачей. Расход при сдаче проверяется отдельно. Альтернативы и повторы
+объединены. Выражения с переменными и массивами нужно раскрывать на конкретной
+ветви. Проверки через суммы, экипировку и локальные переменные в последнем
+столбце не отражены.
+
+|ID|NPC разговора|Проверка или списание|Условия количества|
+|---|---|---|---|
+{conditions}
 
 ## Зарегистрированные мастера
 

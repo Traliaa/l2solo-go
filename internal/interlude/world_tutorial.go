@@ -1,6 +1,7 @@
 package interlude
 
 import (
+	"fmt"
 	"strings"
 	"time"
 )
@@ -8,7 +9,7 @@ import (
 // Q00999 is local to the starter area. Never travel back across the world
 // to chase a missing helper or divert the party to a distant gremlin.
 func (s *play) nearbyTutorial(m *courseMap, now time.Time) *courseTrip {
-	if !m.racial || s.qaPilot || !s.worldBot || s.localMapBot || s.game.server.ID != 1 || s.game.tutorial == nil || s.quest.Stage >= 3 || !strings.HasPrefix(s.user, "w1_starter_") || !s.ownsCharacter() || s.activeSlot != 0 || s.game.geo == nil {
+	if !m.racial || s.qaPilot || !s.worldBot || s.localMapBot || s.game.server.ID != 1 || s.game.tutorial == nil || s.quest.Stage >= 4 || !strings.HasPrefix(s.user, "w1_starter_") || !s.ownsCharacter() || s.activeSlot != 0 || s.game.geo == nil {
 		return nil
 	}
 	tpl := s.base()
@@ -20,10 +21,17 @@ func (s *play) nearbyTutorial(m *courseMap, now time.Time) *courseTrip {
 	}
 	from := position(s.selected)
 	step := courseStep{}
-	if s.quest.Stage == 0 || s.count(6353) > 0 {
+	if s.quest.Stage == 0 || s.quest.Stage == 3 || s.count(6353) > 0 {
 		for _, v := range lessons {
 			if v.race == tpl.race && (v.race != 0 || (v.helper == 30009) == (tpl.class == 0)) {
 				step.npc = v.helper
+				if s.quest.Stage == 3 {
+					if s.count(v.letter) == 0 {
+						return nil
+					}
+					step.npc = v.master
+					step.commands = []string{fmt.Sprintf("Script Q00999_T0Tutorial %d_02", v.master)}
+				}
 				break
 			}
 		}
