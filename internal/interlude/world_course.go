@@ -134,6 +134,21 @@ func (s *play) careerStep(m *courseMap) courseStep {
 	return courseStep{}
 }
 
+// This only ranks an offer already filtered by available(). It never
+// authorizes crystallization of any inventory item.
+func (s *play) ordinaryCrystalLesson(v skillLearn) bool {
+	if v.ID != 248 || !v.NPC || v.Auto || len(v.Books) != 0 || s.qaPilot || !s.worldBot || s.localMapBot || s.game.server.ID != 1 || s.activeSlot != 0 || !s.ownsCharacter() || !strings.HasPrefix(s.user, "w1_starter_") {
+		return false
+	}
+	switch v.Level {
+	case 1:
+		return (s.selected.ClassID == 56 || s.selected.ClassID == 57) && v.Required == 20 && v.Cost == 3700
+	case 2:
+		return s.selected.ClassID == 57 && v.Required == 40 && v.Cost == 43000
+	}
+	return false
+}
+
 func (s *play) nextLesson() skillLearn {
 	var best skillLearn
 	priority := 100
@@ -156,7 +171,7 @@ func (s *play) nextLesson() skillLearn {
 		switch v.ID {
 		case 248:
 			eligible := s.qaArtisan() && v.Level == 1 || s.qaWarsmith() && (v.Level == 1 || v.Level == 2)
-			if !eligible || v.Def.Mode != "P" {
+			if (!eligible && !s.ordinaryCrystalLesson(v)) || v.Def.Mode != "P" {
 				continue
 			}
 			score = 0
