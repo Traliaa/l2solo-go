@@ -47,7 +47,11 @@ func loadKnightSpawn(t *testing.T, g *Game, root string, n *npc) {
 		}
 	}
 	var spawns spawnList
-	must(readDataXML(filepath.Join(root, "data/spawns/Others/19_21.xml"), &spawns))
+	source := "19_21.xml"
+	if n.data.ID == 20058 {
+		source = "19_22.xml"
+	}
+	must(readDataXML(filepath.Join(root, "data/spawns/Others", source), &spawns))
 	n.respawn = 0
 	for _, group := range spawns.Groups {
 		for _, v := range group.NPCs {

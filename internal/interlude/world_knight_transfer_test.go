@@ -762,6 +762,7 @@ func transferSession(t *testing.T, quest int32, shadow bool, followup func(*play
 	}
 	if generated {
 		now = time.Now()
+		checkShadowWalk(t, s, campus.byID[30288][0], now)
 		for i := 0; i < 8 && s.dutyHand() != 8821; i++ {
 			now = now.Add(200 * time.Millisecond)
 			must(party.pulse(now))
@@ -806,18 +807,20 @@ func transferSession(t *testing.T, quest int32, shadow bool, followup func(*play
 		if position(s.selected) != at || s.selected.Xp != xp+2034 || s.selected.Sp != sp+90 || s.count(57) != cash || s.selected.ClassID != 4 || s.base().level != 21 {
 			t.Fatal("field reconnect", position(s.selected), at, s.selected.Xp, s.selected.Sp, s.count(57))
 		}
-		now = knightRenewal(t, &party, now)
-		at = position(s.selected)
-		xp, sp, cash = s.selected.Xp, s.selected.Sp, s.count(57)
-		coupons, sword = s.count(8869), s.itemObject(8821)
-		left = remaining()
-		must(s.saveSkillState(ctx, now))
-		s.leave()
-		must(s.savePosition(ctx))
-		s = nil
-		login()
-		if s.base().level != 22 || position(s.selected) != at || s.selected.Xp != xp || s.selected.Sp != sp || s.count(57) != cash || s.count(8869) != coupons || s.itemObject(8821) != sword || remaining() != left || s.dutyHand() != 8821 || s.count(2369) != 1 {
-			t.Fatal("renewal reconnect", s.selected.Xp, s.selected.Sp, s.count(57), s.count(8869), s.dutyHand())
+		for _, goal := range []int32{22, 24} {
+			now = knightRenewal(t, &party, root, now, goal)
+			at = position(s.selected)
+			xp, sp, cash = s.selected.Xp, s.selected.Sp, s.count(57)
+			coupons, sword = s.count(8869), s.itemObject(8821)
+			left = remaining()
+			must(s.saveSkillState(ctx, now))
+			s.leave()
+			must(s.savePosition(ctx))
+			s = nil
+			login()
+			if s.base().level != goal || s.count(1097) != 0 || !slices.ContainsFunc(s.learned, func(d skillDefinition) bool { return d.ID == 70 && d.DisplayLevel == goal-20 }) || position(s.selected) != at || s.selected.Xp != xp || s.selected.Sp != sp || s.count(57) != cash || s.count(8869) != coupons || s.itemObject(8821) != sword || remaining() != left || s.dutyHand() != 8821 || s.count(2369) != 1 {
+				t.Fatal("renewal reconnect", goal, s.selected.Xp, s.selected.Sp, s.count(57), s.count(8869), s.dutyHand())
+			}
 		}
 		return
 	}

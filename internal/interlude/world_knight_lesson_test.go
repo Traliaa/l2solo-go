@@ -20,7 +20,7 @@ func TestOrdinaryKnightLessonCT0(t *testing.T) {
 	})
 }
 
-// Load just Drain Health and its first level-24 rank. No changes to the
+// Load just Drain Health through both level-24 ranks. No changes to the
 // character, its learned ranks or its balances are made by this fixture.
 func knightLessonNPCs(t *testing.T, s *play, root string) (*npc, *npc) {
 	t.Helper()
@@ -48,7 +48,7 @@ func knightLessonNPCs(t *testing.T, s *play, root string) (*npc, *npc) {
 	read("stats/skills/00000-00099.xml", &batch)
 	knight := g.classes[4]
 	for _, v := range tree.Trees[0].Skills {
-		if v.ID != 70 || v.Level > 3 {
+		if v.ID != 70 || v.Level > 4 {
 			continue
 		}
 		for _, d := range batch.Skills {
@@ -67,12 +67,12 @@ func knightLessonNPCs(t *testing.T, s *play, root string) (*npc, *npc) {
 			v.Def = d
 			break
 		}
-		if !firstCombatSkill(4, v.ID, v.Level) || !qaKnightSpell(4, v) || v.Def.Attack == nil || v.Def.Attack.drain <= 0 || !v.NPC || v.Auto || v.Level <= 2 && (v.Required != 20 || v.Cost != 2300) || v.Level == 3 && v.Required != 24 {
+		if !firstCombatSkill(4, v.ID, v.Level) || !qaKnightSpell(4, v) || v.Def.Attack == nil || v.Def.Attack.drain <= 0 || !v.NPC || v.Auto || v.Level <= 2 && (v.Required != 20 || v.Cost != 2300) || v.Level >= 3 && (v.Required != 24 || v.Cost != 5000) {
 			t.Fatal("invalid rank", v.Level)
 		}
 		knight.training = append(knight.training, v)
 	}
-	if len(knight.training) != 3 {
+	if len(knight.training) != 4 {
 		t.Fatal("missing Drain ranks")
 	}
 	g.classes[4] = knight
