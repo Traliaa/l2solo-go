@@ -93,29 +93,6 @@ func TestQAPathsChoice(t *testing.T) {
 	t.Logf("ordinary planner first keys=%v possible second targets=%v", slices.Sorted(maps.Keys(secondChoices)), slices.Sorted(maps.Keys(current)))
 }
 
-// Derive a test-only allocator in memory. Keep the SQL creation, overlap,
-// ownership and readiness checks. Never write a profile or the SQL files.
-func qaPathsSQL(t *testing.T) string {
-	t.Helper()
-	data, err := os.ReadFile("../../scripts/world_one_population.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	src := strings.ReplaceAll(string(data), "\r\n", "\n")
-	replace := func(needle, value string) {
-		t.Helper()
-		if strings.Count(src, needle) != 1 {
-			t.Fatal("unexpected population script", needle)
-		}
-		src = strings.Replace(src, needle, value, 1)
-	}
-	replace("FROM public.bot_profile WHERE server_id=1", `FROM (VALUES(1,'{"BotPopulation.enabled":"true","BotPopulation.maxPlayingPopulation":"57"}'::jsonb)) AS test_profile(server_id,settings) WHERE server_id=1`)
-	replace("(5,53,108644,-173947,-400)", `(5,53,108644,-173947,-400),
-   (6,25,46045,41251,-3440),(7,38,28295,11063,-4224),(8,49,-56733,-113459,-690)`)
-	replace("CASE WHEN i<=18 THEN 1+(i-4)%5 ELSE (i-19)%6 END", "(i-4)%9")
-	return src
-}
-
 func TestQAPathsPostgres(t *testing.T) {
 	if os.Getenv("TEST_TRIO_QA_PATHS") != "1" {
 		t.Skip("requires QA_PATHS cluster")
@@ -150,7 +127,31 @@ func TestQAPathsPostgres(t *testing.T) {
 	trio, err := os.ReadFile("../../scripts/world_one_trio.sql")
 	must(err)
 	exec(string(trio))
-	exec(qaPathsSQL(t))
+	population, err := os.ReadFile("../../scripts/world_one_population.sql")
+	must(err)
+	owner, err := db.Conn(ctx)
+	must(err)
+	defer func() { must(owner.Close()) }()
+	_, err = owner.ExecContext(ctx, "SET l2solo.nine_starters='on'")
+	must(err)
+	_, err = owner.ExecContext(ctx, string(population))
+	must(err)
+	_, err = owner.ExecContext(ctx, "RESET l2solo.nine_starters")
+	must(err)
+	// Legacy upgrade scripts must not silently revert this registry's
+	// admission rules or remove its owner-selected capability column.
+	for _, name := range []string{"world_one_racial_paths.sql", "world_one_second_paths.sql"} {
+		legacy, e := os.ReadFile("../../scripts/" + name)
+		must(e)
+		if _, e = owner.ExecContext(ctx, string(legacy)); e == nil || !strings.Contains(e.Error(), "SQLSTATE 42P16") {
+			t.Fatal("expected view incompatibility", name, e)
+		}
+		_, e = owner.ExecContext(ctx, "ROLLBACK")
+		must(e)
+	}
+	if _, err = owner.ExecContext(ctx, "SELECT public.world_wipe_registry('public.world_one_starters','public',false)"); err == nil || !strings.Contains(err.Error(), "Invalid registry schema") {
+		t.Fatal("six-class wipe must refuse nine-class registry", err)
+	}
 	alloc := func(a, b int) error {
 		tx, e := db.BeginTx(ctx, nil)
 		if e != nil {
@@ -161,7 +162,7 @@ func TestQAPathsPostgres(t *testing.T) {
 				t.Error(err)
 			}
 		}()
-		if _, e = tx.ExecContext(ctx, "SET LOCAL ROLE l2solo_game"); e != nil {
+		if _, e = tx.ExecContext(ctx, "SET LOCAL ROLE l2solo_game; SET LOCAL l2solo.nine_starters='off'"); e != nil {
 			return e
 		}
 		if _, e = tx.ExecContext(ctx, "SELECT public.ensure_world_one_starters($1,$2)", a, b); e != nil {
@@ -169,6 +170,10 @@ func TestQAPathsPostgres(t *testing.T) {
 		}
 		return tx.Commit()
 	}
+	if alloc(4, 4) == nil {
+		t.Fatal("disabled profile admitted a starter")
+	}
+	exec(`UPDATE bot_profile SET settings=settings||'{"BotPopulation.enabled":"true","BotPopulation.maxPlayingPopulation":"57"}'::jsonb WHERE server_id=1`)
 	for _, bounds := range [][2]int{{3, 4}, {4, 22}, {57, 58}} {
 		if alloc(bounds[0], bounds[1]) == nil {
 			t.Fatal("accepted invalid range", bounds)
@@ -183,7 +188,8 @@ func TestQAPathsPostgres(t *testing.T) {
 		must(alloc(12, 29))
 		rows, err := db.QueryContext(ctx, `SELECT r.slot,r.username,r.actor,r.name,c.class_id,c.pos_x,c.pos_y,c.pos_z
  FROM world_one_population_ready r JOIN interlude_characters c ON c.object_id=r.actor
- WHERE r.starter=c.class_id AND r.first_class=c.class_id AND c.xp=0 AND c.sp=0 ORDER BY r.slot`)
+ WHERE r.starter=c.class_id AND r.first_class=c.class_id AND r.normal_paths=(r.slot>3)
+ AND c.xp=0 AND c.sp=0 ORDER BY r.slot`)
 		must(err)
 		g := &Game{db: db, q: storage.New(db), active: map[string]bool{}, reference: midnight(time.Now())}
 		g.server.ID = 1
@@ -198,6 +204,13 @@ func TestQAPathsPostgres(t *testing.T) {
 			must(rows.Scan(&slot, &id.user, &id.id, &id.name, &id.class, &start.x, &start.y, &start.z))
 			if slot != len(ids)+1 || slot >= 4 && id.user != fmt.Sprintf("w1_starter_%d", slot) {
 				t.Fatal("unexpected identity", slot)
+			}
+			order := [...]int32{0, 10, 18, 31, 44, 53, 25, 38, 49}
+			if slot >= 4 && id.class != order[(slot-4)%len(order)] {
+				t.Fatal("wrong starter", slot, id.class)
+			}
+			if want, ok := map[int32]point{25: {46045, 41251, -3440}, 38: {28295, 11063, -4224}, 49: {-56733, -113459, -690}}[id.class]; ok && start != want {
+				t.Fatal("wrong mystic spawn", slot, start)
 			}
 			f, ok := g.classes[id.class]
 			if !ok {
@@ -234,6 +247,14 @@ func TestQAPathsPostgres(t *testing.T) {
 			second[branch]++
 		}
 		must(w.close())
+		if pass == 0 {
+			// A second installation cannot change the layout of an existing pool.
+			if _, err = owner.ExecContext(ctx, string(population)); err == nil {
+				t.Fatal("accepted reinstall")
+			}
+			_, err = owner.ExecContext(ctx, "ROLLBACK")
+			must(err)
+		}
 		for _, tpl := range starters {
 			if base[tpl.class] != 6 {
 				t.Fatal("starter distribution", base)
