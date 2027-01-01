@@ -489,9 +489,27 @@ func checkStarterPulse(t *testing.T, login func(), current **play, helper, maste
 	if kills != 3 || s.health <= 0 || s.base().level != 2 {
 		t.Fatal("ordinary third fight", s.user, kills, s.health, s.selected.Xp, s.target, mob.hp, party.trip != nil, party.resting)
 	}
+	// Each successful charge sends MagicSkillUse, including auto-reload
+	// before logout. Price those events using the actual equipped weapon.
+	shot, other, remaining := int32(5789), int32(5790), int32(400)
+	if s.selected.ClassID == 10 {
+		shot, other, remaining = 5790, 5789, 200
+	}
+	d := s.game.defs[shot]
+	cost := s.shotCost(d)
+	id := s.selected.ObjectID
+	prefix := packet{0x48}.ints(id, id, d.shotSkill, d.shotLevel)
+	for _, frame := range s.stream.Conn.(*kreedSink).frames {
+		if len(frame) > 2 && bytes.HasPrefix(frame[2:], prefix) {
+			remaining -= cost
+		}
+	}
+	if cost <= 0 || remaining <= 0 || s.count(shot) != remaining || s.count(other) != 0 {
+		t.Fatal("shot accounting", s.user, cost, remaining, s.count(shot), s.count(other))
+	}
 	login()
 	s = *current
-	if s.base().level != 2 || s.selected.Xp != 87 || s.selected.Sp != 56 || s.quest.Stage != 4 || s.count(6353) != 0 || s.count(v.letter) != 0 || !hasTutorialShots(s, 2) {
+	if s.base().level != 2 || s.selected.Xp != 87 || s.selected.Sp != 56 || s.quest.Stage != 4 || s.count(6353) != 0 || s.count(v.letter) != 0 || s.count(shot) != remaining || s.count(other) != 0 {
 		t.Fatal("level two saved", s.user, s.quest, s.selected.Xp, s.selected.Sp, s.count(5789), s.count(5790))
 	}
 }
