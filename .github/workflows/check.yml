@@ -117,7 +117,7 @@ jobs:
               dest.parent.mkdir(parents=True, exist_ok=True)
               dest.write_bytes(raw)
           PY
-          TEST_TUTORIAL_DB="$DATABASE_URL" go test -v -count=1 -run '^Test(TutorialMemoCT0|DarkStarterReturn|OrdinaryFighterMasterCT0)$' ./internal/interlude | sed -E 's/^ +(tutorial_memo|world_profession_master)_test.go:([0-9]+): /::error file=internal\/interlude\/\1_test.go,line=\2::/'
+          TEST_TUTORIAL_DB="$DATABASE_URL" go test -v -count=1 -run '^Test(TutorialMemoCT0|OrdinaryContestedCT0|DarkStarterReturn|OrdinaryFighterMasterCT0)$' ./internal/interlude | sed -E 's/^ +(tutorial_memo|world_profession_master|world_contested)_test.go:([0-9]+): /::error file=internal\/interlude\/\1_test.go,line=\2::/'
       - name: Test release gate
         run: python3 -m unittest discover -s ops
       - name: Build deployment binary with embedded Svelte
