@@ -17,6 +17,10 @@ import (
 // Each test uses a real creation point inside a Gremlin territory.
 // Damage starts at the server's land handler, not a simulated client.
 func TestTutorialMemoCT0(t *testing.T) {
+	t.Run("ordinary", func(t *testing.T) { checkTutorialMemo(t, true) })
+	t.Run("packet", func(t *testing.T) { checkTutorialMemo(t, false) })
+}
+func checkTutorialMemo(t *testing.T, ordinary bool) {
 	root, dsn := os.Getenv("QA_TUTORIAL_DATA"), os.Getenv("TEST_TUTORIAL_DB")
 	if root == "" || dsn == "" {
 		t.Skip("requires archived CT0 and disposable ct0_tutorial")
@@ -93,6 +97,13 @@ func TestTutorialMemoCT0(t *testing.T) {
 		}
 		ctx := t.Context()
 		owner := fmt.Sprintf("tutorial_%d", class)
+		if ordinary {
+			owner = fmt.Sprintf("w1_starter_%d", []int{19, 5, 6, 7, 8}[race])
+			g.server.ID = 1
+			geo, e := parseRegion(flatMap(int16(pos.z)))
+			must(e)
+			g.geo = &region{tiles: map[[2]int32]*region{{(pos.x >> 15) + 20, (pos.y >> 15) + 18}: geo}}
+		}
 		_, err := db.ExecContext(ctx, "INSERT INTO player_accounts(username,password_hash,disabled) VALUES ($1,'fixture',true)", owner)
 		must(err)
 		t.Cleanup(func() {
@@ -119,6 +130,10 @@ func TestTutorialMemoCT0(t *testing.T) {
 			must(err)
 			sink = &kreedSink{}
 			s = &play{game: g, ctx: ctx, user: owner, stream: &stream{Conn: sink}, inside: true, chars: chars, selected: &chars[0], visible: map[int32]*npc{helper.id: helper}, target: helper.id}
+			if ordinary {
+				s.worldBot = true
+				s.target = 0
+			}
 			must(s.loadBags(ctx))
 			s.enter()
 			must(s.resumeTutorial(ctx))
@@ -133,6 +148,11 @@ func TestTutorialMemoCT0(t *testing.T) {
 			if page != "" || s.quest.Stage != 0 {
 				t.Fatal("unregistered helper", class, id)
 			}
+		}
+		if ordinary {
+			checkOrdinaryTutorial(t, &s, login, helper, npcAt(18342), lesson)
+			s.leave()
+			continue
 		}
 		must(s.talk(helper, 0))
 		if s.quest.Stage != 1 || s.count(6353) != 0 || s.count(5789) != 0 {
@@ -210,5 +230,77 @@ func TestTutorialMemoCT0(t *testing.T) {
 			t.Fatal("replayed hint", class)
 		}
 		s.leave()
+	}
+}
+
+func checkOrdinaryTutorial(t *testing.T, current **play, login func(), helper *npc, data *npcData, v lesson) {
+	t.Helper()
+	s := *current
+	now := time.Now()
+	pos := position(s.selected)
+	hp := int32(data.Stats.HP.Value)
+	mob := &npc{id: 70002, point: pos, data: data, hp: hp, maxHP: hp, respawn: 15 * time.Second}
+	s.game.ground.items = map[int32]*pile{}
+	m := &courseMap{racial: true, byID: map[int32][]*npc{helper.data.ID: {helper}, 18342: {mob}}}
+	var party huntingParty
+	reset := func() {
+		s = *current
+		s.visible[mob.id] = mob
+		s.dropRoll = func() float64 { return .999999 }
+		party = huntingParty{members: []*play{s}, campus: m, home: pos}
+	}
+	reset()
+	delete(s.visible, helper.id)
+	if s.nearbyTutorial(m, now) != nil {
+		t.Fatal("invisible helper")
+	}
+	s.visible[helper.id] = helper
+	course := func() {
+		t.Helper()
+		_, err := party.coursePulse(now)
+		if err != nil {
+			t.Fatal("course", err)
+		}
+	}
+	course()
+	if s.quest.Stage != 1 || s.qaPilot || s.count(6353) != 0 {
+		t.Fatal("ordinary start", s.user, s.quest, s.target, party.trip != nil)
+	}
+	for fight := 1; fight <= 2; fight++ {
+		login()
+		reset()
+		now = now.Add(16 * time.Second)
+		if mob.health(now, 0) != hp {
+			t.Fatal("respawn", s.user)
+		}
+		hits := 0
+		for i := 0; i < 300 && mob.hp > 0; i++ {
+			before := mob.hp
+			course()
+			now = now.Add(200 * time.Millisecond)
+			if err := s.tick(now); err != nil {
+				t.Fatal("combat", s.user, err)
+			}
+			if mob.hp < before {
+				hits++
+			}
+		}
+		if hits < 1 || mob.hp != 0 || s.health <= 0 {
+			t.Fatal("ordinary hunt", fight, s.user, mob.hp, hits, s.health, s.target, s.quest)
+		}
+		if err := s.syncLoot(now); err != nil {
+			t.Fatal(err)
+		}
+		if s.count(6353) != int32(fight-1) {
+			t.Fatal("auto pickup", fight, s.user, s.count(6353))
+		}
+	}
+	login()
+	reset()
+	course()
+	login()
+	reset()
+	if s.quest.Stage != 3 || s.count(6353) != 0 || s.count(v.letter) != 1 || s.count(5789) != 200 || s.selected.Xp != 58 || s.selected.Sp != 4 || s.nearbyTutorial(m, now) != nil || len(s.restoreTutorialMark()) != 3 {
+		t.Fatal("ordinary exchange", s.user, s.quest, s.count(6353), s.count(v.letter), s.count(5789), s.selected.Xp, s.selected.Sp)
 	}
 }
