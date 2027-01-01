@@ -140,6 +140,11 @@ func (s *play) tick(now time.Time) error {
 // A local owner may supply its own NPC observer. Network sessions always
 // follow the per-connection status and packet path.
 func (s *play) tickWithNPCs(now time.Time, observe func(*play, time.Time) error) error {
+	if len(s.shadowDue) != 0 {
+		if err := s.shadowTick(now); err != nil {
+			return err
+		}
+	}
 	if s.actor != nil && s.game != nil && s.game.sepulcherEntry.stage != nil {
 		if err := s.tickTomb(now); err != nil {
 			return err

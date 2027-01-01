@@ -430,6 +430,11 @@ func (t *huntingParty) chooseCourse(now time.Time) *courseTrip {
 				step = s.careerStep(t.campus)
 				profession = (step.npc != 0 || len(step.mobs) > 0) && s.ordinaryFirstCourse(t.campus)
 				if step.use == 0 && step.npc == 0 && len(step.mobs) == 0 {
+					if trip := s.shadowTrip(t.campus, now); trip != nil {
+						t.turn = (index + 1) % len(t.members)
+						s.shadowRetry = now.Add(30 * time.Second)
+						return trip
+					}
 					if t.qaHolyRecall(s, now) {
 						step.use = 736
 					} else {

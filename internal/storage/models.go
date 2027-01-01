@@ -352,6 +352,12 @@ type InterludeRecipe struct {
 	RecipeID    int32 `json:"recipe_id"`
 }
 
+type InterludeShadowWeapon struct {
+	ObjectID int32 `json:"object_id"`
+	Minutes  int32 `json:"minutes"`
+	TickMs   int32 `json:"tick_ms"`
+}
+
 type InterludeShortcut struct {
 	CharacterID int32 `json:"character_id"`
 	ClassSlot   int32 `json:"class_slot"`

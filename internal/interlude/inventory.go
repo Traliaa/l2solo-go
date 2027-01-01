@@ -20,6 +20,7 @@ import (
 )
 
 type itemDef struct {
+	shadowMinutes, shadowMS              int32 // Per-object copy in the bag only.
 	crystalBase                          int32
 	temporary                            bool
 	poleAngle, poleExtra                 int32
@@ -416,6 +417,16 @@ func (s *play) loadBags(ctx context.Context) error {
 		if i.EnchantLevel != 0 && (d.enchant == nil || i.EnchantLevel < 0 || i.EnchantLevel > 16 || i.Quantity != 1) {
 			return fmt.Errorf("invalid stored enchant %d", i.ObjectID)
 		}
+		if p := s.game.shadow; p != nil && p.minutes[i.ItemID] > 0 {
+			clock, e := s.game.q.ShadowWeapon(ctx, i.ObjectID)
+			if e != nil {
+				return e
+			}
+			if i.Quantity != 1 || clock.Minutes > p.minutes[i.ItemID] {
+				return errors.New("invalid shadow weapon")
+			}
+			d.shadowMinutes, d.shadowMS = clock.Minutes, clock.TickMs
+		}
 		s.bags[i.CharacterID] = append(s.bags[i.CharacterID], held{i, d.enchanted(s.effectiveEnchant(i.CharacterID, i.EnchantLevel))})
 	}
 	if s.career != nil && s.selected != nil {
@@ -443,7 +454,11 @@ func (i held) appendInventoryItem(p packet) packet {
 	if i.def.petLevel != 0 {
 		grade = i.def.petLevel
 	}
-	return p.short(i.def.kind).ints(i.ObjectID, i.ItemID, i.Quantity).short(i.def.category).short(0).short(equipped).ints(i.def.mask).short(grade).short(0).ints(0, -1)
+	mana := int32(-1)
+	if i.def.shadowMinutes > 0 {
+		mana = i.def.shadowMinutes
+	}
+	return p.short(i.def.kind).ints(i.ObjectID, i.ItemID, i.Quantity).short(i.def.category).short(0).short(equipped).ints(i.def.mask).short(grade).short(0).ints(0, mana)
 }
 
 func (b bag) doll(p packet) packet {
@@ -638,8 +653,21 @@ func (s *play) changeGear(ctx context.Context, b []byte) error {
 	if n != 1 {
 		return errors.New("inventory changed")
 	}
+	shadow := wear && target.def.shadowMinutes > 0
+	if shadow {
+		if err := s.storeShadow(ctx, q, target, target.def.shadowMinutes-1, 60000); err != nil {
+			return err
+		}
+	}
 	if err = tx.Commit(); err != nil {
 		return err
+	}
+	if shadow {
+		target.def.shadowMinutes--
+		if target.def.shadowMinutes == 0 {
+			return s.shadowExpired(target.ObjectID, true)
+		}
+		s.startShadow(target.ObjectID, s.commandTime().Add(time.Minute))
 	}
 	for i := range bag {
 		if putOn && dressConflict(bag[i].EquippedSlot) || takeOff && bag[i].EquippedSlot == 10 || bag[i].EquippedSlot == slot || (clearOther >= 0 && bag[i].EquippedSlot == clearOther) || (switchBow && bag[i].EquippedSlot == 8) {

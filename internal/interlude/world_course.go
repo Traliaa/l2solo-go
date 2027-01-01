@@ -12,6 +12,7 @@ import (
 // A plan contains only inputs to ordinary player commands. Quest state,
 // rolls, item consumption, skill ranks and transfers stay server-owned.
 type courseStep struct {
+	shadowEntry int32
 	holyBook    bool
 	crystal     int32
 	use, unused int32
@@ -326,6 +327,9 @@ func (s *play) visitCourse(n *npc, step courseStep, now time.Time) error {
 				return err
 			}
 		}
+	}
+	if step.shadowEntry != 0 {
+		return s.finishShadow(n, step, now)
 	}
 	if step.key && s.shop == 3000400 && s.merchant == n.id && !s.selling && s.count(1661) == 0 {
 		return s.process(s.ctx, packet{0x1f}.ints(3000400, 1, 1661, 1))

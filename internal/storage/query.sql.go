@@ -1604,6 +1604,32 @@ func (q *Queries) EquipPet(ctx context.Context, arg EquipPetParams) (int64, erro
 	return result.RowsAffected()
 }
 
+const expireShadowWeapon = `-- name: ExpireShadowWeapon :execrows
+DELETE FROM interlude_items i USING interlude_characters c, interlude_shadow_weapons w
+WHERE i.object_id=$1 AND w.object_id=i.object_id AND w.minutes=$2::int
+AND i.character_id=$3 AND c.object_id=i.character_id AND c.owner_name=$4
+`
+
+type ExpireShadowWeaponParams struct {
+	ObjectID    int32  `json:"object_id"`
+	Previous    int32  `json:"previous"`
+	CharacterID int32  `json:"character_id"`
+	OwnerName   string `json:"owner_name"`
+}
+
+func (q *Queries) ExpireShadowWeapon(ctx context.Context, arg ExpireShadowWeaponParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, expireShadowWeapon,
+		arg.ObjectID,
+		arg.Previous,
+		arg.CharacterID,
+		arg.OwnerName,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const expiredPetControls = `-- name: ExpiredPetControls :many
 SELECT owner_name,character_id,control_id FROM interlude_profession_pets
 WHERE active AND hp=0 AND until_ms<=$1 ORDER BY until_ms
@@ -4577,6 +4603,37 @@ func (q *Queries) SetGludioDefences(ctx context.Context, arg SetGludioDefencesPa
 	return castle, err
 }
 
+const setShadowMinutes = `-- name: SetShadowMinutes :execrows
+UPDATE interlude_shadow_weapons w SET minutes=$1,tick_ms=$2
+FROM interlude_items i JOIN interlude_characters c ON c.object_id=i.character_id
+WHERE w.object_id=$3 AND i.object_id=w.object_id AND c.object_id=$4
+AND c.owner_name=$5 AND w.minutes=$6::int
+`
+
+type SetShadowMinutesParams struct {
+	Minutes     int32  `json:"minutes"`
+	TickMs      int32  `json:"tick_ms"`
+	ObjectID    int32  `json:"object_id"`
+	CharacterID int32  `json:"character_id"`
+	OwnerName   string `json:"owner_name"`
+	Previous    int32  `json:"previous"`
+}
+
+func (q *Queries) SetShadowMinutes(ctx context.Context, arg SetShadowMinutesParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setShadowMinutes,
+		arg.Minutes,
+		arg.TickMs,
+		arg.ObjectID,
+		arg.CharacterID,
+		arg.OwnerName,
+		arg.Previous,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const setShortcut = `-- name: SetShortcut :execrows
 INSERT INTO interlude_shortcuts(character_id,class_slot,position_id,kind,target_id)
  SELECT c.object_id,$1::integer,$2::integer,$3::integer,$4::integer
@@ -4627,6 +4684,17 @@ func (q *Queries) SetTutorialReminder(ctx context.Context, arg SetTutorialRemind
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const shadowWeapon = `-- name: ShadowWeapon :one
+SELECT object_id, minutes, tick_ms FROM interlude_shadow_weapons WHERE object_id=$1
+`
+
+func (q *Queries) ShadowWeapon(ctx context.Context, objectID int32) (InterludeShadowWeapon, error) {
+	row := q.db.QueryRowContext(ctx, shadowWeapon, objectID)
+	var i InterludeShadowWeapon
+	err := row.Scan(&i.ObjectID, &i.Minutes, &i.TickMs)
+	return i, err
 }
 
 const siegeClans = `-- name: SiegeClans :many
