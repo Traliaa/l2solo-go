@@ -88,14 +88,41 @@ func (s *play) shadowTrip(m *courseMap, now time.Time) *courseTrip {
 		}
 		winner, best = n, d
 	}
+	// Beyond interaction range use only an indexed, directly walkable
+	// vendor. Check both directions because CT0 edges may be one-way.
+	var field *point
+	deadline := 15 * time.Second
+	if winner == nil && s.game.geo != nil && !s.controlled(now, true) {
+		best = 4000
+		for _, id := range f.NPCs {
+			if id == 30508 {
+				continue
+			}
+			for _, n := range m.byID[id] {
+				at := n.location()
+				d := distance3(from, at)
+				if d <= 220 || d > best || d == best && winner != nil && n.id >= winner.id || !hasBypass(n.data.pages[0], "Script ShadowWeapons") {
+					continue
+				}
+				if !s.game.geo.canMoveToTarget(from, at, geoPolicy{}) || !s.game.geo.canMoveToTarget(at, from, geoPolicy{}) {
+					continue
+				}
+				winner, best = n, d
+			}
+		}
+		if winner != nil {
+			field = &from
+			deadline = 2 * time.Minute
+		}
+	}
 	if winner == nil {
 		return nil
 	}
 	for entry, row := range f.entries {
 		if row.Inputs[0].ID == 8869 && row.Outputs[0].ID == wanted {
 			step := dialog(winner.data.ID, "Script ShadowWeapons", fmt.Sprintf("npc_%d_multisell %d", winner.id, list))
-			step.shadowEntry, step.list = entry, list
-			return &courseTrip{actor: s, step: step, target: winner, until: now.Add(15 * time.Second)}
+			step.shadowEntry, step.list, step.shadowField = entry, list, field
+			return &courseTrip{actor: s, step: step, target: winner, until: now.Add(deadline)}
 		}
 	}
 	return nil

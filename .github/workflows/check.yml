@@ -151,7 +151,7 @@ jobs:
               dest.parent.mkdir(parents=True, exist_ok=True)
               dest.write_bytes(raw)
           PY
-          TEST_TUTORIAL_DB="$DATABASE_URL" go test -v -count=1 -run '^Test(TutorialMemoCT0|OrdinaryContestedCT0|OrdinaryTransferCT0|AdditionalTransferCT0|OrcRaiderObjectiveCT0|DarkStarterReturn|OrdinaryFighterMasterCT0|OrdinaryKnightLessonCT0|SupplyKnight|ShadowCombatKnight|NormalParentsCT0|OrdinaryQ411RouteCT0)$' ./internal/interlude | sed -E 's/^ +(tutorial_memo|world_profession_master|world_contested|world_knight_transfer|world_additional_transfer|world_qa_objectives_route|world_knight_lesson|world_supply_knight|world_shadow_combat|world_normal_parents|world_qa_normal_route)_test.go:([0-9]+): /::error file=internal\/interlude\/\1_test.go,line=\2::/'
+          TEST_TUTORIAL_DB="$DATABASE_URL" go test -count=1 -run '^Test(TutorialMemoCT0|OrdinaryContestedCT0|OrdinaryTransferCT0|AdditionalTransferCT0|OrcRaiderObjectiveCT0|DarkStarterReturn|OrdinaryFighterMasterCT0|OrdinaryKnightLessonCT0|SupplyKnight|ShadowCombatKnight|NormalParentsCT0|OrdinaryQ411RouteCT0)$' ./internal/interlude | sed -E 's/^ +(tutorial_memo|world_profession_master|world_contested|world_knight_transfer|world_additional_transfer|world_qa_objectives_route|world_knight_lesson|world_supply_knight|world_shadow_combat|world_normal_parents|world_qa_normal_route)_test.go:([0-9]+): /::error file=internal\/interlude\/\1_test.go,line=\2::/'
           export DATABASE_URL='postgres://postgres:ci@localhost/ct0_knight?sslmode=disable'
           psql 'postgres://postgres:ci@localhost/postgres?sslmode=disable' -v ON_ERROR_STOP=1 -c 'CREATE DATABASE ct0_knight' -c 'CREATE ROLE l2solo_game' -c 'CREATE ROLE l2solo_web'
           bin/l2solo migrate
@@ -159,7 +159,7 @@ jobs:
             -c "INSERT INTO game_servers(id,name,address,port,chronicle) VALUES (1,'Solo','127.0.0.1',7777,'interlude')" \
             -f scripts/world_one_trio.sql -f scripts/world_one_population.sql \
             -c "UPDATE bot_profile SET settings=jsonb_build_object('BotPopulation.enabled','true','BotPopulation.maxPlayingPopulation','25') WHERE server_id=1; SELECT ensure_world_one_starters(25,25)"
-          TEST_KNIGHT_DB="$DATABASE_URL" go test -v -count=1 -run '^TestOrdinaryKnightContinuity$' ./internal/interlude | sed -E 's/^panic: (.*)/::error::panic \1/;s|^[[:space:]]+.*/internal/interlude/([a-z0-9_]+.go:[0-9]+).*|::notice::frame \1|;s/^ +(world_knight_continuity_test.go:[0-9]+: (coupons|transition) .*)/::notice::\1/;s/^ +(world_knight_continuity|world_knight_transfer|world_knight_lesson)_test.go:([0-9]+): /::error file=internal\/interlude\/\1_test.go,line=\2::/'
+          TEST_KNIGHT_DB="$DATABASE_URL" go test -v -count=1 -run '^TestOrdinaryKnightContinuity$' ./internal/interlude | sed -E 's/^panic: (.*)/::error::panic \1/;s|^[[:space:]]+.*/internal/interlude/([a-z0-9_]+.go:[0-9]+).*|::notice::frame \1|;s/^ +(world_knight_(continuity|renewal)_test.go:[0-9]+: (coupons|transition|renewal) .*)/::notice::\1/;s/^ +(world_knight_continuity|world_knight_renewal|world_knight_transfer|world_knight_lesson)_test.go:([0-9]+): /::error file=internal\/interlude\/\1_test.go,line=\2::/'
       - name: Test release gate
         run: python3 -m unittest discover -s ops
       - name: Build deployment binary with embedded Svelte

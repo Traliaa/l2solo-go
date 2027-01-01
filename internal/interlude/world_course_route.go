@@ -431,7 +431,7 @@ func (t *huntingParty) chooseCourse(now time.Time) *courseTrip {
 				step = s.careerStep(t.campus)
 				profession = (step.npc != 0 || len(step.mobs) > 0) && s.ordinaryFirstCourse(t.campus)
 				if step.use == 0 && step.npc == 0 && len(step.mobs) == 0 {
-					if trip := s.shadowTrip(t.campus, now); trip != nil {
+					if trip := s.shadowTrip(t.campus, now); trip != nil && (trip.step.shadowField == nil || t.safeDeparture()) {
 						t.turn = (index + 1) % len(t.members)
 						s.shadowRetry = now.Add(30 * time.Second)
 						return trip
@@ -586,6 +586,9 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 			return false, nil
 		}
 		dest := t.home
+		if trip.step.shadowField != nil {
+			dest = *trip.step.shadowField
+		}
 		if run := trip.step.restock; run != nil {
 			dest = run.field
 		}
@@ -793,7 +796,7 @@ func (t *huntingParty) continueCourse(now time.Time) error {
 		t.qaFinishHolyTrip(now, false)
 		return nil
 	}
-	if trip.step.lesson.ID == 0 && trip.step.restock == nil {
+	if trip.step.lesson.ID == 0 && trip.step.restock == nil && trip.step.shadowField == nil {
 		// Chained quest kills skip the normal equipment pass. Yield once
 		// before planning a weapon-gated fight. A refused UseItem keeps
 		// the usual upgradeGear retry interval and cannot open a new trip.
