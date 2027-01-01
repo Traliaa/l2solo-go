@@ -168,6 +168,7 @@ func knightNextField(t *testing.T, p *huntingParty, root string, old *npc, logou
 			t.Fatal(err)
 		}
 	}
+	t.Log("transition start", position(s.selected), s.dutyHand(), s.health, s.mp)
 	// Let the original field respawn during the offline interval.
 	if old.health(logout.Add(time.Minute), 0) <= 0 {
 		t.Fatal("old camp unavailable")
@@ -200,11 +201,15 @@ func knightNextField(t *testing.T, p *huntingParty, root string, old *npc, logou
 	xp, sp := s.selected.Xp, s.selected.Sp
 	kills := 0
 	planned, cast := false, false
+	t.Log("transition camps", old.point, n.point, n.maxHP, n.respawn)
 	now := time.Now()
 	for i := 0; i < 1200; i++ {
 		now = now.Add(250 * time.Millisecond)
 		alive := n.health(now, 0) > 0
 		must(p.pulse(now))
+		if i == 0 {
+			t.Log("transition decision", p.fieldFound, p.home, p.fieldLevel)
+		}
 		if p.fieldFound && p.home == n.point {
 			planned = true
 		}
