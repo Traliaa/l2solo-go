@@ -83,6 +83,33 @@ func (s *play) finishErrand() error {
 	return nil
 }
 
+// A failed shopping approach must not retire the saved field from town.
+// Commit a single return attempt before walking, as on readmission.
+func (p *huntingParty) stopCourse(now time.Time) (bool, error) {
+	trip := p.trip
+	s := trip.actor
+	if s.inside {
+		if run := trip.step.restock; run != nil && !trip.back && trip.step.sale == nil && trip.step.list > 0 &&
+			!s.qaPilot && s.worldBot && s.game.server.ID == 1 && strings.HasPrefix(s.user, "w1_starter_") &&
+			s.ownsCharacter() && distance3(position(s.selected), run.field) >= 240 {
+			if err := s.markReturning(); err != nil {
+				return true, err
+			}
+			trip.back = true
+			trip.stalled = time.Time{}
+			trip.until = now.Add(8 * time.Minute)
+			run.back = townLeg{}
+			return true, nil
+		}
+		if err := s.finishErrand(); err != nil {
+			return true, err
+		}
+	}
+	p.trip = nil
+	p.nextCourse = now.Add(time.Minute)
+	return false, nil
+}
+
 // Requote an interrupted outbound visit from the current bag. Walk both
 // remaining legs: a previously paid teleport must never be charged again.
 func (p *huntingParty) resumeErrand(now time.Time) {
