@@ -21,8 +21,8 @@ func (s *play) startShadow(id int32, due time.Time) {
 func (s *play) resumeShadow(now time.Time) {
 	s.shadowDue = nil
 	for _, item := range s.bag() {
-		if item.def.shadowMinutes > 0 && item.EquippedSlot == 7 {
-			s.startShadow(item.ObjectID, now.Add(time.Duration(item.def.shadowMS)*time.Millisecond))
+		if item.ShadowMinutes > 0 && item.EquippedSlot == 7 {
+			s.startShadow(item.ObjectID, now.Add(time.Duration(item.ShadowTickMs)*time.Millisecond))
 		}
 	}
 }
@@ -36,7 +36,7 @@ func (s *play) pauseShadow(ctx context.Context, q *storage.Queries, now time.Tim
 				continue
 			}
 			ms := int32(max(0, min(time.Minute, due.Sub(now))).Milliseconds())
-			if err := s.storeShadow(ctx, q, item, item.def.shadowMinutes, ms); err != nil {
+			if err := s.storeShadow(ctx, q, item, item.ShadowMinutes, ms); err != nil {
 				return err
 			}
 		}
@@ -48,9 +48,9 @@ func (s *play) storeShadow(ctx context.Context, q *storage.Queries, item *held, 
 	var n int64
 	var err error
 	if minutes == 0 {
-		n, err = q.ExpireShadowWeapon(ctx, storage.ExpireShadowWeaponParams{CharacterID: s.selected.ObjectID, OwnerName: s.user, ObjectID: item.ObjectID, Previous: item.def.shadowMinutes})
+		n, err = q.ExpireShadowWeapon(ctx, storage.ExpireShadowWeaponParams{CharacterID: s.selected.ObjectID, OwnerName: s.user, ObjectID: item.ObjectID, Previous: item.ShadowMinutes})
 	} else {
-		n, err = q.SetShadowMinutes(ctx, storage.SetShadowMinutesParams{CharacterID: s.selected.ObjectID, OwnerName: s.user, ObjectID: item.ObjectID, Previous: item.def.shadowMinutes, Minutes: minutes, TickMs: ms})
+		n, err = q.SetShadowMinutes(ctx, storage.SetShadowMinutesParams{CharacterID: s.selected.ObjectID, OwnerName: s.user, ObjectID: item.ObjectID, Previous: item.ShadowMinutes, Minutes: minutes, TickMs: ms})
 	}
 	if err != nil {
 		return err
@@ -86,7 +86,7 @@ func (s *play) shadowTick(now time.Time) error {
 		if worn {
 			cost += int(now.Sub(due) / time.Minute)
 		}
-		left := max(0, item.def.shadowMinutes-int32(cost))
+		left := max(0, item.ShadowMinutes-int32(cost))
 		if err := s.storeShadow(s.ctx, s.game.q, item, left, 60000); err != nil {
 			return err
 		}
@@ -96,7 +96,7 @@ func (s *play) shadowTick(now time.Time) error {
 			}
 			continue
 		}
-		item.def.shadowMinutes = left
+		item.ShadowMinutes = left
 		if worn {
 			s.shadowDue[id] = due.Add(time.Duration(cost) * time.Minute)
 		} else {

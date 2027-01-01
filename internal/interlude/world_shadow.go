@@ -27,6 +27,14 @@ func (s *play) shadowChoice() int32 {
 	return 0
 }
 
+// Trade restrictions include pet transfers. They must not block a bot
+// from equipping its own paid weapon after reconnecting mid-exchange.
+func (s *play) recoverShadowWeapon(v *held) bool {
+	return v.ShadowMinutes > 0 && v.ObjectID > 0 && v.def.grade == "D" && s.worldBot && !s.localMapBot && !s.qaPilot &&
+		s.game.server.ID == 1 && s.activeSlot == 0 && strings.HasPrefix(s.user, "w1_starter_") && s.ownsCharacter() &&
+		s.base().level < 40 && v.ItemID == s.shadowChoice()
+}
+
 func (s *play) shadowTrip(m *courseMap, now time.Time) *courseTrip {
 	if s.game.shadow == nil || !m.racial || s.qaPilot || s.localMapBot || !s.worldBot || s.activeSlot != 0 ||
 		s.game.server.ID != 1 || !strings.HasPrefix(s.user, "w1_starter_") || !s.ownsCharacter() || now.Before(s.shadowRetry) ||
@@ -42,7 +50,7 @@ func (s *play) shadowTrip(m *courseMap, now time.Time) *courseTrip {
 		return nil
 	}
 	for _, v := range s.bag() {
-		if v.def.slot == 7 && (v.def.shadowMinutes > 0 || v.def.grade == "D" || v.ItemID >= 3026 && v.ItemID <= 3029) {
+		if v.def.slot == 7 && (v.ShadowMinutes > 0 || v.def.grade == "D" || v.ItemID >= 3026 && v.ItemID <= 3029) {
 			return nil
 		}
 	}

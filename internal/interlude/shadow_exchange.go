@@ -4,7 +4,6 @@ package interlude
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"slices"
 
@@ -99,7 +98,7 @@ func (s *play) shadowChoose(b []byte) error {
 	if len(s.bag()) >= slots || !s.canReceivePile(&pile{item: out, count: 1}) {
 		return s.send(packet{37})
 	}
-	err := s.exchangeTx(func(ctx context.Context, q *storage.Queries, tx *sql.Tx) error {
+	err := s.exchange(func(ctx context.Context, q *storage.Queries) error {
 		if err := s.spend(ctx, q, coupon, 1); err != nil {
 			return err
 		}
@@ -107,8 +106,7 @@ func (s *play) shadowChoose(b []byte) error {
 		if err := s.giveWithReceipt(ctx, q, out, 1, &weapon); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, "INSERT INTO interlude_shadow_weapons(object_id,minutes) VALUES($1,$2)", weapon.ObjectID, minutes)
-		return err
+		return s.storeShadow(ctx, q, &held{InterludeItem: weapon}, minutes, 60000)
 	})
 	return s.exchangeResult(err)
 }

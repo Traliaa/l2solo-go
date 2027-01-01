@@ -20,7 +20,6 @@ import (
 )
 
 type itemDef struct {
-	shadowMinutes, shadowMS              int32 // Per-object copy in the bag only.
 	crystalBase                          int32
 	temporary                            bool
 	poleAngle, poleExtra                 int32
@@ -417,15 +416,10 @@ func (s *play) loadBags(ctx context.Context) error {
 		if i.EnchantLevel != 0 && (d.enchant == nil || i.EnchantLevel < 0 || i.EnchantLevel > 16 || i.Quantity != 1) {
 			return fmt.Errorf("invalid stored enchant %d", i.ObjectID)
 		}
-		if p := s.game.shadow; p != nil && p.minutes[i.ItemID] > 0 {
-			clock, e := s.game.q.ShadowWeapon(ctx, i.ObjectID)
-			if e != nil {
-				return e
+		if p := s.game.shadow; i.ShadowMinutes > 0 || p != nil && p.minutes[i.ItemID] > 0 {
+			if p == nil || i.ShadowMinutes <= 0 || i.Quantity != 1 || i.ShadowMinutes > p.minutes[i.ItemID] {
+				return errors.New("invalid stored shadow weapon")
 			}
-			if i.Quantity != 1 || clock.Minutes > p.minutes[i.ItemID] {
-				return errors.New("invalid shadow weapon")
-			}
-			d.shadowMinutes, d.shadowMS = clock.Minutes, clock.TickMs
 		}
 		s.bags[i.CharacterID] = append(s.bags[i.CharacterID], held{i, d.enchanted(s.effectiveEnchant(i.CharacterID, i.EnchantLevel))})
 	}
@@ -455,8 +449,8 @@ func (i held) appendInventoryItem(p packet) packet {
 		grade = i.def.petLevel
 	}
 	mana := int32(-1)
-	if i.def.shadowMinutes > 0 {
-		mana = i.def.shadowMinutes
+	if i.ShadowMinutes > 0 {
+		mana = i.ShadowMinutes
 	}
 	return p.short(i.def.kind).ints(i.ObjectID, i.ItemID, i.Quantity).short(i.def.category).short(0).short(equipped).ints(i.def.mask).short(grade).short(0).ints(0, mana)
 }
@@ -653,9 +647,9 @@ func (s *play) changeGear(ctx context.Context, b []byte) error {
 	if n != 1 {
 		return errors.New("inventory changed")
 	}
-	shadow := wear && target.def.shadowMinutes > 0
+	shadow := wear && target.ShadowMinutes > 0
 	if shadow {
-		if err := s.storeShadow(ctx, q, target, target.def.shadowMinutes-1, 60000); err != nil {
+		if err := s.storeShadow(ctx, q, target, target.ShadowMinutes-1, 60000); err != nil {
 			return err
 		}
 	}
@@ -663,8 +657,8 @@ func (s *play) changeGear(ctx context.Context, b []byte) error {
 		return err
 	}
 	if shadow {
-		target.def.shadowMinutes--
-		if target.def.shadowMinutes == 0 {
+		target.ShadowMinutes--
+		if target.ShadowMinutes == 0 {
 			return s.shadowExpired(target.ObjectID, true)
 		}
 		s.startShadow(target.ObjectID, s.commandTime().Add(time.Minute))

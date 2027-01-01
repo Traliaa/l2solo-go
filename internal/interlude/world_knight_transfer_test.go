@@ -719,7 +719,7 @@ func checkTransferCT0(t *testing.T, quest int32, shadow bool, followup func(*pla
 			if left != 0 || v.Quantity != 1 || v.ObjectID != sword {
 				t.Fatal("duplicate or replaced shadow sword")
 			}
-			left = v.def.shadowMinutes
+			left = v.ShadowMinutes
 			wire := v.appendInventoryItem(nil)
 			if int32(le.Uint32(wire[len(wire)-4:])) != left {
 				t.Fatal("inventory mana")
@@ -764,7 +764,7 @@ func checkTransferCT0(t *testing.T, quest int32, shadow bool, followup func(*pla
 		cancel()
 		must(s.saveSkillState(disconnected, s.shadowDue[sword].Add(-23*time.Second)))
 		var tick int
-		must(g.db.QueryRowContext(ctx, "SELECT tick_ms FROM interlude_shadow_weapons WHERE object_id=$1", sword).Scan(&tick))
+		must(g.db.QueryRowContext(ctx, "SELECT shadow_tick_ms FROM interlude_items WHERE object_id=$1", sword).Scan(&tick))
 		if tick != 23000 {
 			t.Fatal("lost online shadow fraction", tick)
 		}
@@ -816,8 +816,14 @@ func checkTransferCT0(t *testing.T, quest int32, shadow bool, followup func(*pla
 		if remaining() != 87 || len(s.shadowDue) != 0 {
 			t.Fatal("last queued tick")
 		}
-		must(s.process(ctx, use))
-		if s.dutyHand() != 8821 || remaining() != 86 {
+		must((&worldTrio{g: g, members: []*play{s}}).close())
+		s = nil
+		login()
+		if remaining() != 87 || s.gearUpgrade() != sword || s.shadowTrip(campus, now) != nil {
+			t.Fatal("owned weapon ignored", remaining(), s.gearUpgrade())
+		}
+		must(party.upgradeGear(now))
+		if s.dutyHand() != 8821 || remaining() != 86 || s.count(8869) != 14 {
 			t.Fatal("re-equip")
 		}
 		due = s.shadowDue[sword]
