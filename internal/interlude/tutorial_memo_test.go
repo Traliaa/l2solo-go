@@ -162,18 +162,23 @@ func checkTutorialMemo(t *testing.T, mode string) {
 				}
 				s.leave()
 			}
-			chars, err := g.q.InterludeCharacters(ctx, owner)
-			must(err)
 			sink = &kreedSink{}
-			s = &play{game: g, ctx: ctx, user: owner, stream: &stream{Conn: sink}, inside: true, chars: chars, selected: &chars[0], visible: map[int32]*npc{helper.id: helper}, target: helper.id}
+			s = &play{game: g, ctx: ctx, user: owner, stream: &stream{Conn: sink}, worldBot: ordinary}
 			if ordinary {
-				s.worldBot = true
-				s.target = 0
-			}
-			must(s.loadBags(ctx))
-			s.enter()
-			if ordinary {
-				s.restoreVitals()
+				// Follow worldTrio admission, including surface checks and
+				// recovery of skills, vitals and tutorial state on EnterWorld.
+				must(s.list(ctx))
+				must(s.process(ctx, packet{13}.ints(0)))
+				must(s.process(ctx, packet{3}))
+				if !s.ownsSessionCharacter() || s.selected.ClassID != class || len(s.chars) != 1 {
+					t.Fatal("starter admission", class)
+				}
+				s.publishPeer()
+				surface, ok := g.geo.entrySurface(pos)
+				if !ok {
+					t.Fatal("starter surface", class)
+				}
+				pos.z = surface.z
 				eq := map[int32]int32{}
 				for _, item := range s.bag() {
 					if item.EquippedSlot >= 0 {
@@ -187,8 +192,15 @@ func checkTutorialMemo(t *testing.T, mode string) {
 				if eq[shirt] != 1 || eq[pants] != 1 || eq[tc.weapon] != 1 {
 					t.Fatal("starter kit", class)
 				}
+			} else {
+				chars, err := g.q.InterludeCharacters(ctx, owner)
+				must(err)
+				s.inside, s.chars, s.selected, s.target = true, chars, &chars[0], helper.id
+				must(s.loadBags(ctx))
+				s.enter()
+				must(s.resumeTutorial(ctx))
 			}
-			must(s.resumeTutorial(ctx))
+			s.visible = map[int32]*npc{helper.id: helper}
 			if position(s.selected) != pos {
 				t.Fatal("unexpected movement", class)
 			}
@@ -433,7 +445,6 @@ func checkStarterPulse(t *testing.T, login func(), current **play, helper, maste
 	s.visible[mob.id] = mob
 	s.dropRoll = func() float64 { return .999999 }
 	s.combatRoll = func(k int32) int32 { return k / 2 }
-	s.publishPeer()
 	m := &courseMap{racial: true, byID: map[int32][]*npc{helper.data.ID: {helper}, master.data.ID: {master}, 18342: {mob}}}
 	party := huntingParty{members: []*play{s}, campus: m, home: pos}
 	now := time.Now()
