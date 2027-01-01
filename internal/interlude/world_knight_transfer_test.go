@@ -1,6 +1,7 @@
 package interlude
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -729,6 +730,14 @@ func checkTransferCT0(t *testing.T, quest int32, shadow bool, followup func(*pla
 		must(s.process(ctx, selectSword))
 		if s.count(8869) != 14 || remaining() != 89 || s.shadowTrip(campus, now) != nil {
 			t.Fatal("repeated exchange")
+		}
+		disconnected, cancel := context.WithCancel(ctx)
+		cancel()
+		must(s.saveSkillState(disconnected, s.shadowDue[sword].Add(-23*time.Second)))
+		var tick int
+		must(g.db.QueryRowContext(ctx, "SELECT tick_ms FROM interlude_shadow_weapons WHERE object_id=$1", sword).Scan(&tick))
+		if tick != 23000 {
+			t.Fatal("lost online shadow fraction", tick)
 		}
 		must((&worldTrio{g: g, members: []*play{s}}).close())
 		s = nil

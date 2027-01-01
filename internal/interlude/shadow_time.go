@@ -28,7 +28,7 @@ func (s *play) resumeShadow(now time.Time) {
 }
 
 // Save the fraction of the online minute. A reconnect cannot refill it.
-func (s *play) pauseShadow(ctx context.Context, now time.Time) error {
+func (s *play) pauseShadow(ctx context.Context, q *storage.Queries, now time.Time) error {
 	for id, due := range s.shadowDue {
 		for i := range s.bag() {
 			item := &s.bag()[i]
@@ -36,7 +36,7 @@ func (s *play) pauseShadow(ctx context.Context, now time.Time) error {
 				continue
 			}
 			ms := int32(max(0, min(time.Minute, due.Sub(now))).Milliseconds())
-			if err := s.storeShadow(ctx, s.game.q, item, item.def.shadowMinutes, ms); err != nil {
+			if err := s.storeShadow(ctx, q, item, item.def.shadowMinutes, ms); err != nil {
 				return err
 			}
 		}

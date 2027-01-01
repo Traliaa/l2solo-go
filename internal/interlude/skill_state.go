@@ -152,18 +152,13 @@ func (s *play) saveSkillState(parent context.Context, now time.Time) (saveErr er
 	if s.selected == nil || s.actor == nil {
 		return nil
 	}
-	if len(s.shadowDue) != 0 {
-		if err := s.pauseShadow(parent, now); err != nil {
-			return err
-		}
-	}
 	rows, f := s.snapshotSkills(now)
 	hp, mana := s.snapshotHealthMana()
 	// Match CP belongs to the practice session, never to the field snapshot.
 	cp := max(0, s.fieldCP)
 	changed := func(v sql.NullFloat64, current float64) bool { return !v.Valid || v.Float64 != current }
 	saveVitals := s.vitalsReady && (changed(s.selected.CurrentMp, mana) || changed(s.selected.CurrentHp, hp) || changed(s.selected.CurrentCp, cp))
-	if len(rows) == 0 && f.Seconds == 0 && !saveVitals {
+	if len(rows) == 0 && f.Seconds == 0 && !saveVitals && len(s.shadowDue) == 0 {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 2*time.Second)
@@ -174,6 +169,9 @@ func (s *play) saveSkillState(parent context.Context, now time.Time) (saveErr er
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := s.game.q.WithTx(tx)
+	if err := s.pauseShadow(ctx, q, now); err != nil {
+		return err
+	}
 	if saveVitals {
 		n, err := q.SaveCharacterVitals(ctx, storage.SaveCharacterVitalsParams{OwnerName: s.user, ObjectID: s.selected.ObjectID, Mana: mana, Health: hp, Cp: cp})
 		if err != nil {
