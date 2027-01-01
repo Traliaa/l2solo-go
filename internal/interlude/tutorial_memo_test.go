@@ -149,7 +149,20 @@ func checkTutorialMemo(t *testing.T, ordinary bool) {
 			s.enter()
 			if ordinary {
 				s.restoreVitals()
-				if s.count(1146) != 1 || s.count(1147) != 1 || s.count(2369)+s.count(2370) != 1 {
+				eq := map[int32]int32{}
+				for _, item := range s.bag() {
+					if item.EquippedSlot >= 0 {
+						eq[item.ItemID] += item.Quantity
+					}
+				}
+				weapon := int32(2369)
+				if class == 44 {
+					weapon = 2368
+				}
+				if class == 53 {
+					weapon = 2370
+				}
+				if eq[1146] != 1 || eq[1147] != 1 || eq[weapon] != 1 {
 					t.Fatal("starter kit", class)
 				}
 			}
