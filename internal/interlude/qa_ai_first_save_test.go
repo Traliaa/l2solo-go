@@ -41,7 +41,7 @@ func TestFirstMysticChange(t *testing.T) {
 	for _, id := range []int32{30070, 30289, 30037} {
 		n := testNPC404(s, id, "Script")
 		n.data.Type = "VillageMasterPriest"
-		n.point.x = int32(len(m.byID)+1) * 40
+		n.x = int32(len(m.byID)+1) * 40
 		m.byID[id] = []*npc{n}
 	}
 	check := func(class, id int32, file, final string) {

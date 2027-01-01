@@ -71,7 +71,7 @@ func checkFirstRouteClaim(t *testing.T, mode string) {
 	case "wrong":
 		want = nil
 	case "range":
-		next.point.x = from.x + 900
+		next.x = from.x + 900
 		want = nil
 	}
 	if got := m.findTarget(s, step, now, true); got != want {
