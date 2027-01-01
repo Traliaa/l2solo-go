@@ -478,14 +478,19 @@ func (t *huntingParty) pulse(now time.Time) error {
 			continue
 		}
 		if t.campus != nil {
-			gate, index := t.campus.gate(s, dest, now)
+			// A refused village gate must not win every field tick.
+			// Reuse the bounded gate approach only on the outward leg.
+			starter := t.campus.racial && t.fieldFound && t.fieldLevel > 0 && t.fieldLevel < 20 && t.trip == nil &&
+				s.worldBot && !s.qaPilot && !s.localMapBot && s.game.server.ID == 1 && s.activeSlot == 0 &&
+				strings.HasPrefix(s.user, "w1_starter_") && s.ownsCharacter() && s.base().level < 20
+			gate, index := t.campus.courseGate(s, dest, now, starter)
 			if s.qaPilot && t.qaAvoidField(now, gate) {
 				continue
 			}
 			if gate == nil && dest == home && t.bartzArrival(s, farmArrival, dest, now) {
 				continue
 			}
-			if err := s.walkViaGate(dest, gate, index, now); err != nil {
+			if err := s.walkViaCourseGate(dest, gate, index, now, starter && gate != nil); err != nil {
 				return err
 			}
 			if len(t.members) == 1 && gate == nil && dest == t.home {
