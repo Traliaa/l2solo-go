@@ -22,7 +22,7 @@ func TestQATrialWeaponContinuation(t *testing.T) {
 			s.game.geo = &region{}
 			s.game.careers, s.career = &careerPack{}, &career{}
 			s.journal[tc.quest] = tc.stage
-			if s.qaNeedsTrialWeapon() {
+			if s.needsTrialWeapon() {
 				t.Fatal("missing weapon requested")
 			}
 			var weapon held
@@ -47,11 +47,11 @@ func TestQATrialWeaponContinuation(t *testing.T) {
 				}
 				return nil
 			}
-			if err := s.wearUpgrade(weapon.ObjectID, issue); err != nil || attempts != 1 || !s.qaNeedsTrialWeapon() || p.chooseCourse(now) != nil {
+			if err := s.wearUpgrade(weapon.ObjectID, issue); err != nil || attempts != 1 || !s.needsTrialWeapon() || p.chooseCourse(now) != nil {
 				t.Fatal("uncommitted weapon accepted", err)
 			}
 			s.qaPair.block(weapon.ObjectID)
-			if err := p.upgradeGear(now); err != nil || !p.nextGear.After(now) || !s.qaNeedsTrialWeapon() {
+			if err := p.upgradeGear(now); err != nil || !p.nextGear.After(now) || !s.needsTrialWeapon() {
 				t.Fatal("refusal lost retry interval", err)
 			}
 			delete(s.qaPair.blocked, weapon.ObjectID)
@@ -59,17 +59,17 @@ func TestQATrialWeaponContinuation(t *testing.T) {
 				t.Fatal("immediate retry", err)
 			}
 			s.findItem(tc.item).EquippedSlot = 7
-			if s.qaNeedsTrialWeapon() || s.gearUpgrade() != 0 {
+			if s.needsTrialWeapon() || s.gearUpgrade() != 0 {
 				t.Fatal("attempted to replace the equipped trial weapon")
 			}
 			s.bags[1][1].EquippedSlot = -1
 			s.journal[tc.quest]--
-			if s.qaNeedsTrialWeapon() {
+			if s.needsTrialWeapon() {
 				t.Fatal("wrong stage")
 			}
 			s.journal[tc.quest]++
 			s.qaPilot = false
-			if s.qaNeedsTrialWeapon() {
+			if s.needsTrialWeapon() {
 				t.Fatal("non-QA route changed")
 			}
 		})

@@ -1,6 +1,7 @@
 package interlude
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -67,7 +68,8 @@ func trainFirstTransfer(t *testing.T, s *play, dir string) {
 
 // Exercise actual quest kill hooks, including delayed credits. Keep the
 // training fixture's simplified combat stats and local placement. Identity,
-// level and XP/SP come from the CT0 template, timers from the spawn XML.
+// level and XP/SP come from the CT0 template. Q411 uses
+// the one-second fixture respawn from the first-fight test.
 func fightForTransfer(t *testing.T, party *huntingParty, dir string, now time.Time, mob, item, quota, giver int32) time.Time {
 	t.Helper()
 	s, m := party.members[0], party.campus
@@ -86,10 +88,10 @@ func fightForTransfer(t *testing.T, party *huntingParty, dir string, now time.Ti
 		n.data.ID, n.data.Level, n.data.Reward = d.ID, d.Level, d.Reward
 		// splitRated excludes a participant dealing only one point.
 		n.hp, n.maxHP = 3, 3
-		n.respawn = map[int32]time.Duration{20775: 30 * time.Second, 27024: 180 * time.Second, 20359: 20 * time.Second}[mob]
+		n.respawn = map[int32]time.Duration{20775: 30 * time.Second, 27024: 180 * time.Second, 20359: 20 * time.Second, 20369: time.Second, 27036: time.Second}[mob]
 		break
 	}
-	if n == nil || n.respawn == 0 || n.data.Reward.XP != map[int32]int64{20775: 599, 27024: 0, 20359: 678}[mob] {
+	if n == nil || n.respawn == 0 || n.data.Reward.XP != map[int32]int64{20775: 599, 27024: 0, 20359: 678, 20369: 599, 27036: 0}[mob] {
 		t.Fatal("missing mob", mob)
 	}
 	cell := cellID(n.point)
@@ -126,11 +128,15 @@ func fightForTransfer(t *testing.T, party *huntingParty, dir string, now time.Ti
 // edit quest state or set a promotion.
 func TestOrdinaryTransferCT0(t *testing.T) {
 	for _, q := range []int32{402, 404, 405, 406, 407, 410, 411, 414, 418} {
-		t.Run(fmt.Sprint(q), func(t *testing.T) { checkTransferCT0(t, q, false) })
+		t.Run(fmt.Sprint(q), func(t *testing.T) { checkTransferCT0(t, q, false, nil) })
 	}
-	t.Run("402-shadow", func(t *testing.T) { checkTransferCT0(t, 402, true) })
+	t.Run("402-shadow", func(t *testing.T) { checkTransferCT0(t, 402, true, nil) })
 }
-func checkTransferCT0(t *testing.T, quest int32, shadow bool) {
+func checkTransferCT0WithFollowup(t *testing.T, quest int32, followup func(*play, string)) {
+	checkTransferCT0(t, quest, false, followup)
+}
+
+func checkTransferCT0(t *testing.T, quest int32, shadow bool, followup func(*play, string)) {
 	var parent, child int32
 	var className, owner string
 	var folders map[int32]string
@@ -474,7 +480,37 @@ func checkTransferCT0(t *testing.T, quest int32, shadow bool) {
 				t.Fatal("stage", quest, stage, s.journal[quest])
 			}
 			step := s.careerStep(campus)
-			if id >= 30000 {
+			if quest == 411 && stage == 3 {
+				now = fightForTransfer(t, &party, dir, now, id, 1248, 10, 30382)
+				login()
+				if s.selected.Xp <= startXP || int64(s.selected.Sp) <= startSP || s.count(1247) != 1 || s.count(1248) != 10 {
+					t.Fatal("persisted Leikan note and molars", s.count(1247), s.count(1248), s.selected.Xp, s.selected.Sp)
+				}
+				startXP, startSP = s.selected.Xp, int64(s.selected.Sp)
+				continue
+			}
+			if quest == 411 && stage == 4 {
+				// Neither direct quest dispatch nor a scripted target. The ordinary
+				// planner must choose Leikan, then leave him for Calpico.
+				calpico := lessonMob(s, 837036, -7, 48)
+				calpico.data.ID = 27036
+				campus.byID[27036] = []*npc{calpico}
+				trip := party.chooseCourse(now)
+				if trip == nil || trip.actor != s || !trip.profession || trip.target != visible[70000+30382] || !slices.Equal(trip.step.commands, []string{"Script"}) {
+					t.Fatal("Leikan not selected for turn-in")
+				}
+				visit(id)
+				if party.trip == nil || party.trip.back || party.trip.target != calpico || s.journal[411] != 5 || s.count(1247) != 0 || s.count(1248) != 0 {
+					t.Fatal("Leikan turn-in", s.journal[411], s.count(1247), s.count(1248))
+				}
+				delete(campus.byID, 27036)
+				delete(s.visible, calpico.id)
+			} else if quest == 411 && stage == 5 {
+				if s.count(1247) != 0 || s.count(1248) != 0 || !slices.Equal(step.mobs, []int32{27036}) {
+					t.Fatal("stale Leikan objective after reconnect")
+				}
+				now = fightForTransfer(t, &party, dir, now, id, 1250, 1, 30419)
+			} else if id >= 30000 {
 				visit(id)
 			} else {
 				if !slices.Contains(step.mobs, id) {
@@ -512,8 +548,6 @@ func checkTransferCT0(t *testing.T, quest int32, shadow bool) {
 						}
 					case 407:
 						must(s.fighterKill(id))
-					case 411:
-						must(s.fighterEvent(411, pathEvent{npc: id, cmd: pathKill}, nil))
 					case 418:
 						mobs := s.careerStep(campus).mobs
 						expected := id
@@ -550,7 +584,7 @@ func checkTransferCT0(t *testing.T, quest int32, shadow bool) {
 			if quest == 410 && (stage == 1 && s.count(1238) != 13 || stage == 4 && (s.count(1241) != 1 || s.count(1242) != 5)) {
 				t.Fatal("dark trophies", stage, s.count(1238), s.count(1241), s.count(1242))
 			}
-			if quest == 407 && stage == 2 && (s.count(1208) != 1 || s.count(1209) != 1 || s.count(1210) != 1 || s.count(1211) != 1) || quest == 411 && stage == 3 && s.count(1248) != 10 || quest == 414 && stage == 1 && s.count(1580) != 10 {
+			if quest == 407 && stage == 2 && (s.count(1208) != 1 || s.count(1209) != 1 || s.count(1210) != 1 || s.count(1211) != 1) || quest == 414 && stage == 1 && s.count(1580) != 10 {
 				t.Fatal("trophies", quest, stage)
 			}
 		}
@@ -653,6 +687,10 @@ func checkTransferCT0(t *testing.T, quest int32, shadow bool) {
 	}
 	login()
 	promote(30288, 1161)
+	if followup != nil {
+		followup(s, root)
+		return
+	}
 	// Resume ordinary field combat in the same character's restored session.
 	// No target, party focus, course or quest state is preselected.
 	rows, e := readXMLNPCBatch(filepath.Join(dir, "stats/npcs/20700-20799.xml"))
@@ -735,6 +773,14 @@ func checkTransferCT0(t *testing.T, quest int32, shadow bool) {
 		if s.count(8869) != 14 || remaining() != 89 || s.shadowTrip(campus, now) != nil {
 			t.Fatal("repeated exchange")
 		}
+		disconnected, cancel := context.WithCancel(ctx)
+		cancel()
+		must(s.saveSkillState(disconnected, s.shadowDue[sword].Add(-23*time.Second)))
+		var tick int
+		must(g.db.QueryRowContext(ctx, "SELECT shadow_tick_ms FROM interlude_items WHERE object_id=$1", sword).Scan(&tick))
+		if tick != 23000 {
+			t.Fatal("lost online shadow fraction", tick)
+		}
 		must((&worldTrio{g: g, members: []*play{s}}).close())
 		s = nil
 		login()
@@ -766,7 +812,7 @@ func checkTransferCT0(t *testing.T, quest int32, shadow bool) {
 			t.Fatal("shadow reward", s.selected.Xp-xp, s.selected.Sp-sp, s.count(1169), s.count(8869))
 		}
 		due := s.shadowDue[sword]
-		must(s.pauseShadow(ctx, due.Add(-17*time.Second)))
+		must(s.saveSkillState(ctx, due.Add(-17*time.Second)))
 		login()
 		due = s.shadowDue[sword]
 		if remaining() != 89 || time.Until(due) > 17*time.Second || time.Until(due) < 10*time.Second {
@@ -800,7 +846,14 @@ func checkTransferCT0(t *testing.T, quest int32, shadow bool) {
 			t.Fatal("re-equip")
 		}
 		due = s.shadowDue[sword]
-		must(s.shadowTick(due.Add(84*time.Minute + time.Millisecond)))
+		delayed := due.Add(84*time.Minute + time.Millisecond)
+		must(s.shadowTick(delayed))
+		if remaining() != 85 || !s.shadowDue[sword].Equal(delayed.Add(time.Minute)) {
+			t.Fatal("late scheduler tick charged more than once", remaining())
+		}
+		for range 84 {
+			must(s.shadowTick(s.shadowDue[sword].Add(time.Millisecond)))
+		}
 		if remaining() != 1 {
 			t.Fatal("last minute")
 		}

@@ -317,3 +317,75 @@ func TestOrdinaryPathBow(t *testing.T) {
 		t.Fatal("did not target owned Kadesh", s.careerStep(m).mobs)
 	}
 }
+
+func TestOrdinaryPathHerod(t *testing.T) {
+	s, m := ordinaryPathFixture(t, 25, 4, 35)
+	for _, r := range pr.Routes(4) {
+		if r.Class == 5 {
+			pathSnapshotRules(t, s, m, r)
+		}
+	}
+	now := time.Now()
+	s.journal[212] = 2
+	sword := pathSnapshotItem(3027)
+	sword.def.slot = 7
+	s.bags[1] = bag{sword}
+	n := lessonMob(s, 821026, 0, 45)
+	n.data.ID = 27119
+	s.career.objects[n] = 212
+	s.game.spirits.live = map[*npc]time.Time{n: now.Add(2 * time.Minute)}
+	p := huntingParty{members: []*play{s}, campus: m, nextGear: now.Add(time.Minute)}
+	p.trip = &courseTrip{actor: s, step: courseStep{trial: 212}}
+	if e := p.continueCourse(now); e != nil || p.trip != nil || p.nextGear.After(now) {
+		t.Error("chained Q212 skipped equipment pass", e)
+	}
+	if s.gearUpgrade() != sword.ObjectID {
+		t.Fatal("missing trial sword")
+	}
+	if trip := p.chooseCourse(now); trip != nil && trip.target == n {
+		t.Error("attacking Herod before equip")
+	}
+	// Independent snapshot after a confirmed UseItem.
+	s.findItem(3027).EquippedSlot = 7
+	if trip := p.chooseCourse(now); trip == nil || trip.target != n {
+		t.Fatal("Herod unavailable after equip")
+	}
+}
+
+func TestOrdinaryPathWeaponGates(t *testing.T) {
+	for _, tc := range []struct{ class, quest, stage, id int32 }{
+		{4, 212, 2, 3027}, {19, 212, 2, 3027}, {32, 212, 2, 3027},
+		{19, 218, 18, 3026}, {32, 229, 9, 3029},
+	} {
+		t.Run(fmt.Sprintf("%d-%d", tc.class, tc.quest), func(t *testing.T) {
+			s, _ := ordinaryPathFixture(t, 25, tc.class, 39)
+			s.journal[tc.quest] = tc.stage
+			if s.needsTrialWeapon() {
+				t.Fatal("blocked without weapon")
+			}
+			v := pathSnapshotItem(tc.id)
+			s.bags[1] = bag{v}
+			if s.needsTrialWeapon() {
+				t.Fatal("blocked on unusable definition")
+			}
+			s.bags[1][0].def.slot = 7
+			if !s.needsTrialWeapon() || s.gearUpgrade() != v.ObjectID {
+				t.Fatal("weapon gate")
+			}
+			s.localMapBot = true
+			if s.needsTrialWeapon() {
+				t.Fatal("local bot")
+			}
+			s.localMapBot = false
+			s.journal[tc.quest]--
+			if s.needsTrialWeapon() {
+				t.Fatal("premature gate")
+			}
+			s.journal[tc.quest]++
+			s.bags[1][0].EquippedSlot = 7
+			if s.needsTrialWeapon() || s.gearUpgrade() != 0 {
+				t.Fatal("already worn")
+			}
+		})
+	}
+}
