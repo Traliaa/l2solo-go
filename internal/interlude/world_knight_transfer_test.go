@@ -14,17 +14,31 @@ import (
 
 // Isolated admission scenario. Only the initial level and the defeat events
 // are fixtures. Never create proof items, edit quest state or set a promotion.
-func TestOrdinaryKnightTransferCT0(t *testing.T) { checkHumanTransfer(t, false) }
-func TestOrdinaryWizardTransferCT0(t *testing.T) { checkHumanTransfer(t, true) }
-
-func checkHumanTransfer(t *testing.T, wizard bool) {
-	parent, child, quest := int32(0), int32(4), int32(402)
-	className, owner := "HumanKnight", "w1_starter_25"
-	folders := map[int32]string{30417: "default", 30332: "guard", 30289: "villagemaster", 30379: "guard", 30288: "villagemaster"}
-	if wizard {
-		parent, child, quest = 10, 11, 404
-		className, owner = "HumanWizard", "w1_starter_4"
+func TestOrdinaryTransferCT0(t *testing.T) {
+	for _, q := range []int32{402, 404, 407, 411, 414} {
+		t.Run(fmt.Sprint(q), func(t *testing.T) { checkTransferCT0(t, q) })
+	}
+}
+func checkTransferCT0(t *testing.T, quest int32) {
+	var parent, child int32
+	var className, owner string
+	var folders map[int32]string
+	switch quest {
+	case 402:
+		parent, child, className, owner = 0, 4, "HumanKnight", "w1_starter_25"
+		folders = map[int32]string{30417: "default", 30332: "guard", 30289: "villagemaster", 30379: "guard", 30288: "villagemaster"}
+	case 404:
+		parent, child, className, owner = 10, 11, "HumanWizard", "w1_starter_4"
 		folders = map[int32]string{30391: "default", 30409: "default", 30410: "default", 30411: "default", 30412: "default", 30413: "default", 30037: "villagemaster"}
+	case 407:
+		parent, child, className, owner = 18, 22, "ElvenScout", "w1_starter_10"
+		folders = map[int32]string{30328: "trainer", 30337: "guard", 30426: "default", 30288: "villagemaster"}
+	case 411:
+		parent, child, className, owner = 31, 35, "Assassin", "w1_starter_11"
+		folders = map[int32]string{30416: "default", 30419: "default", 30382: "guard", 30290: "villagemaster"}
+	case 414:
+		parent, child, className, owner = 44, 45, "OrcRaider", "w1_starter_7"
+		folders = map[int32]string{30570: "trainer", 30501: "trainer", 30500: "villagemaster"}
 	}
 	root, dsn := os.Getenv("QA_TUTORIAL_DATA"), os.Getenv("TEST_TUTORIAL_DB")
 	if root == "" || dsn == "" {
@@ -39,7 +53,11 @@ func checkHumanTransfer(t *testing.T, wizard bool) {
 	}
 	db, err := sql.Open("pgx", dsn)
 	must(err)
-	defer db.Close()
+	defer func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	var name string
 	must(db.QueryRowContext(ctx, "SELECT current_database()").Scan(&name))
 	if name != "ct0_tutorial" {
@@ -47,8 +65,8 @@ func checkHumanTransfer(t *testing.T, wizard bool) {
 	}
 	g := &Game{db: db, q: storage.New(db)}
 	g.server.ID = 1
-	g.report.KnightQuest = !wizard
-	g.report.FighterPaths = !wizard
+	g.report.KnightQuest = quest == 402
+	g.report.FighterPaths = quest == 402
 	dir := filepath.Join(root, "data")
 	classes, err := loadRoster(root, 81)
 	must(err)
@@ -61,42 +79,80 @@ func checkHumanTransfer(t *testing.T, wizard bool) {
 	must(g.loadEquipment(root))
 	var doc templateXML
 	must(readDataXML(filepath.Join(dir, "stats/players/templates/1stClass/"+className+".xml"), &doc))
-	promoted, err := doc.build(template{class: child}, curve.Max)
+	promoted, err := doc.build(template{class: child, race: base.race}, curve.Max)
 	must(err)
 	promoted.curve, promoted.mods = curve, g.mods
 	promoted.points = nil
 	g.classes[child] = promoted
-	if wizard {
-		g.report.WizardQuest = true
-		must(g.loadLevian(root))
-		noQuest, e := os.ReadFile(filepath.Join(dir, "html/noquest.htm"))
+	readPages := func(pattern string) map[string]string {
+		paths, e := filepath.Glob(pattern)
 		must(e)
-		g.stories = stories{"noquest": string(noQuest)}
-		g.wizardPages = map[string]string{}
-		paths, e := filepath.Glob(filepath.Join(dir, "scripts/quests", wizardQuest, "*.htm"))
-		must(e)
+		if len(paths) == 0 {
+			t.Fatal("missing", pattern)
+		}
+		pages := map[string]string{}
 		for _, path := range paths {
 			raw, e := os.ReadFile(path)
 			must(e)
-			g.wizardPages[filepath.Base(path)] = string(raw)
+			pages[filepath.Base(path)] = string(raw)
 		}
-		for id := int32(1280); id <= 1292; id++ {
-			d, e := g.readItem(root, id)
-			must(e)
-			g.defs[id] = d
-		}
-	} else {
+		return pages
+	}
+	noQuest, e := os.ReadFile(filepath.Join(dir, "html/noquest.htm"))
+	must(e)
+	g.stories = stories{"noquest": string(noQuest)}
+	items := elvenItems[quest]
+	switch quest {
+	case 402:
 		must(g.loadKnightItems(root))
-		for _, id := range []int32{1161} {
-			d, e := g.readItem(root, id)
-			must(e)
-			g.defs[id] = d
-		}
+		items = []int32{1161}
 		g.knightPages, err = loadKnightPages(filepath.Join(dir, "scripts/quests", knightName))
 		must(err)
-		menu, err := fighterSteps[0].menu(dir, 30288)
-		must(err)
+	case 404:
+		g.report.WizardQuest = true
+		must(g.loadLevian(root))
+		g.wizardPages = readPages(filepath.Join(dir, "scripts/quests", wizardQuest, "*.htm"))
+		for id := int32(1280); id <= 1292; id++ {
+			items = append(items, id)
+		}
+	case 407:
+		g.report.ElvenPaths = true
+		g.pathPages = readPages(filepath.Join(dir, "scripts/quests", elfScoutName, "*.htm"))
+	case 411:
+		g.report.DarkFighters = true
+		g.pathPages = readPages(filepath.Join(dir, "scripts/quests", assassinName, "*.htm"))
+		pages := readPages(filepath.Join(dir, "scripts/village_master/DarkElfChange1/30290-*.html"))
+		raw, e := os.ReadFile(filepath.Join(dir, "html/villagemaster/30290.htm"))
+		must(e)
+		pages[""] = string(raw)
+		g.darkMasters = map[int32]map[string]string{30290: pages}
+	case 414:
+		g.report.OrcPaths = true
+		g.orcPages = map[int32]map[string]string{414: readPages(filepath.Join(dir, "scripts/quests", raiderName, "*.htm"))}
+		g.orcMasters = map[int32]map[string]string{30500: readPages(filepath.Join(dir, "scripts/village_master/OrcChange1/30500-*.htm"))}
+		rows, e := readXMLNPCBatch(filepath.Join(dir, "stats/npcs/27000-27099.xml"))
+		must(e)
+		for _, n := range rows {
+			if n.ID == 27045 {
+				g.kuruka = n
+			}
+		}
+		if g.kuruka == nil {
+			t.Fatal("missing Kuruka")
+		}
+	}
+	if quest == 402 || quest == 407 {
+		menu, e := fighterSteps[0].menu(dir, 30288)
+		must(e)
+		if quest == 407 {
+			menu.pages = readPages(filepath.Join(dir, "scripts/village_master/ElfHumanFighterChange1/30288-*.htm"))
+		}
 		g.fighters = map[int32]fighterMenu{30288: menu}
+	}
+	for _, id := range items {
+		d, e := g.readItem(root, id)
+		must(e)
+		g.defs[id] = d
 	}
 	d, err := g.readItem(root, 8869)
 	must(err)
@@ -104,17 +160,19 @@ func checkHumanTransfer(t *testing.T, wizard bool) {
 	g.geo, err = parseRegion(flatMap(-4000))
 	must(err)
 	pos := point{regionX + 128, regionY + 128, -4000}
-	campus := &courseMap{racial: true, knight: true, byID: map[int32][]*npc{}}
+	campus := &courseMap{racial: true, populationSecond: true, knight: true, byID: map[int32][]*npc{}}
 	visible := map[int32]*npc{}
 	for id, folder := range folders {
 		page, e := os.ReadFile(filepath.Join(dir, "html", folder, fmt.Sprintf("%d.htm", id)))
 		must(e)
 		kind := "Folk"
 		switch id {
-		case 30332, 30379:
+		case 30332, 30379, 30337, 30382:
 			kind = "Guard"
 		case 30289, 30037:
 			kind = "VillageMasterPriest"
+		case 30290, 30500:
+			kind = "VillageMaster"
 		case 30288:
 			kind = "VillageMasterFighter"
 		}
@@ -165,7 +223,62 @@ func checkHumanTransfer(t *testing.T, wizard bool) {
 			t.Fatal("visit", id, s.target, s.journal[quest], s.careerStep(campus).npc, e)
 		}
 	}
-	if wizard {
+	if quest >= 407 {
+		stages := map[int32][]int32{
+			407: {30328, 30337, 20053, 30337, 30426, 27031, 30426, 30337, 30328},
+			411: {30416, 30419, 30382, 20369, 30382, 27036, 30419, 30416},
+			414: {30570, 20320, 30570, 27054, 30501},
+		}[quest]
+		for stage, id := range stages {
+			if s.journal[quest] != int32(stage) {
+				t.Fatal("stage", quest, stage, s.journal[quest])
+			}
+			step := s.careerStep(campus)
+			if id >= 30000 {
+				visit(id)
+			} else {
+				if len(step.mobs) == 0 || step.mobs[0] != id && !(quest == 414 && stage == 1 && len(step.mobs) > 1 && step.mobs[1] == id) {
+					t.Fatal("objective", quest, stage, step.mobs)
+				}
+				for i := 0; i < 300 && s.journal[quest] == int32(stage); i++ {
+					switch quest {
+					case 407:
+						must(s.fighterKill(id))
+					case 411:
+						must(s.fighterEvent(411, pathEvent{npc: id, cmd: pathKill}, nil))
+					case 414:
+						must(s.orcKill(&npc{point: pos, data: &npcData{ID: id, Type: "Monster"}}))
+						if stage == 1 && s.count(1578) == 0 {
+							leader := campus.find(s, step, now)
+							if leader == nil || leader.data.ID != 27045 {
+								t.Fatal("no summoned leader", i)
+							}
+							must(s.orcKill(leader))
+							g.spirits.mu.Lock()
+							delete(g.spirits.live, leader)
+							g.spirits.mu.Unlock()
+							delete(s.visible, leader.id)
+						}
+					}
+				}
+			}
+			login()
+			if quest == 407 && stage == 2 && (s.count(1208) != 1 || s.count(1209) != 1 || s.count(1210) != 1 || s.count(1211) != 1) || quest == 411 && stage == 3 && s.count(1248) != 10 || quest == 414 && stage == 1 && s.count(1580) != 10 {
+				t.Fatal("trophies", quest, stage)
+			}
+		}
+		proof := items[len(items)-1]
+		if s.count(proof) != 1 || s.journal[quest] != 0 {
+			t.Fatal("proof", quest, s.count(proof), s.journal[quest])
+		}
+		visit(map[int32]int32{407: 30288, 411: 30290, 414: 30500}[quest])
+		login()
+		if s.selected.ClassID != child || s.count(proof) != 0 || s.count(8869) != 15 {
+			t.Fatal("promotion", quest, s.selected.ClassID, s.count(proof), s.count(8869))
+		}
+		return
+	}
+	if quest == 404 {
 		for stage, id := range []int32{30391, 30411, 20359, 30411, 30412, 30410, 30412, 30413, 27030, 30413, 30409, 20021, 30409, 30391} {
 			if s.journal[404] != int32(stage) {
 				t.Fatal("wizard stage", stage, s.journal[404])
