@@ -203,7 +203,7 @@ func (t *huntingParty) pulse(now time.Time) error {
 					if camp != nil && distance3(camp.anchor, d.point) > 900 {
 						continue
 					}
-					if !s.game.autoLoot && d.owner == s.actor.id && s.canReceivePile(d) && distance3(position(s.selected), d.point) <= 800 && now.Sub(d.at) >= 500*time.Millisecond {
+					if s.ownedHuntDrop(d) && s.canReceivePile(d) && distance3(position(s.selected), d.point) <= 800 && now.Sub(d.at) >= 500*time.Millisecond {
 						// The pickup approach must start on the same clock as advance.
 						return s.processAt(s.ctx, packet{4}.ints(id, 0, 0, 0).bytes(0), now)
 					}
@@ -491,6 +491,16 @@ func (t *huntingParty) pulse(now time.Time) error {
 		}
 	}
 	return nil
+}
+
+// An interrupted delivery is now a ground object. Request the usual pickup
+// instead of auto-crediting it or claiming another hunter's loot.
+func (s *play) ownedHuntDrop(d *pile) bool {
+	if d.owner != s.actor.id {
+		return false
+	}
+	return !s.game.autoLoot || s.worldBot && !s.qaPilot && s.game.server.ID == 1 &&
+		d.recovered && !d.raidDrop && d.token != "" && d.owner != 0
 }
 
 func (t *huntingParty) allowed(n *npc, now time.Time) bool { return t.priority(n, now) > 0 }

@@ -290,6 +290,7 @@ func (a *participant) publishAward(result storage.AwardInterludeRow) {
 }
 
 type pile struct {
+	recovered     bool // Published after restart or an expired auto-loot delivery.
 	raidLoot      *bartzRaidLoot
 	token         string
 	saved, saving bool
