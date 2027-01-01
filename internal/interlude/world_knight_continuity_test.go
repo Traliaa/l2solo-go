@@ -138,7 +138,9 @@ func earnKnightDrain(t *testing.T, p *huntingParty, n *npc, must func(error)) ti
 				rank = v.DisplayLevel
 			}
 		}
-		if rank == 2 && s.base().level == 21 && s.dutyHand() == 8821 && s.auto == nil && len(s.pending) == 0 {
+		// EndMS is absolute across login. Finish the current cooldown via
+		// ordinary pulses before crossing from simulated to wall time.
+		if rank == 2 && s.base().level == 21 && s.dutyHand() == 8821 && s.auto == nil && len(s.pending) == 0 && !now.Before(s.skillReuse[70]) {
 			break
 		}
 	}
@@ -167,6 +169,9 @@ func knightNextField(t *testing.T, p *huntingParty, root string, old *npc, logou
 		if err != nil {
 			t.Fatal(err)
 		}
+	}
+	if until := s.skillReuse[70]; until.After(time.Now()) {
+		t.Fatal("unexpected Drain reuse", time.Until(until))
 	}
 	t.Log("transition start", position(s.selected), s.dutyHand(), s.health, s.mp)
 	// Let the original field respawn during the offline interval.
@@ -208,14 +213,14 @@ func knightNextField(t *testing.T, p *huntingParty, root string, old *npc, logou
 		now = now.Add(250 * time.Millisecond)
 		alive := n.health(now, 0) > 0
 		must(p.pulse(now))
-		if i == 0 {
-			t.Log("transition decision", p.fieldFound, p.home, p.fieldLevel)
+		if i == 0 || i == 90 || i == 300 {
+			t.Log("transition decision", i, p.fieldFound, p.home, p.fieldLevel, position(s.selected), n.hp, s.health, s.mp, cast, kills, p.focus == n)
 		}
 		if p.fieldFound && p.home == n.point {
 			planned = true
 		}
 		if p.focus == old || old.hp != old.maxHP || s.health <= 0 {
-			t.Fatal("wrong field or defeated", p.fieldLevel, p.home, old.hp, s.health)
+			t.Fatal("wrong field or defeated", i, p.fieldLevel, p.home, old.hp, s.health, n.hp, s.dutyHand(), kills, cast, position(s.selected))
 		}
 		if alive && n.hp == 0 {
 			kills++
@@ -225,7 +230,7 @@ func knightNextField(t *testing.T, p *huntingParty, root string, old *npc, logou
 				cast = true
 			}
 		}
-		if kills == 3 && s.selected.Xp >= xp+3*678 {
+		if kills == 3 && s.selected.Xp >= xp+3*678 && !now.Before(s.skillReuse[70]) {
 			break
 		}
 	}
