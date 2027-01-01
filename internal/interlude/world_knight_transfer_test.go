@@ -126,10 +126,11 @@ func fightForTransfer(t *testing.T, party *huntingParty, dir string, now time.Ti
 // edit quest state or set a promotion.
 func TestOrdinaryTransferCT0(t *testing.T) {
 	for _, q := range []int32{402, 404, 405, 406, 407, 410, 411, 414, 418} {
-		t.Run(fmt.Sprint(q), func(t *testing.T) { checkTransferCT0(t, q) })
+		t.Run(fmt.Sprint(q), func(t *testing.T) { checkTransferCT0(t, q, false) })
 	}
+	t.Run("402-shadow", func(t *testing.T) { checkTransferCT0(t, 402, true) })
 }
-func checkTransferCT0(t *testing.T, quest int32) {
+func checkTransferCT0(t *testing.T, quest int32, shadow bool) {
 	var parent, child int32
 	var className, owner string
 	var folders map[int32]string
@@ -199,6 +200,12 @@ func checkTransferCT0(t *testing.T, quest int32) {
 	base.curve, base.mods = curve, &statMods{}
 	g.classes, g.mods = roster{parent: base}, base.mods
 	must(g.loadEquipment(root))
+	if shadow {
+		must(g.loadShadowWeapons(root))
+		if g.shadow == nil || g.shadow.minutes[8821] != 90 || g.shadow.minutes[8926] != 120 {
+			t.Fatal("missing shadow data")
+		}
+	}
 	var doc templateXML
 	must(readDataXML(filepath.Join(dir, "stats/players/templates/1stClass/"+className+".xml"), &doc))
 	promoted, err := doc.build(template{class: child, race: base.race}, curve.Max)
@@ -649,6 +656,47 @@ func checkTransferCT0(t *testing.T, quest int32) {
 		t.Fatal("post-transfer field setup")
 	}
 	xp, sp := s.selected.Xp, s.selected.Sp
+	var sword int32
+	if shadow {
+		now = time.Now()
+		master := campus.byID[30288][0]
+		cmd := func(msg string) { t.Helper(); must(s.process(ctx, packet{0x21}.text(msg))) }
+		selectSword := packet{0xa7}.ints(306893001, 1, 1)
+		must(s.process(ctx, selectSword))
+		must(s.action(packet{4}.ints(master.id, 0, 0, 0).bytes(0), now))
+		must(s.talk(master, 0))
+		cmd("Script ShadowWeapons")
+		cmd(fmt.Sprintf("npc_%d_multisell 306893002", master.id))
+		must(s.process(ctx, selectSword))
+		cmd(fmt.Sprintf("npc_%d_multisell 306893001", master.id))
+		if s.shadowVendor != master.id {
+			t.Fatal("no shadow list", s.shadowList, s.pageSource == master)
+		}
+		must(s.process(ctx, packet{0xa7}.ints(306893001, 1, 2)))
+		must(s.process(ctx, selectSword))
+		if s.count(8869) != 15 || s.count(8821) != 0 {
+			t.Fatal("invalid choice accepted")
+		}
+		login()
+		for i := 0; i < 8 && s.dutyHand() != 8821; i++ {
+			now = now.Add(200 * time.Millisecond)
+			must(party.pulse(now))
+		}
+		sword = s.itemObject(8821)
+		if sword <= 0 || s.count(8869) != 14 || s.dutyHand() != 8821 || s.count(2369) != 1 || s.findItem(8821).def.shadowMinutes != 89 {
+			t.Fatal("ordinary exchange", sword, s.count(8869), s.dutyHand(), s.count(2369), s.shadowList, party.trip != nil)
+		}
+		must(s.process(ctx, selectSword))
+		if s.count(8869) != 14 || s.count(8821) != 1 || s.shadowTrip(campus, now) != nil {
+			t.Fatal("repeated exchange")
+		}
+		must((&worldTrio{g: g, members: []*play{s}}).close())
+		s = nil
+		login()
+		if s.dutyHand() != 8821 || s.itemObject(8821) != sword || s.findItem(8821).def.shadowMinutes != 89 || s.shadowDue[sword].IsZero() {
+			t.Fatal("shadow reconnect")
+		}
+	}
 	cell := cellID(raider.point)
 	g.npcs[cell] = append(g.npcs[cell], raider)
 	g.mobiles = []*npc{raider}
@@ -661,6 +709,54 @@ func checkTransferCT0(t *testing.T, quest int32) {
 		if party.focus == raider && s.auto == raider {
 			engaged = true
 		}
+	}
+	if shadow {
+		if !engaged || raider.hp != 0 || s.health <= 0 {
+			t.Fatal("shadow fight", engaged, s.health, raider.hp, s.dutyHand())
+		}
+		must((&worldTrio{g: g, members: []*play{s}}).close())
+		s = nil
+		login()
+		if s.selected.Xp != xp+599 || s.selected.Sp != sp+25 || s.count(1169) != 0 || s.count(8869) != 14 || s.itemObject(8821) != sword {
+			t.Fatal("shadow reward", s.selected.Xp-xp, s.selected.Sp-sp, s.count(1169), s.count(8869))
+		}
+		due := s.shadowDue[sword]
+		must(s.shadowTick(due))
+		if s.findItem(8821).def.shadowMinutes != 89 {
+			t.Fatal("early tick")
+		}
+		must(s.shadowTick(due.Add(time.Millisecond)))
+		if s.findItem(8821).def.shadowMinutes != 88 {
+			t.Fatal("minute tick")
+		}
+		use := packet{0x14}.ints(sword, 0)
+		must(s.process(ctx, use))
+		if s.dutyHand() == 8821 {
+			t.Fatal("shadow unequip")
+		}
+		must(s.shadowTick(s.shadowDue[sword].Add(time.Millisecond)))
+		if s.findItem(8821).def.shadowMinutes != 87 || len(s.shadowDue) != 0 {
+			t.Fatal("last queued tick")
+		}
+		must(s.process(ctx, use))
+		if s.dutyHand() != 8821 || s.findItem(8821).def.shadowMinutes != 86 {
+			t.Fatal("re-equip")
+		}
+		due = s.shadowDue[sword]
+		must(s.shadowTick(due.Add(84*time.Minute + time.Millisecond)))
+		if s.findItem(8821).def.shadowMinutes != 1 {
+			t.Fatal("last minute")
+		}
+		must(s.shadowTick(s.shadowDue[sword].Add(time.Millisecond)))
+		if s.dutyHand() == 8821 || s.count(8821) != 0 || s.count(2369) != 1 || len(s.shadowDue) != 0 {
+			t.Fatal("expiry")
+		}
+		login()
+		must(s.process(ctx, use))
+		if s.count(8821) != 0 || s.count(8869) != 14 || s.selected.Xp != xp+599 || s.selected.Sp != sp+25 {
+			t.Fatal("expired item restored")
+		}
+		return
 	}
 	// With only the starter sword and no purchases or learned skills the
 	// counterattack is lethal. Do not invent a reward or a second attack.

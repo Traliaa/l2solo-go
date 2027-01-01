@@ -12,6 +12,7 @@ import (
 )
 
 type services struct {
+	shadow   *shadowPack
 	fishing  *fishExchange
 	shops    map[int32]storeList
 	teachers map[int32][]int32
@@ -202,6 +203,7 @@ func (p *gamePack) loadTaxes(dir string) error {
 }
 
 type npcMenu struct {
+	shadowVendor, shadowList        int32
 	warehouse                       *warehouseWindow
 	pledgeTrainer                   *npc
 	petVendor                       int32
@@ -235,6 +237,9 @@ func (s *play) service(cmd string) error {
 		return s.newbieGuideAction(n, action)
 	case "learn_clan_skills":
 		return s.offerImperium(n)
+	}
+	if action == "multisell 306893001" || action == "multisell 306893002" || action == "multisell 306893003" {
+		return s.shadowOpen(n, 306893000+int32(action[len(action)-1]-'0'))
 	}
 	if action == "multisell 101" && n == s.pageSource && s.ownsCharacter() && s.game.dwarves != nil && s.game.dwarves.petManagers[n.data.ID] && n.data.Type == "PetManager" {
 		s.petVendor = n.id

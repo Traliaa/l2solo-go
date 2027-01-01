@@ -152,6 +152,11 @@ func (s *play) saveSkillState(parent context.Context, now time.Time) (saveErr er
 	if s.selected == nil || s.actor == nil {
 		return nil
 	}
+	if len(s.shadowDue) != 0 {
+		if err := s.pauseShadow(parent, now); err != nil {
+			return err
+		}
+	}
 	rows, f := s.snapshotSkills(now)
 	hp, mana := s.snapshotHealthMana()
 	// Match CP belongs to the practice session, never to the field snapshot.

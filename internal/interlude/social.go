@@ -265,6 +265,7 @@ func (d *npcData) loadPagesFrom(root, dir string) error {
 }
 
 func (s *play) talk(n *npc, page int) error {
+	s.shadowVendor, s.shadowList = 0, 0
 	s.fishVendor = 0
 	s.petVendor = 0
 	s.shotVendor = 0
@@ -388,6 +389,7 @@ func (s *play) showPage(n *npc, html string) error {
 	s.petVendor = 0
 	s.shotVendor = 0
 	s.smith = 0
+	s.shadowVendor, s.shadowList = 0, 0
 	s.pageSource = n
 	s.page = html
 	return s.send(msg, packet{37})
@@ -427,6 +429,9 @@ func scriptSelection(cmd string, target int32) string {
 
 func (s *play) bypass(b []byte) error {
 	cmd, rest := readText(b, 128)
+	if len(rest) == 0 && cmd == "Script ShadowWeapons" {
+		return s.shadowTalk(s.visible[s.target])
+	}
 	if len(rest) == 0 && cmd == crumaEnter {
 		return s.crumaTravel(cmd)
 	}

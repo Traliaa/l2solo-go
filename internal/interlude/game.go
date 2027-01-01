@@ -428,6 +428,8 @@ type pendingPotion struct {
 	at   time.Time
 }
 type play struct {
+	shadowDue   map[int32]time.Time
+	shadowRetry time.Time
 	// Optional session-local draw source for reproducible combat simulations.
 	// Live sessions keep the standard random source. No network configuration.
 	combatRoll   func(int32) int32
@@ -780,6 +782,9 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
 			}
 			return s.toggleShot(b)
 		case 0xa7:
+			if s.shadowVendor != 0 {
+				return s.shadowChoose(b)
+			}
 			if len(b) == 13 && le.Uint32(b[1:]) == 101 {
 				return s.redeemPet(b)
 			}
@@ -1019,6 +1024,7 @@ func (s *play) processAt(ctx context.Context, b []byte, at time.Time) error {
 			return err
 		}
 		s.restoreVitals()
+		s.resumeShadow(time.Now())
 		wolf, err := s.resumeWolf(ctx, time.Now())
 		if err != nil {
 			return err

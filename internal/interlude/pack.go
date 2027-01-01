@@ -231,6 +231,9 @@ func buildGamePack(root, dir string, catalog *gamedata.Catalog) (gamePack, error
 	if err := p.loadEquipment(root); err != nil {
 		return p, err
 	}
+	if err := p.loadShadowWeapons(root); err != nil {
+		return p, err
+	}
 	for id, t := range p.classes {
 		t.curve = x
 		p.classes[id] = t

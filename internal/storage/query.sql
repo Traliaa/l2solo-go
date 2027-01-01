@@ -1151,3 +1151,17 @@ INSERT INTO interlude_macros(character_id,next_id,entries)
 -- name: DeleteMacroShortcuts :exec
 DELETE FROM interlude_shortcuts s USING interlude_characters c
  WHERE s.character_id=c.object_id AND s.character_id=$1 AND c.owner_name=$2 AND s.kind=4 AND s.target_id=$3;
+
+-- name: ShadowWeapon :one
+SELECT * FROM interlude_shadow_weapons WHERE object_id=$1;
+
+-- name: SetShadowMinutes :execrows
+UPDATE interlude_shadow_weapons w SET minutes=sqlc.arg(minutes),tick_ms=sqlc.arg(tick_ms)
+FROM interlude_items i JOIN interlude_characters c ON c.object_id=i.character_id
+WHERE w.object_id=sqlc.arg(object_id) AND i.object_id=w.object_id AND c.object_id=sqlc.arg(character_id)
+AND c.owner_name=sqlc.arg(owner_name) AND w.minutes=sqlc.arg(previous)::int;
+
+-- name: ExpireShadowWeapon :execrows
+DELETE FROM interlude_items i USING interlude_characters c, interlude_shadow_weapons w
+WHERE i.object_id=sqlc.arg(object_id) AND w.object_id=i.object_id AND w.minutes=sqlc.arg(previous)::int
+AND i.character_id=sqlc.arg(character_id) AND c.object_id=i.character_id AND c.owner_name=sqlc.arg(owner_name);
