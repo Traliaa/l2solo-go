@@ -20,8 +20,12 @@ type skillStamp struct {
 // A zero duration means reuse only. Offline time advances EndMS, never Seconds.
 type savedSkill struct {
 	skillStamp
-	Seconds  int32
-	Servitor *savedServitor `json:",omitempty"`
+	Seconds int32
+	// Offline time pauses bot potions between ticks. Old rows only have
+	// whole seconds and retain the original full-period restart.
+	PotionLeft time.Duration  `json:",omitempty"`
+	PotionNext time.Duration  `json:",omitempty"`
+	Servitor   *savedServitor `json:",omitempty"`
 }
 
 func (s *play) liveStamps(now time.Time) []skillStamp {
@@ -78,6 +82,10 @@ func (s *play) snapshotSkills(now time.Time) ([]savedSkill, savedSkill) {
 		if sec := pausedSeconds(s.potion.until, now); sec > 0 && !s.potion.next.IsZero() {
 			v := byID[2031]
 			v.ID, v.Rank, v.Seconds = 2031, 1, sec
+			if s.worldBot {
+				v.PotionLeft = s.potion.until.Sub(now)
+				v.PotionNext = max(time.Nanosecond, s.potion.next.Sub(now))
+			}
 			byID[2031] = v
 		}
 	}
@@ -337,6 +345,12 @@ func (s *play) resumeSkills(rows []savedSkill, now time.Time) error {
 			s.potion.ready = ready
 			s.potion.next = now.Add(p.period())
 			s.potion.until = now.Add(remaining)
+			if v.PotionLeft > 0 && v.PotionLeft <= remaining && remaining-v.PotionLeft < time.Second &&
+				v.PotionNext > 0 && v.PotionNext <= p.period() {
+				s.potion.next = now.Add(v.PotionNext)
+				s.potion.until = now.Add(v.PotionLeft)
+				s.potion.Seconds = v.Seconds
+			}
 			continue
 		}
 		if h.id == 0 {
