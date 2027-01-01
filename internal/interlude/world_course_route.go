@@ -241,6 +241,12 @@ func (m *courseMap) findTarget(s *play, step courseStep, now time.Time, localOnl
 	return best
 }
 
+func (trip *courseTrip) ordinaryStarterHunt() bool {
+	s := trip.actor
+	return trip.profession && !s.qaPilot && s.worldBot && s.game.server.ID == 1 && s.ownsCharacter() &&
+		strings.HasPrefix(s.user, "w1_starter_") && trip.step.trial == 0 && len(trip.step.mobs) > 0
+}
+
 // A long walk can pass a newly respawned quest mob. Only break the original
 // route for a local attack, without extending either deadline.
 func (m *courseMap) qaKnightTarget(trip *courseTrip, now time.Time) *npc {
@@ -682,6 +688,14 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 				t.qaFinishHolyTrip(now, false)
 				return false, nil
 			}
+			// Another hunter reached the mob first. Keep both deadlines and
+			// recheck the new target on the next pulse before attacking.
+			if s.auto == nil && s.closingOn == nil && trip.ordinaryStarterHunt() {
+				if next := t.campus.findTarget(s, trip.step, now, true); next != nil && next != n {
+					trip.target = next
+					return true, nil
+				}
+			}
 			trip.back = true
 			return true, s.action(packet{0x37}.short(0), now)
 		}
@@ -705,8 +719,7 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 				trip.stalled = maxWait
 				// The ordinary attack path already tried to go around cover.
 				// Scan once when shortening the deadline, never on every retry.
-				if err == nil && trip.profession && !s.qaPilot && s.worldBot && s.game.server.ID == 1 && s.ownsCharacter() &&
-					strings.HasPrefix(s.user, "w1_starter_") && trip.step.trial == 0 && s.target == n.id &&
+				if err == nil && trip.ordinaryStarterHunt() && s.target == n.id &&
 					len(s.move.path)+len(s.move.remaining) == 0 && !s.qaDirectMob(n, from, n.location()) {
 					if next := t.campus.findTarget(s, trip.step, now, true); next != nil {
 						trip.target = next
