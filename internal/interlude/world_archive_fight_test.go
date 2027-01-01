@@ -136,9 +136,11 @@ func TestArchiveWizardAfterTransfer(t *testing.T) {
 						cast = true
 					}
 				}
-				if s.mp < mp {
+				// Compare adjacent pulses. MP can regenerate above the login value.
+				if cast && s.mp < mp {
 					spent = true
 				}
+				mp = s.mp
 				next := s.itemObject(8824)
 				if next != 0 && next != staff {
 					staff = next
