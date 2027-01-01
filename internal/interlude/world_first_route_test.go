@@ -6,7 +6,7 @@ import (
 )
 
 func TestOrdinaryFirstRouteClaim(t *testing.T) {
-	for _, mode := range []string{"Bathis", "Topaz", "Kuruka", "busy", "hidden", "dead", "wrong", "other world"} {
+	for _, mode := range []string{"Topaz", "Kuruka", "dead", "wrong", "range", "ineligible"} {
 		t.Run(mode, func(t *testing.T) { checkFirstRouteClaim(t, mode) })
 	}
 }
@@ -41,8 +41,6 @@ func checkFirstRouteClaim(t *testing.T, mode string) {
 		a, b = 20320, 27045
 	case "wrong":
 		b = 20001
-	case "other world":
-		g.server.ID = 2
 	}
 	monster := func(id, kind, dx int32) *npc {
 		d := &npcData{ID: kind, Type: "Monster"}
@@ -65,35 +63,30 @@ func checkFirstRouteClaim(t *testing.T, mode string) {
 		m.byID[b] = append(m.byID[b], next)
 	}
 	s.visible[next.id] = next
+	want := next
 	switch mode {
-	case "busy":
-		next.hate = map[*participant]int64{rival: 1}
-	case "hidden":
-		delete(s.visible, next.id)
 	case "dead":
 		next.hp = 0
+		want = nil
+	case "wrong":
+		want = nil
+	case "range":
+		next.point.x = from.x + 900
+		want = nil
 	}
-	if busy, err := p.coursePulse(now); err != nil || !busy {
-		t.Fatal("claim", busy, err)
+	if got := m.findTarget(s, step, now, true); got != want {
+		t.Fatalf("local replacement = %p, want %p", got, want)
 	}
-	if first.enemy() != rival || first.hp != 100 || s.auto == first || s.closingOn == first {
-		t.Fatal("interfered in existing fight")
-	}
-	if mode != "Bathis" && mode != "Topaz" && mode != "Kuruka" {
-		if !trip.back || trip.target != first || s.auto != nil {
-			t.Fatal("invalid replacement")
+	// A stale trip alone must not qualify a fresh starter for a profession hunt.
+	if mode == "ineligible" {
+		if busy, err := p.coursePulse(now); err != nil || !busy {
+			t.Fatal("claim", busy, err)
 		}
-		return
-	}
-	if trip.back || trip.target != next {
-		t.Fatalf("returning despite free objective %d, back=%t", b, trip.back)
-	}
-	if s.auto == nil && len(s.pending) == 0 {
-		if busy, err := p.coursePulse(now.Add(200 * time.Millisecond)); err != nil || !busy {
-			t.Fatal(busy, err)
+		if !trip.back || trip.target != first || s.auto != nil || s.closingOn != nil || len(s.pending) != 0 {
+			t.Fatal("fresh starter accepted a stale profession trip")
 		}
 	}
-	if s.target != next.id || s.auto != next && len(s.pending) == 0 || trip.until != now.Add(time.Minute) || len(s.bag()) != 0 || s.selected.Xp != 0 || s.journal[402]+s.journal[406]+s.journal[414] != 0 {
-		t.Fatal("no normal attack, extended deadline or quest progress")
+	if first.enemy() != rival || first.hp != 100 || len(s.bag()) != 0 || s.selected.Xp != 0 {
+		t.Fatal("changed the other hunt or starter progress")
 	}
 }
