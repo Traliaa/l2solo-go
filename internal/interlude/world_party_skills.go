@@ -156,7 +156,7 @@ func (t *huntingParty) aid(now time.Time) error {
 					}
 					if heal {
 						ratio := float64(v.hp) / float64(v.maxHP)
-						if ratio < best {
+						if ratio < best && !a.awaitingHeal() {
 							best, target = ratio, a
 						}
 					} else if w.id == 1068 && !v.partyAttackUp || w.id != 1068 && !v.partyDefenceUp {
