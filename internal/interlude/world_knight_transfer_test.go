@@ -312,6 +312,13 @@ func checkTransferCT0(t *testing.T, quest int32, shadow bool, followup func(*pla
 	g.geo, err = parseRegion(flatMap(-4000))
 	must(err)
 	pos := point{regionX + 128, regionY + 128, -4000}
+	if quest == 411 && followup != nil {
+		// The training fixture puts the quest monster 24 units east.
+		pos = point{moonstone411.x - 24, moonstone411.y, moonstone411.z}
+		g.geo, err = parseRegion(flatMap(int16(pos.z)))
+		must(err)
+		g.geo = &region{tiles: map[[2]int32]*region{{19, 20}: g.geo}}
+	}
 	campus := &courseMap{racial: true, populationSecond: true, knight: true, byID: map[int32][]*npc{}}
 	visible := map[int32]*npc{}
 	for id, folder := range folders {
@@ -490,6 +497,10 @@ func checkTransferCT0(t *testing.T, quest int32, shadow bool, followup func(*pla
 				continue
 			}
 			if quest == 411 && stage == 4 {
+				if followup != nil {
+					followup(s, root)
+					return
+				}
 				// Neither direct quest dispatch nor a scripted target. The ordinary
 				// planner must choose Leikan, then leave him for Calpico.
 				calpico := lessonMob(s, 837036, -7, 48)
