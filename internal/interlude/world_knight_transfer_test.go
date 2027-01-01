@@ -795,6 +795,17 @@ func transferSession(t *testing.T, quest int32, shadow bool, followup func(*play
 		if s.base().level != 21 || remaining() != left || s.selected.ClassID != 4 || s.selected.Xp != xp || s.selected.Sp != sp || s.count(57) != cash || s.count(8869) != coupons || s.dutyHand() != 8821 || s.itemObject(8821) != sword || s.count(1097) != 0 || !slices.ContainsFunc(s.learned, func(d skillDefinition) bool { return d.ID == 70 && d.DisplayLevel == 2 }) {
 			t.Fatal("continuity after login", actor, s.selected.Xp, s.selected.Sp, s.count(57), s.dutyHand())
 		}
+		now = knightNextField(t, &party, root, raider, now)
+		at := position(s.selected)
+		cash = s.count(57)
+		must(s.saveSkillState(ctx, now))
+		s.leave()
+		must(s.savePosition(ctx))
+		s = nil
+		login()
+		if position(s.selected) != at || s.selected.Xp != xp+2034 || s.selected.Sp != sp+90 || s.count(57) != cash || s.selected.ClassID != 4 || s.base().level != 21 {
+			t.Fatal("field reconnect", position(s.selected), at, s.selected.Xp, s.selected.Sp, s.count(57))
+		}
 		return
 	}
 	if shadow {
