@@ -417,7 +417,7 @@ func (t *huntingParty) chooseCourse(now time.Time) *courseTrip {
 		for i := range t.members {
 			index := (t.turn + i) % len(t.members)
 			s := t.members[index]
-			if !s.partyIdle() || s.auto != nil || s.closingOn != nil || s.qaNeedsTrialWeapon() {
+			if !s.partyIdle() || s.auto != nil || s.closingOn != nil || s.qaNeedsTrialWeapon() || s.needsKadeshBow(now) {
 				continue
 			}
 			var step courseStep
@@ -787,7 +787,7 @@ func (t *huntingParty) continueCourse(now time.Time) error {
 		// Chained quest kills skip the normal equipment pass. Yield once
 		// before planning a weapon-gated fight. A refused UseItem keeps
 		// the usual upgradeGear retry interval and cannot open a new trip.
-		if trip.step.trial != 0 && s.qaNeedsTrialWeapon() {
+		if trip.step.trial != 0 && (s.qaNeedsTrialWeapon() || s.needsKadeshBow(now)) {
 			t.trip = nil
 			t.nextCourse, t.nextGear = now, now
 			return nil
