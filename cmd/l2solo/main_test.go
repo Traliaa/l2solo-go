@@ -95,6 +95,7 @@ func TestPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	t.Run("Item archive upgrade", func(t *testing.T) { testItemArchiveUpgrade(t, db) })
 	t.Run("World wipe isolation", func(t *testing.T) { testWorldWipeIsolation(t, db) })
 	t.Run("HF5 catalog", func(t *testing.T) { testHF5Catalog(t, db) })
 	t.Run("bot profile", func(t *testing.T) { testBots(t, db) })
