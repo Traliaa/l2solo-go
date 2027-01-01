@@ -22,25 +22,9 @@ func knightContinuity(t *testing.T, p *huntingParty, root string, n *npc) time.T
 			t.Fatal(err)
 		}
 	}
-	var spawns spawnList
-	must(readDataXML(filepath.Join(root, "data/spawns/Others/19_21.xml"), &spawns))
-	n.respawn = 0
-	for _, group := range spawns.Groups {
-		for _, v := range group.NPCs {
-			if v.ID == 20775 {
-				n.respawn = time.Duration(v.Delay) * time.Second
-			}
-		}
-	}
-	if n.respawn != 30*time.Second || n.data.Level != 17 || len(n.data.Groups) == 0 || s.count(57) != 0 || s.count(1097) != 0 {
-		t.Fatal("field setup", n.respawn, n.data.Level, len(n.data.Groups), s.count(57))
-	}
-	for _, group := range n.data.Groups {
-		for _, item := range group.Items {
-			d, err := g.readItem(root, item.ID)
-			must(err)
-			g.defs[item.ID] = d
-		}
+	loadKnightSpawn(t, g, root, n)
+	if n.respawn != 30*time.Second || n.data.Level != 17 || s.count(57) != 0 || s.count(1097) != 0 {
+		t.Fatal("field setup", n.respawn, n.data.Level, s.count(57))
 	}
 	knightLessonNPCs(t, s, root)
 	cell := cellID(n.point)
@@ -51,6 +35,42 @@ func knightContinuity(t *testing.T, p *huntingParty, root string, n *npc) time.T
 	if len(p.campus.books) == 0 {
 		t.Fatal("no vendor")
 	}
+	return earnKnightDrain(t, p, n, must)
+}
+
+func loadKnightSpawn(t *testing.T, g *Game, root string, n *npc) {
+	t.Helper()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	var spawns spawnList
+	must(readDataXML(filepath.Join(root, "data/spawns/Others/19_21.xml"), &spawns))
+	n.respawn = 0
+	for _, group := range spawns.Groups {
+		for _, v := range group.NPCs {
+			if v.ID == n.data.ID {
+				n.respawn = time.Duration(v.Delay) * time.Second
+			}
+		}
+	}
+	if n.respawn == 0 || len(n.data.Groups) == 0 {
+		t.Fatal("incomplete spawn", n.data.ID)
+	}
+	for _, group := range n.data.Groups {
+		for _, item := range group.Items {
+			d, err := g.readItem(root, item.ID)
+			must(err)
+			g.defs[item.ID] = d
+		}
+	}
+}
+
+func earnKnightDrain(t *testing.T, p *huntingParty, n *npc, must func(error)) time.Time {
+	s := p.members[0]
+	g := s.game
 	s.combatRoll = func(k int32) int32 { return k / 2 }
 	xp, sp := s.selected.Xp, s.selected.Sp
 	start := time.Now()
@@ -134,5 +154,85 @@ func knightContinuity(t *testing.T, p *huntingParty, root string, n *npc) time.T
 		t.Fatal("field", engaged, kills, rank, s.selected.Xp-xp, s.selected.Sp-sp, earned, spent, s.health, n.hp, s.dutyHand(), p.trip != nil, p.resting, now.Sub(start))
 	}
 	t.Log("coupons", coupons, "actor", s.selected.ObjectID, "class", s.selected.ClassID, "level", s.base().level, "XP", xp, s.selected.Xp, "SP", sp, s.selected.Sp, "kills", kills, "adena", earned, spent, s.count(57), "Drain", rank, "elapsed", now.Sub(start))
+	return now
+}
+
+// Keep the old spawn alive and closer. Only the field planner chooses the
+// next target. The two camps are local offsets on the flat test map.
+func knightNextField(t *testing.T, p *huntingParty, root string, old *npc, logout time.Time) time.Time {
+	s := p.members[0]
+	g := s.game
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Log("transition start", position(s.selected), s.dutyHand(), s.health, s.mp)
+	// Let the original field respawn during the offline interval.
+	if old.health(logout.Add(time.Minute), 0) <= 0 {
+		t.Fatal("old camp unavailable")
+	}
+	rows, err := readXMLNPCBatch(filepath.Join(root, "data/stats/npcs/20300-20399.xml"))
+	must(err)
+	start := position(s.selected)
+	var n *npc
+	for _, d := range rows {
+		if d.ID != 20359 {
+			continue
+		}
+		hp := int32(float64(float32(d.Stats.HP.Value)) * g.mods.conAt(d.Stats.Con))
+		n = &npc{id: 992359, data: d, point: point{start.x + 1200, start.y, start.z}, hp: hp, maxHP: hp}
+		break
+	}
+	if n == nil || n.data.Level != 19 || n.maxHP < 320 || n.data.Reward.XP != 678 {
+		t.Fatal("Ratman Warrior template")
+	}
+	loadKnightSpawn(t, g, root, n)
+	if n.respawn != 20*time.Second {
+		t.Fatal("respawn", n.respawn)
+	}
+	cell := cellID(n.point)
+	g.npcs[cell] = append(g.npcs[cell], n)
+	g.mobiles = append(g.mobiles, n)
+	p.campus = &courseMap{racial: true, knight: true, populationSecond: true, errands: true}
+	p.campus.index(g)
+	s.combatRoll = func(k int32) int32 { return k / 2 }
+	xp, sp := s.selected.Xp, s.selected.Sp
+	kills := 0
+	planned, cast := false, false
+	t.Log("transition camps", old.point, n.point, n.maxHP, n.respawn)
+	// Keep persisted skill reuse and the respawn on the same simulated clock.
+	now := logout.Add(time.Minute)
+	for i := 0; i < 1200; i++ {
+		now = now.Add(250 * time.Millisecond)
+		alive := n.health(now, 0) > 0
+		must(p.pulse(now))
+		if i == 0 {
+			t.Log("transition decision", p.fieldFound, p.home, p.fieldLevel)
+		}
+		if p.fieldFound && p.home == n.point {
+			planned = true
+		}
+		if p.focus == old || old.hp != old.maxHP || s.health <= 0 {
+			t.Fatal("wrong field or defeated", p.fieldLevel, p.home, old.hp, s.health)
+		}
+		if alive && n.hp == 0 {
+			kills++
+		}
+		for _, hit := range s.pending {
+			if hit.spell != nil && hit.spell.id == 70 && hit.spell.rank == 2 {
+				cast = true
+			}
+		}
+		if kills == 3 && s.selected.Xp >= xp+3*678 {
+			break
+		}
+	}
+	walk := distance3(start, position(s.selected))
+	if !planned || !cast || kills != 3 || walk < 700 || s.selected.Xp != xp+3*678 || s.selected.Sp != sp+3*30 {
+		t.Fatal("second field", planned, cast, kills, walk, p.fieldLevel, p.home, s.selected.Xp-xp, s.selected.Sp-sp, s.health, s.mp, n.hp, s.dutyHand())
+	}
+	t.Log("transition", s.selected.ObjectID, "walk", walk, "kills", kills, "XP", s.selected.Xp, "SP", s.selected.Sp, "Drain II", cast)
 	return now
 }
