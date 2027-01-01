@@ -24,8 +24,14 @@ func (t *huntingParty) pulse(now time.Time) error {
 			return err
 		}
 		s.publicPartyBusy = t.trip != nil || t.raid.boss != nil || t.raid.mass != nil || t.raid.travel != nil || t.raid.plan != nil || t.raid.coalition != nil || t.raid.regroup != nil
+		expiring := s.lastShadowMinute()
 		if err := s.tick(now); err != nil {
 			return err
+		}
+		// Re-evaluate the ordinary equipment and coupon routes before
+		// pulling bare-handed during their normal 8-12 second polling gap.
+		if expiring && s.dutyHand() == 0 {
+			t.nextGear, t.nextCourse = time.Time{}, time.Time{}
 		}
 		if err := s.syncPeers(); err != nil {
 			return err
@@ -257,7 +263,7 @@ func (t *huntingParty) pulse(now time.Time) error {
 		}
 		recovering := rest
 		for _, s := range t.members {
-			if s.arenaRecovery() {
+			if s.arenaRecovery() || s.lastShadowMinute() {
 				t.resting = true
 				recovering = true
 				break

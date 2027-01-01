@@ -37,6 +37,20 @@ func (s *play) recoverShadowWeapon(v *held) bool {
 		s.base().level < 40 && v.ItemID == s.shadowChoice()
 }
 
+// Do not start a fresh pull in the final scheduled minute. An already
+// committed attack and defensive responses still run normally.
+func (s *play) lastShadowMinute() bool {
+	if len(s.shadowDue) == 0 || !s.worldBot || s.qaPilot || s.localMapBot || s.game.server.ID != 1 || !strings.HasPrefix(s.user, "w1_starter_") {
+		return false
+	}
+	for _, v := range s.bag() {
+		if v.EquippedSlot == 7 && v.ShadowMinutes == 1 && !s.shadowDue[v.ObjectID].IsZero() {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *play) shadowTrip(m *courseMap, now time.Time) *courseTrip {
 	if s.game.shadow == nil || !m.racial || s.qaPilot || s.localMapBot || !s.worldBot || s.activeSlot != 0 ||
 		s.game.server.ID != 1 || !strings.HasPrefix(s.user, "w1_starter_") || !s.ownsCharacter() || now.Before(s.shadowRetry) ||

@@ -88,10 +88,10 @@ func fightForTransfer(t *testing.T, party *huntingParty, dir string, now time.Ti
 		n.data.ID, n.data.Level, n.data.Reward = d.ID, d.Level, d.Reward
 		// splitRated excludes a participant dealing only one point.
 		n.hp, n.maxHP = 3, 3
-		n.respawn = map[int32]time.Duration{20775: 30 * time.Second, 27024: 180 * time.Second, 20359: 20 * time.Second, 20369: time.Second, 27036: time.Second}[mob]
+		n.respawn = map[int32]time.Duration{20038: 20 * time.Second, 20775: 30 * time.Second, 27024: 180 * time.Second, 20359: 20 * time.Second, 20369: time.Second, 27036: time.Second}[mob]
 		break
 	}
-	if n == nil || n.respawn == 0 || n.data.Reward.XP != map[int32]int64{20775: 599, 27024: 0, 20359: 678, 20369: 599, 27036: 0}[mob] {
+	if n == nil || n.respawn == 0 || n.data.Reward.XP != map[int32]int64{20038: 704, 20775: 599, 27024: 0, 20359: 678, 20369: 599, 27036: 0}[mob] {
 		t.Fatal("missing mob", mob)
 	}
 	cell := cellID(n.point)
@@ -662,15 +662,18 @@ func transferSession(t *testing.T, quest int32, shadow bool, followup func(*play
 		if s.count(j.item-1) != 1 {
 			t.Fatal("assignment", j.id, s.careerStep(campus).commands)
 		}
-		if j.item == 1169 || j.item == 1171 {
+		if generated || j.item == 1169 || j.item == 1171 {
 			now = fightForTransfer(t, &party, dir, now, j.mob, j.item, int32(j.quota), j.id)
 			login()
-			if s.count(j.item) != int32(j.quota) || j.mob == 27024 && (s.selected.Xp != startXP || int64(s.selected.Sp) != startSP) || j.mob == 20775 && (s.selected.Xp <= startXP || int64(s.selected.Sp) <= startSP) {
+			if s.count(j.item) != int32(j.quota) || j.mob == 27024 && (s.selected.Xp != startXP || int64(s.selected.Sp) != startSP) || j.mob != 27024 && (s.selected.Xp <= startXP || int64(s.selected.Sp) <= startSP) {
 				t.Fatal("persisted knight reward", j.mob, s.count(j.item), s.selected.Xp-startXP, int64(s.selected.Sp)-startSP)
+			}
+			if generated {
+				t.Log("actor", actor, "mob", j.mob, "trophies", j.item, s.count(j.item), "XP", s.selected.Xp-startXP, "SP", int64(s.selected.Sp)-startSP)
 			}
 			startXP, startSP = s.selected.Xp, int64(s.selected.Sp)
 		}
-		for i := 0; i < 200 && s.count(j.item) < int32(j.quota); i++ {
+		for i := 0; !generated && i < 200 && s.count(j.item) < int32(j.quota); i++ {
 			step := s.careerStep(campus)
 			if len(step.mobs) == 0 || step.mobs[0] != j.mob {
 				t.Fatal("objective", j.id, step.mobs)
@@ -746,6 +749,38 @@ func transferSession(t *testing.T, quest int32, shadow bool, followup func(*play
 		}
 		return left
 	}
+	if generated {
+		now = time.Now()
+		for i := 0; i < 8 && s.dutyHand() != 8821; i++ {
+			now = now.Add(200 * time.Millisecond)
+			must(party.pulse(now))
+		}
+		sword = s.itemObject(8821)
+		if sword <= 0 || s.count(8869) != 14 || s.dutyHand() != 8821 || remaining() != 89 {
+			t.Fatal("generated exchange", sword, s.count(8869), s.dutyHand())
+		}
+		must((&worldTrio{g: g, members: []*play{s}}).close())
+		s = nil
+		login()
+		if s.itemObject(8821) != sword || s.dutyHand() != 8821 || s.count(8869) != 14 {
+			t.Fatal("generated reconnect")
+		}
+
+		knightContinuity(t, &party, root, raider)
+		xp, sp, cash := s.selected.Xp, s.selected.Sp, s.count(57)
+		sword = s.itemObject(8821)
+		coupons := s.count(8869)
+		if sword == 0 || coupons > 14 || s.count(2369) != 1 {
+			t.Fatal("field equipment", sword, coupons)
+		}
+		must((&worldTrio{g: g, members: []*play{s}}).close())
+		s = nil
+		login()
+		if s.selected.ClassID != 4 || s.selected.Xp != xp || s.selected.Sp != sp || s.count(57) != cash || s.count(8869) != coupons || s.dutyHand() != 8821 || s.itemObject(8821) != sword || s.count(1097) != 0 || !slices.ContainsFunc(s.learned, func(d skillDefinition) bool { return d.ID == 70 && d.DisplayLevel == 2 }) {
+			t.Fatal("continuity after login", actor, s.selected.Xp, s.selected.Sp, s.count(57), s.dutyHand())
+		}
+		return
+	}
 	if shadow {
 		now = time.Now()
 		master := campus.byID[30288][0]
@@ -806,17 +841,6 @@ func transferSession(t *testing.T, quest int32, shadow bool, followup func(*play
 		if s.dutyHand() != 8821 || s.itemObject(8821) != sword || remaining() != 89 || s.shadowDue[sword].IsZero() {
 			t.Fatal("shadow reconnect")
 		}
-	}
-	if generated {
-		knightContinuity(t, &party, root, raider)
-		xp, sp, cash := s.selected.Xp, s.selected.Sp, s.count(57)
-		must((&worldTrio{g: g, members: []*play{s}}).close())
-		s = nil
-		login()
-		if s.selected.ClassID != 4 || s.selected.Xp != xp || s.selected.Sp != sp || s.count(57) != cash || s.count(8869) != 14 || s.itemObject(8821) != sword || s.count(1097) != 0 || !slices.ContainsFunc(s.learned, func(d skillDefinition) bool { return d.ID == 70 && d.DisplayLevel == 2 }) {
-			t.Fatal("continuity after login", actor, s.selected.Xp, s.selected.Sp, s.count(57), s.dutyHand())
-		}
-		return
 	}
 	cell := cellID(raider.point)
 	g.npcs[cell] = append(g.npcs[cell], raider)
