@@ -29,7 +29,7 @@ func checkStoredPromotions(t *testing.T, db *sql.DB, path qaPath) {
 		}
 	}
 	exec(`CREATE TEMP TABLE interlude_characters(object_id integer primary key,owner_name text,class_id integer,xp bigint);
- CREATE TEMP TABLE interlude_items(object_id serial primary key,character_id integer,item_id integer,quantity integer,equipped_slot integer default -1,enchant_level integer default 0,shadow_minutes integer NOT NULL DEFAULT 0,shadow_tick_ms integer NOT NULL DEFAULT 60000)`)
+ CREATE TEMP TABLE interlude_items(object_id serial primary key,character_id integer,item_id integer,quantity integer,equipped_slot integer default -1,enchant_level integer default 0,shadow_minutes integer NOT NULL DEFAULT 0,shadow_tick_ms integer NOT NULL DEFAULT 0)`)
 	defer exec("DROP TABLE pg_temp.interlude_items,pg_temp.interlude_characters")
 	exec("INSERT INTO interlude_characters VALUES (1,'probe',$1,0),(2,'other',$1,0)", path.starter)
 	g := &Game{db: db, q: storage.New(db)}

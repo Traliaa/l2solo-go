@@ -44,7 +44,7 @@ func TestCT0GroupPayment(t *testing.T) {
 		}
 	}
 	exec("CREATE TEMP TABLE interlude_characters(object_id integer PRIMARY KEY,owner_name text NOT NULL)")
-	exec("CREATE TEMP TABLE interlude_items(object_id serial PRIMARY KEY,character_id integer NOT NULL,item_id integer NOT NULL,quantity integer NOT NULL CHECK(quantity>0),equipped_slot integer NOT NULL DEFAULT -1,enchant_level integer NOT NULL DEFAULT 0,shadow_minutes integer NOT NULL DEFAULT 0,shadow_tick_ms integer NOT NULL DEFAULT 60000,CONSTRAINT reject_recipe CHECK(item_id<>1805))")
+	exec("CREATE TEMP TABLE interlude_items(object_id serial PRIMARY KEY,character_id integer NOT NULL,item_id integer NOT NULL,quantity integer NOT NULL CHECK(quantity>0),equipped_slot integer NOT NULL DEFAULT -1,enchant_level integer NOT NULL DEFAULT 0,shadow_minutes integer NOT NULL DEFAULT 0,shadow_tick_ms integer NOT NULL DEFAULT 0,CONSTRAINT reject_recipe CHECK(item_id<>1805))")
 	exec("INSERT INTO interlude_characters VALUES (1,'one'),(2,'two')")
 	a, b := &participant{id: 1, owner: "one"}, &participant{id: 2, owner: "two"}
 	r := &partyRoster{members: []*participant{b, a}, mode: 3, cursor: &lootCursor{}}

@@ -3,7 +3,7 @@
 SET LOCAL lock_timeout='3s';
 ALTER TABLE public.interlude_items
  ADD COLUMN shadow_minutes integer NOT NULL DEFAULT 0 CHECK(shadow_minutes BETWEEN 0 AND 120 AND (shadow_minutes=0 OR quantity=1)),
- ADD COLUMN shadow_tick_ms integer NOT NULL DEFAULT 60000 CHECK(shadow_tick_ms BETWEEN 0 AND 60000);
+ ADD COLUMN shadow_tick_ms integer NOT NULL DEFAULT 0 CHECK(shadow_tick_ms BETWEEN 0 AND 60000);
 
 -- +goose StatementBegin
 DO $$
@@ -13,7 +13,7 @@ BEGIN
   IF ns<>'public' THEN
    EXECUTE format('ALTER TABLE %I.interlude_items
     ADD COLUMN shadow_minutes integer NOT NULL DEFAULT 0 CHECK(shadow_minutes BETWEEN 0 AND 120 AND (shadow_minutes=0 OR quantity=1)),
-    ADD COLUMN shadow_tick_ms integer NOT NULL DEFAULT 60000 CHECK(shadow_tick_ms BETWEEN 0 AND 60000)',ns);
+    ADD COLUMN shadow_tick_ms integer NOT NULL DEFAULT 0 CHECK(shadow_tick_ms BETWEEN 0 AND 60000)',ns);
   END IF;
   FOR r IN SELECT rolname FROM pg_roles WHERE rolname IN ('sologin','l2solo_game') LOOP
    EXECUTE format('GRANT UPDATE(shadow_minutes,shadow_tick_ms) ON %I.interlude_items TO %I',ns,r);
