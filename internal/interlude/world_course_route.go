@@ -688,6 +688,13 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 		if s.auto != nil || s.closingOn != nil {
 			return true, nil
 		}
+		// The last kill can finish an objective during attack recovery. If
+		// the monster respawned before this decision, do not pull it again
+		// when the first transfer already calls for a conversation.
+		if enemy == nil && trip.profession && trip.step.trial == 0 && len(trip.step.mobs) > 0 &&
+			!s.localMapBot && s.activeSlot == 0 && s.ordinaryFirstCourse(t.campus) && s.careerStep(t.campus).npc != 0 {
+			return true, t.continueCourse(now)
+		}
 		if s.visible[n.id] == n && distance3(from, n.location()) < 900 {
 			if s.qaPilot && trip.step.crystal != 0 && s.qaCrystal.receipt.ObjectID == 0 {
 				s.qaCrystal = s.qaCrystalTarget(t.campus, n, trip.step.crystal)
