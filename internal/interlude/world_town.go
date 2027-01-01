@@ -52,6 +52,7 @@ type townStore struct {
 }
 type supplyRun struct {
 	vendor          *npc
+	bookTeacher     *npc
 	field           point
 	cart            [2]offer
 	out, back       townLeg
@@ -234,6 +235,12 @@ func (s *play) buyStock(n *npc, step courseStep) error {
 	run := step.restock
 	if n != run.vendor || s.merchant != n.id || s.selling || s.shop != step.list {
 		return nil
+	}
+	if !s.qaPilot && step.buy.id == 1097 {
+		if !s.knightBookOrder(n, step, s.commandTime()) {
+			return nil
+		}
+		return s.process(s.ctx, packet{0x1f}.ints(step.list, 1, 1097, 1))
 	}
 	if s.qaPilot && step.buy.id != 0 {
 		if step.buy.id == 1785 {
