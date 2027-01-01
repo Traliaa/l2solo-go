@@ -97,14 +97,19 @@ func checkTutorialMemo(t *testing.T, ordinary bool) {
 		must(g.loadTutorial(root))
 		var spawns spawnList
 		must(readDataXML(filepath.Join(root, "data/spawns", path+"NPCs.xml"), &spawns))
-		helper := &npc{id: 70001, data: npcAt(lesson.helper)}
-		for _, group := range spawns.Groups {
-			for _, n := range group.NPCs {
-				if n.ID == lesson.helper && n.X != nil {
-					helper.point = point{*n.X, *n.Y, *n.Z}
+		spawn := func(object, id int32) *npc {
+			t.Helper()
+			for _, group := range spawns.Groups {
+				for _, n := range group.NPCs {
+					if n.ID == id && n.X != nil {
+						return &npc{id: object, data: npcAt(id), point: point{*n.X, *n.Y, *n.Z}}
+					}
 				}
 			}
+			t.Fatal("missing spawn", class, id)
+			return nil
 		}
+		helper := spawn(70001, lesson.helper)
 		var pos point
 		for _, p := range base.points {
 			if ordinary && p != base.points[0] || !ordinary && distance3(p, helper.point) > 140 {
@@ -195,7 +200,7 @@ func checkTutorialMemo(t *testing.T, ordinary bool) {
 			}
 		}
 		if ordinary {
-			checkOrdinaryTutorial(t, &s, login, helper, npcAt(18342), lesson)
+			checkOrdinaryTutorial(t, &s, login, helper, spawn(70003, lesson.master), npcAt(18342), lesson)
 			s.leave()
 			continue
 		}
@@ -247,7 +252,7 @@ func checkTutorialMemo(t *testing.T, ordinary bool) {
 			t.Helper()
 			got, err := storage.New(reader).ReadTutorialMemo(ctx, storage.ReadTutorialMemoParams{ObjectID: s.selected.ObjectID, OwnerName: owner})
 			must(err)
-			if got != memo || s.quest.Stage != 3 || s.count(lesson.letter) != 1 || s.count(6353) != 0 || !hasTutorialShots(s) || s.selected.Xp != 58 || s.selected.Sp != 4 {
+			if got != memo || s.quest.Stage != 3 || s.count(lesson.letter) != 1 || s.count(6353) != 0 || !hasTutorialShots(s, 1) || s.selected.Xp != 58 || s.selected.Sp != 4 {
 				t.Fatal("exchange", class, got, s.quest, s.count(lesson.letter), s.count(5789), s.count(5790), s.selected.Xp, s.selected.Sp)
 			}
 		}
@@ -278,7 +283,7 @@ func checkTutorialMemo(t *testing.T, ordinary bool) {
 	}
 }
 
-func checkOrdinaryTutorial(t *testing.T, current **play, login func(), helper *npc, data *npcData, v lesson) {
+func checkOrdinaryTutorial(t *testing.T, current **play, login func(), helper, master *npc, data *npcData, v lesson) {
 	t.Helper()
 	s := *current
 	now := time.Now()
@@ -361,17 +366,48 @@ func checkOrdinaryTutorial(t *testing.T, current **play, login func(), helper *n
 	}
 	login()
 	reset()
-	if s.quest.Stage != 3 || s.count(6353) != 0 || s.count(v.letter) != 1 || !hasTutorialShots(s) || s.selected.Xp != 58 || s.selected.Sp != 4 || s.nearbyTutorial(m, now) != nil || len(s.restoreTutorialMark()) != 3 {
+	if s.quest.Stage != 3 || s.count(6353) != 0 || s.count(v.letter) != 1 || !hasTutorialShots(s, 1) || s.selected.Xp != 58 || s.selected.Sp != 4 || s.nearbyTutorial(m, now) != nil || len(s.restoreTutorialMark()) != 3 {
 		t.Fatal("ordinary exchange", s.user, s.quest, s.count(6353), s.count(v.letter), s.count(5789), s.count(5790), s.selected.Xp, s.selected.Sp)
+	}
+	// Reconnect with the letter but without the master in sight. No remote
+	// exchange, even when the expected command is replayed by the caller.
+	cmd := packet{0x21}.text(fmt.Sprintf("Script Q00999_T0Tutorial %d_02", master.data.ID))
+	replay := func() {
+		t.Helper()
+		if err := s.process(s.ctx, cmd); err != nil {
+			t.Fatal(err)
+		}
+	}
+	replay()
+	if s.quest.Stage != 3 || s.count(v.letter) != 1 || s.selected.Sp != 4 {
+		t.Fatal("remote exchange", s.user)
+	}
+	s.visible[master.id] = master
+	m.byID[v.master] = []*npc{master}
+	for i := 0; i < 30 && s.quest.Stage == 3; i++ {
+		s.advance(now)
+		course()
+		now = now.Add(200 * time.Millisecond)
+	}
+	if s.quest.Stage != 4 || s.target != master.id {
+		t.Fatal("master hand-in", s.user, s.quest, s.target, position(s.selected), master.point)
+	}
+	replay()
+	login()
+	reset()
+	s.visible[master.id] = master
+	replay()
+	if s.quest.Stage != 4 || s.count(v.letter) != 0 || s.selected.Sp != 54 || s.selected.Xp != 58 || !hasTutorialShots(s, 2) || s.nearbyTutorial(m, now) != nil {
+		t.Fatal("master persistence", s.user, s.quest, s.count(v.letter), s.selected.Sp, s.selected.Xp, s.count(5789), s.count(5790))
 	}
 }
 
 // Q00999 helper exchange, distinct from the later village guide bonus.
-func hasTutorialShots(s *play) bool {
+func hasTutorialShots(s *play, grants int32) bool {
 	switch s.selected.ClassID {
 	case 10, 25, 38, 49:
-		return s.count(5790) == 100 && s.count(5789) == 0
+		return s.count(5790) == 100*grants && s.count(5789) == 0
 	default:
-		return s.count(5789) == 200 && s.count(5790) == 0
+		return s.count(5789) == 200*grants && s.count(5790) == 0
 	}
 }
