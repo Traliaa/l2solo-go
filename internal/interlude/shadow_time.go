@@ -39,6 +39,7 @@ func (s *play) pauseShadow(ctx context.Context, q *storage.Queries, now time.Tim
 			if err := s.storeShadow(ctx, q, item, item.ShadowMinutes, ms); err != nil {
 				return err
 			}
+			item.ShadowTickMs = ms
 		}
 	}
 	return nil
@@ -82,11 +83,8 @@ func (s *play) shadowTick(now time.Time) error {
 		}
 		worn := item.EquippedSlot == 7
 		// A queued task still runs once after unequip, without rescheduling.
-		cost := 1
-		if worn {
-			cost += int(now.Sub(due) / time.Minute)
-		}
-		left := max(0, item.ShadowMinutes-int32(cost))
+		// CT0 ItemManaTaskManager runs one callback even after a delayed pulse.
+		left := item.ShadowMinutes - 1
 		if err := s.storeShadow(s.ctx, s.game.q, item, left, 60000); err != nil {
 			return err
 		}
@@ -97,8 +95,9 @@ func (s *play) shadowTick(now time.Time) error {
 			continue
 		}
 		item.ShadowMinutes = left
+		item.ShadowTickMs = 60000
 		if worn {
-			s.shadowDue[id] = due.Add(time.Duration(cost) * time.Minute)
+			s.shadowDue[id] = now.Add(time.Minute)
 		} else {
 			delete(s.shadowDue, id)
 		}

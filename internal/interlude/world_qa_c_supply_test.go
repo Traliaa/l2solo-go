@@ -148,7 +148,7 @@ func TestQACGradeSupply(t *testing.T) {
 
 func qaSupplyTables(exec func(string, ...any)) {
 	exec("CREATE TEMP TABLE interlude_characters(object_id integer PRIMARY KEY,owner_name text NOT NULL,class_id integer NOT NULL,xp bigint NOT NULL)")
-	exec("CREATE TEMP TABLE interlude_items(object_id serial PRIMARY KEY,character_id integer NOT NULL,item_id integer NOT NULL,quantity integer NOT NULL CHECK(quantity>0),equipped_slot integer NOT NULL DEFAULT -1,enchant_level integer NOT NULL DEFAULT 0,shadow_minutes integer NOT NULL DEFAULT 0,shadow_tick_ms integer NOT NULL DEFAULT 60000)")
+	exec("CREATE TEMP TABLE interlude_items(object_id serial PRIMARY KEY,character_id integer NOT NULL,item_id integer NOT NULL,quantity integer NOT NULL CHECK(quantity>0),equipped_slot integer NOT NULL DEFAULT -1,enchant_level integer NOT NULL DEFAULT 0,shadow_minutes integer NOT NULL DEFAULT 0,shadow_tick_ms integer NOT NULL DEFAULT 0)")
 	exec("CREATE TEMP TABLE interlude_training(character_id integer,skill_id integer,skill_level integer,PRIMARY KEY(character_id,skill_id))")
 	exec("CREATE TEMP TABLE interlude_recipes(character_id integer,recipe_id integer,PRIMARY KEY(character_id,recipe_id))")
 	exec("CREATE TEMP TABLE interlude_quests(character_id integer,quest_id integer,stage integer,path_counter integer)")

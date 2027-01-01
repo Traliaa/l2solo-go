@@ -747,7 +747,20 @@ func checkTransferCT0(t *testing.T, quest int32, shadow bool, followup func(*pla
 		if s.count(8869) != 15 || s.itemObject(8821) != 0 {
 			t.Fatal("invalid choice accepted")
 		}
+		cmd(fmt.Sprintf("npc_%d_multisell 306893001", master.id))
+		// Fail after coupon debit and weapon INSERT inside ct0_tutorial only.
+		_, err = db.ExecContext(ctx, "ALTER TABLE interlude_items ADD CONSTRAINT test_shadow_write CHECK (item_id<>8821 OR shadow_minutes=0) NOT VALID")
+		must(err)
+		failure := s.process(ctx, selectSword)
+		_, err = db.ExecContext(ctx, "ALTER TABLE interlude_items DROP CONSTRAINT test_shadow_write")
+		must(err)
+		if failure == nil || !strings.Contains(failure.Error(), "test_shadow_write") {
+			t.Fatal("missing clock write failure", failure)
+		}
 		login()
+		if s.count(8869) != 15 || s.itemObject(8821) != 0 {
+			t.Fatal("partial shadow transaction")
+		}
 		for i := 0; i < 8 && s.dutyHand() != 8821; i++ {
 			now = now.Add(200 * time.Millisecond)
 			must(party.pulse(now))
@@ -799,6 +812,12 @@ func checkTransferCT0(t *testing.T, quest int32, shadow bool, followup func(*pla
 			t.Fatal("shadow reward", s.selected.Xp-xp, s.selected.Sp-sp, s.count(1169), s.count(8869))
 		}
 		due := s.shadowDue[sword]
+		must(s.saveSkillState(ctx, due.Add(-17*time.Second)))
+		login()
+		due = s.shadowDue[sword]
+		if remaining() != 89 || time.Until(due) > 17*time.Second || time.Until(due) < 10*time.Second {
+			t.Fatal("online fraction restored incorrectly", time.Until(due))
+		}
 		must(s.shadowTick(due))
 		if remaining() != 89 {
 			t.Fatal("early tick")
@@ -827,7 +846,14 @@ func checkTransferCT0(t *testing.T, quest int32, shadow bool, followup func(*pla
 			t.Fatal("re-equip")
 		}
 		due = s.shadowDue[sword]
-		must(s.shadowTick(due.Add(84*time.Minute + time.Millisecond)))
+		delayed := due.Add(84*time.Minute + time.Millisecond)
+		must(s.shadowTick(delayed))
+		if remaining() != 85 || !s.shadowDue[sword].Equal(delayed.Add(time.Minute)) {
+			t.Fatal("late scheduler tick charged more than once", remaining())
+		}
+		for range 84 {
+			must(s.shadowTick(s.shadowDue[sword].Add(time.Millisecond)))
+		}
 		if remaining() != 1 {
 			t.Fatal("last minute")
 		}

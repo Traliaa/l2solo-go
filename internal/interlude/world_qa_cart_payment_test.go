@@ -61,7 +61,7 @@ func testQACartPayment(t *testing.T, db *sql.DB, path qaPath) {
 		}
 	}
 	exec("CREATE TEMP TABLE interlude_characters(object_id integer PRIMARY KEY,owner_name text NOT NULL)")
-	exec("CREATE TEMP TABLE interlude_items(object_id serial PRIMARY KEY,character_id integer NOT NULL,item_id integer NOT NULL,quantity integer NOT NULL CHECK(quantity>0),equipped_slot integer NOT NULL DEFAULT -1,enchant_level integer NOT NULL DEFAULT 0,shadow_minutes integer NOT NULL DEFAULT 0,shadow_tick_ms integer NOT NULL DEFAULT 60000,CONSTRAINT reject_shots CHECK(item_id<>1835))")
+	exec("CREATE TEMP TABLE interlude_items(object_id serial PRIMARY KEY,character_id integer NOT NULL,item_id integer NOT NULL,quantity integer NOT NULL CHECK(quantity>0),equipped_slot integer NOT NULL DEFAULT -1,enchant_level integer NOT NULL DEFAULT 0,shadow_minutes integer NOT NULL DEFAULT 0,shadow_tick_ms integer NOT NULL DEFAULT 0,CONSTRAINT reject_shots CHECK(item_id<>1835))")
 	defer exec("DROP TABLE pg_temp.interlude_items,pg_temp.interlude_characters")
 	s, n := qaMixedCart(t, path, 273)
 	s.game.db, s.game.q = db, storage.New(db)

@@ -9,12 +9,14 @@ import (
 
 // Preference for the ordinary population, not a CT0 restriction on players.
 func (s *play) shadowChoice() int32 {
-	switch s.selected.ClassID {
+	return preferredShadowD(s.selected.ClassID, slices.ContainsFunc(s.bag(), func(v held) bool { return v.EquippedSlot == 8 && v.def.isShield() }))
+}
+
+func preferredShadowD(class int32, shield bool) int32 {
+	switch class {
 	case 4, 19, 32, 45:
-		for _, v := range s.bag() {
-			if v.EquippedSlot == 8 && v.def.isShield() {
-				return 8822
-			}
+		if shield {
+			return 8822
 		}
 		return 8821
 	case 11, 15:

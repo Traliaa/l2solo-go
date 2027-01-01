@@ -658,6 +658,7 @@ func (s *play) changeGear(ctx context.Context, b []byte) error {
 	}
 	if shadow {
 		target.ShadowMinutes--
+		target.ShadowTickMs = 60000
 		if target.ShadowMinutes == 0 {
 			return s.shadowExpired(target.ObjectID, true)
 		}
