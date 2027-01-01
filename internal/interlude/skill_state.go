@@ -121,6 +121,26 @@ func (s *play) restoreVitals() {
 	s.vitalsReady = true
 }
 
+// A lethal hit commits XP after updateLife. If a bot leaves in that same
+// tick, entry will already see the new level and skip the LevelUp refill.
+// Evaluate the usual caps at the committed XP without advancing the session.
+func (s *play) snapshotHealthMana() (float64, float64) {
+	hp, mana := max(0, s.health), max(0, float64(s.mp)+s.mpPart)
+	if !s.worldBot || !s.vitalsReady || hp == 0 || s.visualLevel <= 0 {
+		return hp, mana
+	}
+	xp := s.selected.Xp
+	if award := s.actor.progress.Load(); award != nil && award.Xp > xp {
+		xp = award.Xp
+	}
+	base := s.baseAtXP(xp)
+	if base.level <= s.visualLevel {
+		return hp, mana
+	}
+	caps, _, _ := s.attributesFrom(base)
+	return s.recoverHP(caps.hp, caps.hp), caps.mp
+}
+
 func (s *play) saveSkillState(parent context.Context, now time.Time) (saveErr error) {
 	if s.worldBot {
 		defer func() {
@@ -133,9 +153,9 @@ func (s *play) saveSkillState(parent context.Context, now time.Time) (saveErr er
 		return nil
 	}
 	rows, f := s.snapshotSkills(now)
-	mana := max(0, float64(s.mp)+s.mpPart)
+	hp, mana := s.snapshotHealthMana()
 	// Match CP belongs to the practice session, never to the field snapshot.
-	hp, cp := max(0, s.health), max(0, s.fieldCP)
+	cp := max(0, s.fieldCP)
 	changed := func(v sql.NullFloat64, current float64) bool { return !v.Valid || v.Float64 != current }
 	saveVitals := s.vitalsReady && (changed(s.selected.CurrentMp, mana) || changed(s.selected.CurrentHp, hp) || changed(s.selected.CurrentCp, cp))
 	if len(rows) == 0 && f.Seconds == 0 && !saveVitals {
