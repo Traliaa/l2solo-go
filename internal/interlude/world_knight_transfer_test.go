@@ -84,11 +84,12 @@ func fightForTransfer(t *testing.T, party *huntingParty, dir string, now time.Ti
 		}
 		n = lessonMob(s, 810000+mob, 0, 24)
 		n.data.ID, n.data.Level, n.data.Reward = d.ID, d.Level, d.Reward
-		n.hp, n.maxHP = 1, 1
+		// splitRated excludes a participant dealing only one point.
+		n.hp, n.maxHP = 3, 3
 		n.respawn = map[int32]time.Duration{20775: 30 * time.Second, 27024: 180 * time.Second, 20359: 20 * time.Second}[mob]
 		break
 	}
-	if n == nil || n.data.Reward.XP <= 0 || n.respawn == 0 {
+	if n == nil || n.respawn == 0 || n.data.Reward.XP != map[int32]int64{20775: 599, 27024: 0, 20359: 678}[mob] {
 		t.Fatal("missing mob", mob)
 	}
 	cell := cellID(n.point)
@@ -115,7 +116,7 @@ func fightForTransfer(t *testing.T, party *huntingParty, dir string, now time.Ti
 			engaged = true
 		}
 	}
-	if !engaged || s.selected.Xp <= before || s.count(item) != quota || s.careerStep(m).npc != giver {
+	if !engaged || s.count(item) != quota || s.careerStep(m).npc != giver {
 		t.Fatal("quest fight", mob, engaged, s.selected.Xp-before, s.count(item), s.careerStep(m).npc, s.health)
 	}
 	return now
@@ -547,6 +548,10 @@ func checkTransferCT0(t *testing.T, quest int32) {
 			switch stage {
 			case 2:
 				now = fightForTransfer(t, &party, dir, now, id, 1281, 1, 30411)
+				login()
+				if s.selected.Xp <= startXP || int64(s.selected.Sp) <= startSP || s.count(1281) != 1 {
+					t.Fatal("persisted flame key reward", s.selected.Xp-startXP, int64(s.selected.Sp)-startSP)
+				}
 				startXP, startSP = s.selected.Xp, int64(s.selected.Sp)
 			case 8, 11:
 				for i := 0; i < 200 && s.journal[404] == int32(stage); i++ {
@@ -560,6 +565,9 @@ func checkTransferCT0(t *testing.T, quest int32) {
 				visit(id)
 			}
 			login()
+			if stage == 3 && (s.count(1280) != 0 || s.count(1281) != 0 || s.count(1282) != 1 || s.count(1283) != 0) {
+				t.Fatal("flame key exchange", s.count(1280), s.count(1281), s.count(1282), s.count(1283))
+			}
 			if stage == 2 && (s.count(1280) != 1 || s.count(1281) != 1) || stage == 4 && (s.count(1282) != 1 || s.count(1283) != 1) || stage == 8 && s.count(1287) != 2 {
 				t.Fatal("wizard items", stage, s.journal[404])
 			}
@@ -582,6 +590,10 @@ func checkTransferCT0(t *testing.T, quest int32) {
 		}
 		if j.item == 1169 || j.item == 1171 {
 			now = fightForTransfer(t, &party, dir, now, j.mob, j.item, int32(j.quota), j.id)
+			login()
+			if s.count(j.item) != int32(j.quota) || j.mob == 27024 && (s.selected.Xp != startXP || int64(s.selected.Sp) != startSP) || j.mob == 20775 && (s.selected.Xp <= startXP || int64(s.selected.Sp) <= startSP) {
+				t.Fatal("persisted knight reward", j.mob, s.count(j.item), s.selected.Xp-startXP, int64(s.selected.Sp)-startSP)
+			}
 			startXP, startSP = s.selected.Xp, int64(s.selected.Sp)
 		}
 		for i := 0; i < 200 && s.count(j.item) < int32(j.quota); i++ {
