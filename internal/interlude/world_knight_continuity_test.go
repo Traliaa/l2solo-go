@@ -138,7 +138,9 @@ func earnKnightDrain(t *testing.T, p *huntingParty, n *npc, must func(error)) ti
 				rank = v.DisplayLevel
 			}
 		}
-		if rank == 2 && s.base().level == 21 && s.dutyHand() == 8821 && s.auto == nil && len(s.pending) == 0 {
+		// EndMS is absolute across login. Finish the current cooldown via
+		// ordinary pulses before crossing from simulated to wall time.
+		if rank == 2 && s.base().level == 21 && s.dutyHand() == 8821 && s.auto == nil && len(s.pending) == 0 && !now.Before(s.skillReuse[70]) {
 			break
 		}
 	}
@@ -167,6 +169,9 @@ func knightNextField(t *testing.T, p *huntingParty, root string, old *npc, logou
 		if err != nil {
 			t.Fatal(err)
 		}
+	}
+	if until := s.skillReuse[70]; until.After(time.Now()) {
+		t.Fatal("unexpected Drain reuse", time.Until(until))
 	}
 	t.Log("transition start", position(s.selected), s.dutyHand(), s.health, s.mp)
 	// Let the original field respawn during the offline interval.
@@ -224,7 +229,7 @@ func knightNextField(t *testing.T, p *huntingParty, root string, old *npc, logou
 				cast = true
 			}
 		}
-		if kills == 3 && s.selected.Xp >= xp+3*678 {
+		if kills == 3 && s.selected.Xp >= xp+3*678 && !now.Before(s.skillReuse[70]) {
 			break
 		}
 	}
