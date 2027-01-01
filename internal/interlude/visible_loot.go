@@ -104,7 +104,7 @@ func (g *Game) restoreVisible(ctx context.Context) error {
 		if d.Token == "" || d.Count <= 0 || d.Item <= 0 || !d.Expires.After(d.At) {
 			return errors.New("invalid visible loot")
 		}
-		drops = append(drops, &pile{point: point{d.X, d.Y, d.Z}, token: d.Token, saved: true, item: d.Item, count: d.Count, owner: d.Owner, stack: d.Stack, raidDrop: d.Raid, at: d.At, duration: d.Expires.Sub(d.At)})
+		drops = append(drops, &pile{point: point{d.X, d.Y, d.Z}, token: d.Token, saved: true, recovered: true, item: d.Item, count: d.Count, owner: d.Owner, stack: d.Stack, raidDrop: d.Raid, at: d.At, duration: d.Expires.Sub(d.At)})
 	}
 	apply, err := g.loadCorpses(ctx)
 	if err != nil {

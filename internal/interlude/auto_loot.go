@@ -50,6 +50,7 @@ func (g *lootStore) takePending(id int32, now time.Time) []*pile {
 	for _, p := range g.pending {
 		switch {
 		case !now.Before(p.until):
+			p.drop.recovered = true
 			g.publishLocked([]*pile{p.drop})
 		case p.recipient == id:
 			mine = append(mine, p.drop)
