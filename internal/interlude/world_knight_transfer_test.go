@@ -662,11 +662,35 @@ func checkTransferCT0(t *testing.T, quest int32) {
 			engaged = true
 		}
 	}
-	if !engaged || raider.hp != 0 || s.health <= 0 {
-		t.Fatal("field combat", engaged, s.health, raider.hp, raider.maxHP, s.target, s.dutyHand(), party.trip != nil)
+	// With only the starter sword and no purchases or learned skills the
+	// counterattack is lethal. Do not invent a reward or a second attack.
+	if !engaged || raider.hp <= 0 || raider.hp >= raider.maxHP || s.health != 0 || s.dutyHand() != 2369 {
+		t.Fatal("field retaliation", engaged, s.health, raider.hp, raider.maxHP, s.target, s.dutyHand())
 	}
+	town := point{pos.x + 1600, pos.y, pos.z}
+	g.restart.towns = map[string][]point{"talking_island_town": {town}}
+	checkProgress := func() {
+		t.Helper()
+		if s.selected.ClassID != 4 || s.selected.Xp > xp || s.selected.Sp != sp || s.count(1169) != 0 || s.count(1161) != 0 || s.count(8869) != 15 || s.journal[402] != 0 {
+			t.Fatal("field reward", s.selected.ClassID, s.selected.Xp-xp, s.selected.Sp-sp, s.count(1169), s.count(8869), s.journal[402])
+		}
+	}
+	checkProgress()
+	xp = s.selected.Xp
+	must(s.savePosition(ctx))
 	login()
-	if s.selected.ClassID != 4 || s.selected.Xp != xp+599 || s.selected.Sp != sp+25 || s.count(1169) != 0 || s.count(8869) != 15 || s.journal[402] != 0 {
-		t.Fatal("field reward", s.selected.ClassID, s.selected.Xp-xp, s.selected.Sp-sp, s.count(1169), s.count(8869), s.journal[402])
+	checkProgress()
+	if s.ownsCharacter() || s.health != 0 || s.selected.Xp != xp {
+		t.Fatal("dead knight reentry", s.health, s.selected.Xp-xp)
+	}
+	must(party.pulse(now.Add(time.Second)))
+	if !s.ownsCharacter() || s.health != s.base().hp*.65 || distance3(position(s.selected), town) > 75 {
+		t.Fatal("town restart", s.health, position(s.selected))
+	}
+	must(s.savePosition(ctx))
+	login()
+	checkProgress()
+	if !s.ownsCharacter() || s.health != s.base().hp*.65 || s.selected.Xp != xp || distance3(position(s.selected), town) > 75 {
+		t.Fatal("revived knight reentry", s.health, s.selected.Xp-xp, position(s.selected))
 	}
 }
