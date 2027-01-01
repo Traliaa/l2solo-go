@@ -668,6 +668,17 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 				t.qaFinishHolyTrip(now, false)
 				return false, nil
 			}
+			// A different hunter can engage the selected mob during our walk.
+			// Stay on this assignment only when the current objective still
+			// matches and a free, visible replacement is directly reachable.
+			if trip.profession && !s.localMapBot && s.activeSlot == 0 && s.auto == nil && s.closingOn == nil &&
+				s.ordinaryFirstCourse(t.campus) && len(trip.step.mobs) > 0 && trip.step.trial == 0 &&
+				slices.Equal(s.careerStep(t.campus).mobs, trip.step.mobs) {
+				if next := t.campus.findTarget(s, trip.step, now, true); next != nil && next != n {
+					trip.target = next
+					return true, nil
+				}
+			}
 			trip.back = true
 			return true, s.action(packet{0x37}.short(0), now)
 		}
