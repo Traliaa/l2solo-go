@@ -109,6 +109,9 @@ func (s *play) careerObjective(m *courseMap, level int32) courseStep {
 			return courseStep{}
 		}
 		if step, handled := s.normalFirstStart(first); handled {
+			if step.npc == 0 {
+				return s.normalFirstTransfer(m, first, level)
+			}
 			return step
 		}
 	}

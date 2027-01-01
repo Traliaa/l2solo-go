@@ -1,6 +1,7 @@
 package interlude
 
 import (
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -178,6 +179,38 @@ func (s *play) normalProfession(m *courseMap) (int32, int32) {
 		return pinned, normalSecondChoice(pinned, wave/len(branches), nil)
 	}
 	return normalPathsChoice(base, wave)
+}
+
+// The server still validates every page, proof and level. Until the proof
+// has actually been earned, never route an unfinished quest to its master.
+var normalFirstMasters = map[int32]firstPath{
+	401: {401, 1, 30288, "Script ElfHumanFighterChange1", "02.htm", "1"},
+	403: {403, 7, 30288, "Script ElfHumanFighterChange1", "08.htm", "7"},
+	408: {408, 26, 30037, levianScript, "09.htm", "26"},
+	409: {409, 29, 30037, levianScript, "12.htm", "29"},
+	412: {412, 39, 30290, darkScript, "09.html", "2"},
+	413: {413, 42, 30290, darkScript, "12.html", "3"},
+	415: {415, 47, 30500, orcScript, "04.htm", "47"},
+	416: {416, 50, 30500, orcScript, "07.htm", "50"},
+	417: {417, 54, 30498, warehouseScript, "02.htm", "54"},
+}
+
+func (s *play) normalFirstTransfer(m *courseMap, first, level int32) courseStep {
+	if level < 20 {
+		return courseStep{}
+	}
+	for _, b := range normalBranches[s.selected.ClassID] {
+		p, ok := normalFirstMasters[b.quest]
+		if !ok || b.first != first || p.class != first || !s.game.hasFighterPath(b.quest) || s.count(b.proof()) == 0 {
+			continue
+		}
+		for _, n := range m.byID[p.master] {
+			if n != nil && n.data != nil && n.data.ID == p.master && hasBypass(n.data.pages[0], p.script) {
+				return dialog(p.master, p.script, fmt.Sprintf("%s %d-%s", p.script, p.master, p.choice), p.script+" "+p.answer)
+			}
+		}
+	}
+	return courseStep{}
 }
 
 // Only advertise the supported opening sequence. Never substitute an

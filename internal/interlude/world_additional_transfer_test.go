@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -18,7 +19,7 @@ type extraPath struct {
 	name, script, choice, change            string
 }
 
-// No population slots or AI selection are implied by these scripted cases.
+// Scripted events with ordinary slot names to check the plan before and after transfer.
 func TestAdditionalTransferCT0(t *testing.T) {
 	for _, tc := range []extraPath{
 		{401, 0, 1, 1145, 1500, 30288, "Warrior", "Script ElfHumanFighterChange1", "02.htm", "1"},
@@ -89,7 +90,8 @@ func (tc extraPath) check(t *testing.T) {
 	must(err)
 	pos := point{regionX + 128, regionY + 128, -4000}
 	n := tc.masterNPC(t, g, dir, pos)
-	owner := fmt.Sprintf("qa_transfer_%d", tc.quest)
+	slot := map[int32]int{401: 4, 403: 22, 408: 10, 409: 19, 412: 11, 413: 20, 415: 17, 416: 12, 417: 9}[tc.quest]
+	owner := fmt.Sprintf("w1_starter_%d", slot)
 	_, err = db.ExecContext(ctx, "INSERT INTO player_accounts(username,password_hash,disabled) VALUES ($1,'fixture',true)", owner)
 	must(err)
 	defer func() {
@@ -119,6 +121,17 @@ func (tc extraPath) check(t *testing.T) {
 	}
 	login()
 	defer func() { s.leave() }()
+	campus := &courseMap{racial: true, extended: true, normalPaths: true, byID: map[int32][]*npc{tc.master: {n}}}
+	first, second := s.normalProfession(campus)
+	if first != tc.child || second == 0 {
+		t.Fatal("unexpected initial plan", first, second)
+	}
+	verifyPlan := func() {
+		t.Helper()
+		if f, next := s.normalProfession(campus); f != first || next != second || campus.starterFor(next) != tc.parent {
+			t.Fatal("lost profession plan after reentry", f, next)
+		}
+	}
 	trainFirstTransfer(t, s, dir)
 	login()
 	if s.base().level != 20 || s.selected.ClassID != tc.parent || s.count(tc.proof) != 0 || s.count(8869) != 0 {
@@ -140,14 +153,22 @@ func (tc extraPath) check(t *testing.T) {
 		}
 	}
 	check(tc.parent, 1, 0)
+	planned := s.careerStep(campus)
+	if planned.npc != tc.master || !slices.Equal(planned.commands, step.commands) || s.careerObjective(campus, 19).npc != 0 {
+		t.Fatal("planner failed to resume hand-in", planned.npc, planned.commands)
+	}
+	step = planned
+	verifyPlan()
 	visit()
 	check(tc.child, 0, 15)
+	verifyPlan()
 	cmd := packet{0x21}.text(tc.script + " " + tc.change)
 	must(s.process(ctx, cmd))
 	login()
 	must(s.process(ctx, cmd))
 	login()
 	check(tc.child, 0, 15)
+	verifyPlan()
 }
 
 func (tc extraPath) masterNPC(t *testing.T, g *Game, dir string, pos point) *npc {

@@ -252,6 +252,7 @@ func (t *worldTrio) refresh(ctx context.Context) error {
  EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('public.world_one_trio_ready') AND attname='career_version' AND NOT attisdropped),
  EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('public.world_one_population_ready') AND attname='career_version' AND NOT attisdropped),
  EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('public.world_one_population_ready') AND attname='extended_paths' AND NOT attisdropped),
+ EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('public.world_one_population_ready') AND attname='normal_paths' AND atttypid='boolean'::regtype AND NOT attisdropped),
  EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('public.world_one_trio_ready') AND attname='third_paths' AND NOT attisdropped),
  EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('public.world_one_population_ready') AND attname='third_paths' AND NOT attisdropped),
  EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('public.world_one_population_ready') AND attname='noble_paths' AND NOT attisdropped),
@@ -262,9 +263,11 @@ func (t *worldTrio) refresh(ctx context.Context) error {
  'ambientSceneCooldownMs',settings->>'BotPopulation.ambientSceneCooldownMs',
  'ambientPairCooldownMs',settings->>'BotPopulation.ambientPairCooldownMs',
  'ambientSceneTtlMs',settings->>'BotPopulation.ambientSceneTtlMs'))
- FROM public.bot_profile WHERE server_id=$1 AND current_schema()=$2 AND NOT pg_is_in_recovery()`, t.g.server.ID, schema, view).Scan(&t.rev, &enabled, &raw, &expanded, &t.campus.errands, &t.campus.knight, &t.campus.racial, &t.campus.trioSecond, &t.campus.populationSecond, &t.campus.extended, &t.campus.trioThird, &t.campus.populationThird, &t.campus.noble, &t.campus.arena, &scenes); err != nil {
+ FROM public.bot_profile WHERE server_id=$1 AND current_schema()=$2 AND NOT pg_is_in_recovery()`, t.g.server.ID, schema, view).Scan(&t.rev, &enabled, &raw, &expanded, &t.campus.errands, &t.campus.knight, &t.campus.racial, &t.campus.trioSecond, &t.campus.populationSecond, &t.campus.extended, &t.campus.normalPaths, &t.campus.trioThird, &t.campus.populationThird, &t.campus.noble, &t.campus.arena, &scenes); err != nil {
 		return err
 	}
+	// Only the explicitly installed nine-starter view enables the new planner.
+	t.campus.normalPaths = t.campus.normalPaths && t.g.server.ID == 1 && !t.qa && expanded && t.campus.racial && t.campus.extended
 	t.scenes = readScenePolicy(scenes)
 	if t.listeners == nil {
 		t.listeners = make(map[int32]time.Time)
@@ -415,9 +418,9 @@ func (t *worldTrio) organize() {
 	t.campus.index(t.g)
 	byClass := map[point][]*play{}
 	for i, s := range t.members {
-		c := starterFor(t.ids[i].class)
+		c := t.campus.starterFor(t.ids[i].class)
 		if s.activeSlot > 0 {
-			c = starterFor(s.baseClass)
+			c = t.campus.starterFor(s.baseClass)
 		}
 		// The three protected Cedric identities share a camp even after promotion.
 		if t.g.server.ID == 1 && i < 3 {
@@ -486,7 +489,7 @@ func (t *worldTrio) hasTemplate(index int, class int32) bool {
 		}
 		return class == 0 || index == 0 && class == 4 && t.campus.knight || index > 0 && class == 10 || index == 1 && class == 11 || index == 2 && class == 15
 	}
-	if parent := starterFor(class); parent != class {
+	if parent := t.campus.starterFor(class); parent != class {
 		return t.g.server.ID == 1 && t.campus.racial && (parent == 0 || len(t.g.classes[parent].points) > 0)
 	}
 	return class == 0 || len(tpl.points) > 0

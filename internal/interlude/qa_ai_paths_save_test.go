@@ -20,40 +20,6 @@ import (
 	"l2solo/internal/storage"
 )
 
-// These are intentions for new accounts, never a character update. One
-// rotation of the nine starters advances each class's own branch counter.
-func qaPathsChoice(base int32, wave int) (int32, int32) {
-	choices := map[int32][]int32{
-		0:  {warriorPath.class, 4, roguePath.class},
-		10: {11, 15},
-		18: {elfKnightPath.class, elfScoutPath.class},
-		25: {26, 29},
-		31: {palusPath.class, assassinPath.class},
-		38: {darkWizardPath.class, shillienPath.class},
-		44: {raiderPath.class, monkPath.class},
-		49: {shamanPath.class},
-		53: {scavengerPath.class, artisanPath.class},
-	}[base]
-	if len(choices) == 0 || wave < 0 {
-		return 0, 0
-	}
-	first := choices[wave%len(choices)]
-	for _, path := range []fighterStep{bountyPath, warsmithPath} {
-		if path.parent == first {
-			return first, path.class
-		}
-	}
-	routes := pr.Routes(int(first))
-	if len(routes) == 0 {
-		return first, 0
-	}
-	r := routes[(wave/len(choices))%len(routes)]
-	if r.Parent != int(first) || pr.Parent(r.Class) != int(first) || r.Script() == "" || slices.Contains(r.Quests[:], 0) {
-		return first, 0
-	}
-	return first, int32(r.Class)
-}
-
 func TestQAPathsChoice(t *testing.T) {
 	if len(starters) != 9 {
 		t.Fatal("unexpected CT0 starter roster")
@@ -74,7 +40,7 @@ func TestQAPathsChoice(t *testing.T) {
 	} {
 		a, b := map[int32]bool{}, map[int32]bool{}
 		for wave := range 6 {
-			f, s := qaPathsChoice(tc.base, wave)
+			f, s := normalPathsChoice(tc.base, wave)
 			a[f], b[s] = true, true
 		}
 		if !slices.Equal(slices.Sorted(maps.Keys(a)), tc.first) || !slices.Equal(slices.Sorted(maps.Keys(b)), tc.second) {
@@ -228,16 +194,30 @@ func TestQAPathsPostgres(t *testing.T) {
 			t.Fatal("missing or changed roster", len(ids))
 		}
 		before = ids
-		w := worldTrio{g: g}
+		w := worldTrio{g: g, conn: owner}
 		w.campus.racial = true
 		must(w.open(ctx, ids))
+		// Discover the installed capabilities through the live scheduler query,
+		// with no test-supplied path flag or rewritten generator SQL.
+		must(w.refresh(ctx))
+		if !w.campus.normalPaths || len(w.members) != 57 || !slices.Equal(w.ids, ids) {
+			t.Fatal("ordinary registry was not admitted")
+		}
+		for _, s := range w.members[:3] {
+			if f, b := s.normalProfession(&w.campus); f != 0 || b != 0 {
+				t.Fatal("protected trio entered normal planner")
+			}
+		}
 		base, first, second := map[int32]int{}, map[int32]int{}, map[int32]int{}
 		for i, s := range w.members[3:] {
 			c := s.selected.ClassID
 			if s.qaPilot || !s.worldBot || !s.ownsCharacter() || s.base().level != 1 || s.selected.Xp != 0 || s.selected.Sp != 0 {
 				t.Fatal("unexpected entry", s.user)
 			}
-			f, branch := qaPathsChoice(c, i/9)
+			f, branch := s.normalProfession(&w.campus)
+			if wantF, wantB := normalPathsChoice(c, i/9); f != wantF || branch != wantB || w.campus.starterFor(branch) != c {
+				t.Fatal("wrong plan for admitted slot", i+4, c, f, branch)
+			}
 			if pass > 0 && plans[s.selected.ObjectID] != [2]int32{f, branch} {
 				t.Fatal("plan changed on reentry", s.user)
 			}
