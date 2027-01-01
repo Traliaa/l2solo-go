@@ -82,6 +82,10 @@ func TestWorldOneTrio(t *testing.T) {
 		must(goose.Up(db, "migrations"))
 		exec("CREATE ROLE l2solo_game; CREATE ROLE l2solo_web")
 	}
+	if os.Getenv("TEST_TRIO_ROSTER") == "1" {
+		testWorldOneRoster(t, db)
+		return
+	}
 	exec(`INSERT INTO game_servers(id,name,address,port,chronicle) VALUES (1,'Solo','127.0.0.1',7777,'interlude'),(2,'Second','127.0.0.1',7778,'interlude');
  INSERT INTO player_accounts(username,password_hash) VALUES ('world1_trio_11','ordinary');
  INSERT INTO interlude_characters(owner_name,slot,name,class_id,sex,hair,color,face,pos_x,pos_y,pos_z) VALUES ('world1_trio_11',0,'AldenValeX',0,0,0,0,0,-71354,258267,-3104)`)

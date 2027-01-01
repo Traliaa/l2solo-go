@@ -121,6 +121,16 @@ func (m *courseMap) find(s *play, step courseStep, now time.Time) *npc {
 	return m.findTarget(s, step, now, false)
 }
 
+// Toma rotates outside the static spawn index. Use the same instance
+// as the dwarf dialogue when an autonomous Artisan is sent to him.
+func (s *play) courseToma(step courseStep, now time.Time) *npc {
+	if step.npc != 30556 || step.trial != 221 && step.trial != 231 || !s.worldBot || s.game.server.ID != 1 ||
+		!s.ownsCharacter() || !s.qaPilot && !strings.HasPrefix(s.user, "w1_starter_") || s.game.dwarves == nil || s.game.tomaData == nil {
+		return nil
+	}
+	return s.game.currentToma(now)
+}
+
 func (m *courseMap) findTarget(s *play, step courseStep, now time.Time, localOnly bool) *npc {
 	var best *npc
 	from := position(s.selected)
@@ -171,6 +181,10 @@ func (m *courseMap) findTarget(s *play, step courseStep, now time.Time, localOnl
 			}
 			distance, best, bestDirect = d, n, direct
 		}
+	}
+	if toma := s.courseToma(step, now); toma != nil {
+		consider([]*npc{toma})
+		return best
 	}
 	if step.trial == 234 || step.trial == 242 || step.trial == 348 {
 		for _, n := range s.game.temporaryNPCs(now) {
@@ -602,6 +616,11 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 		return true, trip.walk(t.campus, dest, now)
 	}
 	n := trip.target
+	if current := s.courseToma(trip.step, now); current != nil && current != n {
+		// Discard the old destination, never renew either deadline.
+		trip.target = current
+		return true, nil
+	}
 	if n == nil {
 		t.trip = nil
 		if trip.step.use == 736 && s.qaPilot {

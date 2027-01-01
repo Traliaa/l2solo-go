@@ -38,6 +38,7 @@ func TestBartzPostgresMatrix(t *testing.T) {
 	}
 	slots := make(chan struct{}, 3)
 	for _, scenario := range []string{
+		"ROSTER",
 		"OFFER", "STORY", "THREAD",
 		"CAPTAIN", "RUMOR_NET", "STREET",
 		"FOLLOW", "RETURN", "PURCHASE",
@@ -175,6 +176,10 @@ func runBartzCluster(t *testing.T, initdb, ctl, binary, scenario string) {
 		}
 	}
 	test("TestWorldOneTrio")
+	if scenario == "ROSTER" {
+		env = append(env, "TEST_BOT_POTION_DB="+dsn)
+		test("TestBotPotionPostgres")
+	}
 	if scenario == "CLAN_FUND" || scenario == "CLAN_FUND+CLAN_BUDGET" {
 		env = append(env, "TEST_QUEST404_DB="+dsn)
 		test("TestWarehousePostgres")
