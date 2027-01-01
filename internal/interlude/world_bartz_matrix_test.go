@@ -38,7 +38,7 @@ func TestBartzPostgresMatrix(t *testing.T) {
 	}
 	slots := make(chan struct{}, 3)
 	for _, scenario := range []string{
-		"ROSTER",
+		"ROSTER", "QA_PATHS",
 		"OFFER", "STORY", "THREAD",
 		"CAPTAIN", "RUMOR_NET", "STREET",
 		"FOLLOW", "RETURN", "PURCHASE",
@@ -174,6 +174,11 @@ func runBartzCluster(t *testing.T, initdb, ctl, binary, scenario string) {
 				t.Log(strings.TrimSpace(line))
 			}
 		}
+	}
+	if scenario == "QA_PATHS" {
+		env = append(env, "TEST_QA_PATHS_DIR="+data)
+		test("TestQAPathsPostgres")
+		return
 	}
 	test("TestWorldOneTrio")
 	if scenario == "ROSTER" {
