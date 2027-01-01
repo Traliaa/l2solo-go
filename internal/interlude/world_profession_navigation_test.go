@@ -162,7 +162,7 @@ func TestOrdinaryOrcRouteScopeAndDeadline(t *testing.T) {
 		t.Fatal("unrelated trip redirected")
 	}
 	trip.profession = true
-	n.point.x++
+	n.x++
 	if _, ok := trip.orcProfessionWaypoint(n.point, now); ok {
 		t.Fatal("different datapack NPC redirected")
 	}
