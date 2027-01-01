@@ -130,6 +130,10 @@ func TestOrdinaryTransferCT0(t *testing.T) {
 	}
 }
 func checkTransferCT0(t *testing.T, quest int32) {
+	checkTransferCT0WithFollowup(t, quest, nil)
+}
+
+func checkTransferCT0WithFollowup(t *testing.T, quest int32, followup func(*play, string)) {
 	var parent, child int32
 	var className, owner string
 	var folders map[int32]string
@@ -632,6 +636,10 @@ func checkTransferCT0(t *testing.T, quest int32) {
 	}
 	login()
 	promote(30288, 1161)
+	if followup != nil {
+		followup(s, root)
+		return
+	}
 	// Resume ordinary field combat in the same character's restored session.
 	// No target, party focus, course or quest state is preselected.
 	rows, e := readXMLNPCBatch(filepath.Join(dir, "stats/npcs/20700-20799.xml"))
