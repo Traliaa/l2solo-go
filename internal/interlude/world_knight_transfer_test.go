@@ -68,7 +68,7 @@ func trainFirstTransfer(t *testing.T, s *play, dir string) {
 // The quest defeat events remain fixtures. Never create proof items,
 // edit quest state or set a promotion.
 func TestOrdinaryTransferCT0(t *testing.T) {
-	for _, q := range []int32{402, 404, 405, 406, 407, 410, 411, 414} {
+	for _, q := range []int32{402, 404, 405, 406, 407, 410, 411, 414, 418} {
 		t.Run(fmt.Sprint(q), func(t *testing.T) { checkTransferCT0(t, q) })
 	}
 }
@@ -98,6 +98,9 @@ func checkTransferCT0(t *testing.T, quest int32) {
 	case 411:
 		parent, child, className, owner = 31, 35, "Assassin", "w1_starter_11"
 		folders = map[int32]string{30416: "default", 30419: "default", 30382: "guard", 30290: "villagemaster"}
+	case 418:
+		parent, child, className, owner = 53, 56, "Artisan", "w1_starter_8"
+		folders = map[int32]string{30527: "trainer", 30317: "trainer", 30298: "trainer", 30499: "villagemaster"}
 	case 414:
 		parent, child, className, owner = 44, 45, "OrcRaider", "w1_starter_7"
 		folders = map[int32]string{30570: "trainer", 30501: "trainer", 30500: "villagemaster"}
@@ -201,6 +204,10 @@ func checkTransferCT0(t *testing.T, quest int32) {
 		must(e)
 		pages[""] = string(raw)
 		g.darkMasters = map[int32]map[string]string{30290: pages}
+	case 418:
+		g.report.OrcPaths, g.report.Artisan, g.report.ShamanScavenger = true, true, true
+		g.orcPages = map[int32]map[string]string{418: readPages(filepath.Join(dir, "scripts/quests", artisanName, "*.htm"))}
+		g.warehouseMasters = map[int32]map[string]string{30499: readPages(filepath.Join(dir, "scripts/village_master/DwarfBlacksmithChange1/30499-*.htm"))}
 	case 414:
 		g.report.OrcPaths = true
 		g.orcPages = map[int32]map[string]string{414: readPages(filepath.Join(dir, "scripts/quests", raiderName, "*.htm"))}
@@ -250,7 +257,7 @@ func checkTransferCT0(t *testing.T, quest int32) {
 			kind = "Guard"
 		case 30289, 30037:
 			kind = "VillageMasterPriest"
-		case 30290, 30500:
+		case 30290, 30500, 30499:
 			kind = "VillageMaster"
 		case 30288:
 			kind = "VillageMasterFighter"
@@ -293,6 +300,10 @@ func checkTransferCT0(t *testing.T, quest int32) {
 	login()
 	defer func() { s.leave() }()
 	trainFirstTransfer(t, s, dir)
+	if quest == 418 {
+		// Pinter also offers Q118. Use the actual ScriptLink selector.
+		g.dwarves = &dwarfPack{talks: map[int32]map[int32]bool{118: {30298: true}}}
+	}
 	// Temporary spawns join the ordinary cell scan only in a populated world.
 	g.npcs = cells{}
 	for _, n := range visible {
@@ -314,7 +325,7 @@ func checkTransferCT0(t *testing.T, quest int32) {
 	}
 	promote := func(master, proof int32) {
 		t.Helper()
-		wantSP := startSP + map[int32]int64{402: 1500, 404: 2020, 405: 5610, 406: 2280, 407: 1000, 410: 1500, 411: 3930, 414: 2360}[quest]
+		wantSP := startSP + map[int32]int64{402: 1500, 404: 2020, 405: 5610, 406: 2280, 407: 1000, 410: 1500, 411: 3930, 414: 2360, 418: 6980}[quest]
 		step := s.careerStep(campus)
 		if step.npc != master || len(step.commands) != 3 || s.selected.ClassID != parent || s.count(proof) != 1 || s.count(8869) != 0 || s.selected.Xp != startXP+3200 || int64(s.selected.Sp) != wantSP {
 			t.Fatal("before transfer", quest, step.npc, s.selected.ClassID, s.count(proof), s.count(8869), s.selected.Xp, s.selected.Sp)
@@ -378,6 +389,7 @@ func checkTransferCT0(t *testing.T, quest int32) {
 			407: {30328, 30337, 20053, 30337, 30426, 27031, 30426, 30337, 30328},
 			411: {30416, 30419, 30382, 20369, 30382, 27036, 30419, 30416},
 			414: {30570, 20320, 30570, 27054, 30501},
+			418: {30527, 20389, 30527, 30317, 30298, 20017, 30298, 30317},
 		}[quest]
 		for stage, id := range stages {
 			if s.journal[quest] != int32(stage) {
@@ -424,6 +436,16 @@ func checkTransferCT0(t *testing.T, quest int32) {
 						must(s.fighterKill(id))
 					case 411:
 						must(s.fighterEvent(411, pathEvent{npc: id, cmd: pathKill}, nil))
+					case 418:
+						mobs := s.careerStep(campus).mobs
+						expected := id
+						if stage == 1 && s.count(1636) == 10 {
+							expected = 20390
+						}
+						if len(mobs) != 1 || mobs[0] != expected {
+							t.Fatal("artisan objective", stage, mobs)
+						}
+						must(s.northernKill(&npc{point: pos, data: &npcData{ID: expected, Type: "Monster"}}, false))
 					case 414:
 						must(s.orcKill(&npc{point: pos, data: &npcData{ID: id, Type: "Monster"}}))
 						if stage == 1 && s.count(1578) == 0 {
@@ -441,6 +463,9 @@ func checkTransferCT0(t *testing.T, quest int32) {
 				}
 			}
 			login()
+			if quest == 418 && (stage == 1 && (s.count(1636) != 10 || s.count(1637) != 2) || stage == 5 && s.count(1640) != 1) {
+				t.Fatal("artisan trophies", stage, s.count(1636), s.count(1637), s.count(1640))
+			}
 			if quest == 406 && (stage == 1 && s.count(1205) != 20 || stage == 4 && s.count(1206) != 20) {
 				t.Fatal("elven trophies", stage, s.count(1205), s.count(1206))
 			}
@@ -455,7 +480,7 @@ func checkTransferCT0(t *testing.T, quest int32) {
 		if s.count(proof) != 1 || s.journal[quest] != 0 {
 			t.Fatal("proof", quest, s.count(proof), s.journal[quest])
 		}
-		promote(map[int32]int32{406: 30288, 407: 30288, 410: 30290, 411: 30290, 414: 30500}[quest], proof)
+		promote(map[int32]int32{406: 30288, 407: 30288, 410: 30290, 411: 30290, 414: 30500, 418: 30499}[quest], proof)
 		return
 	}
 	if quest == 404 {
