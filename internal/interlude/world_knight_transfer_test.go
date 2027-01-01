@@ -65,7 +65,64 @@ func trainFirstTransfer(t *testing.T, s *play, dir string) {
 	}
 }
 
-// The quest defeat events remain fixtures. Never create proof items,
+// Exercise actual quest kill hooks, including delayed credits. Keep the
+// training fixture's simplified combat stats and local placement. Identity,
+// level and XP/SP come from the CT0 template, timers from the spawn XML.
+func fightForTransfer(t *testing.T, party *huntingParty, dir string, now time.Time, mob, item, quota, giver int32) time.Time {
+	t.Helper()
+	s, m := party.members[0], party.campus
+	g := s.game
+	lo := mob / 100 * 100
+	rows, err := readXMLNPCBatch(filepath.Join(dir, "stats/npcs", fmt.Sprintf("%d-%d.xml", lo, lo+99)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n *npc
+	for _, d := range rows {
+		if d.ID != mob {
+			continue
+		}
+		n = lessonMob(s, 810000+mob, 0, 24)
+		n.data.ID, n.data.Level, n.data.Reward = d.ID, d.Level, d.Reward
+		// splitRated excludes a participant dealing only one point.
+		n.hp, n.maxHP = 3, 3
+		n.respawn = map[int32]time.Duration{20775: 30 * time.Second, 27024: 180 * time.Second, 20359: 20 * time.Second}[mob]
+		break
+	}
+	if n == nil || n.respawn == 0 || n.data.Reward.XP != map[int32]int64{20775: 599, 27024: 0, 20359: 678}[mob] {
+		t.Fatal("missing mob", mob)
+	}
+	cell := cellID(n.point)
+	original := g.npcs[cell]
+	g.npcs[cell] = append(original, n)
+	g.mobiles = []*npc{n}
+	m.byID[mob] = []*npc{n}
+	defer func() { g.npcs[cell] = original; g.mobiles = nil; delete(m.byID, mob); delete(s.visible, n.id) }()
+	before := s.selected.Xp
+	engaged := false
+	for i := 0; i < 2400 && s.count(item) < quota; i++ {
+		if step := s.careerStep(m); !slices.Contains(step.mobs, mob) {
+			t.Fatal("premature switch", mob, item, s.count(item), step.npc)
+		}
+		now = now.Add(time.Second)
+		if n.health(now, 0) <= 0 && (s.knight == nil || len(s.knight.pending) == 0) && len(s.pending) == 0 && s.auto == nil {
+			now = now.Add(n.respawn)
+			n.health(now, 0)
+		}
+		if err := party.pulse(now); err != nil {
+			t.Fatal("quest fight", mob, err)
+		}
+		if party.trip != nil && party.trip.target == n && s.auto == n {
+			engaged = true
+		}
+	}
+	if !engaged || s.count(item) != quota || s.careerStep(m).npc != giver {
+		t.Fatal("quest fight", mob, engaged, s.selected.Xp-before, s.count(item), s.careerStep(m).npc, s.health)
+	}
+	return now
+}
+
+// Other quest defeat events remain fixtures. Never create proof items,
 // edit quest state or set a promotion.
 func TestOrdinaryTransferCT0(t *testing.T) {
 	for _, q := range []int32{402, 404, 405, 406, 407, 410, 411, 414, 418} {
@@ -489,7 +546,14 @@ func checkTransferCT0(t *testing.T, quest int32) {
 				t.Fatal("wizard stage", stage, s.journal[404])
 			}
 			switch stage {
-			case 2, 8, 11:
+			case 2:
+				now = fightForTransfer(t, &party, dir, now, id, 1281, 1, 30411)
+				login()
+				if s.selected.Xp <= startXP || int64(s.selected.Sp) <= startSP || s.count(1281) != 1 {
+					t.Fatal("persisted flame key reward", s.selected.Xp-startXP, int64(s.selected.Sp)-startSP)
+				}
+				startXP, startSP = s.selected.Xp, int64(s.selected.Sp)
+			case 8, 11:
 				for i := 0; i < 200 && s.journal[404] == int32(stage); i++ {
 					step := s.careerStep(campus)
 					if len(step.mobs) != 1 || step.mobs[0] != id {
@@ -501,6 +565,9 @@ func checkTransferCT0(t *testing.T, quest int32) {
 				visit(id)
 			}
 			login()
+			if stage == 3 && (s.count(1280) != 0 || s.count(1281) != 0 || s.count(1282) != 1 || s.count(1283) != 0) {
+				t.Fatal("flame key exchange", s.count(1280), s.count(1281), s.count(1282), s.count(1283))
+			}
 			if stage == 2 && (s.count(1280) != 1 || s.count(1281) != 1) || stage == 4 && (s.count(1282) != 1 || s.count(1283) != 1) || stage == 8 && s.count(1287) != 2 {
 				t.Fatal("wizard items", stage, s.journal[404])
 			}
@@ -520,6 +587,14 @@ func checkTransferCT0(t *testing.T, quest int32) {
 		visit(j.id)
 		if s.count(j.item-1) != 1 {
 			t.Fatal("assignment", j.id, s.careerStep(campus).commands)
+		}
+		if j.item == 1169 || j.item == 1171 {
+			now = fightForTransfer(t, &party, dir, now, j.mob, j.item, int32(j.quota), j.id)
+			login()
+			if s.count(j.item) != int32(j.quota) || j.mob == 27024 && (s.selected.Xp != startXP || int64(s.selected.Sp) != startSP) || j.mob == 20775 && (s.selected.Xp <= startXP || int64(s.selected.Sp) <= startSP) {
+				t.Fatal("persisted knight reward", j.mob, s.count(j.item), s.selected.Xp-startXP, int64(s.selected.Sp)-startSP)
+			}
+			startXP, startSP = s.selected.Xp, int64(s.selected.Sp)
 		}
 		for i := 0; i < 200 && s.count(j.item) < int32(j.quota); i++ {
 			step := s.careerStep(campus)

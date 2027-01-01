@@ -28,7 +28,11 @@ func TestOrdinaryContestedCT0(t *testing.T) {
 	for _, tc := range []struct{ q, stage, class, child, mob, slot int32 }{
 		{402, 1, 0, 4, 20775, 19}, {404, 2, 10, 11, 20359, 4}, {407, 2, 18, 22, 20053, 5}, {411, 3, 31, 35, 20369, 6}, {414, 1, 44, 45, 27045, 7},
 	} {
-		for _, mode := range []string{"free", "hidden", "claimed", "changed"} {
+		modes := []string{"free", "hidden", "claimed", "changed"}
+		if tc.q == 402 || tc.q == 404 {
+			modes = append(modes, "turn-in")
+		}
+		for _, mode := range modes {
 			t.Run(fmt.Sprintf("%d/%s", tc.q, mode), func(t *testing.T) {
 				g := &Game{}
 				g.server.ID = 1
@@ -66,6 +70,30 @@ func TestOrdinaryContestedCT0(t *testing.T) {
 				other.here.Store(&presence{from, 20})
 				a.hate = map[*participant]int64{other: 1}
 				switch mode {
+				case "turn-in":
+					// A delayed decision sees the same spawn alive and claimed
+					// after the objective changed. This fixture tests routing only.
+					giver := int32(30411)
+					if tc.q == 402 {
+						giver = 30332
+						for range 10 {
+							s.knight.saved.State = s.knight.saved.Kill(tc.mob, 0)
+						}
+					} else {
+						s.journal[404]++
+					}
+					npcAt := &npc{id: 73, point: from, data: &npcData{ID: giver, Type: "Folk"}}
+					m.byID[giver] = []*npc{npcAt}
+					if s.careerStep(m).npc != giver {
+						t.Fatal("missing turn-in objective", tc.q)
+					}
+					if busy, err := party.coursePulse(now); err != nil || !busy {
+						t.Fatal(busy, err)
+					}
+					if trip.back || trip.target != npcAt || s.auto != nil || s.closingOn != nil || a.hp != 100 || b.hp != 100 {
+						t.Fatal("claimed respawn diverted hand-in", tc.q, trip.back, trip.target.data.ID)
+					}
+					return
 				case "hidden":
 					delete(s.visible, b.id)
 				case "claimed":

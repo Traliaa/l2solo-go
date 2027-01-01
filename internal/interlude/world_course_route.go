@@ -677,6 +677,17 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 		n.mu.Lock()
 		enemy := n.enemy()
 		n.mu.Unlock()
+		// A delayed credit can finish the objective before our next decision.
+		// Another hunter claiming the respawn must not redirect us to camp.
+		if enemy != s.actor && s.auto == nil && s.closingOn == nil && trip.profession &&
+			trip.step.trial == 0 && len(trip.step.mobs) > 0 && !s.localMapBot && s.activeSlot == 0 &&
+			s.ordinaryFirstCourse(t.campus) {
+			// Q410 can also switch species without changing quest stage.
+			step := s.careerStep(t.campus)
+			if step.npc != 0 || len(step.mobs) > 0 && !slices.Contains(step.mobs, n.data.ID) {
+				return true, t.continueCourse(now)
+			}
+		}
 		if enemy != nil && enemy != s.actor {
 			if trip.step.holyBook {
 				t.qaFinishHolyTrip(now, false)
@@ -698,15 +709,6 @@ func (t *huntingParty) coursePulse(now time.Time) (bool, error) {
 		}
 		if s.auto != nil || s.closingOn != nil {
 			return true, nil
-		}
-		// Delayed credit can change the required species without changing
-		// the quest stage (Q410). Recheck before attacking a respawn.
-		if enemy == nil && trip.profession && trip.step.trial == 0 && len(trip.step.mobs) > 0 &&
-			!s.localMapBot && s.activeSlot == 0 && s.ordinaryFirstCourse(t.campus) {
-			step := s.careerStep(t.campus)
-			if step.npc != 0 || len(step.mobs) > 0 && !slices.Contains(step.mobs, n.data.ID) {
-				return true, t.continueCourse(now)
-			}
 		}
 		if s.visible[n.id] == n && distance3(from, n.location()) < 900 {
 			if s.qaPilot && trip.step.crystal != 0 && s.qaCrystal.receipt.ObjectID == 0 {
