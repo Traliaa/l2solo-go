@@ -223,6 +223,26 @@ func checkTransferCT0(t *testing.T, quest int32) {
 			t.Fatal("visit", id, s.target, s.journal[quest], s.careerStep(campus).npc, e)
 		}
 	}
+	promote := func(master, proof int32) {
+		t.Helper()
+		wantSP := map[int32]int64{402: 1500, 404: 2020, 407: 1000, 411: 3930, 414: 2360}[quest]
+		step := s.careerStep(campus)
+		if step.npc != master || len(step.commands) != 3 || s.selected.ClassID != parent || s.count(proof) != 1 || s.count(8869) != 0 || s.selected.Xp != curve.ToLevel[20]+3200 || int64(s.selected.Sp) != wantSP {
+			t.Fatal("before transfer", quest, step.npc, s.selected.ClassID, s.count(proof), s.count(8869), s.selected.Xp, s.selected.Sp)
+		}
+		visit(master)
+		if s.selected.ClassID != child || s.count(proof) != 0 || s.count(8869) != 15 {
+			t.Fatal("transfer", quest, s.selected.ClassID, s.count(proof), s.count(8869))
+		}
+		cmd := packet{0x21}.text(step.commands[2])
+		must(s.process(ctx, cmd))
+		login()
+		must(s.process(ctx, cmd))
+		login()
+		if s.selected.ClassID != child || s.count(proof) != 0 || s.count(8869) != 15 || s.careerStep(campus).npc != 0 || s.selected.Xp != curve.ToLevel[20]+3200 || int64(s.selected.Sp) != wantSP {
+			t.Fatal("transfer replay", quest, s.selected.ClassID, s.count(proof), s.count(8869), s.selected.Xp, s.selected.Sp)
+		}
+	}
 	if quest >= 407 {
 		stages := map[int32][]int32{
 			407: {30328, 30337, 20053, 30337, 30426, 27031, 30426, 30337, 30328},
@@ -271,11 +291,7 @@ func checkTransferCT0(t *testing.T, quest int32) {
 		if s.count(proof) != 1 || s.journal[quest] != 0 {
 			t.Fatal("proof", quest, s.count(proof), s.journal[quest])
 		}
-		visit(map[int32]int32{407: 30288, 411: 30290, 414: 30500}[quest])
-		login()
-		if s.selected.ClassID != child || s.count(proof) != 0 || s.count(8869) != 15 {
-			t.Fatal("promotion", quest, s.selected.ClassID, s.count(proof), s.count(8869))
-		}
+		promote(map[int32]int32{407: 30288, 411: 30290, 414: 30500}[quest], proof)
 		return
 	}
 	if quest == 404 {
@@ -303,11 +319,7 @@ func checkTransferCT0(t *testing.T, quest int32) {
 		if s.count(1292) != 1 || s.journal[404] != 0 {
 			t.Fatal("wizard proof", s.count(1292), s.journal[404])
 		}
-		visit(30037)
-		login()
-		if s.selected.ClassID != 11 || s.count(1292) != 0 || s.count(8869) != 15 {
-			t.Fatal("wizard transfer", s.selected.ClassID, s.count(1292), s.count(8869))
-		}
+		promote(30037, 1292)
 		return
 	}
 	visit(30417)
@@ -355,9 +367,5 @@ func checkTransferCT0(t *testing.T, quest int32) {
 		t.Fatal("proof", s.count(1161), s.journal[402])
 	}
 	login()
-	visit(30288)
-	login()
-	if s.selected.ClassID != 4 || s.count(1161) != 0 || s.count(8869) != 15 || s.careerStep(campus).npc != 0 {
-		t.Fatal("transfer", s.selected.ClassID, s.count(1161), s.count(8869))
-	}
+	promote(30288, 1161)
 }
