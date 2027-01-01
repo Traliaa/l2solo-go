@@ -122,6 +122,7 @@ jobs:
                   "dist/game/data/scripts/quests/Q00407_PathOfTheElvenScout/",
                   "dist/game/data/scripts/quests/Q00411_PathOfTheAssassin/",
                   "dist/game/data/scripts/quests/Q00414_PathOfTheOrcRaider/",
+                  "dist/game/data/scripts/quests/Q00403_PathOfTheRogue/",
                   "dist/game/data/scripts/quests/Q00402_PathOfTheHumanKnight/",
                   "dist/game/data/scripts/quests/Q00999_T0Tutorial/",
                   "dist/game/data/scripts/quests/Q00255_Tutorial/")))

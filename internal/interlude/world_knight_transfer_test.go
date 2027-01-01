@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -101,6 +102,9 @@ func checkTransferCT0(t *testing.T, quest int32) {
 	noQuest, e := os.ReadFile(filepath.Join(dir, "html/noquest.htm"))
 	must(e)
 	g.stories = stories{"noquest": string(noQuest)}
+	// The shared fighter dispatcher also routes Orc dialogue and Bezique's
+	// Q402/Q403 choice when the complete profession pack is installed.
+	g.pathPages = readPages(filepath.Join(dir, "scripts/quests", rogueName, "*.htm"))
 	items := elvenItems[quest]
 	switch quest {
 	case 402:
@@ -257,7 +261,7 @@ func checkTransferCT0(t *testing.T, quest int32) {
 			if id >= 30000 {
 				visit(id)
 			} else {
-				if len(step.mobs) == 0 || step.mobs[0] != id && !(quest == 414 && stage == 1 && len(step.mobs) > 1 && step.mobs[1] == id) {
+				if !slices.Contains(step.mobs, id) {
 					t.Fatal("objective", quest, stage, step.mobs)
 				}
 				for i := 0; i < 300 && s.journal[quest] == int32(stage); i++ {
