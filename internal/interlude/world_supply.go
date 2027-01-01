@@ -56,7 +56,7 @@ func (m *courseMap) indexVendor(g *Game, n *npc) {
 				}
 				continue
 			}
-			if m.qaEquipment && qaSpellbook(v.id) {
+			if m.qaEquipment && qaSpellbook(v.id) || !m.qaEquipment && g.server.ID == 1 && v.id == 1097 {
 				m.books = append(m.books, qaOutfit{townStore{n, list}, v})
 			}
 			if m.qaEquipment && qaGearGrade(g.defs[v.id]) {
@@ -252,6 +252,12 @@ func (s *play) supplyStep(m *courseMap, now time.Time) courseStep {
 			return step
 		}
 		return s.townSupplies(m)
+	}
+	if s.selected.ClassID == 4 && len(m.books) != 0 {
+		if stock := s.townSupplies(m); stock.restock != nil {
+			return stock
+		}
+		return s.knightBookTrip(m, now)
 	}
 	if secondParent(s.selected.ClassID) == 0 || supplyGrade(s.base().level) == "" || s.gearUpgrade() != 0 {
 		return s.townSupplies(m)

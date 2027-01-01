@@ -130,24 +130,32 @@ func knightLessonNPCs(t *testing.T, s *play, root string) (*npc, *npc) {
 	return master, seller
 }
 
-// Keep the training opponent's simplified HP. Use its actual CT0 adena
-// group, ordinary attack packets and committed pickup, with no free items.
+// As in TestSupplyKnight, keep simplified HP and the entire CT0 loot table.
 func earnKnightBook(t *testing.T, s *play, root string, now time.Time) time.Time {
 	t.Helper()
 	g := s.game
-	rows, err := readXMLNPCBatch(filepath.Join(root, "data/stats/npcs/20300-20399.xml"))
+	rows, err := readXMLNPCBatch(filepath.Join(root, "data/stats/npcs/20000-20099.xml"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	mob := lessonMob(s, 810779, 0, 20)
 	for _, v := range rows {
-		if v.ID == 20359 && len(v.Groups) > 0 && len(v.Groups[0].Items) > 0 {
+		if v.ID == 20048 && len(v.Groups) > 0 {
 			mob.data.ID, mob.data.Level, mob.data.Reward = v.ID, v.Level, v.Reward
-			mob.data.Groups = v.Groups[:1]
+			mob.data.Groups = v.Groups
+			for _, group := range v.Groups {
+				for _, item := range group.Items {
+					d, e := g.readItem(root, item.ID)
+					if e != nil {
+						t.Fatal(e)
+					}
+					g.defs[item.ID] = d
+				}
+			}
 		}
 	}
-	if mob.data.ID != 20359 || mob.data.Groups[0].Items[0].ID != 57 {
-		t.Fatal("missing Ratman adena group")
+	if mob.data.ID != 20048 {
+		t.Fatal("missing CT0 opponent")
 	}
 	mob.hp, mob.maxHP, mob.respawn = 3, 3, time.Second
 	g.mobiles = []*npc{mob}
@@ -158,7 +166,7 @@ func earnKnightBook(t *testing.T, s *play, root string, now time.Time) time.Time
 	if e := s.syncNPCs(); e != nil {
 		t.Fatal(e)
 	}
-	for i := 0; i < 80 && s.count(57) < 605; i++ {
+	for i := 0; i < 320 && s.count(57) < 13000; i++ {
 		now = now.Add(3 * time.Second)
 		mob.health(now, 0)
 		if e := s.engageMob(mob, now); e != nil {
@@ -180,7 +188,7 @@ func earnKnightBook(t *testing.T, s *play, root string, now time.Time) time.Time
 	if err = s.tick(now); err != nil {
 		t.Fatal(err)
 	}
-	if s.count(57) < 605 || s.base().level != 20 {
+	if s.count(57) < 13000 || s.base().level != 20 {
 		t.Fatal("book earnings", s.count(57), s.base().level, s.selected.Xp, mob.hp, len(s.seen), len(g.ground.pending))
 	}
 	return now
@@ -199,6 +207,11 @@ func testOrdinaryKnightLesson(t *testing.T, s *play, root string) {
 		}
 	}
 	master, seller := knightLessonNPCs(t, s, root)
+	campus := &courseMap{racial: true, knight: true, populationSecond: true, errands: true}
+	campus.index(g)
+	if len(campus.books) == 0 || s.knightBookTrip(campus, time.Now()).restock != nil {
+		t.Fatal("missing catalog or unfunded trip")
+	}
 	now := earnKnightBook(t, s, root, time.Now())
 	xp, sp, cash := s.selected.Xp, s.selected.Sp, s.count(57)
 	check := func(rank, book int32) {
@@ -223,13 +236,43 @@ func testOrdinaryKnightLesson(t *testing.T, s *play, root string) {
 	}
 	refuse(1)
 	check(0, 0)
-	// The ordinary planner cannot order this QA-only supply. Submit the
-	// actual shop commands to isolate teaching from purchase planning.
-	must(s.visitCourse(seller, dialog(31670, fmt.Sprintf("npc_%d_Buy 3167000", seller.id)), now))
-	must(s.process(ctx, packet{0x1f}.ints(3167000, 1, 1097, 1)))
+	// A stale teacher index must not finance a book the Knight cannot use.
+	classes := g.teachers[master.data.ID]
+	delete(g.teachers, master.data.ID)
+	if s.knightBookTrip(campus, now).restock != nil {
+		t.Fatal("no current teacher")
+	}
+	g.teachers[master.data.ID] = classes
+	quote := s.knightBookTrip(campus, now)
+	if quote.restock == nil || quote.restock.bookTeacher != master || !s.knightBookOrder(seller, quote, now) {
+		t.Fatal("no local book quote", s.kitBudget(), s.stockReady(now), s.missingDrainBook(now).ID)
+	}
+	shelf := g.shops[quote.list]
+	delete(g.shops, quote.list)
+	if s.knightBookOrder(seller, quote, now) || s.knightBookTrip(campus, now).restock != nil {
+		t.Fatal("withdrawn book accepted")
+	}
+	g.shops[quote.list] = shelf
+	quote.restock.back.fare = 1
+	if s.knightBookOrder(seller, quote, now) {
+		t.Fatal("paid leg accepted")
+	}
+	party := huntingParty{members: []*play{s}, campus: campus, home: position(s.selected)}
+	now = now.Add(time.Minute)
+	active, e := party.coursePulse(now)
+	must(e)
+	if !active || party.trip == nil || party.trip.target != seller || party.trip.step.buy.id != 1097 || !party.trip.back {
+		t.Fatal("no autonomous book order", active, s.target, s.kitBudget(), s.partyIdle(), party.safeDeparture())
+	}
 	check(0, 1)
-	if s.count(57) != cash-605 {
+	if s.count(57) != cash-605 || s.count(57) < 12000 || s.knightBookTrip(campus, now).restock != nil {
 		t.Fatal("book cost", cash, s.count(57))
+	}
+	now = now.Add(time.Second)
+	_, e = party.coursePulse(now)
+	must(e)
+	if s.errand != nil || party.trip != nil {
+		t.Fatal("book errand not finished")
 	}
 	refuse(2)
 	check(0, 1)
@@ -242,11 +285,8 @@ func testOrdinaryKnightLesson(t *testing.T, s *play, root string) {
 	if !errors.Is(err, sql.ErrNoRows) {
 		t.Fatal("SP overdraft", err)
 	}
-	campus := &courseMap{racial: true, knight: true, populationSecond: true}
-	campus.index(g)
 	for rank := int32(1); rank <= 2; rank++ {
 		now = now.Add(12 * time.Second)
-		party := huntingParty{members: []*play{s}, campus: campus, home: position(s.selected)}
 		lesson := s.nextLesson()
 		if lesson.ID != 70 || lesson.Level != rank {
 			t.Fatal("next rank", lesson.ID, lesson.Level)
@@ -259,6 +299,10 @@ func testOrdinaryKnightLesson(t *testing.T, s *play, root string) {
 		check(rank, 0)
 		refuse(rank)
 		check(rank, 0)
+		now = now.Add(time.Second)
+		_, e = party.coursePulse(now)
+		must(e)
+		now = now.Add(time.Minute)
 	}
 	refuse(3)
 	check(2, 0)
