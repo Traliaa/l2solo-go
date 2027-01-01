@@ -19,6 +19,9 @@ func (t *huntingParty) underAttack() bool {
 // The movement handler uses the session clock. Start new supply legs on
 // the decision tick so accelerated worlds cannot borrow elapsed travel time.
 func (trip *courseTrip) walk(m *courseMap, dest point, now time.Time) error {
+	if trip.step.shadowField != nil {
+		return trip.actor.walkCourseLeg(dest, now)
+	}
 	s := trip.actor
 	run := trip.step.restock
 	if run == nil {

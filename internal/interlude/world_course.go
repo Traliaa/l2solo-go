@@ -13,6 +13,7 @@ import (
 // rolls, item consumption, skill ranks and transfers stay server-owned.
 type courseStep struct {
 	shadowEntry int32
+	shadowField *point
 	holyBook    bool
 	crystal     int32
 	use, unused int32
