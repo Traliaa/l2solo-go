@@ -179,9 +179,11 @@ func (t *huntingParty) pulse(now time.Time) error {
 				return nil
 			}
 			if s.health < .4*s.base().hp {
-				// Do not strand a recovering solo pilot when a monster
-				// acquires hate. Keep every regular targeting restriction.
-				defending = s.qaPilot && s.worldBot && s.ownsCharacter() && len(t.members) == 1 && s.actor.roster() == nil && t.trip == nil && t.underAttack()
+				// A wounded tank cannot cover itself through coverParty. Let
+				// the regular threat filter run, without pulling fresh mobs.
+				ordinary := !s.qaPilot && s.game.server.ID == 1
+				soloPilot := s.qaPilot && len(t.members) == 1 && s.actor.roster() == nil
+				defending = (ordinary || soloPilot) && s.worldBot && s.ownsCharacter() && t.trip == nil && t.underAttack()
 				if !defending {
 					t.resting = true
 					return t.qaStartRest(s, now)
