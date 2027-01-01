@@ -661,6 +661,9 @@ func transferSession(t *testing.T, quest int32, shadow bool, followup func(*play
 			t.Fatal("wizard proof", s.count(1292), s.journal[404])
 		}
 		promote(30037, 1292)
+		if followup != nil {
+			followup(s, root)
+		}
 		return
 	}
 	visit(30417)
