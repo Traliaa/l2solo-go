@@ -2,6 +2,7 @@ package interlude
 
 import (
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -25,8 +26,12 @@ func wearableGrade(grade string, level int32) bool {
 
 // CT0 checks the right hand on Herod and the unicorn's death, and on
 // attacks against Zeruel during the second encounter only.
-func (s *play) qaTrialWeapon() int32 {
-	if !s.qaPilot || s.career == nil {
+func (s *play) trialWeapon() int32 {
+	if s.career == nil {
+		return 0
+	}
+	if !s.qaPilot && (!s.worldBot || s.localMapBot || s.activeSlot != 0 ||
+		s.game.server.ID != 1 || !s.ownsCharacter() || !strings.HasPrefix(s.user, "w1_starter_")) {
 		return 0
 	}
 	class := s.selected.ClassID
@@ -41,9 +46,13 @@ func (s *play) qaTrialWeapon() int32 {
 	return 0
 }
 
-func (s *play) qaNeedsTrialWeapon() bool {
-	id := s.qaTrialWeapon()
-	return id != 0 && s.dutyHand() != id && s.findItem(id) != nil
+func (s *play) needsTrialWeapon() bool {
+	id := s.trialWeapon()
+	if id == 0 || s.dutyHand() == id {
+		return false
+	}
+	v := s.findItem(id)
+	return v != nil && v.def.slot == 7
 }
 
 // Score only usable pieces in the character's own bag. Account for other
@@ -56,7 +65,7 @@ func (s *play) gearUpgrade() int32 {
 	if s.journal[234] == 7 && s.dutyHand() == 4665 {
 		return 0
 	}
-	if id := s.qaTrialWeapon(); id != 0 {
+	if id := s.trialWeapon(); id != 0 {
 		if v := s.findItem(id); v != nil && v.def.slot == 7 && s.dutyHand() != id {
 			return v.ObjectID
 		}
