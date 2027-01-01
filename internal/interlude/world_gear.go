@@ -162,6 +162,17 @@ func qaGearSting(t template) *attackSkill {
 	return nil
 }
 
+// A Knight can be left bare-handed when the coupon sword expires in
+// the field. The initial Squire's Sword cannot be transferred to a pet,
+// but can still be equipped by its owner through the normal UseItem path.
+func (s *play) recoverKnightStarter(v *held, level int32) bool {
+	return v.ItemID == 2369 && v.ObjectID > 0 && v.Quantity == 1 && v.CharacterID == s.selected.ObjectID &&
+		v.def.slot == 7 && v.def.weaponType == "SWORD" && !v.def.temporary &&
+		s.worldBot && !s.localMapBot && !s.qaPilot && s.game.server.ID == 1 && s.activeSlot == 0 &&
+		s.selected.ClassID == 4 && level >= 20 && level < 40 &&
+		strings.HasPrefix(s.user, "w1_starter_") && s.ownsCharacter()
+}
+
 func (s *play) gearEvaluator() func(*held) int64 {
 	b := s.bag()
 	base := s.base()
@@ -219,7 +230,10 @@ func (s *play) gearEvaluator() func(*held) int64 {
 	return func(v *held) int64 {
 		d := v.def
 		slot := d.slot
-		if v.EquippedSlot >= 0 || slot < 0 || slot >= 13 || d.category == 3 || d.stackable || d.lure || d.nonCombatRod || d.petRestricted && !s.recoverShadowWeapon(v) || d.petSpecies != "" || d.potion != nil || !wearableGrade(d.grade, base.level) {
+		if v.EquippedSlot >= 0 || slot < 0 || slot >= 13 || d.category == 3 || d.stackable || d.lure || d.nonCombatRod || d.petSpecies != "" || d.potion != nil || !wearableGrade(d.grade, base.level) {
+			return 0
+		}
+		if d.petRestricted && !s.recoverShadowWeapon(v) && (worn[7] != nil || !s.recoverKnightStarter(v, base.level)) {
 			return 0
 		}
 		// A drop or crafted item must meet the same class restrictions
