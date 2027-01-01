@@ -777,18 +777,22 @@ func transferSession(t *testing.T, quest int32, shadow bool, followup func(*play
 			t.Fatal("generated reconnect")
 		}
 
-		fieldEnd := knightContinuity(t, &party, root, raider)
+		now = knightContinuity(t, &party, root, raider)
 		xp, sp, cash := s.selected.Xp, s.selected.Sp, s.count(57)
 		sword = s.itemObject(8821)
 		coupons := s.count(8869)
 		if sword == 0 || coupons > 14 || s.count(2369) != 1 {
 			t.Fatal("field equipment", sword, coupons)
 		}
-		// Persist on the same simulated clock that scheduled skill and item timers.
-		must(s.saveSkillState(ctx, fieldEnd))
+		// Same persistence calls as worldTrio.trim, with the simulated
+		// pulse time so remaining herb durations cannot include elapsed hours.
+		left := remaining()
+		must(s.saveSkillState(ctx, now))
+		s.leave()
 		must(s.savePosition(ctx))
+		s = nil
 		login()
-		if s.selected.ClassID != 4 || s.selected.Xp != xp || s.selected.Sp != sp || s.count(57) != cash || s.count(8869) != coupons || s.dutyHand() != 8821 || s.itemObject(8821) != sword || s.count(1097) != 0 || !slices.ContainsFunc(s.learned, func(d skillDefinition) bool { return d.ID == 70 && d.DisplayLevel == 2 }) {
+		if s.base().level != 21 || remaining() != left || s.selected.ClassID != 4 || s.selected.Xp != xp || s.selected.Sp != sp || s.count(57) != cash || s.count(8869) != coupons || s.dutyHand() != 8821 || s.itemObject(8821) != sword || s.count(1097) != 0 || !slices.ContainsFunc(s.learned, func(d skillDefinition) bool { return d.ID == 70 && d.DisplayLevel == 2 }) {
 			t.Fatal("continuity after login", actor, s.selected.Xp, s.selected.Sp, s.count(57), s.dutyHand())
 		}
 		return

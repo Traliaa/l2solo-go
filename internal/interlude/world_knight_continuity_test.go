@@ -118,7 +118,7 @@ func knightContinuity(t *testing.T, p *huntingParty, root string, n *npc) time.T
 				rank = v.DisplayLevel
 			}
 		}
-		if rank == 2 && s.dutyHand() == 8821 {
+		if rank == 2 && s.base().level == 21 && s.dutyHand() == 8821 && s.auto == nil && len(s.pending) == 0 {
 			break
 		}
 	}
@@ -130,7 +130,7 @@ func knightContinuity(t *testing.T, p *huntingParty, root string, n *npc) time.T
 		t.Fatal("book debits", paid, charges)
 	}
 	kills := defeats
-	if !engaged || kills < 2 || rank != 2 || s.selected.Xp != xp+kills*599 || s.selected.Sp != sp+int32(kills)*25-4600 || earned-spent != s.count(57) || s.count(1169) != 0 {
+	if !engaged || s.base().level != 21 || s.selected.Xp < 1023775 || coupons >= 14 || kills < 2 || rank != 2 || s.selected.Xp != xp+kills*599 || s.selected.Sp != sp+int32(kills)*25-4600 || earned-spent != s.count(57) || s.count(1169) != 0 {
 		t.Fatal("field", engaged, kills, rank, s.selected.Xp-xp, s.selected.Sp-sp, earned, spent, s.health, n.hp, s.dutyHand(), p.trip != nil, p.resting, now.Sub(start))
 	}
 	t.Log("coupons", coupons, "actor", s.selected.ObjectID, "class", s.selected.ClassID, "level", s.base().level, "XP", xp, s.selected.Xp, "SP", sp, s.selected.Sp, "kills", kills, "adena", earned, spent, s.count(57), "Drain", rank, "elapsed", now.Sub(start))
