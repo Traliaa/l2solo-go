@@ -85,7 +85,7 @@ jobs:
           PY
           set -o pipefail
           export TEST_QUEST404_DB='postgres://postgres:ci@localhost/ct0_checks?sslmode=disable&options=-c%20l2solo.cruma%3Don'
-          go test -v -count=1 -run '^TestLionheartFieldCT0$' ./internal/interlude | sed -E 's/^ +(lionheart_field|excuro|cruma_cycle|cruma_loot|cruma_craft)_test.go:([0-9]+): /::error file=internal\/interlude\/\1_test.go,line=\2::/'
+          go test -v -count=1 -run '^Test(LionheartFieldCT0|OrdinaryCrystalOffersCT0)$' ./internal/interlude | sed -E 's/^ +(lionheart_field|excuro|cruma_cycle|cruma_loot|cruma_craft|world_crystal_offers)_test.go:([0-9]+): /::error file=internal\/interlude\/\1_test.go,line=\2::/'
       - name: Check CT0 tutorial reentry on five starting routes
         env:
           DATABASE_URL: postgres://postgres:ci@localhost/ct0_tutorial?sslmode=disable

@@ -12,7 +12,6 @@ import reference
 FIRST = [1, 4, 7, 11, 15, 19, 22, 26, 29, 32, 35, 39, 42, 45, 47, 50, 54, 56]
 PROOF = [1145, 1161, 1190, 1292, 1201, 1204, 1217, 1230, 1235,
          1244, 1252, 1261, 1270, 1592, 1615, 1631, 1642, 1635]
-PLANNED = {4, 11, 15, 19, 22, 32, 35, 45, 56}
 SCENARIO = {11: 214, 19: 212, 32: 212, 45: 211, 56: 216}
 
 
@@ -21,7 +20,23 @@ def wanted(k):
                      r'|/skillTrees/(StartingClass|1stClass|2ndClass)/\w+\.xml$', k)
 
 
+def admission():
+    """Only direct starter/class pairs. Never count subclass exceptions."""
+    allowed = []
+    for script in ('world_one_racial_paths.sql', 'world_one_second_paths.sql'):
+        sql = (DOC.parent / 'scripts' / script).read_text(encoding='utf8')
+        pairs = sql.split('(t.starter,c.class_id) IN (', 1)[1].split(' OR EXISTS', 1)[0]
+        allowed.append({(int(a), int(b)) for a, b in re.findall(r'\((\d+),(\d+)\)', pairs)
+                        if int(b) < 58})
+    if not allowed[0] or allowed[0] != allowed[1]:
+        raise ValueError('review ordinary views separately')
+    go = (DOC.parent / 'internal/interlude/world_second.go').read_text(encoding='utf8')
+    choices = go.split('var secondChoices = map[int32]int32{', 1)[1].split('}', 1)[0]
+    return allowed[0], {int(i) for i in re.findall(r'(\d+):', choices)}
+
+
 def build():
+    allowed, planned = admission()
     files = {Path(k).name: b.decode() for k, b in reference.read_files(
         {k: (g, d) for k, g, d in reference.catalog() if wanted(k)})}
     classes = {}
@@ -95,8 +110,10 @@ def build():
         def label(i):
             return f'{i} {trees[i][0]}'
 
-        status = 'нет выбора первой'
-        if first in PLANNED:
+        flags = [(base, first) in allowed, first in planned, (base, second) in allowed]
+        gates = ' / '.join('да' if flag else 'нет' for flag in flags)
+        status = 'не проверено'
+        if first in planned:
             status = 'есть план первой, вторую сверить'
         if first in SCENARIO:
             status = f'сценарий до {first}, стоп Q{SCENARIO[first]} до смены'
@@ -105,8 +122,10 @@ def build():
         skills = '/'.join(str(trees[i][1]) for i in (base, first, second))
         m1, m2 = master(1, [q]), master(2, qs)
         rows.append(f'|{label(base)}|Q{q} → {proofs[q]} → {label(first)}|{stages}|'
-                    f'{marks} → {label(second)}|{m1} / {m2}|{skills}|{status}|')
+                    f'{marks} → {label(second)}|{m1} / {m2}|{skills}|{gates}|{status}|')
 
+    if len(allowed) != 26 or len(planned) != 9:
+        raise ValueError('update coverage counts')
     return '\n'.join(rows), '\n'.join(evidence), '\n'.join(
         f'|{k}|{v}|' for k, v in sorted(masters.items()))
 
@@ -143,12 +162,18 @@ def main():
 каждой специализации. У 4, 11, 15 имеется также [сценарная проверка](PROGRESS.md)
 TEST_TRIO_CAREER. Для 44 [навигация](../internal/interlude/world_profession_orc_route_test.go)
 до 30570 не доказывает принятие Q414. [Пять QA](LEVEL50_AUDIT_20261231.md) учитываются отдельно.
-Выбор первой профессии отражает careerStep и racialStep. Допуск secondChoices покрывает
+Для w1_starter проверены статические ограничения двух представлений из
+[world_one_racial_paths.sql](../scripts/world_one_racial_paths.sql) и
+[world_one_second_paths.sql](../scripts/world_one_second_paths.sql).
+SQL I и SQL II показывают наличие пары стартового и текущего класса без сабкласса
+(9 из 18 и 17 из 31). Go II означает допуск родителя в secondChoices.
+Это необходимые условия, а не наблюдение установленной БД или повторного входа.
+Допуск secondChoices покрывает
 родителей 4, 11, 15, 19, 22, 32, 35, 45, 56. Конкретный выбор зависит от конфигурации,
 доступных шаблонов, уже принятых испытаний и номера бота.
 
-|Старт|19–20 квест → знак → класс|35/37/39|40+ знаки → класс|Скрипты мастеров|Деревья|Свидетельство или пробел|
-|---|---|---|---|---|---|---|
+|Старт|19–20 квест → знак → класс|35/37/39|40+ знаки → класс|Скрипты мастеров|Деревья|SQL I / Go II / SQL II|Свидетельство или пробел|
+|---|---|---|---|---|---|---|---|
 {rows}
 
 ## Квесты
