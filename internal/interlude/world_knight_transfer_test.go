@@ -632,4 +632,69 @@ func checkTransferCT0(t *testing.T, quest int32) {
 	}
 	login()
 	promote(30288, 1161)
+	// Resume ordinary field combat in the same character's restored session.
+	// No target, party focus, course or quest state is preselected.
+	rows, e := readXMLNPCBatch(filepath.Join(dir, "stats/npcs/20700-20799.xml"))
+	must(e)
+	var raider *npc
+	for _, data := range rows {
+		if data.ID != 20775 {
+			continue
+		}
+		hp := int32(float64(float32(data.Stats.HP.Value)) * g.mods.conAt(data.Stats.Con))
+		raider = &npc{id: 992775, data: data, point: point{pos.x + 32, pos.y, pos.z}, hp: hp, maxHP: hp, respawn: 30 * time.Second}
+		break
+	}
+	if raider == nil || raider.maxHP < 282 || s.base().level != 20 || s.qaPilot || s.journal[402] != 0 {
+		t.Fatal("post-transfer field setup")
+	}
+	xp, sp := s.selected.Xp, s.selected.Sp
+	cell := cellID(raider.point)
+	g.npcs[cell] = append(g.npcs[cell], raider)
+	g.mobiles = []*npc{raider}
+	s.visible[raider.id] = raider
+	s.combatRoll = func(k int32) int32 { return k / 2 }
+	engaged := false
+	for i := 0; i < 1200 && raider.hp > 0 && s.health > 0; i++ {
+		now = now.Add(200 * time.Millisecond)
+		must(party.pulse(now))
+		if party.focus == raider && s.auto == raider {
+			engaged = true
+		}
+	}
+	// With only the starter sword and no purchases or learned skills the
+	// counterattack is lethal. Do not invent a reward or a second attack.
+	if !engaged || raider.hp <= 0 || raider.hp >= raider.maxHP || s.health != 0 || s.dutyHand() != 2369 {
+		t.Fatal("field retaliation", engaged, s.health, raider.hp, raider.maxHP, s.target, s.dutyHand())
+	}
+	town := point{pos.x + 1600, pos.y, pos.z}
+	g.restart.towns = map[string][]point{"talking_island_town": {town}}
+	checkProgress := func() {
+		t.Helper()
+		if s.selected.ClassID != 4 || s.selected.Xp > xp || s.selected.Sp != sp || s.count(1169) != 0 || s.count(1161) != 0 || s.count(8869) != 15 || s.journal[402] != 0 {
+			t.Fatal("field reward", s.selected.ClassID, s.selected.Xp-xp, s.selected.Sp-sp, s.count(1169), s.count(8869), s.journal[402])
+		}
+	}
+	checkProgress()
+	xp = s.selected.Xp
+	must(s.savePosition(ctx))
+	// Persist vitals before leave, as worldTrio does on disconnect.
+	must(s.saveSkillState(ctx, now))
+	login()
+	checkProgress()
+	if s.ownsCharacter() || s.health != 0 || s.selected.Xp != xp {
+		t.Fatal("dead knight reentry", s.health, s.selected.Xp-xp)
+	}
+	must(party.pulse(now.Add(time.Second)))
+	if !s.ownsCharacter() || s.health != s.base().hp*.65 || distance3(position(s.selected), town) > 75 {
+		t.Fatal("town restart", s.health, position(s.selected))
+	}
+	must(s.savePosition(ctx))
+	// Persist vitals before leave, as worldTrio does on disconnect.
+	must(s.saveSkillState(ctx, now))
+	login()
+	checkProgress()
+	if !s.ownsCharacter() || s.health != s.base().hp*.65 || s.selected.Xp != xp || distance3(position(s.selected), town) > 75 {
+		t.Fatal("revived knight reentry", s.health, s.selected.Xp-xp, position(s.selected))
+	}
 }
