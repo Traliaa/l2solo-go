@@ -11,7 +11,9 @@ func (s *play) spawnCareer(id, template int, pos point, end time.Time) *npc {
 	w := &s.game.spirits
 	w.mu.Lock()
 	n := s.game.spawnTemporaryLocked(s.game.careers.summons[template], pos, end)
-	n.trialSummon = delayedTrial(id)
+	// Kadesh has an immediate callback, but another viewer may refresh
+	// the spawn registry while the killing hit is still being committed.
+	n.trialSummon = delayedTrial(id) || id == 224 && template == 27090
 	w.mu.Unlock()
 	s.career.objects[n] = id
 	return n
