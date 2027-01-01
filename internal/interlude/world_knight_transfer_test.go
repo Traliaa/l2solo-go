@@ -14,7 +14,18 @@ import (
 
 // Isolated admission scenario. Only the initial level and the defeat events
 // are fixtures. Never create proof items, edit quest state or set a promotion.
-func TestOrdinaryKnightTransferCT0(t *testing.T) {
+func TestOrdinaryKnightTransferCT0(t *testing.T) { checkHumanTransfer(t, false) }
+func TestOrdinaryWizardTransferCT0(t *testing.T) { checkHumanTransfer(t, true) }
+
+func checkHumanTransfer(t *testing.T, wizard bool) {
+	parent, child, quest := int32(0), int32(4), int32(402)
+	className, owner := "HumanKnight", "w1_starter_25"
+	folders := map[int32]string{30417: "default", 30332: "guard", 30289: "villagemaster", 30379: "guard", 30288: "villagemaster"}
+	if wizard {
+		parent, child, quest = 10, 11, 404
+		className, owner = "HumanWizard", "w1_starter_4"
+		folders = map[int32]string{30391: "default", 30409: "default", 30410: "default", 30411: "default", 30412: "default", 30413: "default", 30037: "villagemaster"}
+	}
 	root, dsn := os.Getenv("QA_TUTORIAL_DATA"), os.Getenv("TEST_TUTORIAL_DB")
 	if root == "" || dsn == "" {
 		t.Skip("requires disposable CT0 tutorial database")
@@ -36,49 +47,73 @@ func TestOrdinaryKnightTransferCT0(t *testing.T) {
 	}
 	g := &Game{db: db, q: storage.New(db)}
 	g.server.ID = 1
-	g.report.KnightQuest = true
-	g.report.FighterPaths = true
+	g.report.KnightQuest = !wizard
+	g.report.FighterPaths = !wizard
 	dir := filepath.Join(root, "data")
 	classes, err := loadRoster(root, 81)
 	must(err)
 	curve, err := loadExperience(root)
 	must(err)
 	g.experience = curve
-	base := classes[0]
+	base := classes[parent]
 	base.curve, base.mods = curve, &statMods{}
-	g.classes, g.mods = roster{0: base}, base.mods
+	g.classes, g.mods = roster{parent: base}, base.mods
 	must(g.loadEquipment(root))
 	var doc templateXML
-	must(readDataXML(filepath.Join(dir, "stats/players/templates/1stClass/HumanKnight.xml"), &doc))
-	knight, err := doc.build(template{class: 4}, curve.Max)
+	must(readDataXML(filepath.Join(dir, "stats/players/templates/1stClass/"+className+".xml"), &doc))
+	promoted, err := doc.build(template{class: child}, curve.Max)
 	must(err)
-	knight.curve, knight.mods = curve, g.mods
-	knight.points = nil
-	g.classes[4] = knight
-	must(g.loadKnightItems(root))
-	for _, id := range []int32{1161, 8869} {
-		d, e := g.readItem(root, id)
+	promoted.curve, promoted.mods = curve, g.mods
+	promoted.points = nil
+	g.classes[child] = promoted
+	if wizard {
+		g.report.WizardQuest = true
+		must(g.loadLevian(root))
+		noQuest, e := os.ReadFile(filepath.Join(dir, "html/noquest.htm"))
 		must(e)
-		g.defs[id] = d
+		g.stories = stories{"noquest": string(noQuest)}
+		g.wizardPages = map[string]string{}
+		paths, e := filepath.Glob(filepath.Join(dir, "scripts/quests", wizardQuest, "*.htm"))
+		must(e)
+		for _, path := range paths {
+			raw, e := os.ReadFile(path)
+			must(e)
+			g.wizardPages[filepath.Base(path)] = string(raw)
+		}
+		for id := int32(1280); id <= 1292; id++ {
+			d, e := g.readItem(root, id)
+			must(e)
+			g.defs[id] = d
+		}
+	} else {
+		must(g.loadKnightItems(root))
+		for _, id := range []int32{1161} {
+			d, e := g.readItem(root, id)
+			must(e)
+			g.defs[id] = d
+		}
+		g.knightPages, err = loadKnightPages(filepath.Join(dir, "scripts/quests", knightName))
+		must(err)
+		menu, err := fighterSteps[0].menu(dir, 30288)
+		must(err)
+		g.fighters = map[int32]fighterMenu{30288: menu}
 	}
-	g.knightPages, err = loadKnightPages(filepath.Join(dir, "scripts/quests", knightName))
+	d, err := g.readItem(root, 8869)
 	must(err)
-	menu, err := fighterSteps[0].menu(dir, 30288)
-	must(err)
-	g.fighters = map[int32]fighterMenu{30288: menu}
+	g.defs[8869] = d
 	g.geo, err = parseRegion(flatMap(-4000))
 	must(err)
 	pos := point{regionX + 128, regionY + 128, -4000}
 	campus := &courseMap{racial: true, knight: true, byID: map[int32][]*npc{}}
 	visible := map[int32]*npc{}
-	for id, folder := range map[int32]string{30417: "default", 30332: "guard", 30289: "villagemaster", 30379: "guard", 30288: "villagemaster"} {
+	for id, folder := range folders {
 		page, e := os.ReadFile(filepath.Join(dir, "html", folder, fmt.Sprintf("%d.htm", id)))
 		must(e)
 		kind := "Folk"
 		switch id {
 		case 30332, 30379:
 			kind = "Guard"
-		case 30289:
+		case 30289, 30037:
 			kind = "VillageMasterPriest"
 		case 30288:
 			kind = "VillageMasterFighter"
@@ -87,7 +122,7 @@ func TestOrdinaryKnightTransferCT0(t *testing.T) {
 		campus.byID[id] = []*npc{n}
 		visible[n.id] = n
 	}
-	const owner = "w1_starter_25"
+
 	_, err = db.ExecContext(ctx, "INSERT INTO player_accounts(username,password_hash,disabled) VALUES ($1,'fixture',true)", owner)
 	must(err)
 	defer func() {
@@ -98,12 +133,12 @@ func TestOrdinaryKnightTransferCT0(t *testing.T) {
 			t.Error(e)
 		}
 	}()
-	created, err := g.q.CreateInterludeCharacter(ctx, storage.CreateInterludeCharacterParams{OwnerName: owner, Name: "PathKnight", ClassID: 0, PosX: pos.x, PosY: pos.y, PosZ: pos.z, StarterBar: json.RawMessage("[]")})
+	created, err := g.q.CreateInterludeCharacter(ctx, storage.CreateInterludeCharacterParams{OwnerName: owner, Name: className, ClassID: parent, PosX: pos.x, PosY: pos.y, PosZ: pos.z, StarterBar: json.RawMessage("[]")})
 	must(err)
 	if created != 1 {
 		t.Fatal("fixture creation")
 	}
-	_, err = db.ExecContext(ctx, "UPDATE interlude_characters SET xp=$2 WHERE owner_name=$1 AND class_id=0", owner, curve.ToLevel[20])
+	_, err = db.ExecContext(ctx, "UPDATE interlude_characters SET xp=$2 WHERE owner_name=$1 AND class_id=$3", owner, curve.ToLevel[20], parent)
 	must(err)
 	var s *play
 	var party huntingParty
@@ -127,8 +162,40 @@ func TestOrdinaryKnightTransferCT0(t *testing.T) {
 		t.Helper()
 		now = now.Add(12 * time.Second)
 		if busy, e := party.coursePulse(now); e != nil || !busy || s.target != 70000+id {
-			t.Fatal("visit", id, s.target, s.journal[402], s.careerStep(campus).npc, e)
+			t.Fatal("visit", id, s.target, s.journal[quest], s.careerStep(campus).npc, e)
 		}
+	}
+	if wizard {
+		for stage, id := range []int32{30391, 30411, 20359, 30411, 30412, 30410, 30412, 30413, 27030, 30413, 30409, 20021, 30409, 30391} {
+			if s.journal[404] != int32(stage) {
+				t.Fatal("wizard stage", stage, s.journal[404])
+			}
+			switch stage {
+			case 2, 8, 11:
+				for i := 0; i < 200 && s.journal[404] == int32(stage); i++ {
+					step := s.careerStep(campus)
+					if len(step.mobs) != 1 || step.mobs[0] != id {
+						t.Fatal("wizard objective", stage, step.mobs)
+					}
+					must(s.wizardKill(id))
+				}
+			default:
+				visit(id)
+			}
+			login()
+			if stage == 2 && (s.count(1280) != 1 || s.count(1281) != 1) || stage == 4 && (s.count(1282) != 1 || s.count(1283) != 1) || stage == 8 && s.count(1287) != 2 {
+				t.Fatal("wizard items", stage, s.journal[404])
+			}
+		}
+		if s.count(1292) != 1 || s.journal[404] != 0 {
+			t.Fatal("wizard proof", s.count(1292), s.journal[404])
+		}
+		visit(30037)
+		login()
+		if s.selected.ClassID != 11 || s.count(1292) != 0 || s.count(8869) != 15 {
+			t.Fatal("wizard transfer", s.selected.ClassID, s.count(1292), s.count(8869))
+		}
+		return
 	}
 	visit(30417)
 	if s.count(1271) != 1 {
