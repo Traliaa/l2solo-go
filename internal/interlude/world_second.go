@@ -31,6 +31,13 @@ func secondParent(class int32) int32 {
 }
 
 func (s *play) specialization(m *courseMap, class int32) int32 {
+	if m.normalPaths && !s.qaPilot && strings.HasPrefix(s.user, "w1_starter_") {
+		first, second := s.normalProfession(m)
+		if first != class || s.selected == nil || s.selected.ClassID != first {
+			return 0
+		}
+		return second
+	}
 	base := secondChoices[class]
 	slot, err := strconv.Atoi(strings.TrimPrefix(s.user, "w1_starter_"))
 	if !m.extended || err != nil || slot < 4 || base == 0 {

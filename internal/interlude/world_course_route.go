@@ -11,6 +11,7 @@ import (
 // Read-only spawn lists shared by all parties in a world. NPC positions,
 // health and hostility are checked again at the time of each decision.
 type courseMap struct {
+	normalPaths                                  bool
 	qaEquipment                                  bool
 	outfits, books                               []qaOutfit
 	errands                                      bool

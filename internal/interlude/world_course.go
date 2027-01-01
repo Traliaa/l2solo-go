@@ -77,18 +77,42 @@ func (s *play) careerStep(m *courseMap) courseStep {
 	if !s.worldBot || s.game.server.ID != 1 || !s.ownsCharacter() {
 		return courseStep{}
 	}
-	level := s.base().level
+	return s.careerObjective(m, s.base().level)
+}
+
+func (s *play) careerObjective(m *courseMap, level int32) courseStep {
 	if level < 19 {
 		return courseStep{}
 	}
 	class := s.selected.ClassID
 	expanded := m.racial && (s.qaPilot || strings.HasPrefix(s.user, "w1_starter_"))
-	if expanded && m.noble && s.game.dwarves != nil && s.game.dwarves.destiny {
+	normal := m.normalPaths && !s.qaPilot && strings.HasPrefix(s.user, "w1_starter_")
+	if !normal && expanded && m.noble && s.game.dwarves != nil && s.game.dwarves.destiny {
 		if s.activeSlot != 0 || class == 118 || m.arena && class >= 88 || (class == 5 || class == 57) && s.journal[247] != -1 && (level == 75 || s.journal[234] != 0) {
 			return s.destinyStep(m, level)
 		}
 	}
-	if level >= 35 && (expanded && m.populationSecond || m.trioSecond && strings.HasPrefix(s.user, "world1_trio_")) {
+	var first int32
+	if normal {
+		first, _ = s.normalProfession(m)
+		current, loaded := s.game.classes[class]
+		if !expanded || !loaded || current.class != class || first == 0 || s.game.classes[first].class != first {
+			return courseStep{}
+		}
+		if class == first {
+			if level >= 35 && m.populationSecond {
+				return s.secondStep(m, class, level)
+			}
+			return courseStep{}
+		}
+		if class != m.starterFor(first) {
+			return courseStep{}
+		}
+		if step, handled := s.normalFirstStart(first); handled {
+			return step
+		}
+	}
+	if !normal && level >= 35 && (expanded && m.populationSecond || m.trioSecond && strings.HasPrefix(s.user, "world1_trio_")) {
 		if level >= 76 && (expanded && m.populationThird || m.trioThird && strings.HasPrefix(s.user, "world1_trio_")) && secondParent(class) != 0 && class < 88 {
 			return s.sagaStep(m)
 		}
@@ -96,7 +120,7 @@ func (s *play) careerStep(m *courseMap) courseStep {
 			return s.secondStep(m, class, level)
 		}
 	}
-	alt := expanded && m.populationSecond && s.alternate(class)
+	alt := normal && (first == 15 || first == 22 || first == 35) || !normal && expanded && m.populationSecond && s.alternate(class)
 	if expanded && class != 0 && class != 10 {
 		step := s.racialStep(class, level, alt)
 		if class == 18 && step.npc == firstPaths[18].master {
