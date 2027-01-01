@@ -62,6 +62,31 @@ func TestQASecondMaster(t *testing.T) {
 			if path.first == 56 && step.commands[1] != warsmithScript+" 30512-03.htm" {
 				t.Fatal("shared blacksmith dialogue", step)
 			}
+			if path.first == 56 {
+				// Reuse the synthetic proof/level fixture to exercise the ordinary planner.
+				s.qaPilot = false
+				s.user = "w1_starter_000024"
+				s.selected.OwnerName, s.actor.owner = s.user, s.user
+				verifySmith := func(want int32) {
+					t.Helper()
+					got := s.careerStep(m)
+					if got.npc != want || want != 0 && (len(got.commands) != 3 || got.commands[1] != warsmithScript+" 30512-03.htm" || got.commands[2] != warsmithScript+" 57") {
+						t.Fatalf("ordinary smith wanted %d, got %+v", want, got)
+					}
+				}
+				verifySmith(master)
+				delete(m.byID, master)
+				m.byID[30511] = []*npc{{data: &npcData{ID: 30511}, point: position(s.selected)}}
+				verifySmith(0)
+				for _, id := range []int32{30512, 30677, 30687, 30847, 30897, 31272, 31317, 31961} {
+					m.byID[id] = []*npc{{data: &npcData{ID: id}, point: position(s.selected)}}
+					verifySmith(id)
+					delete(m.byID, id)
+				}
+				m.byID[30512] = []*npc{{data: &npcData{ID: 30512}}}
+				m.byID[30677] = []*npc{{data: &npcData{ID: 30677}, point: position(s.selected)}}
+				verifySmith(30677)
+			}
 			s.selected.ClassID = path.second
 			s.bags[1] = s.bags[1][:1]
 			if step := s.careerStep(m); step.npc != 0 || len(step.mobs) != 0 {
