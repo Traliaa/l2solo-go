@@ -67,7 +67,7 @@ func trainFirstTransfer(t *testing.T, s *play, dir string) {
 // The quest defeat events remain fixtures. Never create proof items,
 // edit quest state or set a promotion.
 func TestOrdinaryTransferCT0(t *testing.T) {
-	for _, q := range []int32{402, 404, 407, 411, 414} {
+	for _, q := range []int32{402, 404, 406, 407, 410, 411, 414} {
 		t.Run(fmt.Sprint(q), func(t *testing.T) { checkTransferCT0(t, q) })
 	}
 }
@@ -82,6 +82,12 @@ func checkTransferCT0(t *testing.T, quest int32) {
 	case 404:
 		parent, child, className, owner = 10, 11, "HumanWizard", "w1_starter_4"
 		folders = map[int32]string{30391: "default", 30409: "default", 30410: "default", 30411: "default", 30412: "default", 30413: "default", 30037: "villagemaster"}
+	case 406:
+		parent, child, className, owner = 18, 19, "ElvenKnight", "w1_starter_5"
+		folders = map[int32]string{30327: "trainer", 30317: "trainer", 30288: "villagemaster"}
+	case 410:
+		parent, child, className, owner = 31, 32, "PalusKnight", "w1_starter_6"
+		folders = map[int32]string{30329: "trainer", 30422: "default", 30290: "villagemaster"}
 	case 407:
 		parent, child, className, owner = 18, 22, "ElvenScout", "w1_starter_10"
 		folders = map[int32]string{30328: "trainer", 30337: "guard", 30426: "default", 30288: "villagemaster"}
@@ -170,12 +176,12 @@ func checkTransferCT0(t *testing.T, quest int32) {
 		for id := int32(1280); id <= 1292; id++ {
 			items = append(items, id)
 		}
-	case 407:
+	case 406, 407:
 		g.report.ElvenPaths = true
-		g.pathPages = readPages(filepath.Join(dir, "scripts/quests", elfScoutName, "*.htm"))
-	case 411:
+		g.pathPages = readPages(filepath.Join(dir, "scripts/quests", map[int32]string{406: elfKnightName, 407: elfScoutName}[quest], "*.htm"))
+	case 410, 411:
 		g.report.DarkFighters = true
-		g.pathPages = readPages(filepath.Join(dir, "scripts/quests", assassinName, "*.htm"))
+		g.pathPages = readPages(filepath.Join(dir, "scripts/quests", map[int32]string{410: palusName, 411: assassinName}[quest], "*.htm"))
 		pages := readPages(filepath.Join(dir, "scripts/village_master/DarkElfChange1/30290-*.html"))
 		raw, e := os.ReadFile(filepath.Join(dir, "html/villagemaster/30290.htm"))
 		must(e)
@@ -196,10 +202,10 @@ func checkTransferCT0(t *testing.T, quest int32) {
 			t.Fatal("missing Kuruka")
 		}
 	}
-	if quest == 402 || quest == 407 {
+	if quest == 402 || quest == 406 || quest == 407 {
 		menu, e := fighterSteps[0].menu(dir, 30288)
 		must(e)
-		if quest == 407 {
+		if quest == 406 || quest == 407 {
 			menu.pages = readPages(filepath.Join(dir, "scripts/village_master/ElfHumanFighterChange1/30288-*.htm"))
 		}
 		g.fighters = map[int32]fighterMenu{30288: menu}
@@ -290,7 +296,7 @@ func checkTransferCT0(t *testing.T, quest int32) {
 	}
 	promote := func(master, proof int32) {
 		t.Helper()
-		wantSP := startSP + map[int32]int64{402: 1500, 404: 2020, 407: 1000, 411: 3930, 414: 2360}[quest]
+		wantSP := startSP + map[int32]int64{402: 1500, 404: 2020, 406: 2280, 407: 1000, 410: 1500, 411: 3930, 414: 2360}[quest]
 		step := s.careerStep(campus)
 		if step.npc != master || len(step.commands) != 3 || s.selected.ClassID != parent || s.count(proof) != 1 || s.count(8869) != 0 || s.selected.Xp != startXP+3200 || int64(s.selected.Sp) != wantSP {
 			t.Fatal("before transfer", quest, step.npc, s.selected.ClassID, s.count(proof), s.count(8869), s.selected.Xp, s.selected.Sp)
@@ -308,8 +314,10 @@ func checkTransferCT0(t *testing.T, quest int32) {
 			t.Fatal("transfer replay", quest, s.selected.ClassID, s.count(proof), s.count(8869), s.selected.Xp, s.selected.Sp)
 		}
 	}
-	if quest >= 407 {
+	if quest >= 406 {
 		stages := map[int32][]int32{
+			406: {30327, 20035, 30327, 30317, 20782, 30317, 30327},
+			410: {30329, 20049, 30329, 30422, 20038, 30422, 30329},
 			407: {30328, 30337, 20053, 30337, 30426, 27031, 30426, 30337, 30328},
 			411: {30416, 30419, 30382, 20369, 30382, 27036, 30419, 30416},
 			414: {30570, 20320, 30570, 27054, 30501},
@@ -327,6 +335,34 @@ func checkTransferCT0(t *testing.T, quest int32) {
 				}
 				for i := 0; i < 300 && s.journal[quest] == int32(stage); i++ {
 					switch quest {
+					case 406, 410:
+						// Re-read the live objective on every kill. Q410 changes targets
+						// after the predator carapace without changing the journal stage.
+						mobs := s.careerStep(campus).mobs
+						if len(mobs) == 0 {
+							t.Fatal("missing hunt", quest, stage)
+						}
+						credit := s.knightPathHit(mobs[0])
+						if credit == nil {
+							t.Fatal("refused credit", quest, stage, mobs)
+						}
+						before := s.pathState(quest)
+						s.queueKnightPath(credit, now)
+						s.queueKnightPath(credit, now)
+						if len(s.pathKills) != 1 {
+							t.Fatal("duplicate queued death", quest)
+						}
+						now = now.Add(2500 * time.Millisecond)
+						must(s.knightTick(now.Add(-time.Millisecond)))
+						if s.pathState(quest) != before {
+							t.Fatal("early credit", quest, stage)
+						}
+						must(s.knightTick(now))
+						after := s.pathState(quest)
+						must(s.knightTick(now))
+						if s.pathState(quest) != after {
+							t.Fatal("duplicate credit", quest, stage)
+						}
 					case 407:
 						must(s.fighterKill(id))
 					case 411:
@@ -348,6 +384,12 @@ func checkTransferCT0(t *testing.T, quest int32) {
 				}
 			}
 			login()
+			if quest == 406 && (stage == 1 && s.count(1205) != 20 || stage == 4 && s.count(1206) != 20) {
+				t.Fatal("elven trophies", stage, s.count(1205), s.count(1206))
+			}
+			if quest == 410 && (stage == 1 && s.count(1238) != 13 || stage == 4 && (s.count(1241) != 1 || s.count(1242) != 5)) {
+				t.Fatal("dark trophies", stage, s.count(1238), s.count(1241), s.count(1242))
+			}
 			if quest == 407 && stage == 2 && (s.count(1208) != 1 || s.count(1209) != 1 || s.count(1210) != 1 || s.count(1211) != 1) || quest == 411 && stage == 3 && s.count(1248) != 10 || quest == 414 && stage == 1 && s.count(1580) != 10 {
 				t.Fatal("trophies", quest, stage)
 			}
@@ -356,7 +398,7 @@ func checkTransferCT0(t *testing.T, quest int32) {
 		if s.count(proof) != 1 || s.journal[quest] != 0 {
 			t.Fatal("proof", quest, s.count(proof), s.journal[quest])
 		}
-		promote(map[int32]int32{407: 30288, 411: 30290, 414: 30500}[quest], proof)
+		promote(map[int32]int32{406: 30288, 407: 30288, 410: 30290, 411: 30290, 414: 30500}[quest], proof)
 		return
 	}
 	if quest == 404 {

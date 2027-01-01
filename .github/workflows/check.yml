@@ -101,8 +101,8 @@ jobs:
           import reference
           root = Path(os.environ["QA_TUTORIAL_DATA"])
           files = {"stats/players/experience.xml", "stats/players/initialEquipment.xml", "spawns/Others/Gremlins.xml", "html/villagemaster/30288.htm"}
-          files.update(f"stats/players/templates/1stClass/{name}.xml" for name in ("Assassin","ElvenScout","OrcRaider"))
-          for folder,ids in {"default":(30416,30419,30426),"guard":(30337,30382),"trainer":(30328,30501,30570),"villagemaster":(30290,30500)}.items():
+          files.update(f"stats/players/templates/1stClass/{name}.xml" for name in ("Assassin","ElvenScout","OrcRaider","ElvenKnight","PalusKnight"))
+          for folder,ids in {"default":(30416,30419,30422,30426),"guard":(30337,30382),"trainer":(30317,30327,30328,30329,30501,30570),"villagemaster":(30290,30500)}.items():
               files.update(f"html/{folder}/{id}.htm" for id in ids)
           files.update(f"html/default/{id}.htm" for id in (30391,30409,30410,30411,30412,30413))
           files.update({"html/noquest.htm","html/villagemaster/30037.htm","stats/players/templates/1stClass/HumanWizard.xml","html/default/30417.htm","html/guard/30332.htm","html/guard/30379.htm","html/villagemaster/30289.htm","stats/players/templates/1stClass/HumanKnight.xml"})
@@ -119,6 +119,8 @@ jobs:
                   "dist/game/data/scripts/quests/Q00404_PathOfTheHumanWizard/",
                   "dist/game/data/scripts/village_master/DarkElfChange1/30290-",
                   "dist/game/data/scripts/village_master/OrcChange1/30500-",
+                  "dist/game/data/scripts/quests/Q00406_PathOfTheElvenKnight/",
+                  "dist/game/data/scripts/quests/Q00410_PathOfThePalusKnight/",
                   "dist/game/data/scripts/quests/Q00407_PathOfTheElvenScout/",
                   "dist/game/data/scripts/quests/Q00411_PathOfTheAssassin/",
                   "dist/game/data/scripts/quests/Q00414_PathOfTheOrcRaider/",
