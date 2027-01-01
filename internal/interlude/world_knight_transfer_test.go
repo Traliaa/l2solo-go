@@ -68,7 +68,8 @@ func trainFirstTransfer(t *testing.T, s *play, dir string) {
 
 // Exercise actual quest kill hooks, including delayed credits. Keep the
 // training fixture's simplified combat stats and local placement. Identity,
-// level and XP/SP come from the CT0 template, timers from the spawn XML.
+// level and XP/SP come from the CT0 template. Q411 uses
+// the one-second fixture respawn from the first-fight test.
 func fightForTransfer(t *testing.T, party *huntingParty, dir string, now time.Time, mob, item, quota, giver int32) time.Time {
 	t.Helper()
 	s, m := party.members[0], party.campus
@@ -87,10 +88,10 @@ func fightForTransfer(t *testing.T, party *huntingParty, dir string, now time.Ti
 		n.data.ID, n.data.Level, n.data.Reward = d.ID, d.Level, d.Reward
 		// splitRated excludes a participant dealing only one point.
 		n.hp, n.maxHP = 3, 3
-		n.respawn = map[int32]time.Duration{20775: 30 * time.Second, 27024: 180 * time.Second, 20359: 20 * time.Second}[mob]
+		n.respawn = map[int32]time.Duration{20775: 30 * time.Second, 27024: 180 * time.Second, 20359: 20 * time.Second, 20369: time.Second, 27036: time.Second}[mob]
 		break
 	}
-	if n == nil || n.respawn == 0 || n.data.Reward.XP != map[int32]int64{20775: 599, 27024: 0, 20359: 678}[mob] {
+	if n == nil || n.respawn == 0 || n.data.Reward.XP != map[int32]int64{20775: 599, 27024: 0, 20359: 678, 20369: 599, 27036: 0}[mob] {
 		t.Fatal("missing mob", mob)
 	}
 	cell := cellID(n.point)
@@ -479,7 +480,37 @@ func checkTransferCT0(t *testing.T, quest int32, shadow bool, followup func(*pla
 				t.Fatal("stage", quest, stage, s.journal[quest])
 			}
 			step := s.careerStep(campus)
-			if id >= 30000 {
+			if quest == 411 && stage == 3 {
+				now = fightForTransfer(t, &party, dir, now, id, 1248, 10, 30382)
+				login()
+				if s.selected.Xp <= startXP || int64(s.selected.Sp) <= startSP || s.count(1247) != 1 || s.count(1248) != 10 {
+					t.Fatal("persisted Leikan note and molars", s.count(1247), s.count(1248), s.selected.Xp, s.selected.Sp)
+				}
+				startXP, startSP = s.selected.Xp, int64(s.selected.Sp)
+				continue
+			}
+			if quest == 411 && stage == 4 {
+				// Neither direct quest dispatch nor a scripted target. The ordinary
+				// planner must choose Leikan, then leave him for Calpico.
+				calpico := lessonMob(s, 837036, -7, 48)
+				calpico.data.ID = 27036
+				campus.byID[27036] = []*npc{calpico}
+				trip := party.chooseCourse(now)
+				if trip == nil || trip.actor != s || !trip.profession || trip.target != visible[70000+30382] || !slices.Equal(trip.step.commands, []string{"Script"}) {
+					t.Fatal("Leikan not selected for turn-in")
+				}
+				visit(id)
+				if party.trip == nil || party.trip.back || party.trip.target != calpico || s.journal[411] != 5 || s.count(1247) != 0 || s.count(1248) != 0 {
+					t.Fatal("Leikan turn-in", s.journal[411], s.count(1247), s.count(1248))
+				}
+				delete(campus.byID, 27036)
+				delete(s.visible, calpico.id)
+			} else if quest == 411 && stage == 5 {
+				if s.count(1247) != 0 || s.count(1248) != 0 || !slices.Equal(step.mobs, []int32{27036}) {
+					t.Fatal("stale Leikan objective after reconnect")
+				}
+				now = fightForTransfer(t, &party, dir, now, id, 1250, 1, 30419)
+			} else if id >= 30000 {
 				visit(id)
 			} else {
 				if !slices.Contains(step.mobs, id) {
@@ -517,8 +548,6 @@ func checkTransferCT0(t *testing.T, quest int32, shadow bool, followup func(*pla
 						}
 					case 407:
 						must(s.fighterKill(id))
-					case 411:
-						must(s.fighterEvent(411, pathEvent{npc: id, cmd: pathKill}, nil))
 					case 418:
 						mobs := s.careerStep(campus).mobs
 						expected := id
@@ -555,7 +584,7 @@ func checkTransferCT0(t *testing.T, quest int32, shadow bool, followup func(*pla
 			if quest == 410 && (stage == 1 && s.count(1238) != 13 || stage == 4 && (s.count(1241) != 1 || s.count(1242) != 5)) {
 				t.Fatal("dark trophies", stage, s.count(1238), s.count(1241), s.count(1242))
 			}
-			if quest == 407 && stage == 2 && (s.count(1208) != 1 || s.count(1209) != 1 || s.count(1210) != 1 || s.count(1211) != 1) || quest == 411 && stage == 3 && s.count(1248) != 10 || quest == 414 && stage == 1 && s.count(1580) != 10 {
+			if quest == 407 && stage == 2 && (s.count(1208) != 1 || s.count(1209) != 1 || s.count(1210) != 1 || s.count(1211) != 1) || quest == 414 && stage == 1 && s.count(1580) != 10 {
 				t.Fatal("trophies", quest, stage)
 			}
 		}
